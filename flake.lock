@@ -618,11 +618,11 @@
     "skills-avoid-ai-writing": {
       "flake": false,
       "locked": {
-        "lastModified": 1795982613,
-        "narHash": "sha256-MyqQW5YdlLKYAeS836syg3zdLimlQM7oEenSMJby2Ck=",
+        "lastModified": 1795989243,
+        "narHash": "sha256-vvIY/5bxBlymcjRZiSbYq8JhrlDzIeCJcPoU23orYwM=",
         "owner": "conorbronsdon",
         "repo": "avoid-ai-writing",
-        "rev": "471922682b5cc52b627dfd511e6e9578d048931b",
+        "rev": "d8e2ae60a58fd775f2ed11b2a9938b7828ee9a43",
         "type": "github"
       },
       "original": {
