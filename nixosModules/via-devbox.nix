@@ -171,6 +171,7 @@ in
     path = [
       pkgs.iproute2
       pkgs.nftables
+      pkgs.procps
     ];
     serviceConfig = {
       Type = "oneshot";
@@ -178,6 +179,7 @@ in
     };
     script = ''
       [[ -e /run/netns/${netns} ]] || ip netns add ${netns}
+      ip netns exec ${netns} sysctl -q -w net.ipv6.conf.all.disable_ipv6=1 net.ipv6.conf.default.disable_ipv6=1
       ip link show ${hostLink} &>/dev/null ||
         ip link add ${hostLink} type veth peer name ${nsLink} netns ${netns}
       ip address replace ${hostAddress}/30 dev ${hostLink}

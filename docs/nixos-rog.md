@@ -92,14 +92,21 @@ stays on the direct route. Traffic to tailnet addresses still goes straight
 over the tailnet. The IPTVnator entry in the app menu starts IPTVnator this way
 (`home-manager/modules/via-devbox-launchers.nix`), because the IPTV provider's
 Cloudflare firewall refuses Turkish addresses, Cloudflare WARP's included
-(observed 2026-10-31). IPTVnator ignores proxy settings for its portal requests
-(it sets `proxy: false` in `apps/electron-backend/src/app/util/validated-axios.ts`
-of 4gray/iptvnator, identical in v0.24.0 and v0.25.0), so a proxy launcher does
-not work. In IPTVnator's settings, pick the MPV player: the provider answers 401 to every request that
-names VLC as its user agent, while mpv's `libmpv` gets the stream (measured
-2026-10-31). The account allows one stream at a time: a new
-stream ends the one already playing, which mpv shows as playback that stops
-after its buffer of about 30 seconds runs out.
+(observed 2026-10-31). The namespace carries all of IPTVnator's traffic, the
+backend's portal requests and the player's stream requests, so it does not
+depend on how each part honours proxy settings. The provider accepts the
+`VLC/3.0.18` user agent that IPTVnator's backend sends with its portal requests
+(measured 2026-11-29).
+
+The account allows one stream at a time (`max_connections` in the provider's
+`player_api.php` answer). A new stream from the same public address ends the
+one already playing. A new stream from another address gets HTTP 401 while the
+first one plays. The provider's portal has IPv6 addresses behind Cloudflare,
+while the stream servers it redirects to have only IPv4 addresses. With IPv6 in
+the namespace, the first stream was registered with devbox's IPv4 address and
+the next channel's request reached the portal over IPv6, so every channel
+change after the first got 401 (measured 2026-11-29). That is why the namespace
+has IPv6 turned off.
 
 The menu entry also passes `--disable-features=UseDnsHttpsSvcb`. The
 provider's domain publishes a DNS HTTPS record, so Chromium, and with it
@@ -114,10 +121,15 @@ pair to the host that NAT sends out of the PC's uplink, and a Tailscale node of
 its own, `<host>-via-devbox`, that runs in the namespace with devbox as its exit
 node. Each PC has its own node and depends only on devbox, so nixos-desktop
 works while nixos-rog is off. The node uses the host's Tailscale package, so it
-moves with every system update. Programs in the namespace resolve names
+moves with every system update. The namespace has IPv6 turned off
+(`disable_ipv6`), so its programs reach the internet and the tailnet only over
+IPv4, and tailscaled logs `disabling tunneled IPv6 due to system IPv6 config:
+disable_ipv6 is set`. The namespace has no `::1` either, so a local client or
+listener there uses `127.0.0.1`. Programs in the namespace resolve names
 through 1.1.1.1 and 9.9.9.9 over that exit node: the namespace's own
-`nsswitch.conf` looks names up only in `/etc/hosts` and DNS, and `via-devbox` hides the host's nscd
-socket, which would otherwise answer through the host's DNS. An nftables rule
+`nsswitch.conf` looks names up only in `/etc/hosts` and DNS, and `via-devbox`
+hides the host's nscd socket, which would otherwise answer through the host's
+DNS. An nftables rule
 in the namespace lets only the node's own marked traffic out over the veth, so
 while the node is logged out, stopped or restarting, the programs have no
 network at all. The rule confines an ordinary program's traffic; a program that
@@ -137,10 +149,12 @@ Check the route and the node:
 
 ```sh
 via-devbox curl -s https://ipinfo.io/country
+via-devbox curl -6 -s --max-time 5 https://ipinfo.io/country
 tailscale --socket=/run/tailscale-via-devbox/tailscaled.sock status
 ```
 
-The first prints `DE`. After a new install, or when the node's key expires, run
+The first prints `DE`. The second must fail, because the namespace has no
+IPv6. After a new install, or when the node's key expires, run
 `via-devbox-login` and open the URL it prints. It logs the node in, restarts
 it so the settings of its config file apply again, because a login resets
 them, sets devbox as the exit node, and exits 1 when devbox does not come online
