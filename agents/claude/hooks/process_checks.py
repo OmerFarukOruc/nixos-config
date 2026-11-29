@@ -45,7 +45,13 @@ see a column-one assignment inside an unindented function, `if`, or subshell. A 
 file under the projects folder of a `~/.claude*` folder or of CLAUDE_CONFIG_DIR) records a session's commands, kill
 commands and execution words alike, so its text counts toward the kill evidence only, and so does a file whose text is
 one JSON document or JSON Lines, such as an agent's report, because no interpreter runs JSON: a script that reads one
-passes, and a script, xargs, or eval that runs what it holds still brings its own execution construct. `sandbox-run`
+passes, and a script, xargs, or eval that runs what it holds still brings its own execution construct. A Markdown
+file (a real path that ends in `.md`), such as a doc that quotes kill commands beside shell examples, counts toward the
+kill evidence only while the call passes it as data: to a script named by a path, to a formatter, or to a command whose
+output ends at the terminal. It still counts in full when it may be the program: an argument of a shell, an interpreter,
+or a runner named by its own name (`bash x.md`, `source x.md`, `python3 edit.py x.md`), a `<` target of an interpreter,
+an argument of cp, mv, ln, tee, or install, or an argument of a command whose output may reach another command or a
+file (`sed -n 4,9p x.md | sh`). `sandbox-run`
 runs a command with no host processes, so a command that starts with it adds no evidence and is not an interpreter
 run, and neither is a command named without a `/` that only parses: a shell with `-n`, such as `bash -n script.sh`,
 `node --check file`, or `python3 -I -m py_compile file`, nor a formatter or linter that a runner starts, such as
@@ -100,6 +106,7 @@ PARSER = "<parse only>"
 # when their output may reach one.
 NEVER_FEEDS = {"git", "gh", "wc", "stat", "rm", "chmod", "sandbox-run", PARSER}
 FILTERS = {"grep", "egrep", "fgrep", "rg", "ls"}
+COPIERS = {"cp", "mv", "ln", "tee", "install"}
 # Commands that pass text on without running it; a filter whose output ends in them and then in the terminal hands
 # nothing to another command. `sort -o` and the output operand of `uniq` write a file, so they are left out.
 TEXT_FILTERS = {"head", "tail", "tr", "wc", "sort", "uniq", "cut"}
@@ -242,6 +249,11 @@ def _is_transcript(path):
     stores = re.match(re.escape(home) + r"/\.claude[^/]*/projects/", real) or (
         config and real.startswith(os.path.join(os.path.realpath(config), "projects", "")))
     return real.endswith(".jsonl") and bool(stores)
+
+
+def _is_markdown(path):
+    """Whether the real path ends in `.md`."""
+    return os.path.realpath(path).endswith(".md")
 
 
 def _is_json_data(text):
@@ -593,12 +605,20 @@ def _kill_sources(call):
     paths = []
     for command in feeders:
         paths += [path for path in call.named_files(command) if path not in paths]
+    program_words = [t for op, t in redirects if op == "<"]
+    for command, name in rows:
+        if (command in interpreters and (INTERPRETER.fullmatch(name) or name in RUNNERS)
+                or name not in NEVER_FEEDS and (name in COPIERS or flows_on(command, True))):
+            program_words += command.args
+    programs = {os.path.realpath(path) for word in program_words for path in call.existing_files(word)}
     for path in paths:
         if call.read(path, 4) == "\x7fELF":
             continue
         text = call.read(path, min(FILE_CAP, budget))
         budget -= len(text)
-        (transcripts if _is_transcript(path) or _is_json_data(text) else files).append(text)
+        is_data = (_is_transcript(path) or _is_json_data(text)
+                   or _is_markdown(path) and os.path.realpath(path) not in programs)
+        (transcripts if is_data else files).append(text)
         if _holds_kill([text], call):
             kill_files.append(path)
     texts += files
