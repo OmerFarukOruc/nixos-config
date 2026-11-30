@@ -15,6 +15,8 @@ in
     "claude-tools/account-prefs.json".text = builtins.toJSON {
       leftArrowOpensAgents = false;
       hasCompletedOnboarding = true;
+      codeModeCaveatsAcceptedV1 = true;
+      codeModeAutoModeCaveatAcceptedV1 = true;
     };
   };
 

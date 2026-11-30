@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Stop hook: name each subagent that ended its turn while a command of its own still runs.
+"""Stop hook: name each subagent that ended its turn while background work of its own still runs.
 
 Claude Code sends the session the notice `Agent "<description>" is waiting on its own background work` for such a
 subagent. The hook prints `hookSpecificOutput.additionalContext` that names the subagent, once per notice, when no
-`TaskStop` or `SendMessage` to it followed the notice and `background_tasks` in the hook input still lists a `shell`
-task that the subagent's own transcript shows it started. It prints nothing inside a subagent, while
-`stop_hook_active` is true, when the input has no `background_tasks`, and on any error.
+`TaskStop` or `SendMessage` to it followed the notice and `background_tasks` in the hook input still lists a task that
+the subagent's own transcript shows it started: a `shell` task whose id a tool result of the subagent records as
+`toolUseResult.backgroundTaskId`, or a Code Mode `code` task whose description is the `description` of one of the
+subagent's `REPL` calls, because Claude Code 2.1.332 records no id of a `code` task in any transcript. It prints
+nothing inside a subagent, while `stop_hook_active` is true, when the input has no `background_tasks`, and on any
+error.
 """
 
 import contextlib
@@ -21,9 +24,7 @@ NOTICE = re.compile(
 )
 WAITING = re.compile(r'^Agent "(?P<label>.*)" is waiting on its own background work$')
 MARKERS = ("<task-notification>", '"TaskStop"', '"SendMessage"')
-OWN_COMMAND = re.compile(
-    r"(?:moved to the background \(ID: |running in background with ID: )([A-Za-z0-9_-]+)"
-)
+OWN_WORK_MARKERS = ('"backgroundTaskId"', '"REPL"')
 
 
 def records(path):
@@ -87,62 +88,60 @@ def waiting_agents(transcript_path):
     return waiting
 
 
-def tool_result_texts(entry):
-    if entry.get("type") != "user":
-        return
-    message = entry.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
-    if not isinstance(content, list):
-        return
-    for block in content:
-        if not isinstance(block, dict) or block.get("type") != "tool_result":
-            continue
-        result = block.get("content")
-        if isinstance(result, str):
-            yield result
-        elif isinstance(result, list):
-            for part in result:
-                if isinstance(part, dict) and isinstance(part.get("text"), str):
-                    yield part["text"]
+def started_work(entry):
+    result = entry.get("toolUseResult") if entry.get("type") == "user" else None
+    task_id = result.get("backgroundTaskId") if isinstance(result, dict) else None
+    keys = {("shell", task_id)} if isinstance(task_id, str) else set()
+    for call in tool_calls(entry):
+        raw_input = call.get("input")
+        description = (
+            raw_input.get("description") if isinstance(raw_input, dict) else None
+        )
+        if call.get("name") == "REPL" and isinstance(description, str):
+            keys.add(("code", description))
+    return keys
 
 
-def own_command_ids(transcript_path, agent_id):
+def own_work(transcript_path, agent_id):
     agent_transcript = (
         Path(transcript_path).with_suffix("") / "subagents" / f"agent-{agent_id}.jsonl"
     )
-    ids = set()
+    keys = set()
     try:
         for _, line, entry in records(agent_transcript):
-            if "background" in line:
-                for text in tool_result_texts(entry):
-                    ids.update(OWN_COMMAND.findall(text))
+            if any(marker in line for marker in OWN_WORK_MARKERS):
+                keys |= started_work(entry)
     except OSError:
         return set()
-    return ids
+    return keys
 
 
-def running_command_ids(hook_input):
+def running_work(hook_input):
     tasks = hook_input.get("background_tasks")
     if not isinstance(tasks, list):
         return set()
-    return {
-        str(task.get("id"))
-        for task in tasks
-        if isinstance(task, dict) and task.get("type") == "shell"
-    }
+    keys = set()
+    for task in tasks:
+        if not isinstance(task, dict):
+            continue
+        if task.get("type") == "shell":
+            keys.add(("shell", str(task.get("id"))))
+        elif task.get("type") == "code" and isinstance(task.get("description"), str):
+            keys.add(("code", task["description"]))
+    return keys
 
 
 def left_open(hook_input):
     if hook_input.get("stop_hook_active") or hook_input.get("agent_id"):
         return {}
-    running = running_command_ids(hook_input)
+    running = running_work(hook_input)
     if not running:
         return {}
     transcript_path = str(hook_input.get("transcript_path") or "")
     return {
         agent_id: notice
         for agent_id, notice in waiting_agents(transcript_path).items()
-        if own_command_ids(transcript_path, agent_id) & running
+        if own_work(transcript_path, agent_id) & running
     }
 
 
@@ -169,12 +168,12 @@ def first_naming(hook_input, agent_id, notice_line):
 def feedback(agents):
     lines = [f'- {agent_id} "{label}"' for agent_id, label in agents.items()]
     return (
-        "These subagents ended their turn while a command of theirs still ran in the background. "
-        "Each one stays alive, with its context and any worktree it made, until that command ends:\n"
+        "These subagents ended their turn while a command or REPL script of theirs still ran in the background. "
+        "Each one stays alive, with its context and any worktree it made, until that work ends:\n"
         + "\n".join(lines)
         + "\nFor each one whose report you have accepted, or whose result you no longer need, "
         "call TaskStop with its id as task_id now. "
-        "Leave one whose report is still missing; it resumes when its command ends and notifies you again. "
+        "Leave one whose report is still missing; it resumes when its work ends and notifies you again. "
         "This reminder comes once for each such notice."
     )
 

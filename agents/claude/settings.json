@@ -7,7 +7,8 @@
     "TMPDIR": "/tmp",
     "CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS": "12",
     "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "12",
-    "CLAUDE_CODE_SHELL": "/run/current-system/sw/bin/bash"
+    "CLAUDE_CODE_SHELL": "/run/current-system/sw/bin/bash",
+    "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1"
   },
   "attribution": {
     "commit": "",
@@ -87,7 +88,7 @@
   },
   "enabledPlugins": {
     "claude-security@claude-plugins-official": false,
-    "cc-plugin-you-should-know@builtin": true,
+    "cc-plugin-you-should-know@builtin": false,
     "next-steps@claude-community": false,
     "typescript-lsp@claude-plugins-official": false,
     "pyright-lsp@claude-plugins-official": false,

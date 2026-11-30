@@ -31,7 +31,7 @@ type Place = { id: string; cwd: string }
 
 const DENIED_TOOLS = 'Edit,Write,NotebookEdit,AskUserQuestion,WebFetch'
 const COPY_PERMISSION_MODE = 'bypassPermissions'
-const COPY_SETTINGS = '{"disableAllHooks":true,"permissions":{"denyInsteadOfPrompting":true},"env":{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1"}}'
+const COPY_SETTINGS = '{"disableAllHooks":true,"permissions":{"denyInsteadOfPrompting":true},"env":{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1","CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"1"}}'
 const SCRATCH_ROOT = '/tmp/agents'
 const TOOL_CWD = '/'
 const STDERR_TAIL_CHARS = 300
