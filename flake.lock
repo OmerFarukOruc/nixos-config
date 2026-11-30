@@ -618,11 +618,11 @@
     "skills-avoid-ai-writing": {
       "flake": false,
       "locked": {
-        "lastModified": 1796027248,
-        "narHash": "sha256-KRY0sdJ3NDXh3SgxDjK/aT+niZbmNJFb5ES90m4RFFk=",
+        "lastModified": 1796028264,
+        "narHash": "sha256-kxGquB9RLy6B0HlKV2J1B6m+3VBLAf/vjtbLzLXJy+Y=",
         "owner": "conorbronsdon",
         "repo": "avoid-ai-writing",
-        "rev": "a2d3ebbd3ef3d859dd0f5abac2e6104cda4a1208",
+        "rev": "69a0b836db4e86feb2d116c39d886ae5a8e80e25",
         "type": "github"
       },
       "original": {
@@ -795,11 +795,11 @@
     "skills-mattpocock": {
       "flake": false,
       "locked": {
-        "lastModified": 1795962716,
-        "narHash": "sha256-zSTPPKKHqIUP6wuTnUIVAudiBkyABNVHiwRk3flawY8=",
+        "lastModified": 1796031005,
+        "narHash": "sha256-EXr7OCglrlaLPcqyorLRIZ53qBv7Px7SEnnDKW0EMyc=",
         "owner": "mattpocock",
         "repo": "skills",
-        "rev": "255351f0a1d3a3a1b6fcf87200c1110f5e8c5777",
+        "rev": "9d775f407fb793553675fbe2c12749c89263825d",
         "type": "github"
       },
       "original": {
