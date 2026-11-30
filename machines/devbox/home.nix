@@ -60,8 +60,9 @@ let
   auditMarker = failureMarker "statuslantern-audit" "journalctl --user -u statuslantern-audit -n 40";
   nightlyMarker = failureMarker "statuslantern-nightly" "journalctl --user -u statuslantern-nightly -n 40; the night's folder is in ~/.local/state/statuslantern-nightly/runs";
   factoryRunMarker = failureMarker "statuslantern-factory-run" "journalctl --user -u statuslantern-factory-run -n 40; the run's folder is in ~/.local/state/statuslantern-factory/runs";
-  triageMarker = failureMarker "statuslantern-factory-triage" "journalctl --user -u statuslantern-factory-triage -n 40; the day's start is reserved in ~/.local/state/statuslantern-factory/starts";
+  triageMarker = failureMarker "statuslantern-factory-triage" "journalctl --user -u statuslantern-factory-triage -n 40; the day's starts are reserved in ~/.local/state/statuslantern-factory/starts";
   fixedMarker = failureMarker "statuslantern-factory-fixed" "journalctl --user -u statuslantern-factory-fixed -n 40";
+  digestMarker = failureMarker "statuslantern-tracker-digest" "journalctl --user -u statuslantern-tracker-digest -n 40";
   factoryService =
     {
       description,
@@ -541,8 +542,8 @@ in
   };
 
   systemd.user.services.statuslantern-factory-triage = factoryService {
-    description = "Start a factory run on the oldest open Status Lantern audit issue";
-    script = "triage-start";
+    description = "Start a factory run on the oldest ready Status Lantern issue in Todo";
+    script = "check-event run triage-start timer -- triage-start";
     unit.X-SwitchMethod = "keep-old";
     service = {
       Type = "oneshot";
@@ -556,6 +557,7 @@ in
     factoryRunMarker
     triageMarker
     fixedMarker
+    digestMarker
   ];
   systemd.user.services.statuslantern-factory-fixed = factoryService {
     description = "Mark each merged Status Lantern factory pull request fixed and reply in its alert thread";
@@ -576,9 +578,27 @@ in
     Install.WantedBy = [ "timers.target" ];
   };
   systemd.user.timers.statuslantern-factory-triage = {
-    Unit.Description = "Start the factory's triage run every morning, two hours after the audit";
+    Unit.Description = "Run the factory's picker of Todo issues every 15 minutes";
     Timer = {
-      OnCalendar = "*-*-* 08:00 Europe/Istanbul";
+      OnCalendar = "*:00/15";
+      Persistent = false;
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
+  systemd.user.services.statuslantern-tracker-digest = factoryService {
+    description = "Post the daily Status Lantern tracker digest to Slack";
+    script = "check-event run tracker-digest timer -- tracker-digest";
+    unit.X-SwitchMethod = "keep-old";
+    service = {
+      Type = "oneshot";
+      TimeoutStartSec = "15min";
+    }
+    // digestMarker.service;
+  };
+  systemd.user.timers.statuslantern-tracker-digest = {
+    Unit.Description = "Post the Status Lantern tracker digest every morning, three hours after the audit";
+    Timer = {
+      OnCalendar = "*-*-* 09:00 Europe/Istanbul";
       Persistent = true;
     };
     Install.WantedBy = [ "timers.target" ];
