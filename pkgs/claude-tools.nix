@@ -38,6 +38,7 @@ python3Packages.buildPythonApplication {
     install -Dm644 -t $out/share/claude-tools share/claude-tools.sh README.md
   '';
   doInstallCheck = true;
+  nativeInstallCheckInputs = [ jq ];
   installCheckPhase = ''
     runHook preInstallCheck
     export HOME=$TMPDIR
@@ -50,6 +51,13 @@ python3Packages.buildPythonApplication {
         case $s in -*) ;; *) $tools "$c" "$s" --help >/dev/null ;; esac
       done
     done
+    $tools usage --json | jq -e '[.accounts[].state] == ["logged-out"]' >/dev/null
+    HOME=$TMPDIR/wrong-login
+    mkdir -p $HOME/.claude $HOME/.config/claude-tools
+    echo '{"claudeAiOauth":{"refreshToken":"x","refreshTokenExpiresAt":99999999999999}}' >$HOME/.claude/.credentials.json
+    echo '{"oauthAccount":{"emailAddress":"other@example.invalid","organizationName":"o"}}' >$HOME/.claude.json
+    echo '{"accounts":{"main":{"email":"main@example.invalid","org":"o"}}}' >$HOME/.config/claude-tools/accounts.json
+    $tools usage --json | jq -e '[.accounts[].state] == ["wrong-login"]' >/dev/null
     if grep -rn --exclude=README.md '@bin@\|@libexec@' $out/libexec $out/share $out/lib; then
       echo "a store path placeholder was left in place" >&2
       exit 1
