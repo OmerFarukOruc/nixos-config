@@ -619,11 +619,11 @@
     "skills-avoid-ai-writing": {
       "flake": false,
       "locked": {
-        "lastModified": 1796069324,
-        "narHash": "sha256-0kbBu2JMojO6RVf2vMDUC4Wz6dygpcFKVRO7qFEHDM4=",
+        "lastModified": 1796074222,
+        "narHash": "sha256-W8ufGRvxESZrvH1RuEyZfLBCSnBc1QSSvMHvbIUV3DI=",
         "owner": "conorbronsdon",
         "repo": "avoid-ai-writing",
-        "rev": "db047074298847b364137baf94fe4ab850231a79",
+        "rev": "4e2a31510015d1f4d3028aa7eb9efb2b5d7a59ed",
         "type": "github"
       },
       "original": {
@@ -683,11 +683,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1795722536,
-        "narHash": "sha256-C0L3iyMYOkTk39yPslIkwkUTCKx8Y7KM89oitHGp2PA=",
+        "lastModified": 1796076226,
+        "narHash": "sha256-JZdM/Jpxukx9GNQBVw5v0sai0ZmBLJ+hlW4dNsiBza0=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "795eec47fd376e5dda0b9e056a49520060cd2f13",
+        "rev": "8beb652490d48059bbcabad76ef9c3b8e0d2f1d5",
         "type": "github"
       },
       "original": {
