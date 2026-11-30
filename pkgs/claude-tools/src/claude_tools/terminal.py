@@ -7,6 +7,7 @@ from claude_tools.display import tone as tone_name
 from claude_tools.limits import WINDOWS
 from claude_tools.selection import span
 from claude_tools.store import now
+from claude_tools.usage import LOGIN_STATES
 
 GREEN, AMBER, RED, ACCENT, DIM, BOLD = "32", "33", "31", "34", "2", "1"
 TONE_CODES = {"green": GREEN, "amber": AMBER, "red": RED, "dim": DIM}
@@ -68,8 +69,8 @@ class Cards:
         state, t = x["state"], x.get("login_expires_at")
         if state == "missing":
             text = self.c("no login", AMBER)
-        elif state == "logged-out":
-            text = self.c("logged out", RED)
+        elif state in LOGIN_STATES:
+            text = self.c(LOGIN_STATES[state], RED)
         elif t:
             text = self.c(login_left(t), AMBER if state == "expiring" else DIM)
         else:
@@ -105,7 +106,7 @@ class Cards:
         lines = [legend, self.c("checked  ", DIM) + self.c(" · ", DIM).join(checked)]
         for a in cards:
             lines += ["", *self.card(a, live.get(a["name"]))]
-        if any(x["state"] in ("missing", "logged-out", "expiring") for a in cards for x in a["logins"]):
-            lines += ["", self.c("log in where it says no login, logged out or amber:  "
+        if any(x["state"] in ("missing", "expiring", *LOGIN_STATES) for a in cards for x in a["logins"]):
+            lines += ["", self.c("log in where it says no login, logged out, wrong login or amber:  "
                                  "claude-tools accounts login-all [--on HOST]", DIM)]
         return "\n".join(lines)

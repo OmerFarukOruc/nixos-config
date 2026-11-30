@@ -6,7 +6,7 @@ import termios
 
 from claude_tools.display import login_left, window_view
 from claude_tools.limits import WINDOWS, Hold
-from claude_tools.selection import BLOCKED, SHORT, order, span
+from claude_tools.selection import BLOCKED, SHORT, login_needed, order, span
 from claude_tools.store import now
 from claude_tools.terminal import ACCENT, AMBER, BOLD, DIM, RED, Cards, visible
 
@@ -29,7 +29,7 @@ class Picker:
         self.group = {n: g for n, g, _ in self.ranked}
         self.why = {n: why for n, _, why in self.ranked}
         self.recommend = next((n for n, g, _ in self.ranked if g != BLOCKED), None)
-        self.choices = [n for n in self.rows if n in dirs and (self.entries.get(n) or {}).get("state") != "logged-out"]
+        self.choices = [n for n in self.rows if n in dirs and not login_needed(self.entries.get(n) or {})]
         self.pickable = set(self.choices)
         first = next((x for x in (cursor, self.recommend) if x in self.choices),
                      self.choices[0] if self.choices else None)
@@ -46,8 +46,8 @@ class Picker:
         tags = []
         if name not in self.dirs:
             tags.append(cards.c(f"no login here · claude-tools accounts login {name}", RED))
-        elif e.get("state") == "logged-out":
-            tags.append(cards.c(f"logged out · claude-tools accounts login {name}", RED))
+        elif why := login_needed(e):
+            tags.append(cards.c(f"{why} · claude-tools accounts login {name}", RED))
         elif not e:
             tags.append(cards.c("no reading yet", DIM))
         elif name == self.recommend:

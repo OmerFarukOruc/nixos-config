@@ -29,6 +29,7 @@ from claude_tools.selection import (
     live_sessions,
     next_account,
     record_pick,
+    refuse_fallback,
     start_account,
 )
 from claude_tools.settings import Settings
@@ -350,6 +351,11 @@ def first_account(r: Rotation, args: list[str]) -> str | None:
             current = account_of(r.settings.config_dir, r.dirs, r.settings.home)
         except Failed:
             current = r.names[0] if r.names else ""
+        try:
+            refuse_fallback(r.settings, current)
+        except Failed as e:
+            r.say(str(e))
+            raise SystemExit(1) from None
         r.say(f"every account is limited or unreadable; starting on {current}")
         time.sleep(1)
     return current

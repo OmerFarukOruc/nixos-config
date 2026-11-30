@@ -8,11 +8,12 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime
 from pathlib import Path
 
-from claude_tools.accounts import accounts, env_for, folder, outside_session, registry
+from claude_tools.accounts import accounts, env_for, folder, listed_accounts, other_login, outside_session
 from claude_tools.errors import Failed
 from claude_tools.settings import Settings
 from claude_tools.store import locked, now, read_json, write_json
@@ -20,6 +21,8 @@ from claude_tools.store import locked, now, read_json, write_json
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 FRESH = 300
 EXPIRING = 5 * 86400
+LOGGED_OUT, WRONG_LOGIN = "logged-out", "wrong-login"
+LOGIN_STATES = {LOGGED_OUT: "logged out", WRONG_LOGIN: "wrong login"}
 PROBE_TIMEOUT = 90
 SSH_TIMEOUT = 20
 CHECK_WORKERS = 4
@@ -138,14 +141,22 @@ def login_end(creds: dict) -> int | None:
     return int(expires) // 1000 if expires else None
 
 
-def check(settings: Settings, config_dir: str, old: dict | None, version: str) -> dict:
+def as_wrong_login(entry: dict, other: str) -> dict:
+    return {**entry, "state": WRONG_LOGIN, "error": other, "email": None, "org": None, "plan": None,
+            "five_hour": None, "seven_day": None, "scoped": [], "source": None}
+
+
+def check(settings: Settings, config_dir: str, old: dict | None, version: str,
+          owner: Callable[[dict], str | None]) -> dict:
     home = settings.home
     creds = oauth(config_dir, home)
     entry = {**identity(config_dir, creds, home), "state": "ok", "error": None, "five_hour": None,
              "seven_day": None, "scoped": [], "login_expires_at": login_end(creds), "checked": now(), "source": None}
     if not creds.get("refreshToken") or (entry["login_expires_at"] or now() + 1) <= now():
-        entry["state"] = "logged-out"
+        entry["state"] = LOGGED_OUT
         return entry
+    if other := owner(entry):
+        return as_wrong_login(entry, other)
 
     def stale(err: str) -> dict:
         entry["state"], entry["error"] = "error", err
@@ -166,12 +177,14 @@ def check(settings: Settings, config_dir: str, old: dict | None, version: str) -
             windows, entry["source"] = probe(config_dir, settings.cache / "probe"), "probe"
         except ProbeError as e:
             if e.logged_out:
-                entry["state"], entry["error"] = "logged-out", str(e)
+                entry["state"], entry["error"] = LOGGED_OUT, str(e)
                 return entry
             return stale(str(e))
         creds = oauth(config_dir, home)
         entry.update(identity(config_dir, creds, home))
         entry["login_expires_at"] = login_end(creds) or entry["login_expires_at"]
+        if other := owner(entry):
+            return as_wrong_login(entry, other)
     if not (windows["five_hour"] or windows["seven_day"]):
         return stale("the usage reading named no window")
     entry.update(windows)
@@ -223,11 +236,14 @@ def refresh(settings: Settings, dirs: dict[str, str], only: list[str], max_age: 
     keep = {n for n in dirs if n in old and (only and n not in only or max_age is not None
                                              and at - (old[n].get("checked") or 0) <= max_age)}
     me = socket.gethostname()
-    hosts = [] if only else [h for h in read_json(settings.accounts_file).get("remote_hosts", {}).get(me, []) if h != me]
+    registry_data = read_json(settings.accounts_file)
+    hosts = [] if only else [h for h in registry_data.get("remote_hosts", {}).get(me, []) if h != me]
     old_hosts = {h["host"]: h for h in data.get("hosts", [])}
     version = claude_version() if len(keep) < len(dirs) else ""
+    listed = listed_accounts(registry_data) or {}
     pool = ThreadPoolExecutor(CHECK_WORKERS)
-    checks = {n: pool.submit(check, settings, d, old.get(n), version) for n, d in dirs.items() if n not in keep}
+    checks = {n: pool.submit(check, settings, d, old.get(n), version, lambda found, n=n: other_login(n, found, listed))
+              for n, d in dirs.items() if n not in keep}
     reads = [pool.submit(remote, h, old_hosts.get(h), settings.read_key) for h in hosts]
     wait([*reads, *(f for n, f in checks.items() if n not in old)])
     wait([f for n, f in checks.items() if n in old], None if deadline is None else max(0.0, deadline - time.time()))
@@ -274,16 +290,21 @@ def combined(data: dict, accounts_file: Path) -> list[dict]:
     hosts = [{"host": me, "local": True, "updated": data.get("updated"), "error": None,
               "accounts": data.get("accounts", [])}]
     hosts += [{**h, "local": False} for h in data.get("hosts", [])]
-    names = registry(accounts_file)
-    if names is None:
-        names = list(dict.fromkeys(a["name"] for h in hosts for a in h["accounts"]))
-    return [combined_entry(n, hosts) for n in names]
+    listed = listed_accounts(read_json(accounts_file))
+    names = list(dict.fromkeys(a["name"] for h in hosts for a in h["accounts"])) if listed is None else list(listed)
+    return [combined_entry(n, hosts, listed or {}) for n in names]
 
 
-def combined_entry(name: str, hosts: list[dict]) -> dict:
-    logins, readings = [], []
+def judged(name: str, a: dict, listed: dict[str, dict]) -> dict:
+    other = other_login(name, a, listed) if a.get("state") != WRONG_LOGIN else None
+    return as_wrong_login(a, other) if other else a
+
+
+def combined_entry(name: str, hosts: list[dict], listed: dict[str, dict]) -> dict:
+    logins, readings, found = [], [], []
     for h in hosts:
-        a = next((x for x in h["accounts"] if x["name"] == name), None)
+        a = next((judged(name, x, listed) for x in h["accounts"] if x["name"] == name), None)
+        found += [a] if a else []
         if a is None:
             if h["accounts"] or not h["error"]:
                 logins.append({"host": h["host"], "local": h["local"], "state": "missing",
@@ -293,7 +314,7 @@ def combined_entry(name: str, hosts: list[dict]) -> dict:
                        "login_expires_at": a.get("login_expires_at"), "error": a.get("error")})
         if a.get("five_hour") or a.get("seven_day"):
             readings.append((a.get("source") != "stale", a.get("checked") or 0, h["host"], a))
-    known = next((a for h in hosts for a in h["accounts"] if a["name"] == name and a.get("email")), {})
+    known = next((a for a in found if a.get("email")), {})
     entry = {"name": name, "email": known.get("email"), "org": known.get("org"), "plan": known.get("plan"),
              "five_hour": None, "seven_day": None, "scoped": [], "checked": None, "source": None,
              "read_on": None, "logins": logins}

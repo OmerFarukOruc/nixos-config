@@ -34,7 +34,8 @@ usage: claude-tools accounts [command]
   login-window NAME [--on HOST]
                     run login in a new terminal window (the Claude accounts widget's Log in button)
   login-all [--list] [--on HOST]
-                    log in to every account in accounts.json that is missing, logged out, or ends within 5 days;
+                    log in to every account in accounts.json that is missing, logged out, logged in to another
+                    account, or ends within 5 days;
                     --list only prints them
   names             print every account name, sorted
   dir NAME          print the CLAUDE_CONFIG_DIR value for NAME; empty means unset it
@@ -293,7 +294,7 @@ in_use() {
 require_idle() { ! in_use "$1" || { echo "a claude session still runs with $1; close it first" >&2; exit 1; }; }
 
 row() {
-  local name="$1" dir cfg status login org plan mcp links=- f
+  local name="$1" dir cfg status login org plan mcp links=- f want_email want_org
   dir="$(config_dir "$name")"
   cfg="${dir:-$HOME}/.claude.json"
   status="$(with_account "$name" claude auth status 2>/dev/null || true)"
@@ -307,6 +308,11 @@ row() {
   fi
   login="$(jq -r 'if .loggedIn then .email // "?" else "not logged in" end' <<<"$status" 2>/dev/null || echo unknown)"
   org="$(jq -r 'if .loggedIn then (.orgName // "?") as $o | if $o == (.email + "\u0027s Organization") then "personal" else $o end else "-" end' <<<"$status" 2>/dev/null || echo -)"
+  want_email="$(account_field "$name" email 2>/dev/null || true)"
+  want_org="$(account_field "$name" org 2>/dev/null || true)"
+  if [[ "$login" == *@* && -n "$want_email$want_org" ]] && ! login_matches "$status" "$want_email" "$want_org"; then
+    org+=" ✗ accounts.json wants ${want_email:+$want_email }${want_org}"
+  fi
   plan="$(jq -r 'if .loggedIn then .subscriptionType // "?" else "-" end' <<<"$status" 2>/dev/null || echo -)"
   [[ "$plan" != - ]] && plan+="$(jq -r '.claudeAiOauth.rateLimitTier // "" | capture("_(?<t>[0-9]+x)$").t | " " + .' \
     "${dir:-$main}/.credentials.json" 2>/dev/null || true)"
@@ -437,6 +443,14 @@ ssh_opts=(-o BatchMode=yes -o ConnectTimeout=10)
 login_wait=900
 
 account_field() { jq -r --arg n "$1" --arg f "$2" '.accounts[$n][$f] // empty' "$accounts_file"; }
+listed() { jq -e --arg n "$1" '.accounts[$n] != null' "$accounts_file" >/dev/null 2>&1; }
+
+login_matches() {
+  jq -e --arg e "$2" --arg o "$3" '.loggedIn == true
+    and ($e == "" or ((.email // "") | ascii_downcase) == ($e | ascii_downcase))
+    and ($o == "" or ((.orgName // "?") as $x | if $x == ((.email // "") + "\u0027s Organization") then "personal" else $x end
+                      | ascii_downcase) == ($o | ascii_downcase))' <<<"$1" >/dev/null 2>&1
+}
 
 status_label() {
   jq -r 'if .loggedIn then .email + " " + ((.orgName // "?") as $o
@@ -444,7 +458,7 @@ status_label() {
 }
 
 cmd_login() {
-  local name="${1:-}" host="" email org brave dir got want
+  local name="${1:-}" host="" email org brave dir got want status
   if [[ "${2:-}" == --on ]]; then host="${3:?--on needs a host}"; (( $# == 3 )) || usage
   else (( $# <= 1 )) || usage
   fi
@@ -452,9 +466,9 @@ cmd_login() {
   [[ -z "$host" || "$host" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || { echo "bad host name: '$host'" >&2; usage; }
   if [[ -n "$host" ]]; then login_remote "$name" "$host"; return; fi
   email="$(account_field "$name" email)" org="$(account_field "$name" org)" brave="$(account_field "$name" brave_profile)"
-  [[ -n "$email" ]] || echo "$name is not in $accounts_file; the login cannot check which account it got" >&2
+  listed "$name" || echo "$name is not in $accounts_file; the login cannot check which account it got" >&2
   if ! taken "$name"; then
-    [[ -n "$email" ]] || { echo "no account '$name' here, and accounts.json does not list it" >&2; exit 1; }
+    listed "$name" || { echo "no account '$name' here, and accounts.json does not list it" >&2; exit 1; }
     ensure_folder "$name" >/dev/null
   fi
   dir="$(config_dir "$name")"
@@ -462,9 +476,10 @@ cmd_login() {
   [[ "$org" != personal && -n "$org" ]] && echo "pick the organization $org on the authorize page"
   CLAUDE_TOOLS_LOGIN_BRAVE_PROFILE="$brave" BROWSER="$libexec/login-browser" \
     with_account "$name" claude auth login --claudeai ${email:+--email "$email"}
-  got="$(with_account "$name" claude auth status --json 2>/dev/null | status_label)"
-  want="$email $org"
-  if [[ -n "$email" && "$got" != "$want" ]]; then
+  status="$(with_account "$name" claude auth status --json 2>/dev/null || true)"
+  got="$(status_label <<<"$status")"
+  want="${email:+$email }$org"
+  if [[ -n "$email$org" ]] && ! login_matches "$status" "$email" "$org"; then
     with_account "$name" claude auth logout >/dev/null 2>&1 || true
     "$tools" usage --account "$name" --quiet || true
     echo "✗ $name got \"$got\", but accounts.json expects \"$want\", so it is logged out again; run login $name" \
@@ -565,7 +580,7 @@ due_accounts() {
   jq -r --slurpfile a "$accounts_file" --argjson soon "$login_soon" '
     (.accounts | map({(.name): .}) | add // {}) as $have
     | $a[0].accounts | keys[]
-    | select(($have[.] == null) or ($have[.].state == "logged-out")
+    | select(($have[.] == null) or ($have[.].state == "logged-out") or ($have[.].state == "wrong-login")
              or ($have[.].login_expires_at != null and $have[.].login_expires_at - now < $soon))' <<<"$usage"
 }
 

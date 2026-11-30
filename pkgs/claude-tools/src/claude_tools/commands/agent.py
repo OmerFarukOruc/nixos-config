@@ -8,11 +8,18 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from claude_tools.accounts import accounts, config_dir_of
+from claude_tools.accounts import account_of, accounts, config_dir_of
 from claude_tools.agents import SKIP_PERMISSIONS, UNNAMED, Agents, check_codex_choice, check_opencode_agent
 from claude_tools.errors import Failed, NoProcess
 from claude_tools.herdr import Herdr
-from claude_tools.selection import START_MAX_AGE, configured_model, drop_pick, record_pick, start_account
+from claude_tools.selection import (
+    START_MAX_AGE,
+    configured_model,
+    drop_pick,
+    record_pick,
+    refuse_fallback,
+    start_account,
+)
 from claude_tools.settings import Settings
 from claude_tools.store import now
 from claude_tools.usage import load_cache
@@ -111,6 +118,14 @@ def refuse_agent(a: argparse.Namespace) -> None:
         raise Failed("--agent names an opencode agent; it needs --kind opencode")
 
 
+def refuse_caller(settings: Settings, dirs: dict[str, str]) -> None:
+    try:
+        caller = account_of(settings.config_dir, dirs, settings.home)
+    except Failed:
+        return
+    refuse_fallback(settings, caller)
+
+
 def picked_account(settings: Settings, a: argparse.Namespace, dirs: dict[str, str]) -> str | None:
     if now() - load_cache(settings).get("updated", 0) > START_MAX_AGE:
         print("claude-tools agent: reading account usage…", file=sys.stderr, flush=True)
@@ -121,6 +136,7 @@ def picked_account(settings: Settings, a: argparse.Namespace, dirs: dict[str, st
               file=sys.stderr)
         return None
     if name is None:
+        refuse_caller(settings, dirs)
         print(f"claude-tools agent: every account is limited or unreadable; {a.name} starts on the caller's account",
               file=sys.stderr)
     else:

@@ -57,7 +57,7 @@ function bestAccount(data) {
 }
 
 function needsLogin(a) {
-    return a.state === "expiring" || a.state === "logged-out" || a.state === "missing"
+    return a.state === "expiring" || a.state === "logged-out" || a.state === "wrong-login" || a.state === "missing"
 }
 
 function anyNeedsLogin(data) {
@@ -119,6 +119,7 @@ function stateText(state) {
     case "ok": return "ok"
     case "expiring": return "login expiring"
     case "logged-out": return "logged out"
+    case "wrong-login": return "wrong login"
     case "missing": return "no login"
     default: return "error"
     }

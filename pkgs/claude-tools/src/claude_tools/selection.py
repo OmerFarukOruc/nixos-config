@@ -5,10 +5,11 @@ import re
 
 from claude_tools.accounts import accounts
 from claude_tools.agents import sessions
+from claude_tools.errors import Failed
 from claude_tools.limits import NO_RESET_WAIT, WINDOWS, Hold, full_window, hold, holds, parse_limit
 from claude_tools.settings import Settings
 from claude_tools.store import locked, now, read_json, write_json
-from claude_tools.usage import by_name, entries, locked_refresh
+from claude_tools.usage import LOGGED_OUT, WRONG_LOGIN, by_name, entries, locked_refresh
 
 SESSION_MAX, WEEK_MAX = 90, 95
 EVEN_BURN = {key: 100 / (length / 3600) for key, length in WINDOWS.items()}
@@ -70,9 +71,17 @@ def readable(e: dict) -> bool:
     return e.get("state") in ("ok", "expiring") and bool(e.get("five_hour") or e.get("seven_day"))
 
 
-def blocked(e: dict, held: list[Hold], at: int, model: str | None = None) -> str | None:
-    if e.get("state") == "logged-out":
+def login_needed(e: dict) -> str | None:
+    if e.get("state") == LOGGED_OUT:
         return "logged out"
+    if e.get("state") == WRONG_LOGIN:
+        return e.get("error") or "logged in as another account"
+    return None
+
+
+def blocked(e: dict, held: list[Hold], at: int, model: str | None = None) -> str | None:
+    if why := login_needed(e):
+        return why
     if h := min((h for h in held if h.blocks(model)), key=lambda h: h.model is not None, default=None):
         return f"held back after a {h.model} limit" if h.model else "held back after a limit"
     if not e.get("five_hour") and not e.get("seven_day"):
@@ -248,6 +257,12 @@ def next_account(settings: Settings, skip: str | None, model: str | None = None,
         if nxt and nxt != current:
             note_pick(settings, nxt, dirs)
     return nxt
+
+
+def refuse_fallback(settings: Settings, name: str) -> None:
+    if why := login_needed(entries(settings).get(name) or {}):
+        raise Failed(f"every account is limited or unreadable, and {name} is {why}; "
+                     f"run claude-tools accounts login {name}")
 
 
 def free_at(settings: Settings, names: list[str], at: int, model: str | None = None) -> int | None:

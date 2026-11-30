@@ -158,6 +158,26 @@ done
   fail "q made claude-tools rotate exit $(t display -p -t "$run-q" '#{pane_dead_status}')"
 echo "quit: q in the picker started nothing"
 
+wdata="$dir/wrong-data" wcache="$dir/wrong-cache"
+mkdir -p "$wdata" "$wcache"
+jq --arg r "$R" '.accounts[$r] = {email: "e2e-other@example.invalid", org: "personal"}' "$dir/data/accounts.json" >"$wdata/accounts.json"
+cp "$dir/cache/usage.json" "$wcache/usage.json"
+wenv=("CLAUDE_TOOLS_CACHE=$wcache" "CLAUDE_TOOLS_STATE=$dir/state" "CLAUDE_TOOLS_DATA=$wdata")
+env "${wenv[@]}" "$tools" usage --account "$R" --quiet || fail "usage --account $R exited $?"
+jq -e --arg r "$R" '.accounts[] | select(.name == $r)
+  | .state == "wrong-login" and (.error | startswith("logged in as ")) and .five_hour == null and .seven_day == null' \
+  "$wcache/usage.json" >/dev/null ||
+  fail "a real check of $R, whose login is not the one accounts.json names, cached $(jq -c --arg r "$R" \
+    '.accounts[] | select(.name == $r) | {state, error, five_hour: (.five_hour != null)}' "$wcache/usage.json")"
+! env "${wenv[@]}" "$tools" usage --order | grep -qxF "$R" || fail "usage --order offers $R, whose login is another account's"
+t new-session -d -s "$run-w" -x 200 -y 50 \
+  "cd $dir && exec env -u CLAUDE_CONFIG_DIR -u CLAUDE_TOOLS_ROTATE_ID ${wenv[*]} $tools rotate --model haiku"
+t set-option -t "$run-w" remain-on-exit on
+grep -q "^      $R .*logged in as .* · claude-tools accounts login $R" <<<"$(picker "$run-w")" ||
+  fail "the picker does not list $R, whose login is another account's, as unpickable with its login command"
+t send-keys -t "$run-w" q
+echo "wrong login: a real check marked $R wrong-login, and the order and the picker do not offer it"
+
 m="$run-m" mstate="$dir/move-state"
 mkdir -p "$mstate" "$dir/move-cache" "$dir/move-data"
 MX=$(idle_profile)
