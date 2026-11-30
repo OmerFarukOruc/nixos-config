@@ -87,6 +87,10 @@ let
       src = inputs.skills-demolab;
       path = "skills/gemini-frontend-design";
     };
+    merge-risk = {
+      src = inputs.skills-warpdotdev;
+      path = ".agents/skills/merge-risk";
+    };
     codebase-design = matt "skills/engineering/codebase-design";
     diagnosing-bugs = matt "skills/engineering/diagnosing-bugs";
     domain-modeling = matt "skills/engineering/domain-modeling";

@@ -591,6 +591,7 @@
         "skills-security-audit": "skills-security-audit",
         "skills-stop-slop": "skills-stop-slop",
         "skills-ub-mode": "skills-ub-mode",
+        "skills-warpdotdev": "skills-warpdotdev",
         "sops-nix": "sops-nix",
         "spicetify-nix": "spicetify-nix",
         "stay-green": "stay-green",
@@ -885,6 +886,22 @@
       "original": {
         "owner": "unclebob",
         "repo": "ub-mode",
+        "type": "github"
+      }
+    },
+    "skills-warpdotdev": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1792530428,
+        "narHash": "sha256-gg0DCwtGh9AySV4/Ma98b0656yeih7wpvSGEZuGGOVU=",
+        "owner": "warpdotdev",
+        "repo": "common-skills",
+        "rev": "8792394ff1b655e0af451b8fabb68ef0cfcbd208",
+        "type": "github"
+      },
+      "original": {
+        "owner": "warpdotdev",
+        "repo": "common-skills",
         "type": "github"
       }
     },

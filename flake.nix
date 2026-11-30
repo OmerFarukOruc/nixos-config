@@ -168,6 +168,10 @@
       url = "github:google-gemini/demolab";
       flake = false;
     };
+    skills-warpdotdev = {
+      url = "github:warpdotdev/common-skills";
+      flake = false;
+    };
   };
 
   outputs =
