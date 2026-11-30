@@ -5,10 +5,11 @@ Claude Code sends the session the notice `Agent "<description>" is waiting on it
 subagent. The hook prints `hookSpecificOutput.additionalContext` that names the subagent, once per notice, when no
 `TaskStop` or `SendMessage` to it followed the notice and `background_tasks` in the hook input still lists a task that
 the subagent's own transcript shows it started: a `shell` task whose id a tool result of the subagent records as
-`toolUseResult.backgroundTaskId`, or a Code Mode `code` task whose description is the `description` of one of the
-subagent's `REPL` calls, because Claude Code 2.1.332 records no id of a `code` task in any transcript. It prints
-nothing inside a subagent, while `stop_hook_active` is true, when the input has no `background_tasks`, and on any
-error.
+`toolUseResult.backgroundTaskId`, or a Code Mode `code` task whose description is the label Claude Code makes from
+the `description` of one of the subagent's `REPL` calls, because Claude Code 2.1.332 records no id of a `code` task
+in any transcript. Every subagent that gave a `REPL` call the same description is named while one such task runs.
+It prints nothing inside a subagent, while `stop_hook_active` is true, when the input has no `background_tasks`, and
+on any error.
 """
 
 import contextlib
@@ -16,6 +17,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 NOTICE = re.compile(
@@ -25,6 +27,9 @@ NOTICE = re.compile(
 WAITING = re.compile(r'^Agent "(?P<label>.*)" is waiting on its own background work$')
 MARKERS = ("<task-notification>", '"TaskStop"', '"SendMessage"')
 OWN_WORK_MARKERS = ('"backgroundTaskId"', '"REPL"')
+UNNAMED_SCRIPT = "started by Claude"
+LABEL_CHARS = 200
+HIDDEN_CATEGORIES = {"Cc", "Cf", "Cs", "Mn", "Me", "Zl", "Zp"}
 
 
 def records(path):
@@ -68,7 +73,25 @@ def settled_ids(entry):
             ids.append(tool_input.get("task_id") or tool_input.get("shell_id"))
         elif call.get("name") == "SendMessage":
             ids.append(str(tool_input.get("to", "")).split(" [")[0])
-    return [agent_id for agent_id in ids if agent_id]
+    return [agent_id for agent_id in ids if isinstance(agent_id, str) and agent_id]
+
+
+def script_label(description):
+    text = (
+        description.replace("\r\n", " ").replace("\n", " ")
+        if isinstance(description, str)
+        else ""
+    )
+    if not text.strip() or any(
+        unicodedata.category(char) in HIDDEN_CATEGORIES for char in text
+    ):
+        return UNNAMED_SCRIPT
+    return text.strip()
+
+
+def same_script(called, listed):
+    shown = listed.removesuffix("…").rstrip()
+    return called == listed or (len(called) > LABEL_CHARS and called.startswith(shown))
 
 
 def waiting_agents(transcript_path):
@@ -94,11 +117,8 @@ def started_work(entry):
     keys = {("shell", task_id)} if isinstance(task_id, str) else set()
     for call in tool_calls(entry):
         raw_input = call.get("input")
-        description = (
-            raw_input.get("description") if isinstance(raw_input, dict) else None
-        )
-        if call.get("name") == "REPL" and isinstance(description, str):
-            keys.add(("code", description))
+        if call.get("name") == "REPL" and isinstance(raw_input, dict):
+            keys.add(("code", script_label(raw_input.get("description"))))
     return keys
 
 
@@ -131,6 +151,17 @@ def running_work(hook_input):
     return keys
 
 
+def shares_work(own, running):
+    return any(
+        own_kind == run_kind
+        and (
+            same_script(own_key, run_key) if own_kind == "code" else own_key == run_key
+        )
+        for own_kind, own_key in own
+        for run_kind, run_key in running
+    )
+
+
 def left_open(hook_input):
     if hook_input.get("stop_hook_active") or hook_input.get("agent_id"):
         return {}
@@ -141,7 +172,7 @@ def left_open(hook_input):
     return {
         agent_id: notice
         for agent_id, notice in waiting_agents(transcript_path).items()
-        if own_work(transcript_path, agent_id) & running
+        if shares_work(own_work(transcript_path, agent_id), running)
     }
 
 
