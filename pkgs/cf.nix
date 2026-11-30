@@ -6,7 +6,7 @@
 }:
 buildNpmPackage {
   pname = "cf";
-  version = "1.0.0-rc.6";
+  version = "1.0.0-rc.7";
 
   src = lib.fileset.toSource {
     root = ./cf;
@@ -17,7 +17,7 @@ buildNpmPackage {
   };
 
   nodejs = nodejs_26;
-  npmDepsHash = "sha256-mIk4P4DVOAx2fbEIw5TflQVxGoykVR4OeDLlf/IvIAE=";
+  npmDepsHash = "sha256-AUb0uZX5ftisqdd04H5Az3pmcwek04Tie5kWfFvY7/k=";
   dontNpmBuild = true;
 
   nativeBuildInputs = [ makeWrapper ];
