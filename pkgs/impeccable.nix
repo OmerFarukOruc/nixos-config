@@ -11,11 +11,11 @@
 }:
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "impeccable";
-  version = "4.12.0";
+  version = "4.12.1";
 
   src = fetchurl {
     url = "https://registry.npmjs.org/impeccable/-/impeccable-${finalAttrs.version}.tgz";
-    hash = "sha512-7Qntc9lw6SGCOz6kTUGJKjQqJNn6jCemSThqy2Hv4HEUW6k7CcuL/8Kgj9tS+UMGqimaMoq4EcQ+T5QCavwEHw==";
+    hash = "sha512-Rd0fy4locaKqQwfTvBHWSCyu+uQu4QJS48Ukhhx7VIYO3KZqbQCHBqvnbm05Fdk7YkyOS+5ZWQyfWlCQe85/Xw==";
   };
 
   nativeBuildInputs = [ makeWrapper ];
