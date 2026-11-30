@@ -61,7 +61,8 @@
           {
             "type": "command",
             "command": "${HOME}/.claude/hooks/bash-guard.py",
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
@@ -71,7 +72,8 @@
           {
             "type": "command",
             "command": "${HOME}/.claude/hooks/guard-main-edit.py",
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       }

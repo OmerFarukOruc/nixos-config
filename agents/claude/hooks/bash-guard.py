@@ -6,8 +6,9 @@ not read as that command. Three checks also look at the raw command text: the pl
 `gh` post and a placeholder word, except the `XXXXXX` of a `mktemp` command, so a commit message that holds both is denied, and the worktree and build checks skip
 a call whose text lacks their command's name. Every check runs on its own: one that raises is logged to stderr and named
 in a `systemMessage` of the answer, and the other checks still answer. All checks keep to one deadline, so the answer
-comes before Claude Code stops the hook at its timeout. Input that is not a Bash call with a command string is let
-through.
+comes before Claude Code stops the hook at its timeout. When a check raises and no check denies, the hook exits 1, and
+`"onFailure": "block"` on its entry in `settings.json` makes Claude Code refuse the call. Input that is not a Bash call
+with a command string is let through.
 """
 import json
 import sys
