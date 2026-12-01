@@ -14,6 +14,7 @@ Inputs:
 - Optionally, a target model, such as "for Sonnet 5.5".
 - Optionally, a destination: a file path, or chat.
 - Optionally, the receiver: a _new session_, which starts with the prompt alone, or _this conversation_, the session the caller talks in, which holds everything said before the draft and nothing you read after it. Without one, the receiver is a new session.
+- Optionally, the caller's permission mode, such as `plan` or `default`, the mode of the session that will receive the prompt. A later `The caller's permission mode is now <mode>.` line replaces it.
 
 When the draft itself names a target model or a receiver, as in "for opus 5.5" or "i will paste this into a new session", the draft wins over the words beside it, because a tool that passes the draft on adds its own defaults.
 
@@ -86,6 +87,7 @@ When this session is a copy of another session, a task notification in it, such 
    Then reread the prompt as its receiver: a new session saw nothing else, and this conversation saw everything before the draft. Keep each sentence that carries the caller's intent, a constraint, a fact from the caller, a reason, a check, a path the receiver would otherwise spend turns finding, or a guide paragraph you copied. Strike the rest, because the receiver already knows it. Done when each draft fact and constraint appears in the prompt or is listed for the reply as left out or replaced with its reason, and each sentence left passes that test.
 6. **Deliver.** Take the first destination that applies:
    - This session is in plan mode. The plan file holds only the prompt. Approving the plan with the option that clears the context sends the file to a fresh session as its first message, while any other approval option starts the work in this session. So the reply, given before you submit the plan, tells the caller which option fits the receiver: the clear-context option, or a copy of the prompt from the plan file, for a new session, and an option that keeps the context for this conversation.
+   - The caller's session is in plan mode: the caller names its permission mode as `plan`, or names no mode and the draft says the session is in plan mode. The reply holds the prompt as the last case says. The caller's session will answer the prompt with a plan, and approving that plan with the option that clears the context starts a fresh session with the plan alone, while any other approval option keeps the context. So the reply tells the caller which option fits the receiver: the clear-context option for a new session, and an option that keeps the context for this conversation.
    - The caller named chat as the destination. Take the last case, even for a file draft, because the caller reads the prompt from the reply and expects no file to change.
    - The caller named a destination file. Write the prompt there. When the file exists, copy it first to `<name>.orig` beside it, unless git tracks it with no uncommitted change, because git then holds the old version.
    - A file draft. Write the prompt into that file, with the same backup rule.

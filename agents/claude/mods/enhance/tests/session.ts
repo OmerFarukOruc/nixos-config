@@ -5,9 +5,11 @@ import type { RunRecord } from '../types'
 
 export const SESSION_ID = '11111111-1111-4111-8111-111111111111'
 export const RUNS_DIR = '/home/t/.local/state/enhance/runs'
+export const HELD = Symbol('a copy turn that runs until the mod stops it')
+const TICK_MS = 1000
 
 export type Script = {
-  replies: readonly string[]
+  replies: readonly (string | typeof HELD)[]
   box?: string
   isSubmitRefused?: boolean
   answers?: readonly (string | null)[]
@@ -93,7 +95,12 @@ export function stubSession(on: On, script: Script): Seen {
   })
   on('process.spawn', async function* (_, e) {
     seen.spawned.push({ argv: e.argv, input: e.input })
-    yield { stream: 'stdout', text: replies.shift() ?? '' }
+    const reply = replies.shift() ?? ''
+    while (reply === HELD) {
+      await seen.clock.sleep(TICK_MS)
+      yield { stream: 'stderr', text: 'held\n' }
+    }
+    yield { stream: 'stdout', text: reply }
 
     return { value: { code: 0, signal: null } }
   })

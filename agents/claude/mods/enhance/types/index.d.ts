@@ -13,7 +13,7 @@ export type RunOutcome =
   | { kind: 'failed'; reason: string; notes: string }
   | { kind: 'cancelled' }
 
-export type Session = { id: string; cwd: string; model: string; receiver: Receiver }
+export type Session = { id: string; cwd: string; model: string; mode?: string | null; receiver: Receiver }
 
 export type Tokens = { input: number; output: number; cacheRead: number; cacheCreation: number }
 
@@ -24,7 +24,7 @@ export type Guide = { url: string; sha256: string; isDownloaded: boolean }
 export type Delivery = { sent: 'as-is' | 'own-draft' | 'dropped' | null; sentText: null } | { sent: 'edited'; sentText: string }
 
 export type RunRecord<Outcome extends RunOutcome = RunOutcome> = Spent & Delivery & {
-  version: 3
+  version: 4
   model: string | null
   skillSha256: string | null
   guides: Guide[]

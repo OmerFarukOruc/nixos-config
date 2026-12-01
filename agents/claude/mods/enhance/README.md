@@ -68,6 +68,7 @@ The buttons, in screen order:
 - Under the buttons are up to two lines from the notes: `Goal:` and `Effort:`.
 - "Draft already clear, nothing changed" means the prompt equals your draft.
 - **Cancel** during a Revise brings back the earlier prompt.
+- Sending from the box during a Revise stops the Revise. The run record counts what you sent against the earlier prompt.
 - A Revise that fails keeps the earlier prompt. A toast gives the reason.
 
 ### Up arrow brings back the draft
@@ -99,7 +100,8 @@ In a fullscreen terminal, Claude Code gives the prompt box and the row half the 
 
 ### Keyboard
 
-- `ctrl+x tab` moves the keyboard to the row or the pane.
+- `ctrl+x tab` moves the keyboard to the row above the box.
+- While the row is in the conversation, `ctrl+x tab` moves the keyboard to the Notes pane instead, because Claude Code gives a row in the conversation no keyboard focus. The pane has the row's buttons, Cancel included while a run is going. With the pane closed, click the row's buttons.
 - Tab walks the buttons.
 - Enter presses one.
 

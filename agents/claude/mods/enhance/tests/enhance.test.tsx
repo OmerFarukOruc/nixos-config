@@ -5,7 +5,7 @@ import type { Engine } from 'claude-code/testing'
 import { HEADLESS_START, headlessResultOf, parseReply, readHeadless } from '../hooks/reply'
 import type { HeadlessResult } from '../hooks/reply'
 import { ERROR_STREAM, FORK_STREAM } from './fixtures'
-import { RUNS_DIR, SESSION_ID, lastRecord, resultLine, stubSession } from './session'
+import { HELD, RUNS_DIR, SESSION_ID, lastRecord, resultLine, stubSession } from './session'
 import type { Seen } from './session'
 
 const TYPED = { command: 'enhance', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } } as const
@@ -608,6 +608,23 @@ test('a Revise turn that fails keeps the earlier prompt and its record', async (
   expect(seen.ran.filter(argv => argv.includes(`${copyId}.jsonl`))).toEqual([])
   expect(seen.toasts.length).toBe(1)
   expect(seen.toasts[0]).toMatch(/^Revise failed/)
+})
+
+test('a prompt sent from the box during a Revise stops the Revise and records the earlier prompt as sent', async ($, on) => {
+  const seen = stubSession(on, { replies: [PROMPT, READING, HELD], answers: ['make it shorter'] })
+  await typed($, seen, 'a draft')
+  await press($, seen, BAND, 'band-revise')
+  expect(await shown($, BAND, /Enhancing the draft/)).toMatch(/Enhancing the draft/)
+
+  const sent = $.prompt.submit({ text: 'prompt', wait: false, origin: { kind: 'composer' } })
+  await seen.clock.advance(1000)
+  await sent
+  await seen.clock.advance(1000)
+
+  expect(seen.submitted).toEqual(['prompt'])
+  expect(lastRecord(seen)).toMatchObject({ outcome: { kind: 'enhanced', prompt: 'prompt' }, sent: 'as-is', earlierPrompts: [] })
+  expect(await shown($, BAND, /Enhanc/)).toBeUndefined()
+  expect(seen.notified).toEqual(['Enhanced prompt is ready'])
 })
 
 test('a Send that is refused keeps the result and records nothing as sent', async ($, on) => {

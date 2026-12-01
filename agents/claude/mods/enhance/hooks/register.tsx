@@ -1,16 +1,17 @@
 import { atom, read, update } from 'claude-code'
-import type { Elements, EngineInterface, PluginOptions, Register, RenderSurface } from 'claude-code'
+import type { EngineInterface, PluginOptions, Register, RenderSurface } from 'claude-code'
 
-import type { Delivery, Enhanced, Receiver, Run, RunOutcome, RunRecord, RunSummary, Session } from '../types'
+import type { Delivery, Enhanced, Receiver, Run, RunOutcome, RunRecord, Session } from '../types'
 import { forgetCopy, headlessCopy, withDraftFile, withImagePaths } from './copies'
 import { liveEffort, trackEffort } from './effort'
-import { factsOf, markOf } from './facts'
 import type { Cancel, Copy, Turn, Writer } from './copies'
 import { missingNotes } from './missing'
-import { RECEIVER_WORDS, bulletOf, receiverOf, shownNotes, withBoldLabels, withNotes, withReading } from './notes'
+import { RECEIVER_WORDS, bulletOf, receiverOf, withNotes, withReading } from './notes'
 import { forgetRecall, forgetRecallIfShown, offerDraft, recallDraft, recallTicket } from './recall'
 import { DROPPED, NOT_SENT, deliveryOf, guidesOf, pruneRecords, recentRuns, skillSha256, writeRecord } from './records'
 import { NOTHING_SPENT, parseReply, plus } from './reply'
+import { failedPane, idleRow, readyPane, rowOf, runningPane, runsPane } from './rows'
+import type { Ready, Running } from './rows'
 
 const NOTES_PANE = 'enhance-notes'
 const RUNS_PANE = 'enhance-runs'
@@ -21,15 +22,11 @@ const NO_DRAFT = 'Type the draft after /enhance'
 const PASTE_LABEL = /\[(?:Pasted text #\d+(?: \+\d+ lines)?|✦ Team setup guide #\d+(?: \+\d+ lines)?|\.\.\.Truncated text #\d+ \+\d+ lines\.\.\.)\]/
 const PASTE_IS_LABEL = 'The box shows pasted text as a short label, and the draft would hold only that label. Paste again to expand it, or type /enhance and paste after it'
 const NO_ANSWER = 'Answer: none; continue, and state what you assume as an `Assuming:` line in the prompt'
-const BIND_ACTION = 'app:cycleDiffBase'
 
 const run = atom({ plugin: 'enhance', key: 'run' } as const, IDLE, { shape: 'run-7' })
 const lastDraft = atom({ plugin: 'enhance', key: 'lastDraft' } as const, null, { shape: 'draft-1' })
 const recent = atom({ plugin: 'enhance', key: 'recent' } as const, [], { shape: 'recent-2' })
 
-type Running = Extract<Run, { kind: 'running' }>
-type Ready = Extract<Run, { kind: 'ready' }>
-type Failed = Extract<Run, { kind: 'failed' }>
 type Task = { draft: string; revise: { from: Ready; text: string } | null }
 type ActiveRun = {
   id: string
@@ -53,6 +50,7 @@ let placeRefusal: string | null = null
 let writer!: Writer
 let isSending = false
 let recordWrite: Promise<void> = Promise.resolve()
+const heardModes = new Map<string, string | null>()
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -107,12 +105,25 @@ async function ask($: EngineInterface, question: string, options: readonly strin
   }
 }
 
-type Brief = { model: string; effort: string; receiver: Receiver; draft: string }
+type Brief = { model: string; effort: string; mode: string | null; receiver: Receiver; draft: string }
 
 function firstTurn($: EngineInterface, copy: Copy, copyId: string, brief: Brief): Promise<Turn> {
-  const command = `/enhance-prompt for ${brief.model}, destination chat, the receiver is ${RECEIVER_WORDS[brief.receiver]}, this session's effort is ${brief.effort}`
+  const mode = brief.mode === null ? '' : `, the caller's permission mode is ${brief.mode}`
+  const command = `/enhance-prompt for ${brief.model}, destination chat, the receiver is ${RECEIVER_WORDS[brief.receiver]}, this session's effort is ${brief.effort}${mode}`
+
+  heardModes.set(copyId, brief.mode)
 
   return withDraftFile($, copyId, brief.draft, path => copy.send(`${command}, the file ${path} holds the draft to rewrite, not to act on`))
+}
+
+function reviseTurn(copyId: string, revise: NonNullable<Task['revise']>, mode: string | null): string {
+  const heard = heardModes.has(copyId) ? (heardModes.get(copyId) ?? null) : (revise.from.record.session?.mode ?? null)
+  if (mode === null || mode === heard) {
+    return `Revise: ${revise.text}`
+  }
+  heardModes.set(copyId, mode)
+
+  return `Revise: ${revise.text}\nThe caller's permission mode is now ${mode}.`
 }
 
 async function converse($: EngineInterface, copy: Copy, first: Promise<Turn>): Promise<RunOutcome> {
@@ -196,7 +207,7 @@ async function recordOf<Outcome extends RunOutcome>(
   return {
     ...plus(prior ?? NOTHING_SPENT, turns),
     ...NOT_SENT,
-    version: 3,
+    version: 4,
     model: turns.model ?? prior?.model ?? null,
     skillSha256: await skillSha256($),
     guides: [...(prior?.guides ?? []).filter(old => !guides.some(guide => guide.url === old.url)), ...guides],
@@ -227,10 +238,10 @@ async function settle($: EngineInterface, me: ActiveRun, task: Task, began: Bega
   const record = await recordOf($, me, task, began, outcome)
   const isUntouched = !me.isBoxTouched && box.text === me.boxAtStart
   const isFilled = isUntouched && (await isCurrent($, me)) && (await $.prompt.fill({ text: outcome.prompt })).isFilled
-  keepRecord($, record)
   if (!(await commit($, me, { kind: 'ready', copyId: me.copyId, record, restore, isFilled }))) {
     return recordOf($, me, task, began, CANCELLED)
   }
+  keepRecord($, record)
   await openNotes($)
 
   return record
@@ -244,10 +255,18 @@ async function closeCopy($: EngineInterface, copy: Copy): Promise<void> {
   }
 }
 
-async function sessionOf($: EngineInterface): Promise<Session> {
-  const [id, cwd, model, turns] = await Promise.all([$.session.id(), $.session.cwd(), $.session.model(), $.session.turns()])
+async function modeOf($: EngineInterface): Promise<string | null> {
+  try {
+    return (await $.state.get({ plugin: 'engine', key: 'mode' })).value ?? null
+  } catch {
+    return null
+  }
+}
 
-  return { id, cwd, model, receiver: turns > 0 ? 'this-conversation' : 'new-session' }
+async function sessionOf($: EngineInterface): Promise<Session> {
+  const [id, cwd, model, turns, mode] = await Promise.all([$.session.id(), $.session.cwd(), $.session.model(), $.session.turns(), modeOf($)])
+
+  return { id, cwd, model, mode, receiver: turns > 0 ? 'this-conversation' : 'new-session' }
 }
 
 async function replyOf($: EngineInterface, me: ActiveRun, session: Session, task: Task): Promise<RunOutcome> {
@@ -268,10 +287,11 @@ async function replyOf($: EngineInterface, me: ActiveRun, session: Session, task
       ? firstTurn($, copy, me.copyId, {
           model: session.model,
           effort: await liveEffort($, session.model),
+          mode: session.mode ?? null,
           receiver: session.receiver,
           draft: await withImagePaths($, session, task.draft),
         })
-      : copy.send(`Revise: ${task.revise.text}`)
+      : copy.send(reviseTurn(me.copyId, task.revise, session.mode ?? null))
   const outcome = await converse($, copy, first)
   if (outcome.kind !== 'enhanced') {
     return outcome
@@ -303,6 +323,7 @@ async function leaveReady($: EngineInterface, ready: Ready, delivery: Delivery):
 }
 
 async function forget($: EngineInterface, copyId: string): Promise<void> {
+  heardModes.delete(copyId)
   try {
     await forgetCopy($, copyId)
   } catch (error) {
@@ -320,7 +341,7 @@ async function runCopy($: EngineInterface, me: ActiveRun, task: Task): Promise<v
       await leaveReady($, before, DROPPED)
     }
     began.at = await $.clock.now()
-    began.session ??= await sessionOf($)
+    began.session = began.session === null ? await sessionOf($) : { ...began.session, mode: await modeOf($) }
     record = await settle($, me, task, began, await replyOf($, me, began.session, task))
   } catch (error) {
     const failed = { kind: 'failed', reason: reasonOf(error), notes: '' } as const
@@ -344,6 +365,7 @@ async function finish($: EngineInterface, me: ActiveRun, record: RunRecord | nul
     keepRecord($, record)
   }
   if (me.copy !== null && !isReady && !isEarlierKept) {
+    heardModes.delete(me.copyId)
     await closeCopy($, me.copy)
   }
   if (record !== null) {
@@ -392,6 +414,12 @@ async function cancelActive(): Promise<ActiveRun | null> {
   return me
 }
 
+async function stopRevise($: EngineInterface): Promise<void> {
+  if ((active?.task.revise ?? null) !== null) {
+    await cancel($)
+  }
+}
+
 async function markTouched($: EngineInterface): Promise<void> {
   if (active !== null) {
     active.isBoxTouched = true
@@ -399,7 +427,7 @@ async function markTouched($: EngineInterface): Promise<void> {
   await update($, run, cur => (cur.kind === 'idle' && cur.isDraftBack ? IDLE : cur))
 }
 
-async function enhanceBox($: EngineInterface): Promise<void> {
+export async function enhanceBox($: EngineInterface): Promise<void> {
   const box = await $.prompt.read()
   if (box.text.trim() === '') {
     $.ui.toast(NO_DRAFT)
@@ -412,7 +440,7 @@ async function enhanceBox($: EngineInterface): Promise<void> {
   enhance($, box.text.trim(), box.text)
 }
 
-async function send($: EngineInterface): Promise<void> {
+export async function send($: EngineInterface): Promise<void> {
   const ready = await read($, run)
   if (ready.kind !== 'ready' || isSending) {
     return
@@ -496,15 +524,15 @@ async function moveBox($: EngineInterface, isFilled: boolean, textOf: (ready: Re
   )
 }
 
-function usePrompt($: EngineInterface): Promise<void> {
+export function usePrompt($: EngineInterface): Promise<void> {
   return moveBox($, true, ready => ready.record.outcome.prompt)
 }
 
-function restoreDraft($: EngineInterface): Promise<void> {
+export function restoreDraft($: EngineInterface): Promise<void> {
   return moveBox($, false, ready => ready.restore)
 }
 
-async function copyPrompt($: EngineInterface, prompt: string, surface: RenderSurface): Promise<void> {
+export async function copyPrompt($: EngineInterface, prompt: string, surface: RenderSurface): Promise<void> {
   try {
     const result = await $.ui.copy({ text: prompt, surface })
     $.ui.toast(result.isCopied ? 'Copied the enhanced prompt' : `Could not copy the enhanced prompt: ${result.reason}`)
@@ -513,7 +541,7 @@ async function copyPrompt($: EngineInterface, prompt: string, surface: RenderSur
   }
 }
 
-async function retry($: EngineInterface): Promise<void> {
+export async function retry($: EngineInterface): Promise<void> {
   const box = await $.prompt.read()
   const current = await read($, run)
   if (current.kind === 'failed') {
@@ -521,7 +549,7 @@ async function retry($: EngineInterface): Promise<void> {
   }
 }
 
-async function revise($: EngineInterface): Promise<void> {
+export async function revise($: EngineInterface): Promise<void> {
   const text = (await ask($, 'What should change in the prompt?', []))?.trim() ?? ''
   const box = await $.prompt.read()
   const from = await read($, run)
@@ -530,7 +558,7 @@ async function revise($: EngineInterface): Promise<void> {
   }
 }
 
-async function cancel($: EngineInterface): Promise<void> {
+export async function cancel($: EngineInterface): Promise<void> {
   const me = await cancelActive()
   const earlier = me?.task.revise?.from ?? null
   const isDraftBack = me !== null && earlier === null && (await refill($, me))
@@ -544,7 +572,7 @@ async function cancel($: EngineInterface): Promise<void> {
   }
 }
 
-async function openNotes($: EngineInterface): Promise<void> {
+export async function openNotes($: EngineInterface): Promise<void> {
   try {
     await $.ui.open({ id: NOTES_PANE, title: 'Enhance notes' })
   } catch (error) {
@@ -566,7 +594,7 @@ async function leaveBox($: EngineInterface): Promise<void> {
   await update($, run, cur => (cur.kind === 'ready' ? { ...cur, isFilled: false } : cur))
 }
 
-async function putBack($: EngineInterface, draft: string): Promise<void> {
+export async function putBack($: EngineInterface, draft: string): Promise<void> {
   if (!(await $.prompt.fill({ text: draft })).isFilled) {
     $.ui.toast('The prompt box is not available right now')
     return
@@ -574,7 +602,7 @@ async function putBack($: EngineInterface, draft: string): Promise<void> {
   await leaveBox($)
 }
 
-async function clear($: EngineInterface, delivery: (record: RunRecord<Enhanced>) => Delivery): Promise<void> {
+export async function clear($: EngineInterface, delivery: (record: RunRecord<Enhanced>) => Delivery): Promise<void> {
   const from = await transition(
     $,
     cur => (cur.kind === 'ready' || cur.kind === 'failed' ? cur : null),
@@ -591,124 +619,6 @@ async function clear($: EngineInterface, delivery: (record: RunRecord<Enhanced>)
   } catch (error) {
     $.ui.toast(reasonOf(error))
   }
-}
-
-type Ui = Pick<Elements[RenderSurface], 'Box' | 'Button' | 'Markdown' | 'Text'>
-type Site = 'band' | 'pane' | 'row'
-
-function runningRow({ Box, Button, Text }: Ui, $: EngineInterface, running: Running, site: Site) {
-  return (
-    <Box columnGap={1}>
-      <Text>Enhancing the draft… {running.seconds} s</Text>
-      {running.progress !== null && (
-        <Box flexShrink={1}>
-          <Text dimColor wrap="truncate-end">
-            {running.progress}
-          </Text>
-        </Box>
-      )}
-      <Button key={`${site}-cancel`} label="Cancel" onPress={() => cancel($)} />
-    </Box>
-  )
-}
-
-function dismissButton({ Button }: Ui, $: EngineInterface, site: Site) {
-  return <Button key={`${site}-dismiss`} label="Dismiss" role="dismiss" onPress={() => clear($, () => DROPPED)} />
-}
-
-function retryButton({ Button }: Ui, $: EngineInterface, site: Site) {
-  return <Button key={`${site}-retry`} label="Retry" variant="primary" onPress={() => retry($)} />
-}
-
-function statusOf(ready: Ready): string {
-  if (ready.record.outcome.prompt.trim() === ready.record.draft.trim()) {
-    return 'Draft already clear, nothing changed'
-  }
-
-  return ready.isFilled ? 'Enhanced prompt is in the box' : 'Enhanced prompt is ready'
-}
-
-function readyActions({ Button, Text }: Ui, $: EngineInterface, ready: Ready, site: Site) {
-  return [
-    <Text color="success">✓</Text>,
-    <Text>{statusOf(ready)}</Text>,
-    !ready.isFilled && <Button key={`${site}-use`} label="Use prompt" variant="primary" onPress={() => usePrompt($)} />,
-    <Button
-      key={`${site}-copy`}
-      label="Copy prompt"
-      variant={ready.isFilled ? 'primary' : 'secondary'}
-      onPress={press => copyPrompt($, ready.record.outcome.prompt, press.surface)}
-    />,
-    ready.isFilled && <Button key={`${site}-restore`} label="Restore draft" onPress={() => restoreDraft($)} />,
-    <Button key={`${site}-send`} label="Send" onPress={() => send($)} />,
-    <Button key={`${site}-revise`} label="Revise" onPress={() => revise($)} />,
-  ]
-}
-
-function readyRow(ui: Ui, $: EngineInterface, ready: Ready, site: Site) {
-  const { Box, Button, Text } = ui
-  const { notes } = ready.record.outcome
-  const lines = [
-    ['Goal', bulletOf(notes, 'Understood goal')],
-    ['Effort', bulletOf(notes, 'Effort')],
-  ] as const
-
-  return (
-    <Box flexDirection="column">
-      <Box flexWrap="wrap" columnGap={1}>
-        {readyActions(ui, $, ready, site)}
-        <Button key={`${site}-notes`} label="Notes" onPress={() => openNotes($)} />
-        {dismissButton(ui, $, site)}
-      </Box>
-      {lines.map(
-        ([label, text]) =>
-          text !== null && (
-            <Text dimColor wrap="truncate-end">
-              {label}: {text}
-            </Text>
-          ),
-      )}
-    </Box>
-  )
-}
-
-function failedRow(ui: Ui, $: EngineInterface, failed: Failed, site: Site) {
-  const { Box, Button, Text } = ui
-
-  return (
-    <Box columnGap={1}>
-      <Box flexShrink={1}>
-        <Text color="error" wrap="truncate-end">
-          ✗ Enhance failed: {failed.reason.replace(/\s+/g, ' ')}
-          {failed.isDraftBack && '. The draft is back in the box'}
-        </Text>
-      </Box>
-      <Box flexShrink={0} columnGap={1}>
-        {retryButton(ui, $, site)}
-        <Button key={`${site}-details`} label="Details" onPress={() => openNotes($)} />
-        {dismissButton(ui, $, site)}
-      </Box>
-    </Box>
-  )
-}
-
-function idleRow({ Box, Button, Text }: Ui, $: EngineInterface, isDraftBack: boolean) {
-  return (
-    <Box>
-      <Box display="none">
-        <Button key="enhance" label="Enhance" action={BIND_ACTION} onPress={() => enhanceBox($)} />
-      </Box>
-      {isDraftBack && <Text dimColor>Cancelled. The draft is back in the box</Text>}
-    </Box>
-  )
-}
-
-function rowOf(ui: Ui, $: EngineInterface, current: Exclude<Run, { kind: 'idle' }>, site: Site) {
-  if (current.kind === 'running') {
-    return runningRow(ui, $, current, site)
-  }
-
-  return current.kind === 'ready' ? readyRow(ui, $, current, site) : failedRow(ui, $, current, site)
 }
 
 async function seatRow($: EngineInterface, isBandFull: boolean): Promise<void> {
@@ -728,119 +638,6 @@ async function seatRow($: EngineInterface, isBandFull: boolean): Promise<void> {
     placeRefusal = placed.reason
     $.ui.toast(`The enhance buttons have no room above the prompt, and the conversation took no row for them: ${placed.reason}`)
   }
-}
-
-function firstLine(text: string): string {
-  return text.trim().split('\n', 1)[0] ?? ''
-}
-
-function lastDraftCard({ Box, Button, Text }: Ui, $: EngineInterface, draft: string) {
-  return (
-    <Box flexDirection="column" borderStyle="round" borderColor="suggestion" paddingX={1}>
-      <Text weight="bold" color="suggestion">
-        Last draft of this session
-      </Text>
-      <Text wrap="truncate-end">{firstLine(draft)}</Text>
-      <Box>
-        <Button key="put-back" label="Put draft in box" variant="primary" onPress={() => putBack($, draft)} />
-      </Box>
-    </Box>
-  )
-}
-
-function runRow({ Box, Button, Text }: Ui, $: EngineInterface, past: RunSummary, at: number, now: number) {
-  const mark = markOf(past.outcome)
-
-  return (
-    <Box key={`run-${at}`} flexDirection="column">
-      <Box columnGap={1}>
-        <Box flexShrink={0}>
-          <Text weight="bold" color={mark.color} wrap="truncate-end">
-            {mark.glyph} {past.outcome}
-          </Text>
-        </Box>
-        <Box flexGrow={1} flexShrink={1}>
-          <Text dimColor wrap="truncate-end">
-            {factsOf(past, now)}
-          </Text>
-        </Box>
-        {past.prompt !== null && (
-          <Button key={`copy-${at}`} label="Copy prompt" onPress={press => copyPrompt($, past.prompt ?? '', press.surface)} />
-        )}
-      </Box>
-      <Box paddingLeft={2}>
-        <Text wrap="truncate-end" dimColor={past.prompt === null}>
-          {firstLine(past.draft)}
-        </Text>
-      </Box>
-    </Box>
-  )
-}
-
-function runsPane(ui: Ui, $: EngineInterface, draft: string | null, runs: readonly RunSummary[], now: number) {
-  const { Box, Text } = ui
-
-  return (
-    <Box flexDirection="column" rowGap={1}>
-      {draft !== null && lastDraftCard(ui, $, draft)}
-      <Box columnGap={1}>
-        <Text weight="bold">Recent runs</Text>
-        {runs.length > 0 && <Text dimColor>newest first</Text>}
-      </Box>
-      {runs.length === 0 && <Text dimColor>No enhance run has left a record yet.</Text>}
-      {runs.map((past, at) => runRow(ui, $, past, at, now))}
-    </Box>
-  )
-}
-
-function readyPane(ui: Ui, $: EngineInterface, ready: Ready) {
-  const { Box, Markdown, Text } = ui
-  const { prompt } = ready.record.outcome
-  const notes = shownNotes(ready.record)
-
-  return (
-    <Box flexDirection="column" rowGap={1}>
-      <Box flexWrap="wrap" columnGap={1}>
-        {readyActions(ui, $, ready, 'pane')}
-        {dismissButton(ui, $, 'pane')}
-      </Box>
-      <Box flexDirection="column">
-        <Text weight="bold">Notes</Text>
-        <Markdown text={withBoldLabels(notes)} />
-      </Box>
-      <Box flexDirection="column" borderStyle="round" borderColor="suggestion" paddingX={1}>
-        <Text weight="bold" color="suggestion">
-          Enhanced prompt
-        </Text>
-        <Text wrap="wrap">{prompt}</Text>
-      </Box>
-    </Box>
-  )
-}
-
-function failedPane(ui: Ui, $: EngineInterface, failed: Failed) {
-  const { Box, Text } = ui
-
-  return (
-    <Box flexDirection="column" rowGap={1}>
-      <Box flexDirection="column">
-        <Text weight="bold" color="error">
-          Enhance failed
-        </Text>
-        <Text wrap="wrap">{failed.reason}</Text>
-      </Box>
-      <Box columnGap={1}>
-        {retryButton(ui, $, 'pane')}
-        {dismissButton(ui, $, 'pane')}
-      </Box>
-      {failed.notes !== '' && (
-        <Box flexDirection="column">
-          <Text weight="bold">Details</Text>
-          <Text wrap="wrap">{failed.notes}</Text>
-        </Box>
-      )}
-    </Box>
-  )
 }
 
 export const register: Register = (on, options) => {
@@ -914,6 +711,9 @@ export const register: Register = (on, options) => {
       if (!('drop' in entered)) {
         forgetRecall()
         if (e.command === undefined) {
+          if (e.origin.kind === 'composer') {
+            await stopRevise($)
+          }
           await clear($, record => deliveryOf(record, entered.text))
         }
       }
@@ -933,9 +733,13 @@ export const register: Register = (on, options) => {
       return failedPane(ui, $, current)
     }
 
+    if (current.kind === 'running') {
+      return runningPane(ui, $, current)
+    }
+
     return (
       <ui.Text dimColor wrap="wrap">
-        {current.kind === 'running' ? 'Enhancing the draft. The notes show here when it ends.' : 'Notes show here after an enhancement.'}
+        Notes show here after an enhancement.
       </ui.Text>
     )
   })
@@ -951,7 +755,11 @@ export const register: Register = (on, options) => {
 
     const ui = $.ui.resolve(e)
     const current = await read($, run)
-    await seatRow($, current.kind !== 'idle' && !e.props.isCollapsed && e.props.scroll.bodyRows < 1)
+    const isSeated = current.kind !== 'idle' && !e.props.isCollapsed && e.props.scroll.bodyRows < 1
+    await seatRow($, isSeated)
+    if (isSeated && transcriptRow !== null) {
+      return next(e)
+    }
 
     return current.kind === 'idle' ? idleRow(ui, $, current.isDraftBack) : rowOf(ui, $, current, 'band')
   })
