@@ -156,7 +156,7 @@ let
 
   themeFile = ".config/oruc/vscode-theme.json";
   colorsFile = ".config/oruc/vscode-colors.json";
-  cursorColorsFile = ".config/oruc/cursor-colors.json";
+  grokBuildColorsFile = ".config/oruc/grok-build-colors.json";
   vibrancyFile = ".config/oruc/vscode-vibrancy.json";
   themeLabel = polarity: "Oruc Base16 ${lib.toSentenceCase polarity}";
 
@@ -429,11 +429,11 @@ let
   ];
   settingsPath = "${config.xdg.configHome}/Code/User/settings.json";
   colorsPath = "${config.home.homeDirectory}/${colorsFile}";
-  cursorEditor = config.oruc.cursorEditor;
-  cursorSettingsPath = "${config.xdg.configHome}/Cursor/User/settings.json";
-  cursorColorsPath = "${config.home.homeDirectory}/${cursorColorsFile}";
-  cursorExtensions = ".cursor/extensions";
-  applyCursorColors = "${lib.getExe codeColors} ${lib.escapeShellArg cursorSettingsPath} ${lib.escapeShellArg cursorColorsPath}";
+  grokBuildEditor = config.oruc.grokBuildEditor;
+  grokBuildSettingsPath = "${config.xdg.configHome}/Cursor/User/settings.json";
+  grokBuildColorsPath = "${config.home.homeDirectory}/${grokBuildColorsFile}";
+  grokBuildExtensions = ".cursor/extensions";
+  applyGrokBuildColors = "${lib.getExe codeColors} ${lib.escapeShellArg grokBuildSettingsPath} ${lib.escapeShellArg grokBuildColorsPath}";
 in
 {
   options.oruc = {
@@ -446,7 +446,7 @@ in
         stays off the other machines.
       '';
     };
-    cursorEditor = lib.mkEnableOption "the scheme's theme in the Cursor editor";
+    grokBuildEditor = lib.mkEnableOption "the scheme's theme in the Grok Build desktop app";
   };
 
   config = lib.mkIf (sessions.hasAnyDesktop osConfig.oruc.machine) {
@@ -507,14 +507,14 @@ in
             warnEcho "VS Code settings.json is unchanged, so the scheme's colours apply at the next switch after it parses."
         '';
 
-    home.activation.cursorColors = lib.mkIf cursorEditor (
+    home.activation.grokBuildColors = lib.mkIf grokBuildEditor (
       lib.hm.dag.entryAfter [ "orucThemePointer" ] ''
-        run ${applyCursorColors} ||
-          warnEcho "Cursor settings.json is unchanged, so the scheme's theme applies at the next switch after it parses."
+        run ${applyGrokBuildColors} ||
+          warnEcho "Grok Build's settings.json is unchanged, so the scheme's theme applies at the next switch after it parses."
       ''
     );
 
-    home.file.${"${cursorExtensions}/oruc.base16-theme"} = lib.mkIf cursorEditor {
+    home.file.${"${grokBuildExtensions}/oruc.base16-theme"} = lib.mkIf grokBuildEditor {
       source = "${extension}/share/vscode/extensions/oruc.base16-theme";
     };
 
@@ -522,7 +522,7 @@ in
       ${themeFile} = renderTheme;
       ${colorsFile} = renderColors;
       ${vibrancyFile} = args: builtins.toJSON (vibrancyFor args).injectData;
-      ${cursorColorsFile} = lib.mkIf cursorEditor (
+      ${grokBuildColorsFile} = lib.mkIf grokBuildEditor (
         { theme, ... }: builtins.toJSON { "workbench.colorTheme" = themeLabel theme.polarity; }
       );
     };
@@ -536,19 +536,19 @@ in
     oruc.variantReloads.vscode = ''
       ${lib.getExe codeColors} ${lib.escapeShellArg settingsPath} ${lib.escapeShellArg colorsPath}
     '';
-    oruc.variantReloads.cursor-colors = lib.mkIf cursorEditor applyCursorColors;
+    oruc.variantReloads.grok-build-colors = lib.mkIf grokBuildEditor applyGrokBuildColors;
 
-    oruc.appSettings.cursor-editor = lib.mkIf cursorEditor {
-      label = "Cursor";
+    oruc.appSettings.grok-build = lib.mkIf grokBuildEditor {
+      label = "Grok Build";
       executables = [
         {
-          package = "cursor";
+          package = "grok-build";
           path = "lib/cursor/cursor";
         }
       ];
       files = [
         {
-          path = "${config.home.homeDirectory}/${cursorExtensions}/extensions.json";
+          path = "${config.home.homeDirectory}/${grokBuildExtensions}/extensions.json";
           format = "json";
           values = [
             {
@@ -556,7 +556,7 @@ in
               inherit (extension) version;
               location = {
                 "$mid" = 1;
-                path = "${config.home.homeDirectory}/${cursorExtensions}/oruc.base16-theme";
+                path = "${config.home.homeDirectory}/${grokBuildExtensions}/oruc.base16-theme";
                 scheme = "file";
               };
               relativeLocation = "oruc.base16-theme";

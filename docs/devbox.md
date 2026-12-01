@@ -425,7 +425,7 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   [NixOS wiki](https://wiki.nixos.org/wiki/Playwright) says. A Chromium that
   Playwright downloads itself does not run on NixOS, so the agents must not
   call `playwright install`.
-- The Cursor worker's computer use drives XFCE on Xvnc, and the Amp runner
+- The Grok Build worker's computer use drives XFCE on Xvnc, and the Amp runner
   drives labwc. The module installs both desktops with their NixOS modules, and
   the tools they call (tigervnc, xdotool, X utilities, ffmpeg, ImageMagick,
   wlr-randr, Chromium; Home Manager gives omer bubblewrap). Those two sessions
@@ -436,20 +436,20 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   xkbcommon libraries the module adds; the runner's journal says "Desktop
   sharing is unavailable" when one is missing. The XFCE module
   also turns on udisks2, accounts-daemon, gvfs, tumbler, colord, polkit and
-  gnome-keyring. XFCE's screensaver is off, because it would lock the Cursor
+  gnome-keyring. XFCE's screensaver is off, because it would lock the Grok Build
   worker's session; the Debian box had none installed (`dpkg-query` for
   xfce4-screensaver, light-locker and xscreensaver on 2026-10-28). The boot
   test shows that these tools exist, not that an XFCE or labwc session starts.
 - One gnome-keyring daemon serves omer's Secret Service, on the user bus that
-  agents use. The Cursor worker's desktop runs XFCE on a D-Bus session bus of
+  agents use. The Grok Build worker's desktop runs XFCE on a D-Bus session bus of
   its own, and the keyring daemon that its autostart entry starts would take
   the keyring control socket in `$XDG_RUNTIME_DIR/keyring`; a daemon that D-Bus
   activation then starts for the user bus would find that socket, hand off to
   the desktop's daemon and exit, so `org.freedesktop.secrets` would get no
   owner on the user bus. Home Manager's `gnome-keyring.service` therefore
-  starts the daemon on the user bus at login, and `cursor-worker.service` wants
+  starts the daemon on the user bus at login, and `grok-worker.service` wants
   it and starts after it, and starts anyway when it fails. Every desktop on a
-  bus of its own (the Cursor worker's, each RDP desktop, the Amp runner's
+  bus of its own (the Grok Build worker's, each RDP desktop, the Amp runner's
   labwc) then has no Secret Service: its daemon hands off to the user bus's
   daemon and exits, and a Secret Service call there finds no owner and waits
   out D-Bus's default method timeout of 25 s. A deploy does not restart the worker
@@ -458,7 +458,7 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `failed`, so the failed-unit list stays empty while `timeout 5 busctl --user
   call org.freedesktop.secrets /org/freedesktop/secrets
   org.freedesktop.DBus.Peer Ping` on the user bus exits 124. Then run
-  `systemctl --user restart cursor-worker.service`: it stops that daemon with
+  `systemctl --user restart grok-worker.service`: it stops that daemon with
   the desktop and starts the user bus's daemon first.
 - The module masks `xfce4-notifyd.service` in the user manager. Chromium asks
   the user bus for `org.freedesktop.Notifications` when it starts, so a
@@ -496,10 +496,10 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   and the box's own list) and runs Omer's agent services as user services of
   omer: OpenChamber (`pkgs/openchamber-web.nix`, 127.0.0.1:3000), the herdr web
   UI (`pkgs/herdr-web-ui.nix`, 127.0.0.1:7317), herdr's default session, the
-  Amp runner, the Amp orb provider and the Cursor worker. An update by hand
+  Amp runner, the Amp orb provider and the Grok Build worker. An update by hand
   moves those packages like the others ([updates.md](updates.md#apps)). A
   deploy leaves a running OpenChamber, herdr session, Amp runner, Amp orb
-  provider and Cursor worker alone (`X-SwitchMethod = "keep-old"`), so the new
+  provider and Grok Build worker alone (`X-SwitchMethod = "keep-old"`), so the new
   version starts at their next restart; `openchamber-refresh.timer` below
   makes that restart for OpenChamber. Their secrets, except the orb
   provider's token below, come from `services.nix`; after a secret changes,
@@ -709,7 +709,8 @@ repository. The user can still install packages with `nix profile install`,
 because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
 
 - Packages: `devenv`, `git`, `jq`, `openssh`, Claude Code (`pkgs/claude-code.nix`),
-  Codex and Grok from `inputs.llm-agents`, the same packages omer's profile takes,
+  Codex from `inputs.llm-agents` and the Grok Build CLI (`pkgs/grok-build-cli.nix`),
+  the same packages omer's profile takes,
   and the reviewer's four tools (Reviewer, below).
 - Sudo: `omer` may run any command as `sl-factory` without a password. The rule
   gives no passwordless access as another user, and omer's wheel access still
@@ -799,11 +800,11 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
   `-A INPUT -j nixos-fw`. No test covers the first reload over a fence that an
   older configuration made on a live host; the `./deploy.sh devbox switch` after
   a change shows it.
-- X displays: Xvnc of the box browser (`:20`) and the Cursor worker's `Xtigervnc`
+- X displays: Xvnc of the box browser (`:20`) and the Grok Build worker's `Xtigervnc`
   (`nixosModules/agent-runtime.nix`) start with `-auth ~/.Xauthority`, so
   `sl-factory` cannot open them over the X socket. The `Xtigervnc` wrapper keeps
   one cookie in `~/.local/state/xtigervnc-cookie` and writes it for `:0` to `:9`,
-  because the worker picks the display number itself. `cursor-worker.service`
+  because the worker picks the display number itself. `grok-worker.service`
   sets `XAUTHORITY=%h/.Xauthority`, so its clients read the same file even when a
   desktop session puts another `XAUTHORITY` into the user manager's environment.
 - `factory-pane` is a stub that runs `<worktree>/nix/devenv/factory-pane.sh`
@@ -1105,7 +1106,7 @@ that give a graphical user fonts, a browser and the keyboard layout to apply
 - **Session bus.** The session runs under `dbus-run-session`. sesman starts a
   second session for omer when a client asks for another color depth
   (`Policy=Default` in its `sesman.ini`), and a second `xfce4-session` on
-  omer's systemd user bus ends at once. The Cursor worker and the Amp runner
+  omer's systemd user bus ends at once. The Grok Build worker and the Amp runner
   start their own XFCE and labwc sessions, each on a session bus of its own
   (`dbus-launch` and `dbus-run-session`, read from the Debian box on
   2026-10-27).
@@ -1152,7 +1153,7 @@ that give a graphical user fonts, a browser and the keyboard layout to apply
   Remmina 1.4.43 as the client showed the `tr` layout, H.264, ı, ş and ğ, and
   pointer moves that reach the desktop at once. sesman refuses root logins,
   which it allows by default. The XFCE screensaver is off, because it would
-  lock the Cursor worker's session, and xrdp checks the password at every
+  lock the Grok Build worker's session, and xrdp checks the password at every
   login and reconnect.
 - **Logs.** xrdp's logs go to the journal, where the NixOS module sends them to
   `/dev/null`, so a failed xrdp unit shows in `systemctl --failed`.
@@ -1310,11 +1311,11 @@ off to a desktop's daemon stops as `inactive` and leaves both lists empty
   `threadsift` rolls nothing back. As root,
   `systemctl --user -M threadsift@ --failed` lists the second user's.
 - **Units that keep their old version.** OpenChamber, herdr, the Amp runner,
-  the Amp orb provider and the Cursor worker set
+  the Amp orb provider and the Grok Build worker set
   `X-SwitchMethod = "keep-old"` in `machines/devbox/home.nix`, so a deploy
   does not start their new version. `openchamber-refresh.timer` restarts
   OpenChamber later, the Amp runner and the orb provider restart into Amp's
-  own update, and herdr and the Cursor worker run their old version until
+  own update, and herdr and the Grok Build worker run their old version until
   they restart.
 - **Amp's own build.** No check covers the first download of
   `~/.amp/bin/amp` or the self-update restart of the Amp runner and the orb

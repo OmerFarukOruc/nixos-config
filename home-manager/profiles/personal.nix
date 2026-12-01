@@ -43,7 +43,7 @@ in
     "applications:grok-bot.desktop"
     "applications:amp-desktop.desktop"
     "applications:openchamber.desktop"
-    "applications:cursor.desktop"
+    "applications:grok-build.desktop"
     "applications:slack.desktop"
     "applications:brave-ompifgpmddkgmclendfeacglnodjjndh-Default.desktop"
     "applications:brave-hnpfjngllnobngcgfapefoaidbinmjnm-Default.desktop"
@@ -53,7 +53,7 @@ in
     "applications:md.obsidian.Obsidian.desktop"
   ];
 
-  oruc.cursorEditor = true;
+  oruc.grokBuildEditor = true;
 
   # ChatGPT and Grok Bot register their URL schemes with xdg-mime at start;
   # declaring them keeps that rewrite of mimeapps.list identical to the Home
@@ -72,7 +72,6 @@ in
       android-tools
       apkeep
       chromium
-      code-cursor
     ]
     ++ lib.optional hasNvidia cudaPackages.cudatoolkit
     ++ [
@@ -100,6 +99,7 @@ in
     ++ [
       (pkgs.callPackage ../../pkgs/antigravity-hub.nix { })
       (pkgs.callPackage ../../pkgs/grok-bot.nix { })
+      (pkgs.callPackage ../../pkgs/grok-build.nix { })
       (pkgs.callPackage ../../pkgs/openchamber.nix { })
       (pkgs.callPackage ../../pkgs/oracle.nix { })
       (pkgs.callPackage ../../pkgs/stay-green.nix { src = inputs.stay-green; })

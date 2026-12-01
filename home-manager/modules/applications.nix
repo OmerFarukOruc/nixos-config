@@ -108,7 +108,6 @@ in
       # keep-sorted start
       agentsview
       codex
-      cursor-agent
       herdr
       herdr-core
       # keep-sorted end

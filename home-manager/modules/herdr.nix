@@ -27,7 +27,6 @@ let
     antigravity-cli = ".gemini/config";
     claude = ".claude";
     codex = ".codex";
-    cursor = ".cursor";
     grok = ".grok";
     opencode = ".config/opencode";
     pi = ".pi/agent";
@@ -77,6 +76,21 @@ in
         fi
       '') integrations
     )}
-    unset herdrStatus
+    while IFS= read -r herdrLine; do
+      herdrId=''${herdrLine%%:*}
+      case $herdrLine in
+        "" | *": not installed "*) ;;
+        *)
+          case " ${lib.concatStringsSep " " (lib.attrNames integrations)} " in
+            *" $herdrId "*) ;;
+            *)
+              run ${herdr} integration uninstall "$herdrId" \
+                || warnEcho "herdr could not uninstall its $herdrId integration."
+              ;;
+          esac
+          ;;
+      esac
+    done <<<"$herdrStatus"
+    unset herdrStatus herdrLine herdrId
   '';
 }

@@ -72,10 +72,10 @@ also on the Button background and the Button text also on the Window
 background, in the opaque and the Glass scheme.
 
 For Codex, opencode, pi, Konsole, Thunderbird, Obsidian, SourceGit, OBS,
-Vesktop, Telegram, Spotify and the Cursor editor it checks that their theme
+Vesktop, Telegram, Spotify and the Grok Build desktop app it checks that their theme
 files hold the scheme's base00, that Spotify's colors.css links to the
 pointer's spicetify-colors.css fact, that Pywalfox's colors.json lists the scheme's 16 colours in
-order, and that the Cursor editor's settings.json selects the Oruc Base16
+order, and that Grok Build's settings.json selects the Oruc Base16
 theme of the scheme's dark or light variant. `oruc-app-settings --check` then
 checks that every settings file the switch sets, such as ~/.codex/config.toml,
 Chromium's Preferences or jadx's gui.json, holds the scheme's values; while an
@@ -304,7 +304,7 @@ check_app_settings() {
   holds "$slug" .config/oruc/obsidian.css "--background-primary: #$base00"
   holds "$slug" .config/oruc/sourcegit-theme.json "\"Window\":\"#FF${base00^^}\""
   holds "$slug" ".config/obs-studio/themes/Oruc$side.ovt" "--grey7: #$base00"
-  holds "$slug" .config/oruc/cursor-colors.json "\"Oruc Base16 $side\""
+  holds "$slug" .config/oruc/grok-build-colors.json "\"Oruc Base16 $side\""
   holds_required "$slug" .config/vesktop/themes/oruc.css "--base00: #$base00;"
   holds_required "$slug" .config/oruc/oruc.tdesktop-palette "windowBg: #$base00;"
   if command -v spotify >/dev/null && [[ -e $pack/$slug/.oruc/spicetify-colors.css ]]; then
@@ -320,9 +320,9 @@ check_app_settings() {
     [[ $(jq -r .colors.color0 "${XDG_CACHE_HOME:-$HOME/.cache}/wal/colors.json") == "#$base00" ]] ||
       fail "$slug: Pywalfox's color0 is not the scheme's base00"
   fi
-  [[ ! -e $pack/$slug/.config/oruc/cursor-colors.json ]] ||
+  [[ ! -e $pack/$slug/.config/oruc/grok-build-colors.json ]] ||
     [[ $(jq -r '.["workbench.colorTheme"]' "${XDG_CONFIG_HOME:-$HOME/.config}/Cursor/User/settings.json") == "Oruc Base16 $side" ]] ||
-    fail "$slug: the Cursor editor's settings.json does not select Oruc Base16 $side"
+    fail "$slug: Grok Build's settings.json does not select Oruc Base16 $side"
   oruc-app-settings --check >"$scratch/apps-$slug" || fail "$slug: oruc-app-settings --check found a file the switch left unset"
   while IFS= read -r line; do
     [[ $line != skip* ]] || echo "skip $slug: ${line#skip }"

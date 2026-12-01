@@ -587,8 +587,10 @@ base to match the scheme. SourceGit's `preference.json` names the pack's
 and jadx's `gui.json` takes the
 FlatLaf look of the scheme's dark or light variant; the switch creates neither
 file nor OBS's `user.ini`, so each app writes its own at its first start. The
-Cursor editor gets `vscode.nix`'s extension in `~/.cursor/extensions` and its
-`settings.json` selects `Oruc Base16 Dark` or `Light`. On nixos-rog, OBS gets
+Grok Build desktop app (`pkgs/grok-build.nix`) keeps its data under Cursor's
+names: it gets `vscode.nix`'s extension in `~/.cursor/extensions`, and its
+`~/.config/Cursor/User/settings.json` selects `Oruc Base16 Dark` or `Light`.
+On nixos-rog, OBS gets
 two pack themes, `OrucDark.ovt` extending Yami and `OrucLight.ovt` extending
 Yami Light, whose accents are moved toward black or white until OBS's text
 reaches 4.5:1 on them, and `user.ini` selects the one of the scheme's variant with

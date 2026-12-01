@@ -2,7 +2,8 @@
 # usage: scripts/update-app.sh NAME
 # Moves pkgs/NAME.nix to the newest release its vendor publishes, and sets the
 # hash from the vendor's checksum. The file names one source:
-#   passthru.aptIndex     an APT Packages index that lists package NAME
+#   passthru.aptIndex     an APT Packages index that lists package NAME, or
+#                         the package that passthru.aptPackage names
 #   passthru.releaseFeed  an electron-builder latest-linux.yml feed
 #   passthru.npmPackage   an npm package, at its latest dist-tag. With a
 #                         pkgs/NAME/ folder, the package is a wrapper project
@@ -23,11 +24,14 @@
 #                         comes from the .sha512sum file published beside the
 #                         url's .tar.xz asset.
 #   passthru.releasePointer  a release bucket whose latest file names the
-#                         version and whose VERSION/manifest.json holds the
-#                         sha256 of each platform's binary; the platform is
-#                         the url's path segment after the version. The
-#                         script follows latest down as well as up, because
-#                         the vendor withdraws a release by moving it back.
+#                         version. When the url lies under VERSION/, that
+#                         folder's manifest.json holds the sha256 of each
+#                         platform's binary, and the platform is the url's
+#                         path segment after the version; otherwise the
+#                         binary's sha256 is the first word of the url's
+#                         .sha256 file. The script follows latest down as
+#                         well as up, because the vendor withdraws a release
+#                         by moving it back.
 # A package whose url also embeds a build ID names it in a buildId line, and
 # the script moves it to the build ID in the feed's URL for the new version.
 # Prints the new version, or nothing when the package is already current or
@@ -50,6 +54,7 @@ url_for() {
   printf '%s\n' "${url//'${buildId}'/${2:-}}"
 }
 index=$(attr passthru.aptIndex)
+package=$(attr passthru.aptPackage)
 feed=$(attr passthru.releaseFeed)
 npm=$(attr passthru.npmPackage)
 github=$(attr passthru.githubRepo)
@@ -72,7 +77,7 @@ fi
 
 if [[ -n $index ]]; then
   entry=$(curl -fsSL --max-time 20 --retry 2 "$index" |
-    awk -v name="$name" '/^Package:/ { p = $2 } /^Version:/ { v = $2 } /^SHA256:/ && p == name { print v, $2 }' |
+    awk -v name="${package:-$name}" '/^Package:/ { p = $2 } /^Version:/ { v = $2 } /^SHA256:/ && p == name { print v, $2 }' |
     sort -V | tail -n 1) || entry=
   read -r latest sha <<<"$entry"
 elif [[ -n $github ]]; then
@@ -96,11 +101,17 @@ elif [[ -n $github ]]; then
 elif [[ -n $pointer ]]; then
   latest=$(curl -fsSL --max-time 20 --retry 2 "$pointer/latest") || latest=
   [[ $latest =~ ^[0-9]+(\.[0-9]+)+$ ]] || latest=
-  platform=$(url_for "$latest")
-  platform=${platform#"$pointer/$latest/"}
-  platform=${platform%%/*}
-  sha=$([[ -n $latest ]] && curl -fsSL --max-time 20 --retry 2 "$pointer/$latest/manifest.json" |
-    jq -r --arg p "$platform" '.platforms[$p].checksum // empty') || sha=
+  asset=$(url_for "$latest")
+  if [[ -z $latest ]]; then
+    sha=
+  elif [[ $asset == "$pointer/$latest/"* ]]; then
+    platform=${asset#"$pointer/$latest/"}
+    platform=${platform%%/*}
+    sha=$(curl -fsSL --max-time 20 --retry 2 "$pointer/$latest/manifest.json" |
+      jq -r --arg p "$platform" '.platforms[$p].checksum // empty') || sha=
+  else
+    sha=$(curl -fsSL --max-time 20 --retry 2 "$asset.sha256" | awk 'NR == 1 { print $1 }') || sha=
+  fi
   [[ $sha =~ ^[0-9a-f]{64}$ ]] || sha=
 elif [[ -n $npm ]]; then
   meta=$(curl -fsSL --max-time 20 --retry 2 "https://registry.npmjs.org/$npm") || meta=

@@ -176,12 +176,12 @@ let
       colours at once and its see-through window at its next start. niri's
       focus ring, Noctalia and DMS change at once; rofi and vicinae at their
       next open, mpv, Konsole, Thunderbird, SourceGit and jadx at their
-      next start, the Cursor editor, Obsidian, OBS, Vesktop, Firefox and a Telegram
+      next start, the Grok Build desktop app, Obsidian, OBS, Vesktop, Firefox and a Telegram
       that loaded the oruc palette at once, Spotify at its next start, and the Plasma
       splash at the next login. Chromium takes the desktop's colours from
       the first switch made after its first start, while it is closed. While SourceGit, jadx, OBS,
-      Obsidian or the Cursor editor runs, the settings it writes itself wait like Codex's: the Cursor
-      editor lists the theme and Obsidian enables its snippet after that, and OBS
+      Obsidian or the Grok Build desktop app runs, the settings it writes itself wait like Codex's: Grok Build
+      lists the theme and Obsidian enables its snippet after that, and OBS
       switches between its dark and light theme at its next start. The wallpaper changes at once in Plasma, Noctalia and DMS,
       and outside Plasma so do the GTK theme, cursor and icons in dconf. The
       console changes at once and the login screen at its next start; a light

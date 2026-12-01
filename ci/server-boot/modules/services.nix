@@ -72,7 +72,7 @@ in
         [
           "amp-runner"
           "cliproxy"
-          "cursor-worker"
+          "grok-worker"
           "herdr-web-ui"
           "openchamber"
         ]

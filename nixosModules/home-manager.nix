@@ -8,6 +8,7 @@
 let
   llmAgents = pkgs.llm-agents // {
     claude-code = pkgs.callPackage ../pkgs/claude-code.nix { };
+    grok = pkgs.callPackage ../pkgs/grok-build-cli.nix { };
   };
   homeManagerBackup = pkgs.writeShellScript "home-manager-backup" ''
     set -euo pipefail

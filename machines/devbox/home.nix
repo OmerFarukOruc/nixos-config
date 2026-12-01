@@ -281,9 +281,9 @@ in
       };
       Install.WantedBy = [ "default.target" ];
     };
-    cursor-worker = {
+    grok-worker = {
       Unit = {
-        Description = "Cursor Cloud Agent worker for Omer's My Machines (outbound connection only)";
+        Description = "Grok Build Cloud Agent worker for Omer's My Machines (outbound connection only)";
         After = [
           "network-online.target"
           "gnome-keyring.service"
@@ -295,7 +295,7 @@ in
         X-SwitchMethod = "keep-old";
       };
       Service = {
-        ExecStart = "${lib.getExe pkgs.zsh} -c 'exec cursor-agent worker --computer-use --share-desktop --name %H --worker-dir %h/Desktop/workspace --idle-release-timeout 0 start'";
+        ExecStart = "${lib.getExe pkgs.zsh} -c 'exec grok worker --computer-use --share-desktop --name %H --worker-dir %h/Desktop/workspace --idle-release-timeout 0 start'";
         WorkingDirectory = "${home}/Desktop/workspace";
         Environment = [ "XAUTHORITY=%h/.Xauthority" ];
         Restart = "always";

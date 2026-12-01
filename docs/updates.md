@@ -31,9 +31,11 @@ hourly run, then show "Update failed" and open a GitHub issue
 Each host tries the new `main` at its next hourly run.
 
 `move-inputs.sh` and `update-release-tags.sh` run `nix flake update`, and
-`update-app.sh` runs `nix hash convert` for the APT packages Grok Bot and
-Amp desktop, npm and `prefetch-npm-deps` through Nix for cf and openchamber-web, and
-`nix flake prefetch` and a build for the apps with a GitHub release source. Run those scripts in a
+`update-app.sh` runs `nix hash convert` for the APT packages Grok Bot, the
+Grok Build desktop app and Amp desktop and for the release-pointer packages
+Claude Code and the Grok Build CLI; npm and `prefetch-npm-deps` through Nix
+for cf and openchamber-web; and `nix flake prefetch` and a build for the apps
+with a GitHub release source. Run those scripts in a
 checkout on nixos-desktop or nixos-rog, which have Nix, `gh` and `jq`.
 `update-app.sh antigravity-hub`, `update-app.sh openchamber` and
 `update-app.sh impeccable` need no Nix. `scripts/prepare-update.sh` runs all
@@ -249,6 +251,16 @@ glass Plasma style, stay-green, the cursor theme (from bibata-cursors) and the
 agents' Python (`agent-python.nix`). ChatGPT, Claude Desktop and herdr come from the llm-agents input
 and move with it. Claude Code (`pkgs/claude-code.nix`) is llm-agents' package, wrapper included, with
 the version and binary that Anthropic's release pointer names, so it moves even when llm-agents lags.
+The Grok Build CLI (`pkgs/grok-build-cli.nix`) is llm-agents' `grok` package,
+wrapper included, with the binary of xAI's `unified` feed, which llm-agents
+does not follow; `nixosModules/home-manager.nix` puts it in place of `grok` for
+every user. The Grok Build desktop app (`pkgs/grok-build.nix`) is the `cursor`
+package of Cursor's APT repository, built with nixpkgs' `buildVscode`. It sets
+`vscodeVersion` to 1.121.0, below the 1.147.0 the app reports, because
+`buildVscode` names the `@vscode/ripgrep-universal` path from 1.122.0 on and the
+app ships neither that nor `@vscode/ripgrep`; the package points the ripgrep
+step at the app's `@cursor/ripgrep-linux-x64` instead. A move of nixpkgs that
+changes either step fails the evaluation of the package.
 
 Before you decide that a vendor publishes no release source, read the `.deb`'s
 `postinst` (`dpkg-deb -e <deb> <dir>`). Grok Bot's registers the APT
@@ -257,11 +269,11 @@ repository's package record names SpaceXAI as the vendor.
 
 | App | Release source |
 | --- | --- |
-| Grok Bot, Amp desktop | an APT index in `passthru.aptIndex` |
+| Grok Bot, Grok Build desktop, Amp desktop | an APT index in `passthru.aptIndex`; `passthru.aptPackage` names the package when it differs from the file name, as `cursor` does for the Grok Build desktop app |
 | Antigravity, OpenChamber | its electron-builder feed (`latest-x64-linux.yml`, `latest-linux.yml`) in `passthru.releaseFeed`; for Antigravity, `update-app.sh` also moves the build ID in its URL |
 | herdr web UI, KVitals, linctl | the newest GitHub release tagged v and digits, in `passthru.githubRepo`; `update-app.sh` sets the source hash. For a package that names a dependency hash, it then builds once with a placeholder in each one to learn them: `vendorHash` for linctl, and for the herdr web UI the `outputHash` of its Bun dependencies and the `cargoHash` of each of its two Rust programs, `ovis-pty-sidecar` (the PTY host that runs each terminal the web UI opens) and `ovis-acp-keeper` (which holds an ACP agent, an agent the web UI drives over the Agent Client Protocol). `passthru.depsBun` holds the bun version that produced the herdr web UI's hash, so `update-app.sh` learns the hash again when nixpkgs' bun differs |
 | Proton-CachyOS, Proton Wineland | the newest GitHub release in `passthru.githubRepo` whose tag is `passthru.releaseTagPrefix` and a dated Proton version (`cachyos-11.0-20261015-slr`, `wineland-11.0-20261103`); other tags of those repositories, such as `wineland-bleeding-edge-*` or `cachyos-wineland-*`, are skipped. `update-app.sh` takes the hash from the `.sha512sum` file beside the `x86_64_v3` tarball. GE-Proton comes from nixpkgs as `proton-ge-bin` |
-| Claude Code | the `latest` file of Anthropic's release bucket in `passthru.releasePointer`, and the `linux-x64` checksum in that version's `manifest.json`; `update-app.sh` follows `latest` down as well as up, because Anthropic withdraws a bad release by moving `latest` back |
+| Claude Code, Grok Build CLI | the `latest` file of the vendor's release bucket in `passthru.releasePointer`, and for Claude Code the `linux-x64` checksum in that version's `manifest.json`, for the Grok Build CLI the `.sha256` file beside the binary; `update-app.sh` follows `latest` down as well as up, because Anthropic withdraws a bad release by moving `latest` back |
 | cf, impeccable, Oracle, OpenChamber's web server | the `latest` dist-tag of the npm package in `passthru.npmPackage`; for cf, Oracle and `openchamber-web`, whose `pkgs/NAME/` holds a wrapper `package.json` and its lockfile, `update-app.sh` writes both again and sets `npmDepsHash` |
 
 The wrapper `package.json` of cf depends on cf, because cf has only beta releases

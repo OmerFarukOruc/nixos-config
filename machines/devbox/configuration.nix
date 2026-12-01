@@ -40,8 +40,8 @@ in
       "amp-orb-provider.service"
       "amp-runner.service"
       "cliproxy*.service"
-      "cursor-worker.service"
       "docker.service"
+      "grok-worker.service"
       "herdr-*.service"
       "openchamber.service"
     ];

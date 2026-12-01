@@ -22,7 +22,7 @@
     (callPackage ../pkgs/agent-python.nix { })
     sqlite
     tigervnc
-    # The Cursor worker looks for Debian's name of the TigerVNC X server and
+    # The Grok Build worker looks for Debian's name of the TigerVNC X server and
     # refuses computer use without it, and starts it with no -auth, so the
     # wrapper adds the X cookie; nixpkgs names it Xvnc.
     (writeShellApplication {
