@@ -82,8 +82,8 @@ in
           };
         };
         lspServers.python = {
-          command = lib.getExe' pkgs.pyright "pyright-langserver";
-          args = [ "--stdio" ];
+          command = lib.getExe pkgs.ty;
+          args = [ "server" ];
           extensionToLanguage = {
             ".py" = "python";
             ".pyi" = "python";
