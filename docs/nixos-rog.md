@@ -624,15 +624,17 @@ pastes there. Choosing None under System Settings, Keyboard, Virtual Keyboard
 lasts only until the next Home Manager activation.
 
 whisrs, from `machines/nixos-rog/whisrs.nix`, dictates Turkish offline, which
-Superwhisper's offline models cannot. Meta+Alt+D starts and stops a dictation,
-and whisrs types each phrase after a pause through uinput, because KWin offers
-its virtual keyboard only to input methods. Its daemon, `whisrs.service`,
-keeps whisper.cpp's large-v3-turbo model loaded on the Radeon 890M through
-Vulkan and records "HushMic" by name, so the AirPods' microphone never reaches
-it. On 2026-12-01 it turned an 8 s Turkish HushMic take into the exact text in
-1.4 s, and the RTX 4070 stayed `suspended`. Nix owns
-`~/.config/whisrs/config.toml`, so change settings in `whisrs.nix`, not with
-`whisrs config`.
+Superwhisper's offline models cannot. Meta+Alt+D starts and stops a dictation
+in Plasma and in niri, and whisrs types each phrase after a pause. In Plasma it
+types through `/dev/uinput` (the `uinput` group), because KWin offers its
+virtual keyboard only to input methods. Its daemon, `whisrs.service`, runs in
+every session and keeps whisper.cpp's large-v3-turbo model loaded on the
+Radeon 890M through Vulkan. It records the "HushMic" source by name; while that
+source is missing, such as during a `hushmic.service` restart, it records the
+default source, which can be the AirPods. On 2026-12-01 it turned an 8 s
+Turkish HushMic take into the exact text in 1.4 s, and the RTX 4070 stayed
+`suspended`. Nix owns `~/.config/whisrs/config.toml`, so change settings in
+`whisrs.nix`, not with `whisrs config`.
 
 ## Check the running laptop
 

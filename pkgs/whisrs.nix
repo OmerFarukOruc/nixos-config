@@ -15,6 +15,8 @@
   vulkan-headers,
   vulkan-loader,
   wl-clipboard,
+
+  versionCheckHook,
 }:
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "whisrs";
@@ -51,10 +53,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
   ];
 
   postInstall = ''
-    substituteInPlace contrib/whisrs.service \
-      --replace-fail 'ExecStart=whisrsd' "ExecStart=$out/bin/whisrsd"
+    install -Dm644 src/overlay/font/OFL.txt $out/share/licenses/whisrs/OFL.txt
     installManPage contrib/whisrs.1 contrib/whisrsd.1
-    install -Dm644 contrib/whisrs.service -t $out/lib/systemd/user
   '';
 
   postFixup = ''
@@ -63,6 +63,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
         --prefix PATH : ${lib.makeBinPath [ wl-clipboard ]}
     done
   '';
+
+  versionCheckProgram = "${placeholder "out"}/bin/whisrsd";
+  nativeInstallCheckInputs = [ versionCheckHook ];
+  doInstallCheck = true;
 
   passthru.githubRepo = "y0sif/whisrs";
 

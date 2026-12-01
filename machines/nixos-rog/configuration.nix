@@ -71,7 +71,11 @@
   };
 
   security.tpm2.enable = true;
-  users.users.oruc.extraGroups = [ "tss" ];
+  users.users.oruc.extraGroups = [
+    "tss"
+    "uinput"
+  ];
+  hardware.uinput.enable = true;
 
   programs.appimage = {
     enable = true;

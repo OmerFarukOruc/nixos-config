@@ -1,6 +1,5 @@
 {
   lib,
-  osConfig,
   pkgs,
   ...
 }:
@@ -32,12 +31,9 @@ in
     };
     Service = {
       ExecStart = lib.getExe' whisrs "whisrsd";
-      # whisper.cpp's Vulkan backend prefers a discrete GPU, and the daemon
-      # keeps the model loaded, which would keep the RTX 4070 awake. With only
-      # the Radeon's driver listed, Vulkan never opens the RTX.
-      Environment = [
-        "VK_DRIVER_FILES=${osConfig.hardware.graphics.package}/share/vulkan/icd.d/radeon_icd.x86_64.json"
-      ];
+      # The Vulkan loader opens every driver it finds, and the daemon keeps the
+      # model loaded, so opening the RTX 4070 would keep it awake.
+      Environment = [ "VK_LOADER_DRIVERS_SELECT=*radeon*" ];
       Restart = "on-failure";
       RestartSec = 3;
     };
