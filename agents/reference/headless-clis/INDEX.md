@@ -9,10 +9,9 @@ curl -fsSL <docs page> -o /tmp/agents/<task>-<session8>/<cli>.md
 | CLI | Command on this host | Docs page |
 | --- | --- | --- |
 | Claude Code | `claude` | https://code.claude.com/docs/en/headless.md |
-| Grok | `grok` | https://docs.x.ai/build/cli/headless-scripting.md |
+| Grok Build | `grok` | https://docs.grok.com/build/cli/headless-scripting.md |
 | Codex `codex exec` | `codex` | https://learn.chatgpt.com/docs/non-interactive-mode.md |
 | Codex subagents (`[agents]`, per-agent model) | `codex` | https://learn.chatgpt.com/docs/agent-configuration/subagents.md |
-| Cursor | `cursor-agent`; `agent` starts Grok's launcher here | https://cursor.com/docs/cli/headless.md |
 | Antigravity | `agy` | https://antigravity.google/docs/cli/headless.md |
 | OpenCode | `opencode` | https://opencode.ai/docs/cli/commands.md |
 
