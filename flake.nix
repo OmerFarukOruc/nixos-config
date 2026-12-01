@@ -71,6 +71,16 @@
       url = "github:Fovty/hushmic-nix/b2af2236e162a1d3454bc479125b6cb2a31fc029";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Superwhisper's release tags lag its Nix package by a commit, so this
+    # follows its main branch.
+    superwhisper = {
+      url = "github:superultrainc/superwhisper-linux-releases";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    pods = {
+      url = "github:superultrainc/pods/v1.0.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     nixpkgs-spotify.url = "github:nixos/nixpkgs/7fd4004d0511991fff3a0524856a9be09e28c5f0";
     spicetify-nix = {
       url = "github:Gerg-L/spicetify-nix/50246f67d72e042291e426823dd61567b796fea9";

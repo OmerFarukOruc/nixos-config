@@ -310,6 +310,8 @@ when someone needs a move now ([Update by hand](docs/updates.md#update-by-hand))
 | [vscode-vibrancy-continued](https://github.com/illixion/vscode-vibrancy-continued) | the see-through VS Code window |
 | [spicetify-nix](https://github.com/Gerg-L/spicetify-nix) | themed Spotify |
 | [hushmic-nix](https://github.com/Fovty/hushmic-nix) | the denoised microphone |
+| [pods](https://github.com/superultrainc/pods) | AirPods control and the AirPods microphone on nixos-rog |
+| [Superwhisper for Linux](https://github.com/superultrainc/superwhisper-linux-releases) | dictation into the focused app |
 | [nix-index-database](https://github.com/nix-community/nix-index-database) | comma and command-not-found |
 | [llm-agents.nix](https://github.com/numtide/llm-agents.nix) | coding agent CLIs |
 | [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) | the Proton fallback |

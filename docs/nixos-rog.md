@@ -551,6 +551,14 @@ record the raw microphone by default. An app that names the raw
 microphone in its own settings skips the denoising; set it to the default
 source or to "HushMic".
 
+While a bud of the AirPods is in an ear, pods adds their microphone as a
+source whose node name starts with `pods_input.`, without moving playback off
+A2DP, and asks for it to become the default source, so apps that record from
+the default source then get the AirPods instead of HushMic. Superwhisper finds
+that source by its name, whatever the default is. While the AirPods are out,
+it records the default source when its microphone setting is the system
+default.
+
 EasyEffects offers a second denoised source, "Easy Effects Source", made with
 DeepFilterNet from `machines/nixos-rog/easyeffects.nix`. It also reads the raw
 microphone, so pick one of the two sources in an app, never both. In the

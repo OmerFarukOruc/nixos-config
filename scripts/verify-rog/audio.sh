@@ -5,7 +5,11 @@ easyeffects_unit=$(systemctl --user is-enabled easyeffects.service 2>&1)
 check easyeffects-user-unit "easyeffects.service is ${easyeffects_unit}" test "$easyeffects_unit" = enabled
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 default_source=$(wpctl inspect @DEFAULT_AUDIO_SOURCE@ 2>/dev/null | sed -n 's/^ *\* node.name = "\(.*\)"$/\1/p')
-check default-source-hushmic "${default_source:-none}" test "$default_source" = hushmic_source
+case $default_source in
+  hushmic_source | pods_input.*) default_source_ok=yes ;;
+  *) default_source_ok=no ;;
+esac
+check default-source "${default_source:-none}" test "$default_source_ok" = yes
 ee_rc=$HOME/.config/easyeffects/db/easyeffectsrc
 ee_pinned=$(grep -hE '^(useDefaultInputDevice|inputDevice|bypass)=' "$ee_rc" 2>/dev/null | sort | paste -sd' ')
 check easyeffects-input-pinned "$ee_pinned" test "$ee_pinned" = "bypass=false inputDevice=$mic_node useDefaultInputDevice=false"

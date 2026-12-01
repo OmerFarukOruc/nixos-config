@@ -241,6 +241,7 @@ let
   };
 
   claudeAccounts = lib.optional config.oruc.plasma.claudeAccountsWidget "org.oruc.claudeaccounts";
+  pods = lib.optional (config.services.pods.enable or false) "com.superwhisper.pods";
 
   dock = {
     location = "bottom";
@@ -338,6 +339,7 @@ in
                 "org.kde.plasma.panelspacer"
               ]
               ++ claudeAccounts
+              ++ pods
               ++ [
                 kvitals
                 "org.kde.plasma.systemtray"
@@ -364,6 +366,7 @@ in
                 music
               ]
               ++ claudeAccounts
+              ++ pods
               ++ [
                 kvitals
                 "org.kde.plasma.systemtray"

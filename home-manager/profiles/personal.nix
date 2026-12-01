@@ -26,7 +26,10 @@ in
     ../modules/app-themes.nix
     ../modules/gaming.nix
     ../modules/playwright.nix
+    inputs.superwhisper.homeManagerModules.default
   ];
+
+  services.superwhisper.enable = true;
 
   oruc.plasma.dockLaunchers = [
     "preferred://filemanager"

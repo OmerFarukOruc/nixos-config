@@ -555,6 +555,27 @@
         "type": "github"
       }
     },
+    "pods": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796062867,
+        "narHash": "sha256-mD2czLv7SIm4XXCPYvvs8bhiV5ydMSxEY5kfMIIGzdU=",
+        "owner": "superultrainc",
+        "repo": "pods",
+        "rev": "1ed28707139a4bac87fc09cd7ce119967e7662a8",
+        "type": "github"
+      },
+      "original": {
+        "owner": "superultrainc",
+        "ref": "v1.0.0",
+        "repo": "pods",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "base16": "base16",
@@ -573,6 +594,7 @@
         "nixpkgs-spotify": "nixpkgs-spotify",
         "nvf": "nvf",
         "plasma-manager": "plasma-manager",
+        "pods": "pods",
         "skills-archify": "skills-archify",
         "skills-avoid-ai-writing": "skills-avoid-ai-writing",
         "skills-caldoai": "skills-caldoai",
@@ -595,6 +617,7 @@
         "sops-nix": "sops-nix",
         "spicetify-nix": "spicetify-nix",
         "stay-green": "stay-green",
+        "superwhisper": "superwhisper",
         "tinted-vscode": "tinted-vscode",
         "vscode-vibrancy": "vscode-vibrancy",
         "warm-burnout": "warm-burnout"
@@ -960,6 +983,26 @@
       "original": {
         "owner": "OmerFarukOruc",
         "repo": "stay-green",
+        "type": "github"
+      }
+    },
+    "superwhisper": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796064157,
+        "narHash": "sha256-IqmKr7My4Dr8QOVrdSjcAnFCOYtV9vOSCHCnDY+4Va0=",
+        "owner": "superultrainc",
+        "repo": "superwhisper-linux-releases",
+        "rev": "900cdef6fcb1a3b14e6a748f8cf0b9ab6c1d08c8",
+        "type": "github"
+      },
+      "original": {
+        "owner": "superultrainc",
+        "repo": "superwhisper-linux-releases",
         "type": "github"
       }
     },

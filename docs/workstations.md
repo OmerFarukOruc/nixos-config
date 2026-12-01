@@ -99,7 +99,7 @@ again, so pause it again after each reboot. Every rollback recipe in
 ### Packages no cache holds
 
 cache.nixos.org does not hold the packages that come from this flake's own
-inputs, overlays or settings, such as airpods-tui, DankMaterialShell (DMS),
+inputs, overlays or settings, such as pods, DankMaterialShell (DMS),
 Deskflow, the Glass KWin effect and Qt style, linctl, the sddm-astronaut login
 theme and the lock screen's video wallpaper plugin. Each host compiles them
 itself when an update changes them. It also compiles the modules it builds

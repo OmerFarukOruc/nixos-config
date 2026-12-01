@@ -176,6 +176,12 @@ move it, change its commit in `flake.nix`, then run
 `nix flake update kwin-effects-glass` and check that `git diff flake.lock` shows
 the new revision.
 
+pods builds with the Rust release that its `Cargo.toml` names in
+`rust-version` (`machines/nixos-rog/home.nix`): nixpkgs' default
+`rustPlatform` when that is new enough, or else `rustPackages_<major>_<minor>`.
+A pods release that needs a Rust release nixpkgs lacks fails evaluation, so
+the gate keeps that move out.
+
 To add an input, write it in `flake.nix` and run `scripts/check.sh --fix`.
 It locks each input that `flake.lock` lacks or whose URL changed, and copies
 `flake.lock` back. Without `--fix`, the check fails while `flake.lock` lacks an
@@ -253,7 +259,7 @@ repository's package record names SpaceXAI as the vendor.
 | --- | --- |
 | Grok Bot, Amp desktop | an APT index in `passthru.aptIndex` |
 | Antigravity, OpenChamber | its electron-builder feed (`latest-x64-linux.yml`, `latest-linux.yml`) in `passthru.releaseFeed`; for Antigravity, `update-app.sh` also moves the build ID in its URL |
-| airpods-tui, herdr web UI, KVitals, linctl, Smart Video Wallpaper | the newest GitHub release tagged v and digits, in `passthru.githubRepo`; `update-app.sh` sets the source hash. For a package that names a dependency hash, it then builds once with a placeholder in each one to learn them: `cargoHash` for airpods-tui, `vendorHash` for linctl, and for the herdr web UI the `outputHash` of its Bun dependencies and the `cargoHash` of each of its two Rust programs, `ovis-pty-sidecar` (the PTY host that runs each terminal the web UI opens) and `ovis-acp-keeper` (which holds an ACP agent, an agent the web UI drives over the Agent Client Protocol). `passthru.depsBun` holds the bun version that produced the herdr web UI's hash, so `update-app.sh` learns the hash again when nixpkgs' bun differs |
+| herdr web UI, KVitals, linctl, Smart Video Wallpaper | the newest GitHub release tagged v and digits, in `passthru.githubRepo`; `update-app.sh` sets the source hash. For a package that names a dependency hash, it then builds once with a placeholder in each one to learn them: `vendorHash` for linctl, and for the herdr web UI the `outputHash` of its Bun dependencies and the `cargoHash` of each of its two Rust programs, `ovis-pty-sidecar` (the PTY host that runs each terminal the web UI opens) and `ovis-acp-keeper` (which holds an ACP agent, an agent the web UI drives over the Agent Client Protocol). `passthru.depsBun` holds the bun version that produced the herdr web UI's hash, so `update-app.sh` learns the hash again when nixpkgs' bun differs |
 | Proton-CachyOS, Proton Wineland | the newest GitHub release in `passthru.githubRepo` whose tag is `passthru.releaseTagPrefix` and a dated Proton version (`cachyos-11.0-20261015-slr`, `wineland-11.0-20261103`); other tags of those repositories, such as `wineland-bleeding-edge-*` or `cachyos-wineland-*`, are skipped. `update-app.sh` takes the hash from the `.sha512sum` file beside the `x86_64_v3` tarball. GE-Proton comes from nixpkgs as `proton-ge-bin` |
 | Claude Code | the `latest` file of Anthropic's release bucket in `passthru.releasePointer`, and the `linux-x64` checksum in that version's `manifest.json`; `update-app.sh` follows `latest` down as well as up, because Anthropic withdraws a bad release by moving `latest` back |
 | cf, impeccable, Oracle, OpenChamber's web server | the `latest` dist-tag of the npm package in `passthru.npmPackage`; for cf, Oracle and `openchamber-web`, whose `pkgs/NAME/` holds a wrapper `package.json` and its lockfile, `update-app.sh` writes both again and sets `npmDepsHash` |

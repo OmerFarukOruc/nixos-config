@@ -223,7 +223,7 @@ a long-running unit should.
 For a new or changed Home Manager user unit, such as `oled-care`, add `--user`.
 It runs the unit as built, ExecStartPre, conditions and environment included,
 in oruc's user manager under another name, and prints its journal. The copy
-runs beside the real unit when that runs, so a daemon such as `airpods-tui`
+runs beside the real unit when that runs, so a daemon such as `podsd`
 may meet its own running instance. A oneshot unit still running at the
 timeout fails, and so does a unit whose condition was not met.
 

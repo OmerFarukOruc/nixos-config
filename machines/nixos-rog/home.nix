@@ -1,9 +1,18 @@
 {
+  inputs,
   lib,
   osConfig,
   pkgs,
   ...
 }:
+let
+  podsRust = (lib.importTOML "${inputs.pods}/Cargo.toml").workspace.package.rust-version;
+  podsRustPlatform =
+    if lib.versionAtLeast pkgs.rustc.version podsRust then
+      pkgs.rustPlatform
+    else
+      pkgs."rustPackages_${lib.replaceStrings [ "." ] [ "_" ] podsRust}".rustPlatform;
+in
 {
   home.packages = [
     pkgs.awscli2
@@ -17,7 +26,19 @@
     ./inbox-browser-tests.nix
     ./mpv.nix
     ./oled-care.nix
+    inputs.pods.homeManagerModules.default
   ];
+
+  services.pods = {
+    enable = true;
+    plasmaWidget.enable = true;
+    package = inputs.pods.packages.${pkgs.stdenv.hostPlatform.system}.pods.override {
+      rustPlatform = podsRustPlatform;
+    };
+  };
+  # The pods module defines this entry without a source while its GNOME
+  # extension is off, and Home Manager reads only enabled entries.
+  xdg.dataFile."gnome-shell/extensions/pods@superwhisper.com".enable = false;
 
   oruc.deskflow.role = "client";
 

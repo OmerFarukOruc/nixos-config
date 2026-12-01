@@ -43,6 +43,15 @@
 
   boot.kernelParams = [ "cfg80211.ieee80211_regdom=TR" ];
 
+  hardware.bluetooth.settings.General = {
+    # The Apple vendor ID. AirPods open their control channel, which pods
+    # speaks, only to a host that reported it when they paired.
+    DeviceID = "bluetooth:004C:0000:0000";
+    # pods reads the AirPods' battery and lid while they sit in the case through
+    # BlueZ's advertisement monitor, which BlueZ offers only with this setting.
+    Experimental = true;
+  };
+
   security.tpm2.enable = true;
   users.users.oruc.extraGroups = [ "tss" ];
 
