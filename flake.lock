@@ -620,11 +620,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1796134258,
-        "narHash": "sha256-ewUTPQUzyQUniEXUYvI7ZeEsaXS4wSesx/+BCpxT9c4=",
+        "lastModified": 1796136677,
+        "narHash": "sha256-+1uzankOaVhy0C/B96xntKqaw7MJ5T6NbmRdJ4MyYiU=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "0bca221f87be336615c56f1e93dcb16a038e5ec7",
+        "rev": "3dccf81688933b5a019b2487c806ccf2c54e840b",
         "type": "github"
       },
       "original": {
