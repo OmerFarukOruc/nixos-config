@@ -616,7 +616,9 @@ fcitx5 (`i18n.inputMethod` in `machines/nixos-rog/configuration.nix`, and
 layout of `services.xserver.xkb.layout`. Once fcitx5 saves its settings, it
 reads its own copy in `~/.config/fcitx5/profile`, so delete that file after a
 layout change. Superwhisper adds its addon when you accept its "Better text
-insertion available" offer, and it pastes until then. fcitx5's XDG autostart
+insertion available" offer, and it pastes until then. fcitx5 loads the addon
+at its next start, such as the next login, and `superwhisper-fcitx5.sock` in
+`$XDG_RUNTIME_DIR` exists once it has. fcitx5's XDG autostart
 entry is hidden, so no autostart entry starts fcitx5 in niri, and Superwhisper
 pastes there. Choosing None under System Settings, Keyboard, Virtual Keyboard
 lasts only until the next Home Manager activation.
