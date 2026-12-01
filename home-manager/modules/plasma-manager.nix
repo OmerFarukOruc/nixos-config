@@ -102,23 +102,7 @@ in
           };
         };
 
-      kscreenlocker.appearance.wallpaperCustomPlugin = lib.mkIf (osConfig.oruc.login.video != null) {
-        plugin = "luisbocanegra.smart.video.wallpaper.reborn";
-        config.General = {
-          VideoUrls = builtins.toJSON [
-            {
-              filename = "file://${osConfig.oruc.login.video}";
-              enabled = true;
-            }
-          ];
-          PlaybackRate = 1.2;
-          # The lock screen ignores the plugin's window-based pause rules, so
-          # the video would keep decoding while the display is off. The plugin
-          # checks the display by running kscreen-doctor once a second, which
-          # costs less CPU than decoding the video.
-          ScreenOffPausesVideo = true;
-        };
-      };
+      kscreenlocker.appearance.wallpaper = osConfig.oruc.login.image;
 
       kwin = {
         effects = {
@@ -264,9 +248,5 @@ in
     };
     oruc.themeFiles.${splashFile} = splashQml;
     oruc.themeCopies = [ splashFile ];
-
-    home.packages = lib.mkIf (osConfig.oruc.login.video != null) [
-      (pkgs.callPackage ../../pkgs/smart-video-wallpaper.nix { })
-    ];
   };
 }

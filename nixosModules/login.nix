@@ -16,17 +16,17 @@ let
   });
 in
 {
-  options.oruc.login.video = lib.mkOption {
+  options.oruc.login.image = lib.mkOption {
     type = lib.types.nullOr lib.types.path;
     readOnly = true;
-    description = "Video the login screen plays, for a lock screen that matches it, or null on a host without the themed login screen.";
+    description = "Still image of the video the login screen plays, for a lock screen that matches it, or null on a host without the themed login screen.";
   };
 
   config = lib.mkMerge [
     {
-      oruc.login.video =
+      oruc.login.image =
         if themed then
-          "${jake}/share/sddm/themes/sddm-astronaut-theme/Backgrounds/jake_the_dog.mp4"
+          "${jake}/share/sddm/themes/sddm-astronaut-theme/Backgrounds/jake_the_dog.png"
         else
           null;
     }

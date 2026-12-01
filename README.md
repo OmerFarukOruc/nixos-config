@@ -67,8 +67,9 @@ This is my own setup, not a framework. Read it and copy the parts you need.
   ([The kernel](docs/updates.md#the-kernel)).
 - **🪟 Three login sessions, one theme.** nixos-rog offers Plasma, niri with Noctalia
   and niri with DankMaterialShell at the login screen. One Base16 scheme sets the
-  colors, cursor, icons and wallpaper of all of them. The login screen and the
-  Plasma lock screen play Jake the dog, and the login form takes the scheme's colors.
+  colors, cursor, icons and wallpaper of all of them. The login screen plays Jake
+  the dog, the Plasma lock screen shows a still of it, and the login form takes
+  the scheme's colors.
   [`nixosModules/theme.nix`](nixosModules/theme.nix),
   [`home-manager/modules/theme.nix`](home-manager/modules/theme.nix)
 - **🎨 Schemes and Plasma looks without a rebuild.** `theme catppuccin-mocha`
@@ -305,7 +306,6 @@ when someone needs a move now ([Update by hand](docs/updates.md#update-by-hand))
 | [kwin-effects-glass](https://github.com/4v3ngR/kwin-effects-glass) | the Glass look's KWin effect |
 | [macos-tahoe-liquid-kde](https://github.com/lestercorderomurillo/macos-tahoe-liquid-kde) | the Plasma launcher, dock and OLED pixel shift |
 | [sddm-astronaut-theme](https://github.com/Keyitdev/sddm-astronaut-theme) | the login screen |
-| [Smart Video Wallpaper Reborn](https://github.com/luisbocanegra/plasma-smart-video-wallpaper-reborn) | the video wallpaper of the Plasma lock screen |
 | [nvf](https://github.com/NotAShelf/nvf) | Neovim |
 | [vscode-vibrancy-continued](https://github.com/illixion/vscode-vibrancy-continued) | the see-through VS Code window |
 | [spicetify-nix](https://github.com/Gerg-L/spicetify-nix) | themed Spotify |

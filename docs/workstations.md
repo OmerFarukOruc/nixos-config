@@ -100,10 +100,10 @@ again, so pause it again after each reboot. Every rollback recipe in
 
 cache.nixos.org does not hold the packages that come from this flake's own
 inputs, overlays or settings, such as pods, DankMaterialShell (DMS),
-Deskflow, the Glass KWin effect and Qt style, linctl, the sddm-astronaut login
-theme and the lock screen's video wallpaper plugin. Each host compiles them
-itself when an update changes them. It also compiles the modules it builds
-against the CachyOS kernel ([The kernel](updates.md#the-kernel)).
+Deskflow, the Glass KWin effect and Qt style, linctl and the sddm-astronaut
+login theme. Each host compiles them itself when an update changes them. It
+also compiles the modules it builds against the CachyOS kernel
+([The kernel](updates.md#the-kernel)).
 
 whisper-cpp is one of them. `machines/nixos-rog/media.nix` builds it for the
 RTX 4070's CUDA architecture (sm_89) only, so the laptop compiles it each time
