@@ -598,7 +598,10 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
 - The Status Lantern factory's user units (`machines/devbox/home.nix`):
   `statuslantern-audit.timer` at 06:00 Istanbul, `statuslantern-factory-triage.timer`
   every 15 minutes, `statuslantern-tracker-digest.timer` at 09:00 Istanbul,
-  `statuslantern-factory-fixed.timer` every hour, `statuslantern-nightly.timer`
+  `statuslantern-factory-fixed.timer` every hour, `statuslantern-nightly.timer`,
+  `statuslantern-gate-nightly.timer` at 03:17 UTC and
+  `statuslantern-gate-stale.timer` at minute 47 of every hour, which start
+  Status Lantern's `gate.yml` and `gate-stale.yml` with `gh workflow run`,
   and `statuslantern-factory-run.path`. The triage unit runs Status Lantern's
   picker of Todo issues, which starts at most one run each time and holds at 3
   starts a UTC day. Its timer does not catch up after a boot. The digest unit

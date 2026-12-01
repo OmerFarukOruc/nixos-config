@@ -505,6 +505,40 @@ in
     Install.WantedBy = [ "timers.target" ];
   };
 
+  systemd.user.services.statuslantern-gate-nightly = factoryService {
+    description = "Start the daily full gate run of Status Lantern on main";
+    script = "gh workflow run gate.yml -R StatusLantern/statuslantern --ref main -f force=true -f is_scheduled=true";
+    service = {
+      Type = "oneshot";
+      TimeoutStartSec = "10min";
+    };
+  };
+  systemd.user.timers.statuslantern-gate-nightly = {
+    Unit.Description = "Start Status Lantern's full gate run on main every day at 03:17 UTC";
+    Timer = {
+      OnCalendar = "*-*-* 03:17:00 UTC";
+      Persistent = true;
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
+
+  systemd.user.services.statuslantern-gate-stale = factoryService {
+    description = "Start Status Lantern's sweep of gate statuses that a dead run left pending";
+    script = "gh workflow run gate-stale.yml -R StatusLantern/statuslantern --ref main";
+    service = {
+      Type = "oneshot";
+      TimeoutStartSec = "10min";
+    };
+  };
+  systemd.user.timers.statuslantern-gate-stale = {
+    Unit.Description = "Start Status Lantern's stale gate sweep at minute 47 of every hour";
+    Timer = {
+      OnCalendar = "*:47";
+      Persistent = true;
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
+
   systemd.user.services.statuslantern-factory-receive = factoryService (
     factoryResident
     // {
