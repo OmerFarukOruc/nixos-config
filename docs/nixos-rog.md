@@ -24,7 +24,8 @@ day. Repeat the measurement before you rely on it.
 
 ## Secrets
 
-`secrets/nixos-rog.yaml` holds the NextDNS profile ID (`nextdns-profile`).
+`secrets/nixos-rog.yaml` holds the NextDNS profile ID (`nextdns-profile`) and
+the OpenAI API key whisrs uses (`whisrs-openai-api-key`).
 sops encrypts the file for two recipients, which `.sops.yaml` lists:
 
 - Omer's shared SSH key, `~/.ssh/id_ed25519_omer`
@@ -623,18 +624,33 @@ entry is hidden, so no autostart entry starts fcitx5 in niri, and Superwhisper
 pastes there. Choosing None under System Settings, Keyboard, Virtual Keyboard
 lasts only until the next Home Manager activation.
 
-whisrs, from `machines/nixos-rog/whisrs.nix`, dictates Turkish offline, which
-Superwhisper's offline models cannot. Meta+Alt+D starts and stops a dictation
-in Plasma and in niri, and whisrs types each phrase after a pause. In Plasma it
-types through `/dev/uinput` (the `uinput` group), because KWin offers its
-virtual keyboard only to input methods. Its daemon, `whisrs.service`, runs in
-every session and keeps whisper.cpp's large-v3-turbo model loaded on the
-Radeon 890M through Vulkan. It records the "HushMic" source by name; while that
-source is missing, such as during a `hushmic.service` restart, it records the
-default source, which can be the AirPods. On 2026-12-01 the running
-`whisrs.service` turned an 8 s Turkish HushMic take into the exact text in
-2.0 s (`whisrs transcribe-recovery`), and the RTX 4070 stayed `suspended`. Nix owns `~/.config/whisrs/config.toml`, so change settings in
-`whisrs.nix`, not with `whisrs config`.
+whisrs, from `machines/nixos-rog/whisrs.nix`, dictates Turkish offline with its
+`base` profile, which Superwhisper's offline models cannot. Meta+Alt+D starts
+and stops a dictation in Plasma and in niri, and whisrs types each phrase after
+a pause. In Plasma it types through `/dev/uinput` (the `uinput` group),
+because KWin offers its virtual keyboard only to input methods. On `base`, its
+daemon, `whisrs.service`, runs in every session and keeps whisper.cpp's
+large-v3-turbo model loaded on the Radeon 890M through Vulkan. It records the
+"HushMic" source by name; while that source is missing, such as during a
+`hushmic.service` restart, it records the default source, which can be the
+AirPods. On 2026-12-01 the running `whisrs.service` turned an 8 s Turkish
+HushMic take into the exact text in 2.0 s (`whisrs transcribe-recovery`), and
+the RTX 4070 stayed `suspended`.
+
+`whisrs profile openai` switches whisrs to OpenAI's gpt-live-transcribe, which
+types text while you speak, and `whisrs profile openai-batch` to
+gpt-transcribe, which sends the whole dictation when you stop. OpenAI bills
+both to the account of the key. The choice survives restarts and logins, so
+every dictation goes to OpenAI until `whisrs profile base`. On 2026-12-01 the
+same 8 s take came back exact from gpt-transcribe in 1.5 to 1.6 s in 2 of 2
+runs. gpt-live-transcribe took 4.6 to 5.0 s and got the words right in 1 of 2
+runs; the other run wrote "birdenbirene" for "birdenbire ne".
+
+Nix owns `~/.config/whisrs/config.toml` and `~/.config/whisrs/profiles/`, so
+change settings in `whisrs.nix`, not with `whisrs config`. The daemon reads
+the key from `WHISRS_OPENAI_API_KEY` in the `whisrs.env` sops template.
+sops-nix restarts no user unit, so after a change of `whisrs-openai-api-key`
+and a switch, run `systemctl --user restart whisrs.service`.
 
 ## Check the running laptop
 

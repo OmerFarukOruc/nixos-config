@@ -25,6 +25,7 @@
     ../../nixosModules/nixpkgs-clone.nix
     ./powertop.nix
     ./profile-sync.nix
+    ./whisrs.nix
     ../../nixosModules/via-devbox.nix
     ./zapret2.nix
   ];
@@ -71,11 +72,7 @@
   };
 
   security.tpm2.enable = true;
-  users.users.oruc.extraGroups = [
-    "tss"
-    "uinput"
-  ];
-  hardware.uinput.enable = true;
+  users.users.oruc.extraGroups = [ "tss" ];
 
   programs.appimage = {
     enable = true;

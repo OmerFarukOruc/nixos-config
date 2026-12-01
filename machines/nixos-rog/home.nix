@@ -26,7 +26,6 @@ in
     ./inbox-browser-tests.nix
     ./mpv.nix
     ./oled-care.nix
-    ./whisrs.nix
     inputs.pods.homeManagerModules.default
   ];
 
