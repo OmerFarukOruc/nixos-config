@@ -8,10 +8,7 @@ let
   realtimeLimitUs = 5000000;
 
   whisper-cpp = pkgs.pkgsForCudaArch.sm_89.whisper-cpp;
-  whisperModel = pkgs.fetchurl {
-    url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin";
-    hash = "sha256-H8cPd0046xaZk6w5Huo1fvR8iHV+9y7llDh5t+jivGk=";
-  };
+  whisperModel = pkgs.callPackage ./whisper-model.nix { };
   whisper-v3 = pkgs.writeShellApplication {
     name = "whisper-v3";
     text = ''exec ${lib.getExe' whisper-cpp "whisper-cli"} -m ${whisperModel} "$@"'';
