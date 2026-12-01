@@ -91,6 +91,7 @@
   "enabledPlugins": {
     "claude-security@claude-plugins-official": false,
     "cc-plugin-you-should-know@builtin": false,
+    "cc-plugin-example-prompts@builtin": false,
     "next-steps@claude-community": false,
     "typescript-lsp@claude-plugins-official": false,
     "pyright-lsp@claude-plugins-official": false,
