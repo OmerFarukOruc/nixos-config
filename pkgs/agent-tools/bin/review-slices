@@ -12,14 +12,21 @@ under a budget of lines, so one reviewer per slice can read every file of its sl
 deleted file its lines at the base, because its diff shows each of them. A generated text file counts the lines of
 its patch instead, because a reviewer reads it as its diff and judges it through its generator's input: a lockfile
 such as flake.lock or package-lock.json, or a file whose first 10 lines hold a comment line with `@generated`, or
-comment lines with `DO NOT EDIT` and the word generated. A file whose blob git sees as binary, and a submodule, count 0 lines; .gitattributes does not change
-a count. <out-dir>/slice-N.txt lists the paths of slice N, one per line; <out-dir> must hold no slice file yet.
+comment lines with `DO NOT EDIT` and the word generated. A modified hand-written text file of more than 1000 lines
+counts the lines of its git diff --function-context instead, when that is fewer: each hunk widened to its Markdown
+heading section, through git's markdown driver, or for another file to the nearest line that starts in column 0. Its
+reviewer reads it by those hunks, so the widened diffs go to <out-dir>/by-hunks.diff, in path order, and the first such
+file writes the driver's attributes into the checkout's object store. A file whose blob git sees as binary, and a
+submodule, count 0 lines. The checkout's .gitattributes does not change a count; its .git/info/attributes can.
+<out-dir>/slice-N.txt lists the paths of slice N, one per line; <out-dir> must hold no slice file and no by-hunks.diff
+yet.
 
 With --worktree, the head is a commit of the checkout's working tree, tracked and untracked files that .gitignore
 does not exclude, made without touching the checkout's index; its parent is the checkout's HEAD.
 
 Prints `head <sha>` first, then one line per slice, a `generated: <path> (<lines> diff lines)` line for each generated
-file, an `over budget: <path>` line for each file that alone exceeds the budget (it gets a slice of its own),
+file, a `by hunks: <path> (<lines> diff lines)` line for each file counted by its widened hunks, an
+`over budget: <path>` line for each file that alone exceeds the budget (it gets a slice of its own),
 `total <lines> lines`, and last `slices N`, which is 0 when the comparison changes no file.
 
 Exit codes: 0 when every slice fits the budget, 3 when a file alone exceeds it, 2 on a usage error, a revision
@@ -35,6 +42,7 @@ for name in flake.lock devenv.lock package-lock.json npm-shrinkwrap.json pnpm-lo
 	LOCKFILES[$name]=1
 done
 COMMENT='^[[:space:]]*(//|#|/\*|\*|--|<!--|;)'
+HUNK_FLOOR=1000
 
 fail() {
 	echo "review-slices: $*" >&2
@@ -107,10 +115,21 @@ is_generated() {
 }
 
 diff_lines() {
-	git -C "$checkout" --literal-pathspecs --attr-source="$empty_tree" diff --no-renames "$@" "$fork" "$head" -- "$path"
+	git -C "$checkout" --literal-pathspecs --attr-source="${attr_tree:-$empty_tree}" \
+		diff --no-renames "$@" "$fork" "$head" -- "$path"
 }
 
-declare -A lines=() generated=()
+attr_tree=""
+markdown_attributes() {
+	local blob
+	[[ -z $attr_tree ]] || return 0
+	blob=$(printf '%s diff=markdown\n' '*.md' '*.markdown' | git -C "$checkout" hash-object -w --stdin) ||
+		fail "cannot write the diff attributes in $checkout"
+	attr_tree=$(printf '100644 blob %s\t.gitattributes\n' "$blob" | git -C "$checkout" mktree) ||
+		fail "cannot write the diff attributes in $checkout"
+}
+
+declare -A lines=() generated=() hunks=()
 for ((k = 0; k < ${#raw[@]}; k += 2)); do
 	read -r base_mode mode _ _ status <<<"${raw[k]#:}"
 	path=${raw[k + 1]}
@@ -130,6 +149,14 @@ for ((k = 0; k < ${#raw[@]}; k += 2)); do
 			[[ -n $count ]] || fail "git counted no lines for $path at $rev"
 			count=${count%%$'\t'*}
 			[[ $count != - ]] || count=0
+			if [[ $status == M && ${stat%%$'\t'*} != - ]] && ((count > HUNK_FLOOR)); then
+				markdown_attributes
+				context=$(diff_lines --function-context | wc -l) || fail "cannot count the hunks of $path"
+				if ((context < count)); then
+					count=$context
+					hunks[$path]=1
+				fi
+			fi
 		fi
 	fi
 	lines[$path]=$count
@@ -146,6 +173,7 @@ shopt -s nullglob
 existing=("$out"/slice-*.txt)
 shopt -u nullglob
 ((${#existing[@]} == 0)) || fail "$out already holds slice files"
+[[ ! -e $out/by-hunks.diff && ! -L $out/by-hunks.diff ]] || fail "$out already holds a by-hunks.diff"
 
 echo "head $head"
 n=0 size=0 total=0 files=0 over=0
@@ -156,6 +184,10 @@ for path in "${paths[@]}"; do
 		n=$((n + 1)) size=0 files=0
 	fi
 	[[ -z ${generated[$path]-} ]] || echo "generated: $path ($count diff lines)"
+	if [[ -n ${hunks[$path]-} ]]; then
+		echo "by hunks: $path ($count diff lines)"
+		diff_lines --function-context >>"$out/by-hunks.diff" || fail "cannot write the hunks of $path"
+	fi
 	if ((count > max)); then
 		echo "over budget: $path ($count lines)"
 		over=1
