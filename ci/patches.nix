@@ -8,6 +8,7 @@ let
     inherit (rog.kdePackages) ksystemstats;
     inherit (rog)
       iptvnator
+      mangohud
       power-profiles-daemon
       scx-loader
       sunshine
@@ -20,6 +21,7 @@ let
       nixosConfigurations.nixos-rog.config.home-manager.users.oruc.oruc.agents.upstreamSkills;
   };
   patchTools = {
+    mangohud = [ rog.unzip ];
     vscode = [
       rog.jq
       rog.asar

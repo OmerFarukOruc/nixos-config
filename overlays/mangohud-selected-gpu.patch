@@ -1,0 +1,12 @@
+--- a/src/gpu.cpp
++++ b/src/gpu.cpp
+@@ -70,6 +70,9 @@ GPUS::GPUS(const overlay_params* early_params) {
+             }
+         }
+ 
++        if (vendor_id == 0x10de && !params->pci_dev.empty() && params->gpu_list.empty() && params->pci_dev != pci_dev)
++            continue;
++
+         std::shared_ptr<GPU> ptr =
+             std::make_shared<GPU>(node_name, vendor_id, device_id, pci_dev, driver);
+ 

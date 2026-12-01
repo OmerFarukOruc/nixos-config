@@ -5,7 +5,10 @@
   ...
 }:
 lib.mkIf config.oruc.machine.features.gaming {
-  nixpkgs.overlays = [ (import ../overlays/proton-ge-bin.nix) ];
+  nixpkgs.overlays = [
+    (import ../overlays/proton-ge-bin.nix)
+    (import ../overlays/mangohud.nix)
+  ];
 
   programs.steam = {
     enable = true;

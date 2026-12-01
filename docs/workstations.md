@@ -376,6 +376,9 @@ each layout. On nixos-rog, `game-nvidia` points MangoHud at
 temperature, fan, voltage and power limit (the RTX showed a fan of 1024%). They
 also leave out CPU power on the Radeon, where it read 0.0 W, while the RTX
 layouts keep it. nixos-desktop's RX 7900 XTX shows every row.
+`overlays/mangohud.nix` keeps MangoHud from reading an NVIDIA GPU that
+`pci_dev` does not name, so a game on the Radeon leaves the RTX asleep; the
+limits of that patch are in [RTX 4070 sleep](nixos-rog.md#rtx-4070-sleep).
 `MANGOHUD_CONFIG=read_cfg` would draw every preset row twice in MangoHud 0.8.4,
 and that variable splits a PCI address at its colons.
 

@@ -483,7 +483,13 @@ architecture (sm_89), as `media.nix` does for whisper-cpp. It exits 75 when anot
   awake, so the kVitals panel widget shows only the Radeon (`gpuSelection` is
   `gpu1` in `home-manager/modules/plasma-panels.nix`). ksystemstats numbers GPUs
   in PCI address order. On nixos-rog, the only hybrid machine, the RTX 4070
-  (`0000:65:00.0`) comes first, so `gpu1` is the Radeon 890M. KWin, niri and
+  (`0000:65:00.0`) comes first, so `gpu1` is the Radeon 890M. A GPU ticked in
+  the widget's own settings goes into its saved profile (`profileList`), which
+  overrides `gpuSelection` at each load, so ticking the RTX there keeps the
+  card awake again: on 2026-12-01, with `gpu1,gpu0` in the profile,
+  ksystemstats ran `nvidia-smi dmon` and the card read `active`; with
+  `gpu1` written into the profile and plasmashell restarted, `nvidia-smi`
+  was gone and the card read `suspended`. KWin, niri and
   nvidia-powerd keep `/dev/nvidia0` open but do not keep it awake. A display
   on a connector it drives, such as its HDMI port, keeps it awake, and the `dgpu-runtime-suspended` check of
   `scripts/verify-nixos-rog.sh` then expects it active.
@@ -492,6 +498,22 @@ architecture (sm_89), as `media.nix` does for whisper-cpp. It exits 75 when anot
   no client, because ksystemstats kept sensors that a client had subscribed
   to twice, or had subscribed to as it left. `overlays/ksystemstats.nix`
   patches both.
+- MangoHud 0.8.4 starts NVML for every NVIDIA GPU it finds, even when
+  `pci_dev` names the Radeon, and NVML keeps the card awake for as long as the
+  game runs. `overlays/mangohud.nix` skips an NVIDIA GPU that `pci_dev` does
+  not name, when `gpu_list` is empty; other GPUs stay, so the CPU rows still
+  read the Radeon APU. Two cases still start NVML: a config with `gpu_list`,
+  and MangoHud's built-in preset 4, which it builds before it reads
+  `pci_dev`. A config reload (Left Shift+F4) cannot switch the HUD to the RTX,
+  because MangoHud lists the GPUs once, at the game's start. Measured
+  2026-12-01 with `vkcube` on the Radeon and `MANGOHUD=1`, reading
+  `runtime_status` once a second: the stock MangoHud kept the card `active`
+  in 27 of 30 readings, and the patched one left it `suspended` in 40 of 40.
+  Under `game-nvidia` the patched HUD still reads the RTX, and the card slept
+  9 s after the game stopped.
+- Starting Steam wakes the card for about 35 s while Steam probes the GPUs.
+  It then sleeps while Steam idles: `suspended` in 50 of 50 readings on
+  2026-12-01.
 - The driver is the `stable` release of the nixpkgs that `nix-cachyos-kernel`
   locks, so it moves with that input. `machines/nixos-rog/graphics.nix` adds
   three patches to its open module, and the `patches` check of `ci/checks.sh`
