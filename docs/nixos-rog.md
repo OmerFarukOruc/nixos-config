@@ -179,7 +179,8 @@ that gives Claude Code the `nixos` MCP server from
 server list is in `~/.config/mcp/mcp.json`. The plugin also starts the
 `typescript` language server from nixpkgs' `typescript-language-server` and the
 `python` one, `ty server`, from nixpkgs' `ty`
-(`home-manager/modules/agents.nix`), each by its store path. `agents/claude/settings.json` turns off the marketplace plugins
+(`home-manager/modules/agents.nix`), each by its store path.
+`agents/claude/settings.json` turns off the marketplace plugins
 `typescript-lsp` and `pyright-lsp`, because they start bare commands that are not
 on PATH.
 
