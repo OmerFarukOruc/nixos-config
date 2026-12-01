@@ -1,4 +1,5 @@
 {
+  config,
   inputs,
   pkgs,
   ...
@@ -50,6 +51,23 @@
     # pods reads the AirPods' battery and lid while they sit in the case through
     # BlueZ's advertisement monitor, which BlueZ offers only with this setting.
     Experimental = true;
+  };
+
+  i18n.inputMethod = {
+    enable = true;
+    type = "fcitx5";
+    fcitx5 = {
+      waylandFrontend = true;
+      settings.inputMethod = {
+        GroupOrder."0" = "Default";
+        "Groups/0" = {
+          Name = "Default";
+          "Default Layout" = config.services.xserver.xkb.layout;
+          DefaultIM = "keyboard-${config.services.xserver.xkb.layout}";
+        };
+        "Groups/0/Items/0".Name = "keyboard-${config.services.xserver.xkb.layout}";
+      };
+    };
   };
 
   security.tpm2.enable = true;

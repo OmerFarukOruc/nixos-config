@@ -42,6 +42,13 @@ in
 
   oruc.deskflow.role = "client";
 
+  programs.plasma.configFile.kwinrc.Wayland.InputMethod =
+    "${osConfig.i18n.inputMethod.package}/share/applications/org.fcitx.Fcitx5.desktop";
+  xdg.configFile."autostart/org.fcitx.Fcitx5.desktop".text = ''
+    [Desktop Entry]
+    Hidden=true
+  '';
+
   # This sets only these keys, because input.touchpads would also delete every
   # touchpad key it does not set, such as pointer speed. The group name is this
   # laptop's vendor, product and device name.
