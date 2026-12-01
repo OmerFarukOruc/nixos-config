@@ -5,11 +5,11 @@
 }:
 let
   pname = "antigravity-hub";
-  version = "2.36.0";
-  buildId = "5596661662220288";
+  version = "2.37.0";
+  buildId = "6712985268387840";
   src = fetchurl {
     url = "https://storage.googleapis.com/antigravity-public/antigravity-hub/${version}-${buildId}/linux-x64/Antigravity.AppImage";
-    hash = "sha512-FJbbT1gPVMOgy7gu4uIXNHB5A3v8/K4qToOy5EJaE14eOR1NgD8UqcbjyfDOm0vWGalxSEQnFzM5FKYkj7S3eA==";
+    hash = "sha512-0pJg5Tb3fxWeKOSBXbygKQjBDQs20tQHSN2CWNjbBAEElXyWTeJ0CtWOqOJErJt0cLdEvwegcuTr9oHANq7ukg==";
   };
   contents = appimageTools.extract { inherit pname version src; };
 in
