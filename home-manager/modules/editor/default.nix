@@ -1,7 +1,7 @@
 { inputs, ... }:
 {
   imports = [
-    inputs.nvf.homeManagerModules.default
+    inputs.nvf.homeModules.default
     ./core.nix
     ./lsp.nix
     ./plugins.nix

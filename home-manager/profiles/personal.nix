@@ -11,13 +11,6 @@ let
   inherit (osConfig.oruc.machine) gpu;
   hasAmd = gpu == "amd" || gpu == "hybrid";
   hasNvidia = gpu == "nvidia" || gpu == "hybrid";
-  nvtop =
-    {
-      amd = pkgs.nvtopPackages.amd;
-      intel = pkgs.nvtopPackages.intel;
-      nvidia = pkgs.nvtopPackages.nvidia;
-    }
-    .${gpu} or pkgs.nvtopPackages.full;
 in
 {
   imports = [
