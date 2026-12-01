@@ -631,9 +631,9 @@ virtual keyboard only to input methods. Its daemon, `whisrs.service`, runs in
 every session and keeps whisper.cpp's large-v3-turbo model loaded on the
 Radeon 890M through Vulkan. It records the "HushMic" source by name; while that
 source is missing, such as during a `hushmic.service` restart, it records the
-default source, which can be the AirPods. On 2026-12-01 it turned an 8 s
-Turkish HushMic take into the exact text in 1.4 s, and the RTX 4070 stayed
-`suspended`. Nix owns `~/.config/whisrs/config.toml`, so change settings in
+default source, which can be the AirPods. On 2026-12-01 the running
+`whisrs.service` turned an 8 s Turkish HushMic take into the exact text in
+2.0 s (`whisrs transcribe-recovery`), and the RTX 4070 stayed `suspended`. Nix owns `~/.config/whisrs/config.toml`, so change settings in
 `whisrs.nix`, not with `whisrs config`.
 
 ## Check the running laptop
