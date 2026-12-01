@@ -602,6 +602,8 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `statuslantern-gate-nightly.timer` at 03:17 UTC and
   `statuslantern-gate-stale.timer` at minute 47 of every hour, which start
   Status Lantern's `gate.yml` and `gate-stale.yml` with `gh workflow run`,
+  `statuslantern-check-relay-watch.timer` every 10 minutes, which posts to
+  Slack when the alert relay answers no webhook,
   and `statuslantern-factory-run.path`. The triage unit runs Status Lantern's
   picker of Todo issues, which starts at most one run each time and holds at 3
   starts a UTC day. Its timer does not catch up after a boot. The digest unit

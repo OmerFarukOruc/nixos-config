@@ -539,6 +539,23 @@ in
     Install.WantedBy = [ "timers.target" ];
   };
 
+  systemd.user.services.statuslantern-check-relay-watch = factoryService {
+    description = "Post to Slack when SigNoz shows no webhook that Status Lantern's alert relay answered";
+    script = "check-event run relay-watch timer -- relay-watch";
+    service = {
+      Type = "oneshot";
+      TimeoutStartSec = "5min";
+    };
+  };
+  systemd.user.timers.statuslantern-check-relay-watch = {
+    Unit.Description = "Watch Status Lantern's alert relay every 10 minutes";
+    Timer = {
+      OnCalendar = "*:03/10";
+      Persistent = false;
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
+
   systemd.user.services.statuslantern-factory-receive = factoryService (
     factoryResident
     // {
