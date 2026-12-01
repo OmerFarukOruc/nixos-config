@@ -829,7 +829,14 @@ among them `*.tailscale.com`, `sentry.io`, `chatgpt.com` and
 `--hostlist-auto-retrans-threshold=10`, `--hostlist-auto-retrans-maxseq=1800`
 and `--hostlist-auto-retrans-reset=0`: a failure takes 10 retransmissions
 within the first 1800 bytes of the request, and `nfqws2` sends no reset
-itself. Their effect on the list's size on these hosts is not measured yet.
+itself. With these settings the lists grow by a few hosts a week: nixos-rog's
+held 19 hosts after a cleanup on 2026-11-18, 23 on 2026-11-23 and 25 on
+2026-12-01, and nixos-desktop's held 32 after a cleanup on 2026-11-23 and 37 on
+2026-12-01. With `nfqws2@default` stopped on the home line on 2026-12-01, 1 of
+nixos-desktop's 37 hosts answered (24 of them are `*.r2.dev`, which the ISP
+blocks), and 11 of nixos-rog's 25, so the list still collects hosts that work
+without the bypass, mostly on nixos-rog. Those 12 hosts were removed, which
+left 36 and 14.
 
 The list survives rebuilds and reboots. It is `/var/lib/zapret2/auto-hosts.txt`
 in the service's state folder (`StateDirectory=zapret2`), and `nfqws2` creates
