@@ -440,7 +440,8 @@ between 00:00 and 04:00 UTC (`rebootWindow`, which NixOS compares with the
 local time, so the module writes 03:00 to 07:00 Europe/Istanbul, and an
 assertion fails the build when the time zone changes). The window holds about
 four hourly runs, so one skipped or failed run does not hold the reboot back a
-day. Outside that window the new system waits as the boot default, and the host
+day, while running work can hold it back two nights (What a reboot cuts off,
+below). Outside that window the new system waits as the boot default, and the host
 keeps running the old one, with none of the new `main` switched in, until the
 next run inside the window reboots it. The run still ends successfully, so the
 unit stays green while the host waits, and `upgrade` exits 0 after "Outside of
@@ -452,20 +453,39 @@ deploy that starts within the minute before the scheduled reboot can be cut
 short, because the reboot takes no deploy lock; the host then boots the boot
 default, the new `main`.
 
-**What a reboot cuts off.** Nothing holds the reboot back for running work.
-Each run inside the window logs one `reboot-check (log only):` line
-(`scripts/upgrade-condition.sh`) that lists what a reboot at that moment would
-cut off: each herdr agent of the machine's user that is `working` or
-`blocked`, each Claude, Codex or opencode process with a shell child (a
-running shell command or background task), each user service in
-`activating` (a running oneshot such as `statuslantern-nightly`), and each
-`block` or `block-weak` shutdown inhibitor lock. A probe that fails or
-takes more than 10 s is named after `Not checked:`. The line shows the
-state when the run starts, before the build and the reboot. Read them with
-`journalctl -u nixos-upgrade -g reboot-check`. The list includes short units,
-such as the minute's `claude-tools-limit-switch` scan. A user's
-`systemd-inhibit --mode=block-weak` fails with "Access denied" without a
-polkit rule, so today only root can take such a lock. After the reboot,
+**What a reboot cuts off.** While the host does not run the newest `main`,
+each run inside the window first lists what a reboot at that moment would cut
+off (`scripts/upgrade-condition.sh`): each herdr agent of the machine's user
+that is `working` or `blocked`, each Claude, Codex or opencode process with
+a shell child (a running shell command or background task), each user service
+in `activating` (a running oneshot such as `statuslantern-nightly`, not one
+waiting to restart) that still is 10 s later, so the minute's
+`claude-tools-limit-switch` scan drops out, and each `block` or
+`block-weak` shutdown inhibitor lock. A probe that fails or takes more than
+10 s is named after `Not checked:` and holds nothing back. When the list is
+not empty, the run skips with a `reboot-check: postpones the reboot` line
+before it builds anything, and the night's date goes into
+`/var/lib/nixos-upgrade/postponed-nights`; a later run of the same window
+that finds the list empty installs and reboots. After 2 nights with a
+postponed run, running work no longer holds back the first run of a later
+night that gets this far, and that run logs what it cuts off. The other skips
+of the run (the deploy lock, `/boot` space, memory, a failed `main`) still
+apply first. A run that goes ahead, or finds the newest `main` installed,
+deletes the file, and a file the run cannot write or delete fails the unit.
+`upgrade` by hand never postpones. The list shows the state when the run
+starts, before the build: a build took at most 646 s in 162 runs from
+2026-11-17 to 2026-12-01, so a run that starts before the window ends before
+it, and work that starts during the build of a run that found nothing is cut
+off. A postponement shows only in
+`journalctl -u nixos-upgrade -g reboot-check` and as `behind` in
+`scripts/affected-hosts.sh --running`. From 2026-11-25 to 2026-12-01, with a
+single probe and no 10 s second look, the first run in the window found work
+on 5 of 7 nights: a working herdr agent on 4 of them, and
+`threadsift-update.service` on the fifth. The postponement lives in the
+upgrade script, which runs as root and decides itself, because a shutdown
+lock would need more: a user's `systemd-inhibit --mode=block-weak` fails
+with "Access denied" without a polkit rule, and a `block` lock also refuses
+root's `shutdown -r` since systemd 257. After the reboot,
 `claude-tools limit-switch` starts the herdr agents again
 ([Limit switch](../pkgs/claude-tools/README.md#limit-switch)), and a shutdown
 restarts the nightly and audit runs at the next boot
