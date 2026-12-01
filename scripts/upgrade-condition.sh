@@ -31,7 +31,7 @@ free=$(df --output=avail -k /boot | tail -n 1)
 ((free >= 1048576)) || skip "/boot has $((free / 1024)) MiB free, below the 1 GiB a new kernel and initrd need, so this run skips."
 
 [[ -d $repo ]] || git clone --quiet --bare --single-branch --branch main "${REPOSITORY:?}" "$repo"
-git -C "$repo" fetch --quiet origin +main:main || skip "Fetching main failed, so this run skips; the next run tries again."
+git -c maintenance.autoDetach=false -C "$repo" fetch --quiet origin +main:main || skip "Fetching main failed, so this run skips; the next run tries again."
 main=$(git -C "$repo" rev-parse main)
 
 # shellcheck source=/dev/null

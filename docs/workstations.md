@@ -20,7 +20,10 @@ Every host installs the newest `main` with NixOS's
 every hour, with up to 10 minutes of random delay, and `Persistent=true` runs a
 missed hour soon after boot. Before each run, `scripts/upgrade-condition.sh`
 fetches `main` into `/var/lib/nixos-upgrade/repo.git` over git, which needs no
-GitHub token, and the service then runs
+GitHub token. The fetch runs git's automatic maintenance of that repository
+before it exits (`maintenance.autoDetach=false`), because a detached
+maintenance process outlives the check and systemd logs it as a left-over
+process when the next step starts. The service then runs
 `nixos-rebuild switch --refresh --flake git+file:///var/lib/nixos-upgrade/repo.git`,
 which builds this host's system from that `main` and switches to it. It never
 reboots a PC; devbox reboots at night for a new kernel
