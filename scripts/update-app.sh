@@ -22,6 +22,12 @@
 #                         such as cachyos-11.0-20261015-slr, and the hash
 #                         comes from the .sha512sum file published beside the
 #                         url's .tar.xz asset.
+#   passthru.releasePointer  a release bucket whose latest file names the
+#                         version and whose VERSION/manifest.json holds the
+#                         sha256 of each platform's binary; the platform is
+#                         the url's path segment after the version. The
+#                         script follows latest down as well as up, because
+#                         the vendor withdraws a release by moving it back.
 # A package whose url also embeds a build ID names it in a buildId line, and
 # the script moves it to the build ID in the feed's URL for the new version.
 # Prints the new version, or nothing when the package is already current or
@@ -47,12 +53,13 @@ index=$(attr passthru.aptIndex)
 feed=$(attr passthru.releaseFeed)
 npm=$(attr passthru.npmPackage)
 github=$(attr passthru.githubRepo)
+pointer=$(attr passthru.releasePointer)
 prefix=$(attr passthru.releaseTagPrefix)
 wrapper=$(dirname "$file")/$name
 current=$(attr version)
 build=$(attr buildId)
 newbuild=
-[[ -n $index$feed$npm$github ]] || exit 0
+[[ -n $index$feed$npm$github$pointer ]] || exit 0
 [[ -n $current ]] || {
   echo "$file names no version" >&2
   exit 1
@@ -86,6 +93,15 @@ elif [[ -n $github ]]; then
   else
     sha=$(nix flake prefetch --json "https://github.com/$github/archive/refs/tags/v$latest.tar.gz" | jq -r .hash) || sha=
   fi
+elif [[ -n $pointer ]]; then
+  latest=$(curl -fsSL --max-time 20 --retry 2 "$pointer/latest") || latest=
+  [[ $latest =~ ^[0-9]+(\.[0-9]+)+$ ]] || latest=
+  platform=$(url_for "$latest")
+  platform=${platform#"$pointer/$latest/"}
+  platform=${platform%%/*}
+  sha=$([[ -n $latest ]] && curl -fsSL --max-time 20 --retry 2 "$pointer/$latest/manifest.json" |
+    jq -r --arg p "$platform" '.platforms[$p].checksum // empty') || sha=
+  [[ $sha =~ ^[0-9a-f]{64}$ ]] || sha=
 elif [[ -n $npm ]]; then
   meta=$(curl -fsSL --max-time 20 --retry 2 "https://registry.npmjs.org/$npm") || meta=
   latest=$(jq -r '."dist-tags".latest // empty' <<<"$meta" 2>/dev/null) || latest=
@@ -117,7 +133,7 @@ else
   fi
 fi
 [[ -n $latest && -n $sha ]] || {
-  echo "could not read $name from ${index:-${feed:-${github:-npm}}}" >&2
+  echo "could not read $name from ${index:-${feed:-${github:-${pointer:-npm}}}}" >&2
   exit 1
 }
 depsbun=$(attr passthru.depsBun)
@@ -130,7 +146,7 @@ if [[ -n $depsbun ]]; then
 fi
 [[ $latest == "$current" && $newbuild == "$build" && ${depsbun:-} == "${bunv:-}" ]] && exit 0
 
-if [[ -n $index ]]; then
+if [[ -n $index || -n $pointer ]]; then
   sri=$(nix hash convert --hash-algo sha256 --to sri "$sha")
 elif [[ -n $npm || -n $github ]]; then
   sri=$sha

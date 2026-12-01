@@ -708,9 +708,9 @@ containers. `users.mutableUsers` is off, so the account comes only from this
 repository. The user can still install packages with `nix profile install`,
 because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
 
-- Packages: `devenv`, `git`, `jq`, `openssh`, and Claude Code, Codex and Grok
-  from `inputs.llm-agents`, the same attributes omer's profile takes, and the
-  reviewer's four tools (Reviewer, below).
+- Packages: `devenv`, `git`, `jq`, `openssh`, Claude Code (`pkgs/claude-code.nix`),
+  Codex and Grok from `inputs.llm-agents`, the same packages omer's profile takes,
+  and the reviewer's four tools (Reviewer, below).
 - Sudo: `omer` may run any command as `sl-factory` without a password. The rule
   gives no passwordless access as another user, and omer's wheel access still
   asks for his password. `sl-factory` cannot run `sudo` at all

@@ -6,7 +6,9 @@
   ...
 }:
 let
-  llmAgents = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system};
+  llmAgents = pkgs.llm-agents // {
+    claude-code = pkgs.callPackage ../pkgs/claude-code.nix { };
+  };
   homeManagerBackup = pkgs.writeShellScript "home-manager-backup" ''
     set -euo pipefail
     target=$1
@@ -26,6 +28,7 @@ in
   nixpkgs.overlays = [
     (import ../overlays/khal.nix)
     (import ../overlays/iptvnator.nix)
+    (final: _: { llm-agents = inputs.llm-agents.packages.${final.stdenv.hostPlatform.system}; })
   ];
 
   imports = [ inputs.home-manager.nixosModules.home-manager ];

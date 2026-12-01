@@ -12,7 +12,7 @@ let
 in
 {
   packages = with pkgs; [
-    llmAgents.claude-code
+    (pkgs.callPackage ./pkgs/claude-code.nix { llm-agents = llmAgents; })
     deadnix
     gitleaks
     jq
