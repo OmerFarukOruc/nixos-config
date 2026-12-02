@@ -423,10 +423,12 @@ starts that server when none runs.
   A deploy with a new Rex restarts the login server; omer's Rex server keeps its
   old version until its sessions end
   ([How It Works](https://www.superlogical.com/rex/docs/linux/login-server#how-it-works)).
-- Clients: Rex for iOS on a phone that runs the Tailscale app. On 2026-12-03 the
-  app refused `http://rex.risoluto.dev:7297` with "Couldn't establish a secure
-  connection" and no request reached the login server; whether it accepts the
-  `ts.net` address is not checked. Rex has no Linux app in testing, so
+- Clients: Rex for iOS on a phone on the tailnet. The app refuses
+  `http://rex.risoluto.dev:7297` with "Couldn't establish a secure connection"
+  and sends no request, and connects with the box's own tailnet address,
+  `http://devbox.<tailnet-name>.ts.net:7297` or `http://<tailnet-ip>:7297`
+  (2026-12-03, when the login server admitted the phone as node `rex-iphone`).
+  Rex has no Linux app in testing, so
   nixos-desktop, nixos-rog and omer on the box get the `rex` command from
   `home-manager/modules/rex.nix`: Rex's Home Manager module, shell completion
   generated from `rex completion`, and, on a host without the login server,
