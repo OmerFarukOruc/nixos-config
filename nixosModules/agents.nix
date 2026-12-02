@@ -22,6 +22,7 @@ in
     };
   };
 
+  environment.etc."codex/config.toml".source = ../agents/codex/config.toml;
   environment.etc."grok/managed_config.toml".source = ../agents/grok/managed_config.toml;
 
   home-manager.users.${user}.imports = [ ../home-manager/modules/agents.nix ];
