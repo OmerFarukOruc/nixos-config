@@ -198,11 +198,21 @@ fi
 # Inputs that moved to a new release tag are listed by version instead.
 changes=$(jq -rn --slurpfile old "$work/base.lock" --slurpfile new flake.lock \
   --arg tagged "$(cut -d: -f1 <<<"$tags")" '
+  def release: .locked | {
+    key: (.rev // "\(.url // .path) \(.narHash)"),
+    name: (.rev[0:7] // .path // (.url // "" | sub(".*/"; "") | sub("\\.tar\\.[a-z0-9]+$"; ""))),
+    hash: (.narHash // "" | ltrimstr("sha256-") | .[0:7])
+  };
   ($tagged | split("\n")) as $skip
-  | $new[0].nodes | to_entries[] | select(.value.locked.rev) | .key as $name
+  | $new[0].nodes | to_entries[] | select(.value.locked) | .key as $name
   | select($skip | index($name) | not)
-  | ($old[0].nodes[$name].locked.rev // "none") as $from | .value.locked.rev as $to
-  | select($from != $to) | "- \($name): \($from[0:7]) -> \($to[0:7])"')
+  | ($old[0].nodes[$name] // null | if . then release else {key: "none", name: "none"} end) as $from
+  | (.value | release) as $to
+  | select($from.key != $to.key)
+  | if $from.name == $to.name
+    then "- \($name): \($from.name) \($from.hash) -> \($to.name) \($to.hash)"
+    else "- \($name): \($from.name) -> \($to.name)"
+    end')
 [[ -n $tags ]] && changes+=$'\n'"- ${tags//$'\n'/$'\n'- }"
 devenv_changes=$(jq -rn --slurpfile old "$work/base-devenv.lock" --slurpfile new devenv.lock '
   $new[0].nodes | to_entries[] | select(.value.locked.rev) | .key as $name
