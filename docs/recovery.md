@@ -12,8 +12,9 @@
 - [nixos-desktop](#nixos-desktop)
 - [devbox](#devbox)
 
-Each host keeps the newest 5 system generations, one from each of the last 7
-days, the running one, and the booted one. `services.angrr` in
+Each host keeps the newest 5 system generations, the newest one of each
+24-hour window in the last 3 days (windows count back from the daily cleanup,
+and a window with no generation keeps none), the running one, and the booted one. `services.angrr` in
 `nixosModules/common.nix` sets this. The boot menu lists only the newest 5,
 and the other kept generations stay in the profile without a menu entry.
 angrr deletes the generations it does not keep before the daily `nix-gc`. `nix-gc`

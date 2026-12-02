@@ -85,7 +85,7 @@ in
         keep-n-per-bucket = [
           {
             bucket-window = "1 day";
-            bucket-amount = 7;
+            bucket-amount = 3;
           }
         ];
       };
