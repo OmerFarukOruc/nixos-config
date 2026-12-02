@@ -36,10 +36,12 @@ Codex, GPT 6.1 sol at medium, workspace-write. Pass the effort explicitly, becau
 
     heavy codex exec --sandbox workspace-write -m gpt-6.1-sol \
       -c model_reasoning_effort="medium" -C <worktree> \
-      --add-dir <repo>/.git -o <last-message-file> "<prompt>"
+      --add-dir <repo>/.git/worktrees/<name> --add-dir <repo>/.git/objects \
+      --add-dir <repo>/.git/refs --add-dir <repo>/.git/logs \
+      -o <last-message-file> "<prompt>"
 
 - The session id prints in the stdout header as `session id: <uuid>`.
-- `--add-dir <repo>/.git` is required. A linked worktree shares the main repo's `.git`, and the sandbox blocks the writer's commit without it.
+- The four `--add-dir` folders are required: the worktree's own git folder, which `git -C <worktree> rev-parse --path-format=absolute --git-dir` prints, and `objects`, `refs` and `logs` of the main repo's `.git`. The sandbox keeps a git folder read-only and blocks the writer's commit without them, and `--add-dir <repo>/.git` alone still fails on the worktree's `index.lock` (Codex 0.172.0, 2026-12-02).
 - Resume with a verdict, from the worktree as cwd:
 
       heavy codex exec resume <session-id> -m gpt-6.1-sol \

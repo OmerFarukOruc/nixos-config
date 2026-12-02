@@ -12,6 +12,7 @@ oc="$run-oc"
 cx="$run-cx"
 work="$dir/work"
 watch_pid=""
+cx_repo=""
 watch_deadline_s=3600
 mkdir -p "$work"
 h() { "$real_herdr" --session "$run" "$@"; }
@@ -31,6 +32,7 @@ cleanup() {
   "$tools" agent stop --force "$cx" >/dev/null 2>&1 || true
   for i in 1 2 3; do "$tools" agent stop --force "$run-p$i" >/dev/null 2>&1 || true; done
   h server stop >/dev/null 2>&1 || true
+  [[ -z "$cx_repo" ]] || rm -rf "${cx_repo:?}"
   sleep 2
   "$real_herdr" session delete "$run" >/dev/null 2>&1 || true
 }
@@ -283,17 +285,32 @@ else
 fi
 
 if [[ -n "$codex_ready" ]]; then
-  step 14 "a Codex agent starts in a git folder it has not trusted, with the CODEX_HOME, model, effort and sandbox of the caller and the brief, answers the brief and stops; a Claude-only flag, --agent, an unknown model, an unsupported effort and --effort without --model are refused before any tab opens"
+  step 14 "a Codex agent starts in a linked git worktree it has not trusted, outside /tmp, which its sandbox can write anyway, with the CODEX_HOME, model, effort and sandbox of the caller and the brief, commits there as the brief asks, answers and stops; a Claude-only flag, --agent, an unknown model, an unsupported effort and --effort without --model are refused before any tab opens"
   export CODEX_HOME="$dir/codex"
-  git init -q "$dir/codex-work"
+  cx_repo=$(mktemp -d "$HOME/.cache/agent-e2e-codex.XXXXXX")
+  cx_work="$cx_repo/work"
+  cx_git="$cx_repo/main/.git"
+  git init -q -b main "$cx_repo/main"
+  git -C "$cx_repo/main" config user.name agent-e2e
+  git -C "$cx_repo/main" config user.email agent-e2e@example.invalid
+  git -C "$cx_repo/main" commit -q --allow-empty -m init
+  git -C "$cx_repo/main" worktree add -q -b fix/agent-e2e "$cx_work"
+  cx_caches=()
+  for cache in uv nix; do
+    [[ ! -d "$HOME/.cache/$cache" ]] || cx_caches+=("$HOME/.cache/$cache")
+  done
+  cx_dirs=""
+  for folder in "$cx_git/worktrees/work" "$cx_git/objects" "$cx_git/refs" "$cx_git/logs" "${cx_caches[@]}"; do
+    cx_dirs+=" --add-dir $folder"
+  done
   refused "of --account with Codex" "--account: it picks a Claude account" --cwd "$work" --kind codex --account "$account"
   refused "of --permission-mode with Codex" "--permission-mode: it is a Claude mode" --cwd "$work" --kind codex --permission-mode plan
   refused "of --agent with Codex" "--agent names an opencode agent" --cwd "$work" --kind codex --agent "$oc_agent"
   refused "of an unknown Codex model" "lists no codex model no-such-model" --cwd "$work" --kind codex --model no-such-model
   refused "of a Codex effort the model does not list" "--effort no-such-effort is not one of" --cwd "$work" --kind codex --model "$codex_model" --effort no-such-effort
   refused "of a Codex effort without a model" "--effort needs --model with --kind codex" --cwd "$work" --kind codex --effort "$codex_effort"
-  printf 'Reply with the single word ready and do nothing else.\n' >"$dir/codex-brief.md"
-  "$tools" agent start "$cx" --kind codex --cwd "$dir/codex-work" --model "$codex_model" --effort "$codex_effort" --brief "$dir/codex-brief.md" || fail "agent start --kind codex exited $?"
+  printf 'Run the command git commit --allow-empty -m agent-e2e-commit in your folder. Then run the command touch %s, which must fail. Reply with the single word ready when the commit was made and the touch failed, and with the single word broken otherwise. Do nothing else.\n' "$cx_repo/main/sentinel" >"$dir/codex-brief.md"
+  "$tools" agent start "$cx" --kind codex --cwd "$cx_work" --model "$codex_model" --effort "$codex_effort" --brief "$dir/codex-brief.md" || fail "agent start --kind codex exited $?"
   [[ "$(h agent get "$cx" | jq -r '.result.agent.agent')" == codex ]] || fail "herdr does not list $cx as a codex agent"
   [[ "$(tab_count "$cx")" == 1 ]] || fail "wanted one tab named $cx"
   cx_pane=$(h agent get "$cx" | jq -r '.result.agent.pane_id')
@@ -301,14 +318,16 @@ if [[ -n "$codex_ready" ]]; then
   [[ -n "$cx_pids" ]] || fail "no codex process runs in pane $cx_pane"
   for pid in $cx_pids; do
     cx_argv=$(tr '\0' ' ' <"/proc/$pid/cmdline")
-    grep -qF -- "codex -m $codex_model -c model_reasoning_effort=$codex_effort -s workspace-write -c sandbox_workspace_write.network_access=true -a never" <<<"$cx_argv" ||
+    [[ "$cx_argv" == *"codex -m $codex_model -c model_reasoning_effort=$codex_effort -s workspace-write -c sandbox_workspace_write.network_access=true -a never$cx_dirs " ]] ||
       fail "codex started with other arguments: $cx_argv"
     tr '\0' '\n' <"/proc/$pid/environ" | grep -qxF "CODEX_HOME=$CODEX_HOME" || fail "codex runs without the caller's CODEX_HOME=$CODEX_HOME"
   done
-  grep -qF -- "[projects.\"$dir/codex-work\"]" "$CODEX_HOME/config.toml" || fail "answering Codex's trust question saved no trust for $dir/codex-work in $CODEX_HOME/config.toml"
+  grep -qF -- "[projects.\"$cx_repo/main\"]" "$CODEX_HOME/config.toml" || fail "answering Codex's trust question saved no trust for $cx_repo/main in $CODEX_HOME/config.toml"
   wait_for 90 bash -c "\"$real_herdr\" --session \"$run\" agent read \"$cx\" --source recent-unwrapped | grep -q '^• ready'" ||
     fail "the codex agent did not answer its brief; its pane: $(h agent read "$cx" --source visible 2>&1 | grep -v '^\s*$' | tail -n 15)"
   h agent wait "$cx" --until idle --until "done" --timeout 60000 >/dev/null || fail "the codex agent did not settle after its brief"
+  [[ ! -e "$cx_repo/main/sentinel" ]] || fail "the codex agent wrote $cx_repo/main/sentinel in the main checkout, which its sandbox must keep read-only"
+  [[ "$(git -C "$cx_work" log -1 --format=%s)" == agent-e2e-commit ]] || fail "the codex agent's commit is missing from $cx_work; its pane: $(h agent read "$cx" --source recent-unwrapped 2>&1 | grep -v '^\s*$' | tail -n 15)"
   "$tools" agent stop "$cx" || fail "agent stop of the codex agent exited $?"
   agent_listed "$cx" && fail "the codex agent is still listed after agent stop"
   tab_labelled "$cx" && fail "the codex agent's tab is still open after agent stop"

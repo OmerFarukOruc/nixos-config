@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shlex
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -28,6 +30,8 @@ from claude_tools.watch import watch
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 Starter = Callable[[Agents, str, str | None], None]
 CODEX_FLAGS = ("-s", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-a", "never")
+GIT_PLACE_VARS = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE")
+TOOL_CACHES = ("uv", "nix")
 MODE_FOOTERS = {"acceptEdits": "accept edits on", "auto": "auto mode on", "bypassPermissions": "bypass permissions on",
                 "manual": "manual mode on", "dontAsk": "", "plan": "plan mode on"}
 MODE_WAIT_S = 15
@@ -175,6 +179,37 @@ def prepare_claude(settings: Settings, a: argparse.Namespace) -> Starter:
     return start_claude
 
 
+def git_folder(cwd: Path, which: str) -> Path | None:
+    env = {k: v for k, v in os.environ.items() if k not in GIT_PLACE_VARS}
+    try:
+        run = subprocess.run(["git", "rev-parse", "--path-format=absolute", which], cwd=cwd, env=env,
+                             capture_output=True, text=True, timeout=30, check=False)
+    except FileNotFoundError:
+        return None
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Failed(f"git rev-parse {which} in {cwd}: {e}") from e
+    if run.returncode:
+        if "not a git repository" in run.stderr:
+            return None
+        raise Failed(f"git rev-parse {which} in {cwd} exited {run.returncode}: {run.stderr.strip()}")
+    return Path(run.stdout.removesuffix("\n"))
+
+
+def worktree_git_folders(cwd: Path) -> list[Path]:
+    own, shared = git_folder(cwd, "--git-dir"), git_folder(cwd, "--git-common-dir")
+    if own is None or shared is None or own == shared:
+        return []
+    if (shared / "reftable").is_dir():
+        return [own, shared / "objects", shared / "reftable"]
+    (shared / "logs").mkdir(exist_ok=True)
+    return [own, shared / "objects", shared / "refs", shared / "logs"]
+
+
+def codex_sandbox_flags(home: Path, cwd: Path) -> list[str]:
+    folders = [*worktree_git_folders(cwd), *(home / ".cache" / tool for tool in TOOL_CACHES)]
+    return [*CODEX_FLAGS, *(arg for f in folders if f.is_dir() for arg in ("--add-dir", str(f)))]
+
+
 def prepare_codex(settings: Settings, a: argparse.Namespace) -> Starter:
     refuse_agent(a)
     refuse(("--account", a.account, "it picks a Claude account; Codex uses the login in its CODEX_HOME"),
@@ -182,7 +217,7 @@ def prepare_codex(settings: Settings, a: argparse.Namespace) -> Starter:
             "it is a Claude mode; Codex starts in the workspace-write sandbox with no approval prompts"))
     check_codex_choice(settings.codex_models, a.model, a.effort)
     flags = [*(["-m", a.model] if a.model else []),
-             *(["-c", f"model_reasoning_effort={a.effort}"] if a.effort else []), *CODEX_FLAGS]
+             *(["-c", f"model_reasoning_effort={a.effort}"] if a.effort else []), *codex_sandbox_flags(settings.home, a.cwd)]
 
     def start_codex(ag: Agents, pane: str, brief: str | None) -> None:
         ag.start_codex(pane, a.name, settings.codex_home, flags)
@@ -286,7 +321,10 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                                      "without moving anyone's focus, and send it one prompt that names the brief "
                                      "file. Claude runs with --dangerously-skip-permissions. Codex runs with "
                                      "-s workspace-write, network access and -a never, on --model and --effort "
-                                     "when given, else on its configured defaults. opencode runs its TUI "
+                                     "when given, else on its configured defaults; in a linked git worktree its "
+                                     "sandbox can also write the worktree's own git folder and the repository's "
+                                     "objects, refs and logs, so it can commit, and everywhere it can write "
+                                     "~/.cache/uv and ~/.cache/nix where they exist. opencode runs its TUI "
                                      "with --standalone and starts in the agent that --agent names, which sets its "
                                      "model and permissions. On a failure after the tab exists, the agent stops and "
                                      "the tab closes, so the command can run again.")
