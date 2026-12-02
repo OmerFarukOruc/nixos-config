@@ -278,7 +278,7 @@ when someone needs a move now ([Update by hand](docs/updates.md#update-by-hand))
 | [Updates](docs/updates.md) | the update by hand, the kernel, release-tagged inputs and app packages |
 | [Recovery](docs/recovery.md) | rollback, older generations, the recovery kernel, bootloader repair, swap on nixos-latitude |
 | [Secure Boot playbook](docs/secure-boot-playbook.md) | a procedure for a coding agent that turns Secure Boot on for a Linux and Windows dual boot on any distribution, with what was tested on nixos-desktop |
-| [Workstations](docs/workstations.md) | the hourly updater and its failures, heavy commands, switching the scheme on every PC, and gaming |
+| [Workstations](docs/workstations.md) | the hourly updater and its failures, heavy commands, switching the scheme on every PC, dictation, and gaming |
 | [nixos-rog](docs/nixos-rog.md) | secrets, DNS, apps through devbox, the Claude Code and Codex setup, Deskflow, keyboard keys, Plasma panels, power and heat, known faults, the checks of the running laptop and of a visual change, and how to drive VS Code |
 | [Home network](docs/home-network.md) | the home router's Discord bypass and DNS, the shared NextDNS profile, the NixOS hosts' resolver, and the Windows PC |
 | [nixos-latitude](docs/nixos-latitude.md) | the hardware facts and measured dead ends |

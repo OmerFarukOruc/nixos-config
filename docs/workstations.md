@@ -4,6 +4,7 @@
 - [Failures and notifications](#failures-and-notifications)
 - [Heavy commands](#heavy-commands)
 - [Switch the scheme](#switch-the-scheme)
+- [Dictation](#dictation)
 - [Gaming](#gaming)
 
 These procedures hold for more than one PC, and each section names the hosts it
@@ -319,6 +320,43 @@ checks on the built pack before each push.
 
 A scheme that tinted-theming lacks goes in `assets/schemes`
 ([architecture.md](architecture.md#theme)).
+
+## Dictation
+
+Superwhisper (`home-manager/profiles/personal.nix`) runs on nixos-rog and
+nixos-desktop. It types a single-line dictation into the focused field through
+its addon for fcitx5, an input method that KWin starts for apps that use text
+input, and pastes other dictations. `nixosModules/fcitx5.nix`, which both PCs
+import, sets up fcitx5 with the layout of `services.xserver.xkb.layout` and
+points `kwinrc`'s `[Wayland]` `InputMethod` at it. `personal.nix` writes the
+addon's file, `~/.local/share/fcitx5/addon/superwhisper.conf`, with the
+library of the Superwhisper that is installed. Superwhisper writes that file
+itself, with the path of the version that runs then, when you accept its
+"Better text insertion available" offer, and does not update it later. The next
+Home Manager activation moves such a file to a `.hm-backup-` copy beside it,
+which fcitx5 does not load, and links the managed one.
+
+KWin starts fcitx5 at login and starts it again when `InputMethod` changes, and
+fcitx5 loads the addon when it starts. To load a new addon file without a new
+login, make KWin start fcitx5 again:
+
+```sh
+v=$(kreadconfig6 --file kwinrc --group Wayland --key InputMethod)
+kwriteconfig6 --file kwinrc --group Wayland --key InputMethod --notify ""
+sleep 2
+kwriteconfig6 --file kwinrc --group Wayland --key InputMethod --notify "$v"
+sleep 5
+ls "$XDG_RUNTIME_DIR/superwhisper-fcitx5.sock"
+```
+
+The last command finds `superwhisper-fcitx5.sock` once fcitx5 has loaded the
+addon; until then Superwhisper pastes. Once fcitx5 saves its settings, it reads
+its own copy in `~/.config/fcitx5/profile`, so delete that file after a layout
+change. fcitx5's XDG autostart entry is hidden, so in Plasma only KWin starts
+fcitx5, and niri on nixos-rog does not start it at login, so Superwhisper pastes
+there. Choosing None under System Settings, Keyboard, Virtual Keyboard lasts
+only until the next Home Manager activation. Superwhisper then offers its
+insertion again; do not accept it, because Nix owns the addon file it writes.
 
 ## Gaming
 

@@ -611,19 +611,8 @@ adds 60 dB (Capture +30 dB and Internal Mic Boost +30 dB), and speech clips. On
 at 0.45 and peaked at -3.2 dBFS at 0.3. At 0.25 the 60 s A/B take peaked at
 -5.2 dBFS with no clipped samples.
 
-Superwhisper types a dictation into the focused field through its addon for
-fcitx5, an input method that every key passes through. In Plasma, KWin runs
-fcitx5 (`i18n.inputMethod` in `machines/nixos-rog/configuration.nix`, and
-`kwinrc`'s `[Wayland]` `InputMethod` in `machines/nixos-rog/home.nix`) with the
-layout of `services.xserver.xkb.layout`. Once fcitx5 saves its settings, it
-reads its own copy in `~/.config/fcitx5/profile`, so delete that file after a
-layout change. Superwhisper adds its addon when you accept its "Better text
-insertion available" offer, and it pastes until then. fcitx5 loads the addon
-at its next start, such as the next login, and `superwhisper-fcitx5.sock` in
-`$XDG_RUNTIME_DIR` exists once it has. fcitx5's XDG autostart
-entry is hidden, so no autostart entry starts fcitx5 in niri, and Superwhisper
-pastes there. Choosing None under System Settings, Keyboard, Virtual Keyboard
-lasts only until the next Home Manager activation.
+Superwhisper types a dictation into the focused field through fcitx5, as
+[Dictation](workstations.md#dictation) describes.
 
 whisrs, from `machines/nixos-rog/whisrs.nix`, dictates Turkish offline with its
 `base` profile, which Superwhisper's offline models cannot. Meta+Alt+D starts

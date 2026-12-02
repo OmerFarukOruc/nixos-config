@@ -6,6 +6,7 @@
     ../../nixosModules/agents.nix
     ../../nixosModules/install-reports.nix
     ../../nixosModules/envfs.nix
+    ../../nixosModules/fcitx5.nix
     ../../nixosModules/nextdns.nix
     ../../nixosModules/ssh-hosts.nix
     ../../nixosModules/nixpkgs-clone.nix

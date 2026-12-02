@@ -11,6 +11,7 @@ let
   inherit (osConfig.oruc.machine) gpu;
   hasAmd = gpu == "amd" || gpu == "hybrid";
   hasNvidia = gpu == "nvidia" || gpu == "hybrid";
+  superwhisperApp = "${config.services.superwhisper.package}/share/superwhisper/app";
 in
 {
   imports = [
@@ -30,6 +31,11 @@ in
   ];
 
   services.superwhisper.enable = true;
+  xdg.dataFile."fcitx5/addon/superwhisper.conf".source =
+    pkgs.replaceVars "${superwhisperApp}/assets/fcitx5/superwhisper.conf.in"
+      {
+        LIBRARY = "${superwhisperApp}/lib/fcitx5/libsuperwhisper-fcitx5";
+      };
 
   oruc.plasma.dockLaunchers = [
     "preferred://filemanager"
