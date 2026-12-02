@@ -424,7 +424,8 @@ starts that server when none runs.
   (`machines/nixos-rog/home.nix`), with `REX_SERVER` set to the address, so
   `rex ls` there lists the sessions on the box.
 
-To check it, run `rex ls` on nixos-rog, and on the box
+To check it, run `rex whoami` on nixos-rog, which prints the caller's login,
+`over tailscale via tailnet/login-server` and `acting as omer`, and on the box
 `systemctl status rex-login-server` and `ss -Hltn 'sport = :7297'`, which must
 list the tailnet addresses only. While a client is connected,
 `rex client ls --all` as omer on the box names its login in the `principal`
