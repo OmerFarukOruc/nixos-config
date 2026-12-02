@@ -490,11 +490,11 @@
     },
     "nixpkgs_4": {
       "locked": {
-        "lastModified": 1795911899,
-        "narHash": "sha256-OKvZpNQnLc24N/vuklyiHDYmFT4ZQRb5b3Rovh1/Hkg=",
+        "lastModified": 1796087880,
+        "narHash": "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=",
         "owner": "nixos",
         "repo": "nixpkgs",
-        "rev": "e713fda5ec9fad59317d86214b1ee646a11896ea",
+        "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
         "type": "github"
       },
       "original": {
@@ -987,11 +987,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796185880,
-        "narHash": "sha256-IqmKr7My4Dr8QOVrdSjcAnFCOYtV9vOSCHCnDY+4Va0=",
+        "lastModified": 1796188368,
+        "narHash": "sha256-E8GOfGZzmQFp5fMXyL2bEpY/3rXYv3svSaC45z8TlP4=",
         "owner": "superultrainc",
         "repo": "superwhisper-linux-releases",
-        "rev": "58a6ca742cefe34d547a97882764075f6685d727",
+        "rev": "9faa36da8f1887d9a6d541165c1c85461a7ef034",
         "type": "github"
       },
       "original": {
