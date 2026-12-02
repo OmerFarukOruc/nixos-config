@@ -34,6 +34,10 @@
     };
     # No nixpkgs follows, because cache.numtide.com holds builds for its own nixpkgs.
     llm-agents.url = "github:numtide/llm-agents.nix";
+    rex = {
+      url = "https://pkgs.superlogical.com/rex/nix/preview.tar.gz";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     nvf = {
       url = "github:NotAShelf/nvf";
       inputs.nixpkgs.follows = "nixpkgs";

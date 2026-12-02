@@ -570,6 +570,23 @@
         "type": "github"
       }
     },
+    "rex": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796160584,
+        "narHash": "sha256-FNoeLvuq8uCOg+qIsPBUkjZ4+y1x/r82Z/bnY2PhQco=",
+        "type": "tarball",
+        "url": "https://pkgs.superlogical.com/rex/nix/preview/0.1.0-preview.27.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://pkgs.superlogical.com/rex/nix/preview.tar.gz"
+      }
+    },
     "root": {
       "inputs": {
         "base16": "base16",
@@ -589,6 +606,7 @@
         "nvf": "nvf",
         "plasma-manager": "plasma-manager",
         "pods": "pods",
+        "rex": "rex",
         "skills-archify": "skills-archify",
         "skills-avoid-ai-writing": "skills-avoid-ai-writing",
         "skills-caldoai": "skills-caldoai",

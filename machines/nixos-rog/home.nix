@@ -27,7 +27,14 @@ in
     ./mpv.nix
     ./oled-care.nix
     inputs.pods.homeManagerModules.default
+    inputs.rex.homeManagerModules.default
   ];
+
+  programs.rex = {
+    enable = true;
+    sshGuard = false;
+  };
+  home.sessionVariables.REX_SERVER = "http://rex.risoluto.dev:7297";
 
   services.pods = {
     enable = true;

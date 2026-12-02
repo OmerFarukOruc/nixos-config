@@ -178,6 +178,15 @@ move it, change its commit in `flake.nix`, then run
 `nix flake update kwin-effects-glass` and check that `git diff flake.lock` shows
 the new revision.
 
+The `rex` input follows the tarball of the vendor's `preview` channel:
+`nix flake update` locks the URL of the channel's newest release, and the
+changes file names that release. The vendor publishes previews without notice,
+so a release whose module no longer evaluates with devbox's options holds back
+the inputs as any failed evaluation does ([Update by hand](#update-by-hand),
+step 2), and while pkgs.superlogical.com does not answer, `nix flake update`
+fails and no input moves. A new release reaches devbox at its next hourly
+install ([Rex](devbox.md#rex)).
+
 pods builds with the Rust release that its `Cargo.toml` names in
 `rust-version` (`machines/nixos-rog/home.nix`): nixpkgs' default
 `rustPlatform` when that is new enough, or else `rustPackages_<major>_<minor>`.

@@ -14,6 +14,7 @@ in
     inputs.sops-nix.nixosModules.sops
     ./disk.nix
     ./factory-agent-files.nix
+    ./rex.nix
     ./services.nix
     ./threadsift.nix
     ../../nixosModules/agent-runtime.nix

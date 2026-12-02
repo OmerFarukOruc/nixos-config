@@ -40,6 +40,8 @@ in
 {
   security.acme.defaults.server = "https://127.0.0.1:1/dir";
 
+  services.rex.loginServer.extraListen = lib.mkForce [ ];
+
   environment.etc."server-boot/probe-image.tar".source = probeImage;
 
   environment.systemPackages = [

@@ -55,6 +55,13 @@ for svc_tool in [
 machine.succeed(f"PATH=/etc/profiles/per-user/{BOX_USER}/bin:$PATH python3 -I -c 'import yaml; from PIL import Image'")
 machine.succeed("docker compose version")
 
+machine.wait_for_unit("rex-login-server.service")
+svc_rex_accounts = svc_json.loads(machine.succeed("cat /run/secrets/rendered/rex-accounts.jsonc"))
+assert svc_rex_accounts == {
+    "version": 1,
+    "accounts": {BOX_USER: {"principals": ["tailscale:owner@example.com"]}},
+}, f"the Rex accounts file admits {svc_rex_accounts}"
+
 machine.succeed("test $(stat -c '%a' /run/secrets/cloudflare-acme-dns-token) = 400")
 machine.succeed(
     "grep -Fx test-token-not-for-cloudflare /run/secrets/cloudflare-acme-dns-token"

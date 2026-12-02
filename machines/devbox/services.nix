@@ -35,6 +35,7 @@ in
       openchamber-ui-password.sopsFile = secrets;
       opencode-server-password.sopsFile = secrets;
       herdr-web-token = userSecret;
+      rex-owner-login.sopsFile = secrets;
       cliproxy-api-key-omer = cliproxySecret "api-key-omer";
       cliproxy-api-key-friend = cliproxySecret "api-key-friend";
       cliproxy-management-key = cliproxySecret "management-key";

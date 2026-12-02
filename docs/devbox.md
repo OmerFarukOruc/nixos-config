@@ -9,6 +9,7 @@
 - [AWS certificate](#aws-certificate)
 - [Deploys](#deploys)
 - [Web names](#web-names)
+- [Rex](#rex)
 - [Containers](#containers)
 - [Agent runtime](#agent-runtime)
 - [Factory run user](#factory-run-user)
@@ -27,9 +28,10 @@ devbox is Omer's dev box, a netcup KVM guest with one 2 TiB virtio disk.
 It is the first host with `kind = "server"` in `machines/inventory.nix`: no
 login session, no workstation module, and the kernel from nixpkgs. Its files are
 `machines/devbox/` (`configuration.nix`, `disk.nix`,
-`hardware-configuration.nix`, `home.nix`, `services.nix`, `threadsift.nix`, the
-`cliproxy/` folder of the CLIProxyAPI containers and the `threadsift/` folder of
-Omer's Threadsift containers) and `nixosModules/server-access.nix`.
+`hardware-configuration.nix`, `home.nix`, `rex.nix`, `services.nix`,
+`threadsift.nix`, the `cliproxy/` folder of the CLIProxyAPI containers and the
+`threadsift/` folder of Omer's Threadsift containers) and
+`nixosModules/server-access.nix`.
 The host imports four more modules for its services: `tailnet-web.nix`,
 `rootless-containers.nix`, `agent-runtime.nix` and `envfs.nix`. Its record sets
 `features.streamedDesktop`, which turns on `nixosModules/streamed-desktop.nix`
@@ -102,9 +104,10 @@ sops-nix decrypts `secrets/devbox.yaml`, `secrets/devbox-acme.yaml`,
 `/etc/ssh/ssh_host_ed25519_key`. The first boot needs that key in place, because
 the network file and both password hashes come from the first file, the Cloudflare
 token for the certificates from the second, the OpenChamber and OpenCode server
-passwords, the herdr web UI's token and the Infisical Agent's client id, client
-secret and project id from the third, CLIProxyAPI's keys, its Cloudflare DNS
-token, its Tailscale auth key and its share host from the fourth, and Threadsift's
+passwords, the herdr web UI's token, the Tailscale login that Rex admits and
+the Infisical Agent's client id, client secret and project id from the third,
+CLIProxyAPI's keys, its Cloudflare DNS token, its Tailscale auth key and its
+share host from the fourth, and Threadsift's
 tunnel connector token, secret key, setup code and Claude Code token from the
 fifth. `machines/devbox/services.nix` declares the secrets of the last three
 files. On the box, `sudo` with that key decrypts and edits all five without Omer's
@@ -366,6 +369,66 @@ everywhere and connects from the tailnet only.
   timer ran daily. A wrong token fails at Cloudflare before Let's Encrypt
   validates anything, so the retries do not reach its limit for failed
   validations.
+
+## Rex
+
+[Rex](https://www.superlogical.com/rex/docs/) is a terminal multiplexer whose
+server keeps the sessions; its iPhone app and its `rex` command connect to that
+server. `machines/devbox/rex.nix` runs Rex's login server
+(`rex-login-server.service`, a root process) from the `rex` flake input, which
+packages the vendor's prebuilt release of the `preview` channel. The login
+server asks the host's tailscaled who is calling, and hands the connection to a
+Rex server that runs as the account its accounts file gives that caller. It
+starts that server when none runs.
+
+- The address is `http://rex.risoluto.dev:7297`. The listener
+  (`tailnet://:7297`) binds the box's tailnet addresses only and speaks plain
+  HTTP, which Tailscale encrypts. `rex.risoluto.dev` has a public, DNS-only A
+  record to the tailnet address, kept outside this repository like the
+  [web names](#web-names). `http://devbox.<tailnet-name>.ts.net:7297` reaches
+  the same listener.
+- Rex has no password and no key of its own: the Tailscale login of the caller
+  is the login. The accounts file admits one Tailscale login, as omer. The sops
+  template `rex-accounts.jsonc` renders it from `rex-owner-login` in
+  `secrets/devbox-services.yaml`, so the login stays out of this repository,
+  and a changed secret reloads the login server (`reloadUnits`), which closes
+  the connections that lost their access. A tagged device never matches a
+  person's login. nixos-desktop, which carries a tag, does not get that far:
+  the tailnet policy drops its connection to port 7297, so `rex ls` from it
+  times out. A `tailscale:tag:<name>` principal in the template admits every
+  device that carries that tag
+  ([Accounts File](https://www.superlogical.com/rex/docs/linux/login-server#accounts-file)).
+- Rex is not one of the web names. A request that Caddy forwards comes from
+  loopback, so Rex could not tell the callers apart, and the login server
+  admits such a caller only to an account that lists `anonymous`.
+- The accounts file guards the network listener, not the sessions. The Rex
+  server of omer is omer's own, so every process that runs as omer reaches it
+  through its Unix socket, and so does everyone who logs in as omer
+  ([Access](#access)).
+- Every device that the tailnet policy lets reach the box can open a connection
+  to port 7297. The login server refuses it unless the accounts file lists its
+  login.
+- The login server exits with `this host has no tailnet addresses` when it
+  starts before Tailscale has an address. The unit therefore runs
+  `tailscale wait` first (`ExecStartPre`), which blocks until the address is
+  there, for at most the unit's start timeout (systemd's default, 90 s). When
+  Tailscale has no address by then, the unit fails and systemd starts it again
+  5 s later, and a deploy whose switch meets that failure rolls back.
+- The input moves with the other inputs ([updates.md](updates.md#other-inputs)).
+  A deploy with a new Rex restarts the login server; omer's Rex server keeps its
+  old version until its sessions end
+  ([How It Works](https://www.superlogical.com/rex/docs/linux/login-server#how-it-works)).
+- Clients: Rex for iOS on a phone that runs the Tailscale app, with the address
+  above as its remote host. Rex has no Linux app in testing, so nixos-rog gets
+  the `rex` command from Rex's Home Manager module
+  (`machines/nixos-rog/home.nix`), with `REX_SERVER` set to the address, so
+  `rex ls` there lists the sessions on the box.
+
+To check it, run `rex ls` on nixos-rog, and on the box
+`systemctl status rex-login-server` and `ss -Hltn 'sport = :7297'`, which must
+list the tailnet addresses only. While a client is connected,
+`rex client ls --all` as omer on the box names its login in the `principal`
+column; without `--all` the list leaves out command-line clients.
 
 ## Containers
 
@@ -1256,7 +1319,11 @@ that file and the two password hashes the build adds (`omer-password-hash`,
 would otherwise time out 900 s after boot, because sops-install-secrets
 installs no secret when one key is missing, and the network template then gets
 no address. A NixOS module that only the test machine loads, such as a stub of
-an external service, goes in `ci/server-boot/modules/`.
+an external service, goes in `ci/server-boot/modules/`. The test machine has no
+tailnet address, so `ci/server-boot/modules/services.nix` starts
+[Rex](#rex)'s login server without its tailnet listener, and the checks wait
+for the unit and compare the accounts file that the sops template renders with
+the test login.
 
 `ci/server-boot/modules/sops.nix` gives the test machine a sops file with test
 values under the real key names, encrypted for an SSH key that the build makes,
@@ -1360,6 +1427,11 @@ off to a desktop's daemon stops as `inactive` and leaves both lists empty
 - **The hourly install.** `nixos-upgrade.service` switches with no rollback
   timer, session check or SSH check, so a unit that fails after its switch
   stays failed.
+- **Rex's tailnet listener.** The test machine's tailscaled is logged out, so
+  the VM starts the login server without the listener on port 7297, and so
+  without `tailscale wait`. After a deploy, `ss -Hltn 'sport = :7297'` on the
+  box and a `rex ls` from nixos-rog show that the listener answers
+  ([Rex](#rex)).
 - **A unit that fails only at boot.** Nothing rolls back after the night
   reboot ([Deploy to a server](deploy.md#deploy-to-a-server)).
 - **The night reboot.** No test reboots for a kernel change or checks the
