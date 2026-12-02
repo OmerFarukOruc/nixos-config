@@ -388,15 +388,20 @@ starts that server when none runs.
   [web names](#web-names). `http://devbox.<tailnet-name>.ts.net:7297` reaches
   the same listener.
 - Rex has no password and no key of its own: the Tailscale login of the caller
-  is the login. The accounts file admits one Tailscale login, as omer. The sops
+  is the login. The accounts file admits one Tailscale login and one tag,
+  `tag:desktop-relay`, both as omer. The sops
   template `rex-accounts.jsonc` renders it from `rex-owner-login` in
   `secrets/devbox-services.yaml`, so the login stays out of this repository,
   and a changed secret reloads the login server (`reloadUnits`), which closes
   the connections that lost their access. A tagged device never matches a
-  person's login. nixos-desktop, which carries a tag, does not get that far:
-  the tailnet policy drops its connection to port 7297, so `rex ls` from it
-  times out. A `tailscale:tag:<name>` principal in the template admits every
-  device that carries that tag
+  person's login, so nixos-desktop, the only device with `tag:desktop-relay`,
+  comes in through the `tailscale:tag:desktop-relay` principal, which admits
+  every device that carries that tag. The tailnet policy, in the Tailscale
+  admin console, grants that tag TCP 7297 on the box, with an `accept` test
+  for it; Omer's own devices reach the port through the grant that lets
+  members reach every device. A caller that the accounts file does not list
+  gets `server refused the connection: <principal> is not in the account
+  policy`
   ([Accounts File](https://www.superlogical.com/rex/docs/linux/login-server#accounts-file)).
 - Rex is not one of the web names. A request that Caddy forwards comes from
   loopback, so Rex could not tell the callers apart, and the login server
@@ -405,9 +410,9 @@ starts that server when none runs.
   server of omer is omer's own, so every process that runs as omer reaches it
   through its Unix socket, and so does everyone who logs in as omer
   ([Access](#access)).
-- Every device that the tailnet policy lets reach the box can open a connection
-  to port 7297. The login server refuses it unless the accounts file lists its
-  login.
+- A client needs the tailnet policy's access to TCP 7297 on the box and a login
+  or tag that the accounts file lists. The login server refuses any other
+  caller that reaches the port.
 - The login server exits with `this host has no tailnet addresses` when it
   starts before Tailscale has an address. The unit therefore runs
   `tailscale wait` first (`ExecStartPre`), which blocks until the address is
@@ -418,13 +423,26 @@ starts that server when none runs.
   A deploy with a new Rex restarts the login server; omer's Rex server keeps its
   old version until its sessions end
   ([How It Works](https://www.superlogical.com/rex/docs/linux/login-server#how-it-works)).
-- Clients: Rex for iOS on a phone that runs the Tailscale app, with the address
-  above as its remote host. Rex has no Linux app in testing, so nixos-rog gets
-  the `rex` command from Rex's Home Manager module
-  (`machines/nixos-rog/home.nix`), with `REX_SERVER` set to the address, so
-  `rex ls` there lists the sessions on the box.
+- Clients: Rex for iOS on a phone that runs the Tailscale app. On 2026-12-03 the
+  app refused `http://rex.risoluto.dev:7297` with "Couldn't establish a secure
+  connection" and no request reached the login server; whether it accepts the
+  `ts.net` address is not checked. Rex has no Linux app in testing, so
+  nixos-desktop, nixos-rog and omer on the box get the `rex` command from
+  `home-manager/modules/rex.nix`: Rex's Home Manager module, shell completion
+  generated from `rex completion`, and, on a host without the login server,
+  `REX_SERVER` set to the address, so `rex ls` there lists the sessions on
+  the box.
+- Agents: `rex skill setup`, run once in each account, writes the skill
+  `rex` and a `SessionStart` hook. By default the skill goes into
+  `~/.claude/skills` and `~/.agents/skills` and the hook into
+  `~/.claude/settings.json` and `~/.codex/hooks.json`; `CLAUDE_CONFIG_DIR`
+  and `CODEX_HOME` name other folders, and `rex skill setup --dry-run` prints
+  the paths in use. The hook
+  tells an agent which Rex session and terminal it runs in. Codex skips the
+  hook until `/hooks` approves it. `rex skill status` shows what is installed.
 
-To check it, run `rex whoami` on nixos-rog, which prints the caller's login,
+To check it, run `rex whoami` on nixos-rog, which prints the caller's login
+(on nixos-desktop `tag:desktop-relay`),
 `over tailscale via tailnet/login-server` and `acting as omer`, and on the box
 `systemctl status rex-login-server` and `ss -Hltn 'sport = :7297'`, which must
 list the tailnet addresses only. While a client is connected,

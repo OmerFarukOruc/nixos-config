@@ -16,6 +16,7 @@ in
       version = 1;
       accounts.${config.oruc.machine.user}.principals = [
         "tailscale:${config.sops.placeholder.rex-owner-login}"
+        "tailscale:tag:desktop-relay"
       ];
     };
     reloadUnits = [ "rex-login-server.service" ];

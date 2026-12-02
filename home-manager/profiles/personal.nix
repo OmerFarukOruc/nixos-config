@@ -46,6 +46,7 @@ in
     ../modules/app-themes.nix
     ../modules/gaming.nix
     ../modules/playwright.nix
+    ../modules/rex.nix
     inputs.superwhisper.homeManagerModules.default
   ];
 

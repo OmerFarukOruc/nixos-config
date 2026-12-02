@@ -57,9 +57,10 @@ machine.succeed("docker compose version")
 
 machine.wait_for_unit("rex-login-server.service")
 svc_rex_accounts = svc_json.loads(machine.succeed("cat /run/secrets/rendered/rex-accounts.jsonc"))
+svc_rex_accounts["accounts"][BOX_USER]["principals"].sort()
 assert svc_rex_accounts == {
     "version": 1,
-    "accounts": {BOX_USER: {"principals": ["tailscale:owner@example.com"]}},
+    "accounts": {BOX_USER: {"principals": ["tailscale:owner@example.com", "tailscale:tag:desktop-relay"]}},
 }, f"the Rex accounts file admits {svc_rex_accounts}"
 
 machine.succeed("test $(stat -c '%a' /run/secrets/cloudflare-acme-dns-token) = 400")

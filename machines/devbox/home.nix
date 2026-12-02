@@ -102,6 +102,7 @@ in
     ../../home-manager/modules/claude-tools.nix
     ../../home-manager/modules/openrouter-free-guardrail.nix
     ../../home-manager/modules/playwright.nix
+    ../../home-manager/modules/rex.nix
   ];
 
   home.packages = [
