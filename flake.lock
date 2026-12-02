@@ -556,16 +556,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1796062867,
-        "narHash": "sha256-mD2czLv7SIm4XXCPYvvs8bhiV5ydMSxEY5kfMIIGzdU=",
+        "lastModified": 1796211707,
+        "narHash": "sha256-Tyw4EHU5Jwl8vBVhzdentze5fYKEUyESsNJoEb/LT1c=",
         "owner": "superultrainc",
         "repo": "pods",
-        "rev": "1ed28707139a4bac87fc09cd7ce119967e7662a8",
+        "rev": "4ac167303d254294b7e95333223d940ce3c6ff54",
         "type": "github"
       },
       "original": {
         "owner": "superultrainc",
-        "ref": "v1.0.0",
+        "ref": "v1.0.1",
         "repo": "pods",
         "type": "github"
       }

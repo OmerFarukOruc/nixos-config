@@ -36,9 +36,17 @@ in
       rustPlatform = podsRustPlatform;
     };
   };
-  # The pods module defines this entry without a source while its GNOME
-  # extension is off, and Home Manager reads only enabled entries.
-  xdg.dataFile."gnome-shell/extensions/pods@superwhisper.com".enable = false;
+
+  # pods 1.0.1 dropped these limits so podsd starts where user namespaces lack
+  # capabilities (https://github.com/superultrainc/pods/pull/84); NixOS has no
+  # such restriction, and podsd ran with them through 1.0.0.
+  xdg.configFile."systemd/user/podsd.service.d/sandbox.conf".text = ''
+    [Service]
+    CapabilityBoundingSet=
+    ProtectKernelModules=yes
+    ProtectKernelLogs=yes
+    ProtectClock=yes
+  '';
 
   oruc.deskflow.role = "client";
 
