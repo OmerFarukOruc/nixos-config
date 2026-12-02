@@ -3,10 +3,10 @@
   llm-agents,
 }:
 let
-  version = "2.0.6";
+  version = "2.0.7";
   src = fetchurl {
     url = "https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/agent-host-${version}-linux-x86_64";
-    hash = "sha256-Gi//KQct3aI1YtlILeYsNBKOPTSgJ1ZS7rA5EFLeaTM=";
+    hash = "sha256-3E+QCVQZGmH5QF1wWjl68NKgZW2fiMxjlyTruAmeg9w=";
   };
   passthru.releasePointer = "https://storage.googleapis.com/grok-build-public-artifacts/cli/unified";
 in
