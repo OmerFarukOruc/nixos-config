@@ -175,7 +175,12 @@ config (`home-manager/profiles/personal.nix`).
 
 Home Manager also adds `~/.claude/skills/claude-code-home-manager`, a plugin
 that gives Claude Code the `nixos` MCP server from
-`home-manager/modules/applications.nix`. The same
+`home-manager/modules/applications.nix` and, on nixos-desktop and nixos-rog,
+the `a11y` and `axe` MCP servers from `home-manager/profiles/personal.nix`.
+Both run accessibility audits in nixpkgs' Chromium and start through
+`npx` at a pinned version: `a11y` is the npm package `a11y-mcp`, and `axe` is
+Deque's `axe-mcp-server`, which reads `AXE_API_KEY` from the folder `/axe-mcp`
+of the Infisical project `personal-secrets` through `infisical run`. The same
 server list is in `~/.config/mcp/mcp.json`. The plugin also starts the
 `typescript` language server from nixpkgs' `typescript-language-server` and the
 `python` one, `ty server`, from nixpkgs' `ty`

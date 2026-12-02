@@ -12,6 +12,25 @@ let
   hasAmd = gpu == "amd" || gpu == "hybrid";
   hasNvidia = gpu == "nvidia" || gpu == "hybrid";
   superwhisperApp = "${config.services.superwhisper.package}/share/superwhisper/app";
+  chromiumExe = lib.getExe pkgs.chromium;
+  a11yMcp = pkgs.writeShellApplication {
+    name = "a11y-mcp";
+    runtimeInputs = [ pkgs.nodejs ];
+    text = "exec npx -y a11y-mcp@1.1.1";
+  };
+  axeMcp = pkgs.writeShellApplication {
+    name = "axe-mcp-server";
+    runtimeInputs = [
+      pkgs.infisical
+      pkgs.nodejs
+    ];
+    text = ''
+      exec infisical run \
+        --projectId "''${INFISICAL_PERSONAL_SECRETS_PROJECT:?is unset, so the axe MCP server cannot read AXE_API_KEY from Infisical}" \
+        --domain https://eu.infisical.com --env secrets --path /axe-mcp --silent \
+        -- npx -y axe-mcp-server@1.9.1
+    '';
+  };
 in
 {
   imports = [
@@ -126,6 +145,20 @@ in
         '';
       })
     ];
+
+  programs.mcp.servers = {
+    a11y = {
+      command = lib.getExe a11yMcp;
+      env = {
+        PUPPETEER_EXECUTABLE_PATH = chromiumExe;
+        PUPPETEER_SKIP_DOWNLOAD = "true";
+      };
+    };
+    axe = {
+      command = lib.getExe axeMcp;
+      env.AXE_CHROME_PATH = chromiumExe;
+    };
+  };
 
   home.file.".oracle/config.json" = {
     text = builtins.toJSON {
