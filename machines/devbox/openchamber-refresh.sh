@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-usage="usage: openchamber-refresh OPENCHAMBER_PACKAGE OPENCHAMBER_PORT"
+usage="usage: openchamber-refresh OPENCHAMBER_PACKAGE OPENCHAMBER_PORT HARNESS_ENV_FILE"
 package=${1:?$usage}
 chamber_port=${2:?$usage}
+harness_env=${3:?$usage}
 unit=openchamber.service
 policy=/etc/openchamber/policy.json
 
@@ -55,8 +56,23 @@ if [[ $running != "$wanted" ]]; then
   stale+=("OpenCode $(jq -r .version <<<"$info") runs from $running instead of $wanted")
 fi
 
+if [[ -r $harness_env ]]; then
+  declare -A opencode_env
+  while IFS= read -r -d '' pair; do
+    opencode_env[${pair%%=*}]=${pair#*=}
+  done <"/proc/$opencode_pid/environ"
+  while IFS='=' read -r name value || [[ -n $name ]]; do
+    [[ $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ && ! -v $name ]] || continue
+    if [[ ${opencode_env[$name]-} != "$value" ]]; then
+      stale+=("OpenCode runs without the $name of $harness_env")
+    fi
+  done <"$harness_env"
+else
+  echo "Not compared: $harness_env is not readable."
+fi
+
 if ((${#stale[@]} == 0)); then
-  echo "OpenChamber and its OpenCode run the installed versions."
+  echo "OpenChamber and its OpenCode run the installed versions and environment."
   exit 0
 fi
 printf -v reason '%s; ' "${stale[@]}"

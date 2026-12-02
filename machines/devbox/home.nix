@@ -12,6 +12,7 @@ let
   herdrWebUi = pkgs.callPackage ../../pkgs/herdr-web-ui.nix { };
   openchamberWeb = pkgs.callPackage ../../pkgs/openchamber-web.nix { };
   openchamberPort = 3000;
+  openchamberHarnessEnv = "%t/infisical-agent/openchamber.env";
   stayGreen = pkgs.callPackage ../../pkgs/stay-green.nix { src = inputs.stay-green; };
   ampInstall = pkgs.writeShellApplication {
     name = "amp-install";
@@ -126,12 +127,21 @@ in
   systemd.user.services.openchamber = {
     Unit = {
       Description = "OpenChamber web UI for OpenCode (loopback only)";
-      After = [ "network-online.target" ];
-      Wants = [ "network-online.target" ];
+      After = [
+        "network-online.target"
+        "infisical-agent.service"
+      ];
+      Wants = [
+        "network-online.target"
+        "infisical-agent.service"
+      ];
       X-SwitchMethod = "keep-old";
     };
     Service = {
-      EnvironmentFile = osConfig.sops.templates."openchamber.env".path;
+      EnvironmentFile = [
+        "-${openchamberHarnessEnv}"
+        osConfig.sops.templates."openchamber.env".path
+      ];
       ExecStart = "${lib.getExe pkgs.zsh} -c 'exec ${lib.getExe openchamberWeb} --port ${toString openchamberPort} --host 127.0.0.1 --foreground'";
       WorkingDirectory = "${home}/Desktop/workspace";
       Restart = "on-failure";
@@ -141,15 +151,15 @@ in
   };
 
   systemd.user.services.openchamber-refresh = {
-    Unit.Description = "Restart OpenChamber into its installed version once no OpenCode session runs";
+    Unit.Description = "Restart OpenChamber into its installed version and environment once no OpenCode session runs";
     Service = {
       Type = "oneshot";
       EnvironmentFile = osConfig.sops.templates."openchamber.env".path;
-      ExecStart = "${lib.getExe openchamberRefresh} ${openchamberWeb} ${toString openchamberPort}";
+      ExecStart = "${lib.getExe openchamberRefresh} ${openchamberWeb} ${toString openchamberPort} ${openchamberHarnessEnv}";
     };
   };
   systemd.user.timers.openchamber-refresh = {
-    Unit.Description = "Check every 10 minutes whether OpenChamber runs its installed version";
+    Unit.Description = "Check every 10 minutes whether OpenChamber runs its installed version and environment";
     Timer.OnCalendar = "*:0/10";
     Install.WantedBy = [ "timers.target" ];
   };

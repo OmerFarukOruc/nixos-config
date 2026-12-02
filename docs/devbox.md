@@ -502,8 +502,9 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   provider and Grok Build worker alone (`X-SwitchMethod = "keep-old"`), so the new
   version starts at their next restart; `openchamber-refresh.timer` below
   makes that restart for OpenChamber. Their secrets, except the orb
-  provider's token below, come from `services.nix`; after a secret changes,
-  restart the user service, because sops-nix restarts only system units.
+  provider's token and OpenChamber's provider keys below, come from
+  `services.nix`; after a secret changes, restart the user service, because
+  sops-nix restarts only system units.
   `configuration.nix` writes Amp's `/etc/ampcode/managed-settings.json`, which
   Amp reads above its user settings. It sets `amp.remoteThreadCreation.enabled`,
   so ampcode.com can open threads on the box, and `amp.updates.mode` to
@@ -569,10 +570,27 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   is `journalctl --user -u amp-orb-provider`. OpenChamber and OpenCode keep
   their own settings files, which they write themselves; nothing copies them
   elsewhere, so a reinstall starts them from their defaults.
-- `openchamber-refresh.timer` restarts OpenChamber into its installed version.
-  Every 10 minutes `machines/devbox/openchamber-refresh.sh` checks whether
-  OpenChamber runs a store path other than its unit's, or its OpenCode server
-  one other than the binary that `/etc/openchamber/policy.json` names. It
+  `openchamber.service` also reads `%t/infisical-agent/openchamber.env`, the
+  Infisical folder `/harness/openchamber` as the Infisical Agent below writes
+  it, so each record there is an environment variable of OpenChamber and of
+  the OpenCode server it starts. The folder holds provider keys, such as
+  `EXPLABS_API_KEY`, which an OpenCode provider names in the `env` list of
+  its entry in OpenCode's own settings file. The unit reads the sops file
+  after it, so a record named like one of the two passwords changes nothing.
+  A value is one line without a quote or a backslash, because systemd would
+  rewrite it. The unit wants the agent and starts after it, and starts without
+  the file when the agent has not written it. systemd reads the file only when
+  the unit starts, so a new or changed record reaches OpenCode at the next
+  restart, which `openchamber-refresh.timer` below makes.
+- `openchamber-refresh.timer` restarts OpenChamber into its installed version
+  and environment. Every 10 minutes `machines/devbox/openchamber-refresh.sh`
+  checks whether OpenChamber runs a store path other than its unit's, its
+  OpenCode server one other than the binary that `/etc/openchamber/policy.json`
+  names, or that server lacks a record of
+  `%t/infisical-agent/openchamber.env` or holds another value for it. That
+  comparison leaves out a name the run's own environment holds, which covers
+  the sops file's two passwords, and a run that cannot read the file says so
+  and skips the comparison. It
   restarts `openchamber.service` only when OpenCode's `/api/session/active`
   lists no session and no process in the unit has a terminal, which covers
   OpenChamber's terminal panes. It waits while OpenChamber reports its OpenCode
@@ -636,12 +654,16 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `machines/devbox/services.nix` renders, so the project id stays out of this
   repository. It logs in with the machine identity's universal-auth client id
   and secret, keeps the access token in `$XDG_RUNTIME_DIR/infisical-agent/token`,
-  and writes the folder `/harness/openrouter-guardrail` as
-  `openrouter-guardrail.env` next to it, checking for changes every 5 minutes
-  (the agent's default). The config names both files relative to the unit's
-  `WorkingDirectory`, which is that folder. The unit counts as started only once
-  the env file exists (`ExecStartPost`, at most 60 s), so a unit ordered after
-  it finds the file. The folder is mode 0700 and the files 0600
+  and writes two folders as env files next to it,
+  `/harness/openrouter-guardrail` as `openrouter-guardrail.env` and
+  `/harness/openchamber` as `openchamber.env` (`harnessEnvFile` in
+  `services.nix`), checking for changes every 5 minutes (the agent's default).
+  An empty folder gives an empty file. The config names these files relative
+  to the unit's `WorkingDirectory`, which is that folder. The unit counts as
+  started only once `openrouter-guardrail.env` holds a record
+  (`ExecStartPost`, at most 60 s), so a unit ordered after it finds that
+  file; `openchamber.env` is not part of that check, so a fault in its folder
+  leaves the agent and the guardrail's file alone. The folder is mode 0700 and the files 0600
   (`RuntimeDirectoryMode`, `UMask`), and systemd deletes them when the unit
   stops. A change to the config restarts the unit (`X-Restart-Triggers`); a
   rotated client secret in sops needs `systemctl --user restart infisical-agent`.

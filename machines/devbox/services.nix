@@ -14,6 +14,14 @@ let
     inherit key;
     owner = user;
   };
+  harnessEnvFile = folder: {
+    template-content = ''
+      {{- with listSecrets "${placeholder.infisical-project-id}" "secrets" "/harness/${folder}" }}{{ range . }}
+      {{ .Key }}={{ .Value }}
+      {{- end }}{{ end -}}
+    '';
+    destination-path = "${folder}.env";
+  };
   threadsiftUser = config.users.users.threadsift.name;
   threadsiftSecret = key: {
     sopsFile = threadsift;
@@ -59,15 +67,9 @@ in
             config.path = "token";
           }
         ];
-        templates = [
-          {
-            template-content = ''
-              {{- with listSecrets "${placeholder.infisical-project-id}" "secrets" "/harness/openrouter-guardrail" }}{{ range . }}
-              {{ .Key }}={{ .Value }}
-              {{- end }}{{ end }}
-            '';
-            destination-path = "openrouter-guardrail.env";
-          }
+        templates = map harnessEnvFile [
+          "openrouter-guardrail"
+          "openchamber"
         ];
       };
     };
