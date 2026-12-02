@@ -289,7 +289,6 @@ assert lib.assertMsg (badCurves == [ ] && fanSetBad == [ ])
     binds {
         XF86Launch3 { spawn "${asusctl}" "aura" "effect" "--next-mode"; }
         Mod+Shift+S { screenshot; }
-        Mod+Alt+D { spawn "whisrs" "toggle"; }
     }
   '';
 

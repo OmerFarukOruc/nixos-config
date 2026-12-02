@@ -25,7 +25,6 @@
     ../../nixosModules/nixpkgs-clone.nix
     ./powertop.nix
     ./profile-sync.nix
-    ./whisrs.nix
     ../../nixosModules/via-devbox.nix
     ./zapret2.nix
   ];

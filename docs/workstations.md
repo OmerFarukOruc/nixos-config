@@ -101,8 +101,8 @@ again, so pause it again after each reboot. Every rollback recipe in
 
 cache.nixos.org does not hold the packages that come from this flake's own
 inputs, overlays or settings, such as pods, DankMaterialShell (DMS),
-Deskflow, the Glass KWin effect and Qt style, linctl, whisrs and the
-sddm-astronaut login theme. Each host compiles them itself when an update changes them. It
+Deskflow, the Glass KWin effect and Qt style, linctl and the sddm-astronaut
+login theme. Each host compiles them itself when an update changes them. It
 also compiles the modules it builds against the CachyOS kernel
 ([The kernel](updates.md#the-kernel)).
 
