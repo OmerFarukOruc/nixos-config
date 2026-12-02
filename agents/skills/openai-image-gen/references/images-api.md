@@ -23,6 +23,35 @@ For requests beyond the PNG helper, use the official SDK on the selected API pro
 - For an animated GIF, use generations or edits and the guide’s GIF-specific sizes, frame count, and frame duration. Inspect the animation and loop.
 - For a markup-guided edit, supply a transparent PNG overlay matching the first image’s dimensions. A mask identifies a region through its alpha channel. Describe the change and what to preserve. Omit `input_fidelity` on Images 2.6 edits.
 
+## Maximum resolutions by aspect ratio
+
+Use `quality=max` for the highest rendering quality. Keep explicit pixel dimensions when supplied. Under the [Images API still-image limits](https://developers.openai.com/api/docs/guides/image-generation), the following nine canvases use the full 8,294,400 pixels. Each edge is divisible by 16 and at most 3840 pixels. The longer edge can be at most three times the shorter edge.
+
+| Ratio | Full-budget canvas | Rotated canvas |
+| --- | --- | --- |
+| 1:1 | 2880×2880 | Same |
+| 100:81 | 3200×2592 | 2592×3200 |
+| 36:25 | 3456×2400 | 2400×3456 |
+| 25:16 | 3600×2304 | 2304×3600 |
+| 16:9 | 3840×2160 | 2160×3840 |
+
+When the destination calls for a particular shape, use the largest canvas at that exact ratio. Common shapes have these maxima.
+
+| Landscape ratio | Maximum width × height | Portrait ratio | Maximum width × height |
+| --- | --- | --- | --- |
+| 1:1 (square) | 2880×2880 | 1:1 | 2880×2880 |
+| 5:4 | 3200×2560 | 4:5 | 2560×3200 |
+| 4:3 | 3264×2448 | 3:4 | 2448×3264 |
+| 3:2 | 3504×2336 | 2:3 | 2336×3504 |
+| 16:10 | 3584×2240 | 10:16 | 2240×3584 |
+| 5:3 | 3680×2208 | 3:5 | 2208×3680 |
+| 16:9 | 3840×2160 | 9:16 | 2160×3840 |
+| 2:1 | 3840×1920 | 1:2 | 1920×3840 |
+| 21:9 | 3808×1632 | 9:21 | 1632×3808 |
+| 3:1 | 3840×1280 | 1:3 | 1280×3840 |
+
+For a display, derive the ratio from its native pixel dimensions. For any custom ratio, reduce it to lowest terms `a:b` first (for example, 21:9 becomes 7:3). Consider sizes `(16 × a × k) × (16 × b × k)` for positive integers `k`. Choose the largest that meets the edge, aspect-ratio, and total-pixel limits in the skill. If none fits, explain the constraint and offer the nearest supported shape.
+
 ## 4K Sunburst cost comparison
 
 Two standard Images API generations on 2026-11-24 used Sunburst, an identical text-only prompt for a vintage camera, high complexity, and opaque PNG output. Both PNGs measured 3840×2160 (8,294,400 pixels), and each response reported the requested quality.
