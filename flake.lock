@@ -781,11 +781,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1796177559,
-        "narHash": "sha256-5amMXi3R5KrrERfGLTyaarWoiMFKlnP4ZUiX8X++s3s=",
+        "lastModified": 1796185908,
+        "narHash": "sha256-5UqLj8771SSKSXFazP2yQGWJC2++rqQRLCpiKzRQ+3Q=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "f27848167033195cd3ba0af880175f52387f3794",
+        "rev": "b5394650b94dbf5e6d03baa8765070bff6aa8d86",
         "type": "github"
       },
       "original": {
@@ -987,11 +987,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796064157,
+        "lastModified": 1796185880,
         "narHash": "sha256-IqmKr7My4Dr8QOVrdSjcAnFCOYtV9vOSCHCnDY+4Va0=",
         "owner": "superultrainc",
         "repo": "superwhisper-linux-releases",
-        "rev": "900cdef6fcb1a3b14e6a748f8cf0b9ab6c1d08c8",
+        "rev": "58a6ca742cefe34d547a97882764075f6685d727",
         "type": "github"
       },
       "original": {
