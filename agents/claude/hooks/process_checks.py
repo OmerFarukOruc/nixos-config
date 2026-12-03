@@ -160,7 +160,8 @@ PROCESS_MATCH_SCRIPT_REASON = (
 SUBAGENT_REASON = (
     "A subagent runs every command in the foreground: when it ends its turn while its own background call runs, it "
     "sits idle and the completion notice goes to the parent session. Run this call again without run_in_background; "
-    "split a command longer than the Bash tool's 600000 ms limit into slices that each fit.")
+    "split a command that runs longer than 150 s into slices of up to 150 s, because Claude Code moves a subagent's "
+    "foreground Bash call to the background after 180 s.")
 AMP_REASON = (
     "This call already runs in the background, and its `&` makes the call end at once, so the completion notice "
     "would arrive before the work ends. Drop the `&` and let the command run in the foreground of this background "
