@@ -5,8 +5,12 @@ import type { RunRecord } from '../types'
 
 export const SESSION_ID = '11111111-1111-4111-8111-111111111111'
 export const RUNS_DIR = '/home/t/.local/state/enhance/runs'
+export const TRANSCRIPT = `/home/t/.claude/projects/-work/${SESSION_ID}.jsonl`
 export const HELD = Symbol('a copy turn that runs until the mod stops it')
 const TICK_MS = 1000
+const COPY_FILES_ROOT = '/tmp/agents/'
+
+export type Said = { role: 'user' | 'assistant'; text: string; toolUses: [] }
 
 export type Script = {
   replies: readonly (string | typeof HELD)[]
@@ -17,6 +21,9 @@ export type Script = {
   files?: Readonly<Record<string, string>>
   placeRefusal?: string
   turns?: number
+  messages?: readonly Said[]
+  transcriptPath?: string
+  settings?: Readonly<Record<string, unknown>>
 }
 
 export type Seen = {
@@ -27,6 +34,7 @@ export type Seen = {
   registered: { name: string; immediate: boolean | undefined }[]
   copied: string[]
   written: Map<string, string>
+  handed: Map<string, string>
   toasts: string[]
   notified: string[]
   submitted: string[]
@@ -49,6 +57,7 @@ export function stubSession(on: On, script: Script): Seen {
     registered: [],
     copied: [],
     written: new Map(Object.entries(script.files ?? {})),
+    handed: new Map(),
     toasts: [],
     notified: [],
     submitted: [],
@@ -66,7 +75,9 @@ export function stubSession(on: On, script: Script): Seen {
   on('session.cwd', () => ({ value: '/work' }))
   on('session.model', () => ({ value: 'claude-test-1' }))
   on('session.turns', () => ({ value: script.turns ?? 0 }))
-  on('settings.read', () => ({ value: {} }))
+  on('session.messages', () => ({ value: [...(script.messages ?? [])] }))
+  on('session.info', () => ({ value: { transcriptPath: script.transcriptPath ?? TRANSCRIPT } }))
+  on('settings.read', () => ({ value: script.settings ?? {} }))
   on('fs.exists', (_, e) => ({ value: script.exists?.(e.path) ?? (e.path === '/work' || e.path === RUNS_DIR) }))
   on('fs.write', (_, e) => {
     seen.written.set(e.path, e.text)
@@ -86,8 +97,12 @@ export function stubSession(on: On, script: Script): Seen {
   on('process.run', (_, e) => {
     seen.ran.push(e.argv)
     if (e.argv[0] === 'rm') {
-      for (const path of e.argv.slice(e.argv.indexOf('--') + 1)) {
-        seen.written.delete(path)
+      for (const removed of e.argv.slice(e.argv.indexOf('--') + 1)) {
+        for (const path of [...seen.written.keys()]) {
+          if (path === removed || path.startsWith(`${removed}/`)) {
+            seen.written.delete(path)
+          }
+        }
       }
     }
 
@@ -95,6 +110,11 @@ export function stubSession(on: On, script: Script): Seen {
   })
   on('process.spawn', async function* (_, e) {
     seen.spawned.push({ argv: e.argv, input: e.input })
+    for (const [path, text] of seen.written) {
+      if (path.startsWith(COPY_FILES_ROOT)) {
+        seen.handed.set(path, text)
+      }
+    }
     const reply = replies.shift() ?? ''
     while (reply === HELD) {
       await seen.clock.sleep(TICK_MS)

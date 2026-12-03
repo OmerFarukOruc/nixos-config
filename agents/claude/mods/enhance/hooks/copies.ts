@@ -1,7 +1,7 @@
 import type { EngineInterface, ProcessRunInit, ProcessRunResult } from 'claude-code'
 
 import { plainCause } from './failures'
-import type { Receiver, Spent } from '../types'
+import type { Spent } from '../types'
 import { HEADLESS_START, NOTHING_SPENT, endHeadless, headlessResultOf, isSessionId, plus, readHeadless } from './reply'
 
 export type Turn = { kind: 'reply'; text: string } | { kind: 'failed'; reason: string; notes: string } | { kind: 'cancelled' }
@@ -12,7 +12,7 @@ export type Writer = { model: string; effort: string; turnMs: number }
 
 export type Copy = {
   send: (text: string) => Promise<Turn>
-  read: (prompt: string, receiver: Receiver) => Promise<string | null>
+  read: (prompt: string) => Promise<string | null>
   spent: () => Spent & { model: string | null }
   stop: () => Promise<void>
   close: () => Promise<void>
@@ -20,7 +20,6 @@ export type Copy = {
 
 type CopyPlan = {
   sessionId: string
-  parentId: string | null
   isStarted: boolean
   writer: Writer
   cancel: Cancel
@@ -31,7 +30,7 @@ type Place = { id: string; cwd: string }
 
 const DENIED_TOOLS = 'Edit,Write,NotebookEdit,AskUserQuestion,WebFetch'
 const COPY_PERMISSION_MODE = 'bypassPermissions'
-const COPY_SETTINGS = '{"disableAllHooks":true,"permissions":{"denyInsteadOfPrompting":true},"env":{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1","CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"1"}}'
+const COPY_SETTINGS = '{"disableAllHooks":true,"permissions":{"denyInsteadOfPrompting":true},"env":{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1","CLAUDE_CODE_PROMPT_CACHE_TTL":"5m"}}'
 const SCRATCH_ROOT = '/tmp/agents'
 const TOOL_CWD = '/'
 const STDERR_TAIL_CHARS = 300
@@ -51,20 +50,14 @@ function sharedFlags(writer: Writer): string[] {
   return ['--model', writer.model, '--effort', writer.effort, '--permission-mode', COPY_PERMISSION_MODE, '--settings', COPY_SETTINGS]
 }
 
-function forkFlags(parentId: string | null): string[] {
-  return parentId === null ? [] : ['--resume', parentId, '--fork-session']
-}
-
 function copyFlags(plan: CopyPlan, isFirstTurn: boolean): string[] {
   const shared = [...sharedFlags(plan.writer), '--disallowedTools', DENIED_TOOLS]
 
-  return isFirstTurn ? [...shared, '--session-id', plan.sessionId, ...forkFlags(plan.parentId)] : ['--resume', plan.sessionId, ...shared]
+  return isFirstTurn ? [...shared, '--session-id', plan.sessionId] : ['--resume', plan.sessionId, ...shared]
 }
 
-function readerFlags(plan: CopyPlan, receiver: Receiver): string[] {
-  const parentId = receiver === 'this-conversation' ? plan.parentId : null
-
-  return [...sharedFlags(plan.writer), '--tools', '', '--no-session-persistence', ...forkFlags(parentId)]
+function readerFlags(writer: Writer): string[] {
+  return [...sharedFlags(writer), '--tools', '', '--no-session-persistence']
 }
 
 export async function configDir($: EngineInterface): Promise<string> {
@@ -129,11 +122,19 @@ export async function withImagePaths($: EngineInterface, session: Place, draft: 
   return lines.length === 0 ? draft : `${draft}\n\n${lines.join('\n')}`
 }
 
-export async function withDraftFile<T>($: EngineInterface, sessionId: string, draft: string, use: (path: string) => Promise<T>): Promise<T> {
-  const path = `${draftDirOf(sessionId)}/draft.md`
+export type CopyTexts = { draft: string; conversation: string | null }
+
+export type CopyPaths = { draft: string; conversation: string | null }
+
+export async function withCopyFiles<T>($: EngineInterface, sessionId: string, texts: CopyTexts, use: (paths: CopyPaths) => Promise<T>): Promise<T> {
+  const dir = draftDirOf(sessionId)
+  const paths: CopyPaths = { draft: `${dir}/draft.md`, conversation: texts.conversation === null ? null : `${dir}/conversation.md` }
   try {
-    await $.fs.write(path, draft)
-    return await use(path)
+    await $.fs.write(paths.draft, texts.draft)
+    if (paths.conversation !== null && texts.conversation !== null) {
+      await $.fs.write(paths.conversation, texts.conversation)
+    }
+    return await use(paths)
   } finally {
     await forgetDraft($, sessionId)
   }
@@ -247,10 +248,10 @@ export function headlessCopy($: EngineInterface, plan: CopyPlan): Copy {
 
       return turnOf(flags, text, plan.writer.turnMs)
     },
-    read: async (prompt, receiver) => {
+    read: async prompt => {
       plan.onProgress('cold reader')
       try {
-        const turn = await turnOf(readerFlags(plan, receiver), '', READER_TURN_MS, `${READER_ASK}\n\n<prompt>\n${prompt}\n</prompt>\n`)
+        const turn = await turnOf(readerFlags(plan.writer), '', READER_TURN_MS, `${READER_ASK}\n\n<prompt>\n${prompt}\n</prompt>\n`)
 
         return turn.kind === 'reply' ? turn.text.replace(/\s+/g, ' ').trim() || null : null
       } catch {

@@ -4,9 +4,9 @@ import type { Engine } from 'claude-code/testing'
 
 import { HEADLESS_START, headlessResultOf, parseReply, readHeadless } from '../hooks/reply'
 import type { HeadlessResult } from '../hooks/reply'
-import { ERROR_STREAM, FORK_STREAM } from './fixtures'
-import { HELD, RUNS_DIR, SESSION_ID, lastRecord, resultLine, stubSession } from './session'
-import type { Seen } from './session'
+import { ERROR_STREAM, NOTICE_STREAM } from './fixtures'
+import { HELD, RUNS_DIR, SESSION_ID, TRANSCRIPT, lastRecord, resultLine, stubSession } from './session'
+import type { Said, Seen } from './session'
 
 const TYPED = { command: 'enhance', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } } as const
 const DRAFT_FILE = /^\/tmp\/agents\/enhance-copy-[0-9a-f-]+\/draft\.md$/
@@ -63,11 +63,11 @@ function resultOf(stream: string, pieceSize: number): HeadlessResult {
 }
 
 test('the reply is the result of the prompt, not of a task notification before or after it', () => {
-  const lines = FORK_STREAM.split('\n')
+  const lines = NOTICE_STREAM.split('\n')
   const [notice, noticeResult] = lines
-  for (const pieceSize of [7, 1000, FORK_STREAM.length + 100]) {
-    expect(resultOf(FORK_STREAM, pieceSize)).toEqual({ kind: 'answered', text: 'ok' })
-    expect(resultOf(`${FORK_STREAM}\n`, pieceSize)).toEqual({ kind: 'answered', text: 'ok' })
+  for (const pieceSize of [7, 1000, NOTICE_STREAM.length + 100]) {
+    expect(resultOf(NOTICE_STREAM, pieceSize)).toEqual({ kind: 'answered', text: 'ok' })
+    expect(resultOf(`${NOTICE_STREAM}\n`, pieceSize)).toEqual({ kind: 'answered', text: 'ok' })
     expect(resultOf([...lines, notice, noticeResult].join('\n'), pieceSize)).toEqual({ kind: 'answered', text: 'ok' })
     expect(resultOf(lines.slice(0, 3).join('\n'), pieceSize).kind).toBe('failed')
   }
@@ -130,18 +130,16 @@ test('a typed image path that exists gets a path line in the draft file, and one
     exists: path => ['/work', '/work/shots/login.png', '/work/old.png', '/home/t/a b.jpg'].includes(path),
   })
 
-  await $.command.run({ ...TYPED, args: 'what is wrong in shots/login.png, @missing.png, old.png.bak and "~/a b.jpg"?' })
-  await seen.clock.settle()
+  await typed($, seen, 'what is wrong in shots/login.png, @missing.png, old.png.bak and "~/a b.jpg"?')
 
-  const [draft] = [...seen.written].flatMap(([path, text]) => (DRAFT_FILE.test(path) ? [text] : []))
+  const [draft] = draftsOf(seen)
   expect(draft?.split('\n').slice(2)).toEqual(['shots/login.png is the image file /work/shots/login.png', '~/a b.jpg is the image file /home/t/a b.jpg'])
 })
 
 test('an unusable reply gets one repair turn on the same copy', async ($, on) => {
   const seen = stubSession(on, { replies: [resultLine('no block'), resultLine('```paste\nprompt\n```'), resultLine('reading')] })
 
-  await $.command.run({ ...TYPED, args: 'a draft' })
-  await seen.clock.settle()
+  await typed($, seen, 'a draft')
 
   const [first, repair] = seen.spawned.map(spawn => spawn.argv)
   const copyId = first?.[(first?.indexOf('--session-id') ?? 0) + 1]
@@ -153,8 +151,7 @@ test('an unusable reply gets one repair turn on the same copy', async ($, on) =>
 test('a second unusable reply fails the run', async ($, on) => {
   const seen = stubSession(on, { replies: [resultLine('no block'), resultLine('still no block'), resultLine('```paste\nlate\n```')] })
 
-  await $.command.run({ ...TYPED, args: 'a draft' })
-  await seen.clock.settle()
+  await typed($, seen, 'a draft')
 
   expect(seen.spawned.length).toBe(2)
   expect(lastRecord(seen).outcome).toEqual({ kind: 'failed', reason: 'the skill replied with no paste block', notes: 'still no block' })
@@ -165,11 +162,7 @@ test('the notes name each path, URL and code span of the draft that the prompt l
     replies: [resultLine('```paste\nFix the login in src/app/login.ts. Read lib/util.ts, /repo/docs/guide.md and lib/old.ts.bak.\n```\n- Target: test'), resultLine('reading')],
   })
 
-  await $.command.run({
-    ...TYPED,
-    args: 'fix src/app/login.ts like ~/notes/plan.md says, see https://example.com/issue/7. and keep `retryCount`, check @lib/util.ts, ./docs/guide.md and README.md, not lib/old.ts',
-  })
-  await seen.clock.settle()
+  await typed($, seen, 'fix src/app/login.ts like ~/notes/plan.md says, see https://example.com/issue/7. and keep `retryCount`, check @lib/util.ts, ./docs/guide.md and README.md, not lib/old.ts')
 
   const outcome = lastRecord(seen).outcome
   expect(outcome.kind === 'enhanced' && outcome.notes.split('\n').filter(line => line.startsWith('- Not in the prompt:'))).toEqual([
@@ -184,8 +177,7 @@ test('the notes name each path, URL and code span of the draft that the prompt l
 test('more than 5 draft items that the prompt leaves out become one line, and an item named twice counts once', async ($, on) => {
   const seen = stubSession(on, { replies: [resultLine('```paste\nCompare the files.\n```'), READING] })
 
-  await $.command.run({ ...TYPED, args: 'compare a/one.ts, `a/one.ts`, a/two.ts, https://example.com/three, a/four.ts, a/five.ts and a/six.ts' })
-  await seen.clock.settle()
+  await typed($, seen, 'compare a/one.ts, `a/one.ts`, a/two.ts, https://example.com/three, a/four.ts, a/five.ts and a/six.ts')
 
   const outcome = lastRecord(seen).outcome
   expect(outcome.kind === 'enhanced' && outcome.notes.split('\n').filter(line => line.startsWith('- Not in the prompt:'))).toEqual([
@@ -193,23 +185,135 @@ test('more than 5 draft items that the prompt leaves out become one line, and an
   ])
 })
 
-const FORK = ['--resume', SESSION_ID, '--fork-session']
+const CONVERSATION_FILE = /^\/tmp\/agents\/enhance-copy-[0-9a-f-]+\/conversation\.md$/
+const CUT_LINE = '[The start of the conversation is cut; this file holds only its newest part.]\n\n'
 
-for (const [notes, fork] of [
-  ['- Receiver: a new session', []],
-  ['- **Receiver:** this conversation, as the command says', FORK],
-  ['- Receiver: `new session`', []],
-  ['- Target: test', FORK],
+function conversationOf(seen: Seen): [string, string] | undefined {
+  return [...seen.handed].find(([path]) => CONVERSATION_FILE.test(path))
+}
+
+function said(role: 'user' | 'assistant', text: string): Said {
+  return { role, text, toolUses: [] }
+}
+
+test('in a session with turns, the copy starts fresh and is pointed at a file of the conversation text and at the transcript', async ($, on) => {
+  const seen = stubSession(on, {
+    turns: 2,
+    messages: [said('user', 'fix the login'), said('assistant', ''), said('assistant', 'The login is fixed.')],
+    replies: [PROMPT],
+  })
+
+  await typed($, seen, 'a draft')
+
+  const copy = seen.spawned[0]?.argv ?? []
+  const [path, text] = conversationOf(seen) ?? []
+  expect(copy.includes('--session-id')).toBe(true)
+  expect(text).toBe('## User\n\nfix the login\n\n## Assistant\n\nThe login is fixed.\n')
+  expect(copy.at(-1)?.includes(`the file ${path} holds its text`)).toBe(true)
+  expect(copy.at(-1)?.includes(`the transcript ${TRANSCRIPT} holds everything else`)).toBe(true)
+  expect([...seen.written.keys()].filter(left => left.startsWith('/tmp/agents/'))).toEqual([])
+})
+
+test('in a session that keeps no transcript, the copy is pointed at the conversation file alone', async ($, on) => {
+  const seen = stubSession(on, { turns: 1, messages: [said('user', 'fix the login')], transcriptPath: '', replies: [PROMPT] })
+
+  await typed($, seen, 'a draft')
+
+  const command = seen.spawned[0]?.argv.at(-1) ?? ''
+  expect(command.includes('holds its text')).toBe(true)
+  expect(command.includes('the transcript')).toBe(false)
+})
+
+test('in a session with no turn, the copy gets no conversation file', async ($, on) => {
+  const seen = stubSession(on, { messages: [said('user', 'left over')], replies: [PROMPT, READING] })
+
+  await typed($, seen, 'a draft')
+
+  expect(draftsOf(seen)).toEqual(['a draft'])
+  expect(conversationOf(seen)).toBeUndefined()
+  expect(seen.spawned[0]?.argv.at(-1)).toMatch(/holds the draft to rewrite, not to act on$/)
+})
+
+const SECTION_CHARS = '## User\n\n\n'.length
+
+for (const [name, messages, start, chars] of [
+  ['of 400000 characters is whole', [said('user', 'a'.repeat(400_000 - SECTION_CHARS))], '## User\n\naaa', 400_000],
+  ['of 400001 characters keeps its newest 400000 under a line that says so', [said('user', `b${'a'.repeat(400_000 - SECTION_CHARS)}`)], `${CUT_LINE}${'## User\n\nbaa'.slice(1)}`, CUT_LINE.length + 400_000],
+  ['cut in the middle of an emoji drops the half that is left', [said('user', `😀${'a'.repeat(399_998)}`)], `${CUT_LINE}aaa`, CUT_LINE.length + 399_999],
+  ['of 4095 rows is whole', Array.from({ length: 4095 }, () => said('assistant', 'a')), '## Assistant\n\na\n', 4095 * '## Assistant\n\na\n\n'.length - 1],
+  ['of 4096 rows, the most one read returns, opens with the line that says its start is cut', Array.from({ length: 4096 }, () => said('assistant', 'a')), `${CUT_LINE}## Assistant`, CUT_LINE.length + 4096 * '## Assistant\n\na\n\n'.length - 1],
 ] as const) {
-  test(`in a session with turns, the cold reader of a reply with the notes "${notes}" gets ${fork.length === 0 ? 'no conversation' : 'the conversation'}`, async ($, on) => {
-    const seen = stubSession(on, { turns: 2, replies: [resultLine(`\`\`\`paste\nprompt\n\`\`\`\n${notes}`), READING] })
+  test(`a conversation ${name}`, async ($, on) => {
+    const seen = stubSession(on, { turns: 1, messages, replies: [PROMPT] })
 
-    await $.command.run({ ...TYPED, args: 'a draft' })
-    await seen.clock.settle()
+    await typed($, seen, 'a draft')
 
-    const reader = seen.spawned[1]?.argv ?? []
-    expect(reader.slice(reader.indexOf('--tools'), reader.indexOf('--tools') + 2)).toEqual(['--tools', ''])
-    expect(reader.filter(flag => FORK.includes(flag))).toEqual(fork)
+    const [, text] = conversationOf(seen) ?? []
+    expect(text?.slice(0, start.length)).toBe(start)
+    expect(text?.length).toBe(chars)
+  })
+}
+
+for (const [turns, notes, readers] of [
+  [2, '- Receiver: a new session', 1],
+  [2, '- Receiver: `new session`', 1],
+  [2, '- **Receiver:** this conversation, as the command says', 0],
+  [2, '- Target: test', 0],
+  [0, '- **Receiver:** this conversation', 0],
+  [0, '- Target: test', 1],
+] as const) {
+  test(`in a session with ${turns} turns, a reply with the notes "${notes}" gets ${readers === 1 ? 'a cold reader' : 'no cold reader'}`, async ($, on) => {
+    const seen = stubSession(on, { turns, replies: [resultLine(`\`\`\`paste\nprompt\n\`\`\`\n${notes}`), READING] })
+
+    await typed($, seen, 'a draft')
+
+    const outcome = lastRecord(seen).outcome
+    expect(outcome.kind).toBe('enhanced')
+    expect(readersOf(seen).length).toBe(readers)
+    expect(outcome.kind === 'enhanced' && outcome.notes.includes('- Cold reader: reading')).toBe(readers === 1)
+  })
+}
+
+function readersOf(seen: Seen): (readonly string[])[] {
+  return seen.spawned.map(spawn => spawn.argv).filter(argv => argv[argv.indexOf('--tools') + 1] === '' && argv.includes('--tools'))
+}
+
+const SHORTER = resultLine('```paste\nshort\n```\n- Understood goal: Fix the login bug.')
+
+test('two Revises whose replies name no receiver keep the cold reader of a first reply for a new session', async ($, on) => {
+  const first = resultLine('```paste\nprompt\n```\n- Receiver: a new session')
+  const seen = stubSession(on, { turns: 2, replies: [first, READING, SHORTER, READING, SHORTER, READING], answers: ['make it shorter', 'and shorter'] })
+  await typed($, seen, 'a draft')
+
+  await press($, seen, BAND, 'band-revise')
+  await press($, seen, BAND, 'band-revise')
+
+  expect(lastRecord(seen).outcome).toMatchObject({ kind: 'enhanced', prompt: 'short' })
+  expect(lastRecord(seen).earlierPrompts).toEqual(['prompt', 'short'])
+  expect(readersOf(seen).length).toBe(3)
+})
+
+test('a Revise whose reply names no receiver keeps a first reply for this conversation without a cold reader', async ($, on) => {
+  const first = resultLine('```paste\nprompt\n```\n- Receiver: this conversation')
+  const seen = stubSession(on, { replies: [first, SHORTER], answers: ['make it shorter'] })
+  await typed($, seen, 'a draft')
+
+  await press($, seen, BAND, 'band-revise')
+
+  expect(lastRecord(seen).outcome).toMatchObject({ kind: 'enhanced', prompt: 'short' })
+  expect(readersOf(seen).length).toBe(0)
+})
+
+for (const [settings, effort] of [
+  [{ effortLevel: 'high' }, 'high'],
+  [{ effortLevel: 'high', modelSettings: { 'claude-test-1': { effortLevel: 'low' } } }, 'low'],
+] as const) {
+  test(`with the settings ${JSON.stringify(settings)}, the copy is told that this session's effort is ${effort}`, async ($, on) => {
+    const seen = stubSession(on, { settings, replies: [PROMPT, READING] })
+
+    await typed($, seen, 'a draft')
+
+    expect(seen.spawned[0]?.argv.at(-1)?.includes(`this session's effort is ${effort}, the file`)).toBe(true)
   })
 }
 
@@ -231,7 +335,7 @@ async function shown($: Engine, site: Site, text: RegExp): Promise<string | unde
 }
 
 function draftsOf(seen: Seen): string[] {
-  return [...seen.written].flatMap(([path, text]) => (DRAFT_FILE.test(path) ? [text] : []))
+  return [...seen.handed].flatMap(([path, text]) => (DRAFT_FILE.test(path) ? [text] : []))
 }
 
 async function typed($: Engine, seen: Seen, draft: string): Promise<void> {

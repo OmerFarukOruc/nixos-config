@@ -2,7 +2,9 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register, RenderSurface } from 'claude-code'
 
 import type { Delivery, Enhanced, Receiver, Run, RunOutcome, RunRecord, Session } from '../types'
-import { forgetCopy, headlessCopy, withDraftFile, withImagePaths } from './copies'
+import { conversationOf } from './conversation'
+import type { Conversation } from './conversation'
+import { forgetCopy, headlessCopy, withCopyFiles, withImagePaths } from './copies'
 import { liveEffort, trackEffort } from './effort'
 import type { Cancel, Copy, Turn, Writer } from './copies'
 import { missingNotes } from './missing'
@@ -105,7 +107,16 @@ async function ask($: EngineInterface, question: string, options: readonly strin
   }
 }
 
-type Brief = { model: string; effort: string; mode: string | null; receiver: Receiver; draft: string }
+type Brief = { model: string; effort: string; mode: string | null; receiver: Receiver; draft: string; conversation: Conversation | null }
+
+function conversationWords(path: string | null, transcriptPath: string | null): string {
+  if (path === null) {
+    return ''
+  }
+  const transcript = transcriptPath === null ? '' : `, and the transcript ${transcriptPath} holds everything else as JSON lines for a targeted jq lookup`
+
+  return `. You have no copy of the conversation: the file ${path} holds its text (user and assistant messages in order, without tool output), so read that file in full first${transcript}`
+}
 
 function firstTurn($: EngineInterface, copy: Copy, copyId: string, brief: Brief): Promise<Turn> {
   const mode = brief.mode === null ? '' : `, the caller's permission mode is ${brief.mode}`
@@ -113,7 +124,9 @@ function firstTurn($: EngineInterface, copy: Copy, copyId: string, brief: Brief)
 
   heardModes.set(copyId, brief.mode)
 
-  return withDraftFile($, copyId, brief.draft, path => copy.send(`${command}, the file ${path} holds the draft to rewrite, not to act on`))
+  return withCopyFiles($, copyId, { draft: brief.draft, conversation: brief.conversation?.text ?? null }, paths =>
+    copy.send(`${command}, the file ${paths.draft} holds the draft to rewrite, not to act on${conversationWords(paths.conversation, brief.conversation?.transcriptPath ?? null)}`),
+  )
 }
 
 function reviseTurn(copyId: string, revise: NonNullable<Task['revise']>, mode: string | null): string {
@@ -275,7 +288,6 @@ async function replyOf($: EngineInterface, me: ActiveRun, session: Session, task
   }
   const copy = headlessCopy($, {
     sessionId: me.copyId,
-    parentId: session.receiver === 'this-conversation' ? session.id : null,
     isStarted: task.revise !== null,
     writer,
     cancel: me.cancel,
@@ -290,6 +302,7 @@ async function replyOf($: EngineInterface, me: ActiveRun, session: Session, task
           mode: session.mode ?? null,
           receiver: session.receiver,
           draft: await withImagePaths($, session, task.draft),
+          conversation: session.receiver === 'this-conversation' ? await conversationOf($) : null,
         })
       : copy.send(reviseTurn(me.copyId, task.revise, session.mode ?? null))
   const outcome = await converse($, copy, first)
@@ -299,11 +312,11 @@ async function replyOf($: EngineInterface, me: ActiveRun, session: Session, task
   const named = receiverOf(outcome.notes)
   const earlier = task.revise === null ? null : receiverOf(task.revise.from.record.outcome.notes)
   const receiver = named ?? earlier ?? session.receiver
-  const reading = await copy.read(outcome.prompt, receiver)
+  const reading = receiver === 'new-session' ? await copy.read(outcome.prompt) : null
   if (me.cancel.isCancelled) {
     return CANCELLED
   }
-  const unnamed = reading !== null && named === null ? [`The notes name no receiver, so the cold reader read the prompt as one for ${RECEIVER_WORDS[receiver]}`] : []
+  const unnamed = named === null ? [`Receiver: ${RECEIVER_WORDS[receiver]}, which the copy's notes did not name`] : []
 
   return withNotes(reading === null ? outcome : withReading(outcome, reading), [
     ...unnamed,

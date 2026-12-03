@@ -7,12 +7,17 @@ const OWN_ARGUMENTS = 'tr "\\0" "\\n" < "/proc/$PPID/cmdline" 2>/dev/null || ps 
 let lastStepEffort: string | null = null
 let isSetByCommand = false
 
+function levelOf(holder: unknown): string | null {
+  const level = typeof holder === 'object' && holder !== null ? (holder as { effortLevel?: unknown }).effortLevel : undefined
+
+  return typeof level === 'string' ? level : null
+}
+
 function effortAt(settings: unknown, model: string): string | null {
   const models = typeof settings === 'object' && settings !== null ? (settings as { modelSettings?: unknown }).modelSettings : undefined
   const entry = typeof models === 'object' && models !== null ? (models as Record<string, unknown>)[model] : undefined
-  const level = typeof entry === 'object' && entry !== null ? (entry as { effortLevel?: unknown }).effortLevel : undefined
 
-  return typeof level === 'string' ? level : null
+  return levelOf(entry) ?? levelOf(settings)
 }
 
 async function launchEffort($: EngineInterface): Promise<string | null> {

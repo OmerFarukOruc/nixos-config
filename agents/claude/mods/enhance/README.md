@@ -2,8 +2,8 @@
 
 Turns a rough draft into a clear prompt, and puts it in the prompt box.
 
-- A copy of your session writes the prompt with the `enhance-prompt` skill.
-- After the first turn of a session, the copy sees the conversation. In an empty session it starts fresh.
+- A copy, a separate `claude -p` run, writes the prompt with the `enhance-prompt` skill.
+- After the first turn of a session, the copy reads the conversation from a file: your messages and Claude's replies without tool output, up to the newest 400,000 characters. In an empty session it gets the draft alone.
 - The copy can read files and run commands to check facts. Its Edit and Write tools are off.
 - The prompt is not sent until you send it.
 
@@ -30,7 +30,7 @@ The full description is in [agents/README.md, Mods](../../../README.md#mods). Th
 A row appears above the prompt box.
 
 - It shows the seconds so far.
-- It shows the tool the copy is calling, and "cold reader" during the last step.
+- It shows the tool the copy is calling, and "cold reader" during the last step of a prompt for a new session.
 - **Cancel** stops the run.
 
 With no run and no result there is no row. One exception: after a cancel that put the draft back, the row says "Cancelled. The draft is back in the box" until the box changes.
@@ -110,7 +110,7 @@ In a fullscreen terminal, Claude Code gives the prompt box and the row half the 
 These lines in **Notes** tell you whether to trust the prompt:
 
 - `Understood goal:` is what the copy thinks you want.
-- `Cold reader:` is a second run of the writer model, with no tools. It says what it would do with the prompt, then names what the prompt relies on without explaining, or says "Nothing unresolved." It sees the conversation when the notes' `Receiver:` bullet says the prompt is for this conversation, and not when the bullet says a new session. Without that bullet it sees the conversation in a session that has a turn, and a notes line says so. The line is missing when that run fails or takes more than 120 s.
+- `Cold reader:` is a second run of the writer model, with no tools and without the conversation. It says what it would do with the prompt, then names what the prompt relies on without explaining, or says "Nothing unresolved." It runs only on a prompt for a new session: the notes' `Receiver:` bullet says so, or without that bullet the notes that a Revise replaced say so, or else the session has no turn yet. Without the bullet, the mod adds a `Receiver:` line that names the receiver it took. The line is missing on a prompt for this conversation, and when that run fails or takes more than 120 s.
 - `Deeper:` names what a specialist would add to this task. It is not in the prompt. To add an item, press **Revise** and name it.
 - `Not in the prompt:` names a path, URL or code span from your draft that the prompt lacks, in the draft's order. More than 5 of them, as after a pasted report, become one line with their count and the first 3.
 - `Cost: $0.12, time: 34 s` is the last line. It says `Cost: not reported` when Claude Code gave no cost.
@@ -151,7 +151,7 @@ Three rows in `/config`:
 | --- | --- | --- |
 | Writer model | `claude-sonnet-5-5` | The model the copy runs on |
 | Writer effort | `high` | The copy's effort: `low`, `medium`, `high`, `xhigh` or `max` |
-| Turn time limit (seconds) | 570 | How long one turn of the copy may take |
+| Turn time limit (seconds) | 300 | How long one turn of the copy may take |
 
 Changing a setting reloads the mod. A result that is ready is lost then.
 
