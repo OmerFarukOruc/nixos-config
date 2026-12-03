@@ -255,11 +255,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796271879,
-        "narHash": "sha256-6Z1TGu7XPMSZEXnRZM9VyoWw6y3qiJp6RNUXbZVXj48=",
+        "lastModified": 1796309565,
+        "narHash": "sha256-iWVYnOfaPAyAwOsmObU2mZxdvAm70yruQ+hnThl5syw=",
         "owner": "nix-community",
         "repo": "home-manager",
-        "rev": "2804134ce5809d705ea299e4f98ad4552b065788",
+        "rev": "782454e2b534532bf0dfbd23227cd9c98a7a7f28",
         "type": "github"
       },
       "original": {
@@ -578,10 +578,10 @@
         ]
       },
       "locked": {
-        "lastModified": 1796272231,
-        "narHash": "sha256-01VKEtXs3VNi4szYFp/1DvDb48JZnLiK8AQFykMY9LI=",
+        "lastModified": 1796312283,
+        "narHash": "sha256-7DppYLGjfmtTdCKMYWYvCfrLKjPCt6ZWnVS9AHM6LpQ=",
         "type": "tarball",
-        "url": "https://pkgs.superlogical.com/rex/nix/preview/1.0.0-preview.2.tar.gz"
+        "url": "https://pkgs.superlogical.com/rex/nix/preview/1.0.0-preview.3.tar.gz"
       },
       "original": {
         "type": "tarball",
@@ -821,11 +821,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1796299003,
-        "narHash": "sha256-il1CfalGYgXTdFQ1Yc/HdRilFvU/bUzwWGQ5Hd/xlRg=",
+        "lastModified": 1796315408,
+        "narHash": "sha256-Dc8YHR0hZxTKsLmSvueh1wVc6KPrBvAWLLLcsA1uok4=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "1b869a1e565a7e7961b5b1f7698a85e11700f84e",
+        "rev": "85d0df9e210df6e5f88db32fd44657a2e34ce9f8",
         "type": "github"
       },
       "original": {
