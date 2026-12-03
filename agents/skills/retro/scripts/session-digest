@@ -668,13 +668,17 @@ def show(path, first, last, cap):
     return "\n\n".join(shown) if shown else None
 
 
+def cut_at(text, cap):
+    return text[:cap] + (f"\n... cut at {cap} characters; rerun with a larger --cap" if len(text) > cap else "")
+
+
 def render_entry(n, raw, cap):
     try:
         entry = json.loads(raw)
     except ValueError:
         entry = None
     if not isinstance(entry, dict):
-        return redact(raw)[:cap]
+        return cut_at(redact(raw.rstrip("\n")), cap)
     message = entry.get("message")
     content = message.get("content") if isinstance(message, dict) else message
     parts = [f"L{n} {entry.get('type')} {str(entry.get('timestamp') or '')[:19]}"]
@@ -691,8 +695,7 @@ def render_entry(n, raw, cap):
         parts.append(content)
     else:
         parts.append(json.dumps(entry, ensure_ascii=False))
-    text = redact("\n".join(parts))
-    return text[:cap] + (f"\n... cut at {cap} characters; rerun with a larger --cap" if len(text) > cap else "")
+    return cut_at(redact("\n".join(parts)), cap)
 
 
 def timeline(path, stop):
