@@ -703,9 +703,12 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   file at `/dev/null` (`VIBE_PROXY_KEY_FILE`). The unit runs `vibe-proxy run`
   and the binary is not on omer's PATH, because every other command of the
   proxy acts outside Nix: it writes a unit, the binary, the key file or the
-  agents' settings files. `journalctl --user -u vibe-proxy` shows one line for
-  each request that got an answer from upstream, with its method, path, status
-  and whether the metadata went in (`injected=1`). Mistral's
+  agents' settings files. `journalctl --user -u vibe-proxy` shows a line for a
+  request, with its method, path, status and whether the metadata went in
+  (`injected=1`), but not for every request: one leaves no line when the
+  connection to upstream fails, or when the client closes its connection
+  before the proxy's last write. Three requests from `opencode run` left two
+  lines on 2026-12-03. Mistral's
   [billing page](https://docs.mistral.ai/admin/billing-usage/subscriptions)
   counts usage through non-Mistral products toward the API allowance, and
   which allowance a request through the proxy draws from is not measured, so
