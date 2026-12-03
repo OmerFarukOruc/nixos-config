@@ -1,13 +1,13 @@
 # Current bindings
 
-Tool and model bindings for every campaign role. Verified 16-08-2026 and 17-08-2026, except where marked. The Codex model `gpt-6.1-sol` in Council, Writer, and the oracle fallback replaced `gpt-5.6-sol` on 03-11-2026: on codex-cli 0.166.0, `codex debug models` lists it with the medium, xhigh, and max efforts used below, and a read-only `codex exec -m gpt-6.1-sol` answered at xhigh and at max; no Writer or Council run has used it yet. When a binding changes, edit this file only; the route references stay untouched.
+Tool and model bindings for every campaign role. Verified 16-08-2026 and 17-08-2026, except where marked. The Codex model `gpt-6.1-sol` in Council, Writer, and the oracle fallback replaced `gpt-5.6-sol` on 03-11-2026: on codex-cli 0.166.0, `codex debug models` lists it with the medium, xhigh, and max efforts used below, and a read-only `codex exec -m gpt-6.1-sol` answered at xhigh and at max; no Writer or Council run has used it yet. The session rows name Claude Fable 5.2 and Claude Opus 5.5 since 04-12-2026, and no campaign has run on them yet. When a binding changes, edit this file only; the route references stay untouched.
 
 ## Sessions
 
 | Role | Model |
 | --- | --- |
-| create session | Claude Fable 5, high or xhigh effort |
-| orchestrate session | Claude Opus 5, 1M context, high effort |
+| create session | Claude Fable 5.2, high effort |
+| orchestrate session | Claude Opus 5.5, 1M context, high effort |
 
 Set the session model by hand with `/model`. A skill cannot set it.
 
