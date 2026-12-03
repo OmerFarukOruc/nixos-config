@@ -821,11 +821,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1796276810,
-        "narHash": "sha256-uFzX2S3mZa8A/L1FGXBWTLYGbXMnneC6Q1Te3S0YI9U=",
+        "lastModified": 1796286993,
+        "narHash": "sha256-lIbSaTNTPQBxBo+J3IHYNtxuG14irUWHsePMC2w1fXM=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "69b9fe284c5f6566bb6766bb6c87e6ee12ea0ce5",
+        "rev": "85c3eeb74b44bf31aa9a3e88f29d92eb166b41c1",
         "type": "github"
       },
       "original": {
@@ -885,11 +885,11 @@
     "skills-oh-my-opencode-slim": {
       "flake": false,
       "locked": {
-        "lastModified": 1795941541,
-        "narHash": "sha256-CRjNOriVrzQQ8smx42zubOF72TwhtGA8rATgKENAC3g=",
+        "lastModified": 1796283506,
+        "narHash": "sha256-4ScY0+9b9dDQKUU3nIBISHFN51wehMuwvBLFYRLVZ5Y=",
         "owner": "alvinunreal",
         "repo": "oh-my-opencode-slim",
-        "rev": "d78adcea1dc42b62288d13390fedcd53cfc49309",
+        "rev": "31f5668f86fae659e634c6269c14f815c0e31e6d",
         "type": "github"
       },
       "original": {
