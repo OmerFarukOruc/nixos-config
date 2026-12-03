@@ -853,11 +853,11 @@
     "skills-mattpocock": {
       "flake": false,
       "locked": {
-        "lastModified": 1796297912,
-        "narHash": "sha256-wFk35Q3hKA16iQK9CUnypTZQIXEXo9IOLGTpoUjcns4=",
+        "lastModified": 1796308284,
+        "narHash": "sha256-8d1HbbAKN5CIq2dzSpKOCoar/HFWhslqxN1TfFJx8TE=",
         "owner": "mattpocock",
         "repo": "skills",
-        "rev": "793bb190af8077b579b3d0e1b6dcfc5f41c21f6f",
+        "rev": "1f8d61cb8488f474a657391d7d7bdb78a36642d7",
         "type": "github"
       },
       "original": {
@@ -969,11 +969,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796279534,
-        "narHash": "sha256-RQIgMGGJek6BsiLIS4ahsLx2agij1PQExO9lx7Fd76M=",
+        "lastModified": 1796303628,
+        "narHash": "sha256-iTiR9jR4eQz71CPCpaVSbSRzKqRfwcEDDriQ+GNHLio=",
         "owner": "Mic92",
         "repo": "sops-nix",
-        "rev": "3ff784e2712f4eb94d8f4525710008c73e050f2d",
+        "rev": "d797e27c9d03344ffafabb8552549441517b04df",
         "type": "github"
       },
       "original": {
@@ -1123,16 +1123,16 @@
     "vscode-vibrancy": {
       "flake": false,
       "locked": {
-        "lastModified": 1795504909,
-        "narHash": "sha256-qZBrIkkyiD8u+cvgHeOVCsSimJm0l8xPzbMhd9hDxBs=",
+        "lastModified": 1795957035,
+        "narHash": "sha256-DxHyhGLsjEX9ob3nNqeODexqQFOA2RmuW55eI2mUGQo=",
         "owner": "illixion",
         "repo": "vscode-vibrancy-continued",
-        "rev": "80375896aa2925f056b78aaedc6a2f7e334210e6",
+        "rev": "fbf26a5104e0b106d9b80fe786ba520b4b3faa20",
         "type": "github"
       },
       "original": {
         "owner": "illixion",
-        "ref": "v1.6.3",
+        "ref": "v1.6.4",
         "repo": "vscode-vibrancy-continued",
         "type": "github"
       }
