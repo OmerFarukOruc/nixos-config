@@ -899,11 +899,13 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
   does not. The timer shares `.credentials.json` with a running agent, and
   `claude-tools` only reads it (`pkgs/claude-tools/src/claude_tools/usage.py`,
   `oauth`): `api_usage` sends the access token to the usage endpoint while it
-  is valid for more than 300 s, and otherwise, or on a 401, `probe` runs
-  `claude -p --max-turns 1` on haiku with the account's `CLAUDE_CONFIG_DIR`, so
-  Claude Code refreshes the token and writes the file itself, as it does for
-  the agent's own turn. Statuslantern's `factory-run` reads it with `sudo -u sl-factory
-  claude-tools usage --order --cached`.
+  is valid for more than 300 s, and otherwise, or on a 401, `renew` runs
+  `claude -p /usage` with the account's `CLAUDE_CONFIG_DIR`, which sends no
+  model request, so Claude Code refreshes the token and writes the file
+  itself, as it does for the agent's own turn. `probe`, a one-turn `claude -p`
+  on haiku, runs only when the token is still not valid after that.
+  Statuslantern's `factory-run` reads the cache with
+  `sudo -u sl-factory claude-tools usage --order --cached`.
 - Lingering: `linger = true` keeps the user manager of `sl-factory` running
   without a login, because Statuslantern's `agent-start` runs each agent in its
   own user scope, `factory-agent-<agent name>.scope`, and stopping one scope

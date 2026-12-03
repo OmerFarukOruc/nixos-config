@@ -24,6 +24,7 @@ EXPIRING = 5 * 86400
 LOGGED_OUT, WRONG_LOGIN = "logged-out", "wrong-login"
 LOGIN_STATES = {LOGGED_OUT: "logged out", WRONG_LOGIN: "wrong login"}
 PROBE_TIMEOUT = 90
+RENEW_TIMEOUT = 20
 SSH_TIMEOUT = 20
 CHECK_WORKERS = 4
 REMOTE_CACHE = ".cache/claude-tools/usage.json"
@@ -94,6 +95,22 @@ def api_usage(token: str, version: str) -> dict:
         raise ApiError(0, f"usage endpoint answered an unknown shape: {e!r}") from None
 
 
+def claude_print(config_dir: str, probe_dir: Path, args: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    probe_dir.mkdir(parents=True, exist_ok=True)
+    env = env_for(outside_session(os.environ), config_dir)
+    cmd = ["claude", "-p", "--safe-mode", "--no-session-persistence", "--model", "haiku", "--max-turns", "1", *args]
+    return subprocess.run(cmd, cwd=probe_dir, env=env, capture_output=True, text=True, timeout=timeout,
+                          stdin=subprocess.DEVNULL, check=False)
+
+
+def renew(config_dir: str, probe_dir: Path) -> str | None:
+    try:
+        p = claude_print(config_dir, probe_dir, ["/usage"], RENEW_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return f"claude -p /usage did not finish in {RENEW_TIMEOUT} s"
+    return None if p.returncode == 0 else f"claude -p /usage exited {p.returncode}"
+
+
 class ProbeError(Exception):
     def __init__(self, text: str, logged_out: bool):
         super().__init__(text)
@@ -116,16 +133,11 @@ def probe_windows(stdout: str) -> tuple[dict | None, str]:
     return windows, result
 
 
-def probe(config_dir: str, probe_dir: Path) -> dict:
-    probe_dir.mkdir(parents=True, exist_ok=True)
-    env = env_for(outside_session(os.environ), config_dir)
-    cmd = ["claude", "-p", "--safe-mode", "--no-session-persistence", "--model", "haiku", "--max-turns", "1",
-           "--output-format", "stream-json", "--verbose", "Reply with ok."]
+def probe(config_dir: str, probe_dir: Path, timeout: float) -> dict:
     try:
-        p = subprocess.run(cmd, cwd=probe_dir, env=env, capture_output=True, text=True, timeout=PROBE_TIMEOUT,
-                           stdin=subprocess.DEVNULL, check=False)
+        p = claude_print(config_dir, probe_dir, ["--output-format", "stream-json", "--verbose", "Reply with ok."], timeout)
     except subprocess.TimeoutExpired:
-        raise ProbeError(f"claude -p did not finish in {PROBE_TIMEOUT} s", False) from None
+        raise ProbeError(f"claude -p did not finish in {timeout:.0f} s", False) from None
     windows, result = probe_windows(p.stdout)
     if windows and (windows["five_hour"] or windows["seven_day"]):
         return windows
@@ -165,29 +177,53 @@ def check(settings: Settings, config_dir: str, old: dict | None, version: str,
                          source="stale", checked=old.get("checked"))
         return entry
 
-    windows = None
-    if (creds.get("expiresAt") or 0) // 1000 > now() + FRESH:
+    def api_reading(creds: dict) -> dict | None:
+        if (creds.get("expiresAt") or 0) // 1000 <= now() + FRESH:
+            return None
         try:
-            windows, entry["source"] = api_usage(creds["accessToken"], version), "api"
+            return api_usage(creds["accessToken"], version)
         except ApiError as e:
             if e.status != 401:
-                return stale(str(e))
-    if windows is None:
-        try:
-            windows, entry["source"] = probe(config_dir, settings.cache / "probe"), "probe"
-        except ProbeError as e:
-            if e.logged_out:
-                entry["state"], entry["error"] = LOGGED_OUT, str(e)
-                return entry
-            return stale(str(e))
+                raise
+            return None
+
+    def relogin() -> tuple[dict, dict | None]:
         creds = oauth(config_dir, home)
         entry.update(identity(config_dir, creds, home))
         entry["login_expires_at"] = login_end(creds) or entry["login_expires_at"]
-        if other := owner(entry):
-            return as_wrong_login(entry, other)
+        other = owner(entry)
+        return creds, as_wrong_login(entry, other) if other else None
+
+    probe_dir, started, renew_error = settings.cache / "probe", time.monotonic(), None
+    try:
+        windows = api_reading(creds)
+        if windows is None:
+            renew_error = renew(config_dir, probe_dir)
+            creds, wrong = relogin()
+            if wrong:
+                return wrong
+            windows = api_reading(creds)
+    except ApiError as e:
+        return stale(str(e))
+    source = "api"
+    if windows is None:
+        try:
+            windows, source = probe(config_dir, probe_dir, PROBE_TIMEOUT - (time.monotonic() - started)), "probe"
+        except ProbeError as e:
+            error = "; ".join(filter(None, (str(e), renew_error)))
+            _, wrong = relogin()
+            if wrong:
+                return wrong
+            if e.logged_out:
+                entry["state"], entry["error"] = LOGGED_OUT, error
+                return entry
+            return stale(error)
+        _, wrong = relogin()
+        if wrong:
+            return wrong
     if not (windows["five_hour"] or windows["seven_day"]):
         return stale("the usage reading named no window")
-    entry.update(windows)
+    entry.update(windows, source=source)
     if entry["login_expires_at"] and entry["login_expires_at"] - now() < EXPIRING:
         entry["state"] = "expiring"
     return entry
