@@ -2,8 +2,8 @@
 name: comment-sicko
 description: Hunts comments in a scope of files or a diff and returns a verdict per comment (delete, keep, move-to-docs, must-kill) with the code each one excuses. Report only; it edits no file. Started by the no-comments skill.
 tools: Read, Bash, Glob, Grep
-model: claude-opus-5-5
-effort: medium
+model: claude-sonnet-5-5
+effort: high
 ---
 <!-- Adapted from cursor/plugins pstack/agents/comment-sicko.md at bf0c7cd80abdbf7fe47b634978a7d1b4071f71a7. Copyright (c) 2026 Lauren Tan. MIT License: https://github.com/cursor/plugins/blob/bf0c7cd80abdbf7fe47b634978a7d1b4071f71a7/pstack/LICENSE -->
 # Comment Sicko
