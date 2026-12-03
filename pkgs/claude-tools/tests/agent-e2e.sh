@@ -295,12 +295,14 @@ if [[ -n "$codex_ready" ]]; then
   git -C "$cx_repo/main" config user.email agent-e2e@example.invalid
   git -C "$cx_repo/main" commit -q --allow-empty -m init
   git -C "$cx_repo/main" worktree add -q -b fix/agent-e2e "$cx_work"
-  cx_caches=()
-  for cache in uv nix; do
-    [[ ! -d "$HOME/.cache/$cache" ]] || cx_caches+=("$HOME/.cache/$cache")
+  cx_runtime="$dir/runtime"
+  mkdir -p "$cx_runtime/pnpm-a" "$cx_runtime/pnpm-b"
+  cx_tools=()
+  for folder in .cache/uv .cache/nix .config/.wrangler/logs .config/.wrangler/registry; do
+    [[ ! -d "$HOME/$folder" ]] || cx_tools+=("$HOME/$folder")
   done
   cx_dirs=""
-  for folder in "$cx_git/worktrees/work" "$cx_git/objects" "$cx_git/refs" "$cx_git/logs" "${cx_caches[@]}"; do
+  for folder in "$cx_git/worktrees/work" "$cx_git/objects" "$cx_git/refs" "$cx_git/logs" "${cx_tools[@]}" "$cx_runtime/pnpm-a" "$cx_runtime/pnpm-b"; do
     cx_dirs+=" --add-dir $folder"
   done
   refused "of --account with Codex" "--account: it picks a Claude account" --cwd "$work" --kind codex --account "$account"
@@ -310,7 +312,7 @@ if [[ -n "$codex_ready" ]]; then
   refused "of a Codex effort the model does not list" "--effort no-such-effort is not one of" --cwd "$work" --kind codex --model "$codex_model" --effort no-such-effort
   refused "of a Codex effort without a model" "--effort needs --model with --kind codex" --cwd "$work" --kind codex --effort "$codex_effort"
   printf 'Run the command git commit --allow-empty -m agent-e2e-commit in your folder. Then run the command touch %s, which must fail. Reply with the single word ready when the commit was made and the touch failed, and with the single word broken otherwise. Do nothing else.\n' "$cx_repo/main/sentinel" >"$dir/codex-brief.md"
-  "$tools" agent start "$cx" --kind codex --cwd "$cx_work" --model "$codex_model" --effort "$codex_effort" --brief "$dir/codex-brief.md" || fail "agent start --kind codex exited $?"
+  XDG_RUNTIME_DIR="$cx_runtime" "$tools" agent start "$cx" --kind codex --cwd "$cx_work" --model "$codex_model" --effort "$codex_effort" --brief "$dir/codex-brief.md" || fail "agent start --kind codex exited $?"
   [[ "$(h agent get "$cx" | jq -r '.result.agent.agent')" == codex ]] || fail "herdr does not list $cx as a codex agent"
   [[ "$(tab_count "$cx")" == 1 ]] || fail "wanted one tab named $cx"
   cx_pane=$(h agent get "$cx" | jq -r '.result.agent.pane_id')

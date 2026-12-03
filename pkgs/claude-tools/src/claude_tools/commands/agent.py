@@ -31,7 +31,7 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 Starter = Callable[[Agents, str, str | None], None]
 CODEX_FLAGS = ("-s", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-a", "never")
 GIT_PLACE_VARS = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE")
-TOOL_CACHES = ("uv", "nix")
+TOOL_FOLDERS = (".cache/uv", ".cache/nix", ".config/.wrangler/logs", ".config/.wrangler/registry")
 MODE_FOOTERS = {"acceptEdits": "accept edits on", "auto": "auto mode on", "bypassPermissions": "bypass permissions on",
                 "manual": "manual mode on", "dontAsk": "", "plan": "plan mode on"}
 MODE_WAIT_S = 15
@@ -205,8 +205,13 @@ def worktree_git_folders(cwd: Path) -> list[Path]:
     return [own, shared / "objects", shared / "refs", shared / "logs"]
 
 
-def codex_sandbox_flags(home: Path, cwd: Path) -> list[str]:
-    folders = [*worktree_git_folders(cwd), *(home / ".cache" / tool for tool in TOOL_CACHES)]
+def tool_folders(home: Path, xdg_runtime: Path | None) -> list[Path]:
+    pnpm_locks = sorted(xdg_runtime.glob("pnpm-*")) if xdg_runtime else []
+    return [*(home / folder for folder in TOOL_FOLDERS), *pnpm_locks]
+
+
+def codex_sandbox_flags(home: Path, xdg_runtime: Path | None, cwd: Path) -> list[str]:
+    folders = [*worktree_git_folders(cwd), *tool_folders(home, xdg_runtime)]
     return [*CODEX_FLAGS, *(arg for f in folders if f.is_dir() for arg in ("--add-dir", str(f)))]
 
 
@@ -217,7 +222,8 @@ def prepare_codex(settings: Settings, a: argparse.Namespace) -> Starter:
             "it is a Claude mode; Codex starts in the workspace-write sandbox with no approval prompts"))
     check_codex_choice(settings.codex_models, a.model, a.effort)
     flags = [*(["-m", a.model] if a.model else []),
-             *(["-c", f"model_reasoning_effort={a.effort}"] if a.effort else []), *codex_sandbox_flags(settings.home, a.cwd)]
+             *(["-c", f"model_reasoning_effort={a.effort}"] if a.effort else []),
+             *codex_sandbox_flags(settings.home, settings.xdg_runtime, a.cwd)]
 
     def start_codex(ag: Agents, pane: str, brief: str | None) -> None:
         ag.start_codex(pane, a.name, settings.codex_home, flags)
@@ -324,7 +330,9 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                                      "when given, else on its configured defaults; in a linked git worktree its "
                                      "sandbox can also write the worktree's own git folder and the repository's "
                                      "objects, refs and logs, so it can commit, and everywhere it can write "
-                                     "~/.cache/uv and ~/.cache/nix where they exist. opencode runs its TUI "
+                                     "~/.cache/uv, ~/.cache/nix, the logs and registry folders of "
+                                     "~/.config/.wrangler and the pnpm-* folders of XDG_RUNTIME_DIR, where they "
+                                     "exist. opencode runs its TUI "
                                      "with --standalone and starts in the agent that --agent names, which sets its "
                                      "model and permissions. On a failure after the tab exists, the agent stops and "
                                      "the tab closes, so the command can run again.")

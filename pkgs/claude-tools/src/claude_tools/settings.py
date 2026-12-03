@@ -17,6 +17,7 @@ class Settings:
     state: Path
     config: Path
     runtime: Path
+    xdg_runtime: Path | None
     herdr: str
     herdr_session: str
     herdr_socket: str
@@ -40,6 +41,7 @@ class Settings:
             state=state,
             config=config,
             runtime=Path(env.get("XDG_RUNTIME_DIR") or f"/tmp/claude-tools-{os.getuid()}") / "claude-tools",
+            xdg_runtime=Path(xdg) if (xdg := env.get("XDG_RUNTIME_DIR")) else None,
             herdr=shutil.which("herdr") or "/usr/local/bin/herdr",
             herdr_session=env.get("CLAUDE_TOOLS_HERDR_SESSION", ""),
             herdr_socket=env.get("HERDR_SOCKET_PATH", ""),
