@@ -1,0 +1,6 @@
+interface:
+  display_name: "Fix Layout Shift"
+  short_description: "Find, fix and guard layout shifts on a slow, cold load"
+  default_prompt: "Use $fix-layout-shift to find and fix the layout shifts of this app."
+policy:
+  allow_implicit_invocation: false
