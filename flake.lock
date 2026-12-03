@@ -799,11 +799,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1796258333,
-        "narHash": "sha256-e0byqsNyYkjT8sR2GVjWqqqe/Aq9Pqo89YiVdoVP95g=",
+        "lastModified": 1796265004,
+        "narHash": "sha256-Vnqa+l842B7bMyZIoOgjC81tQQiiswIF1KOtryMI/Uc=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "1f09754570b3c56441a3a6af2dfb7b8e7fbe7d56",
+        "rev": "4ca08a074ad3aac690a0ef8054245643636c960c",
         "type": "github"
       },
       "original": {
