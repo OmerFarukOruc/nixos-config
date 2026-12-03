@@ -255,11 +255,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796230872,
-        "narHash": "sha256-9a7gXi6n3D0sDrTLAxe7nPuGnORAJLEUD5RdYAnQaIs=",
+        "lastModified": 1796271879,
+        "narHash": "sha256-6Z1TGu7XPMSZEXnRZM9VyoWw6y3qiJp6RNUXbZVXj48=",
         "owner": "nix-community",
         "repo": "home-manager",
-        "rev": "143473a3f5ea6e53c3b3160ea2fa1bf0d57c2440",
+        "rev": "2804134ce5809d705ea299e4f98ad4552b065788",
         "type": "github"
       },
       "original": {
@@ -553,19 +553,20 @@
       "inputs": {
         "nixpkgs": [
           "nixpkgs"
-        ]
+        ],
+        "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796230947,
-        "narHash": "sha256-XMIOerVq8tZfFpib9CV9IBeo9pDez+IbEu94SWvrvRw=",
+        "lastModified": 1796266693,
+        "narHash": "sha256-Uqwjd5zCaRQPbWnJ0ZC5v3sYOaBb3u+a4ubh1TMTrrY=",
         "owner": "superultrainc",
         "repo": "pods",
-        "rev": "dee346a8ad9f06b9516a58a0aa35eb14dc56fa3f",
+        "rev": "b3b1f1909d604f3af414fca7753f0890330317b7",
         "type": "github"
       },
       "original": {
         "owner": "superultrainc",
-        "ref": "v1.0.2",
+        "ref": "v1.0.3",
         "repo": "pods",
         "type": "github"
       }
@@ -633,6 +634,27 @@
         "tinted-vscode": "tinted-vscode",
         "vscode-vibrancy": "vscode-vibrancy",
         "warm-burnout": "warm-burnout"
+      }
+    },
+    "rust-overlay": {
+      "inputs": {
+        "nixpkgs": [
+          "pods",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796256626,
+        "narHash": "sha256-/L4uvDrichl8boKZs0QaqdlSAeOezITK6Mhj8bAicAE=",
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "65e6dc6424233dc80372f78d01e284978058c139",
+        "type": "github"
+      },
+      "original": {
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "type": "github"
       }
     },
     "skills-archify": {
@@ -799,11 +821,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1796265004,
-        "narHash": "sha256-Vnqa+l842B7bMyZIoOgjC81tQQiiswIF1KOtryMI/Uc=",
+        "lastModified": 1796267077,
+        "narHash": "sha256-XlfDmDi8y0sfdDHGH+59lOJqUR92S8oZWjuU0QKpbbw=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "4ca08a074ad3aac690a0ef8054245643636c960c",
+        "rev": "33b3a1724d2b6af8bb89c3a26058d36129cb0583",
         "type": "github"
       },
       "original": {
