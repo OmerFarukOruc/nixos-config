@@ -188,11 +188,10 @@ step 2), and while pkgs.superlogical.com does not answer, `nix flake update`
 fails and no input moves. A new release reaches devbox, nixos-desktop and nixos-rog at
 each host's next hourly install ([Rex](devbox.md#rex)).
 
-pods builds with the Rust release that its `Cargo.toml` names in
-`rust-version` (`machines/nixos-rog/home.nix`): nixpkgs' default
-`rustPlatform` when that is new enough, or else `rustPackages_<major>_<minor>`.
-A pods release that needs a Rust release nixpkgs lacks fails evaluation, so
-the gate keeps that move out.
+pods' flake builds its package with the Rust toolchain that its
+`rust-toolchain.toml` pins, which it downloads through its own `rust-overlay`
+input, so a pods release never waits for a Rust release in nixpkgs. That input
+follows our nixpkgs, and `flake.lock` holds its revision.
 
 To add an input, write it in `flake.nix` and run `scripts/check.sh --fix`.
 It locks each input that `flake.lock` lacks or whose URL changed, and copies

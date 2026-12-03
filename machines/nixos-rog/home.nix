@@ -5,14 +5,6 @@
   pkgs,
   ...
 }:
-let
-  podsRust = (lib.importTOML "${inputs.pods}/Cargo.toml").workspace.package.rust-version;
-  podsRustPlatform =
-    if lib.versionAtLeast pkgs.rustc.version podsRust then
-      pkgs.rustPlatform
-    else
-      pkgs."rustPackages_${lib.replaceStrings [ "." ] [ "_" ] podsRust}".rustPlatform;
-in
 {
   home.packages = [
     pkgs.awscli2
@@ -32,9 +24,6 @@ in
   services.pods = {
     enable = true;
     plasmaWidget.enable = true;
-    package = inputs.pods.packages.${pkgs.stdenv.hostPlatform.system}.pods.override {
-      rustPlatform = podsRustPlatform;
-    };
   };
 
   # pods 1.0.1 dropped these limits so podsd starts where user namespaces lack
