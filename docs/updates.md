@@ -254,7 +254,10 @@ prints nothing when the app is current or when the package names no release
 source.
 
 Every app in `pkgs/` with an upstream release names its release source, except
-pipewire-module-xrdp, which builds upstream's `v0.1` tag and moves only by hand.
+pipewire-module-xrdp, which builds upstream's `v0.1` tag and moves only by hand,
+and vibe-proxy, which moves only by hand after a read of upstream's changes,
+because it handles the prompts and the API key of the `vibe-proxy` provider in
+devbox's OpenCode.
 The others are this repository's own code or follow a flake input or another
 package: claude-tools, the Claude accounts widget, the Mac Tahoe plasmoids, the
 glass Plasma style, stay-green, the cursor theme (from bibata-cursors) and the

@@ -13,6 +13,8 @@ let
   openchamberWeb = pkgs.callPackage ../../pkgs/openchamber-web.nix { };
   openchamberPort = 3000;
   openchamberHarnessEnv = "%t/infisical-agent/openchamber.env";
+  vibeProxy = pkgs.callPackage ../../pkgs/vibe-proxy.nix { };
+  vibeProxyPort = 8788;
   stayGreen = pkgs.callPackage ../../pkgs/stay-green.nix { src = inputs.stay-green; };
   ampInstall = pkgs.writeShellApplication {
     name = "amp-install";
@@ -163,6 +165,24 @@ in
     Unit.Description = "Check every 10 minutes whether OpenChamber runs its installed version and environment";
     Timer.OnCalendar = "*:0/10";
     Install.WantedBy = [ "timers.target" ];
+  };
+
+  systemd.user.services.vibe-proxy = {
+    Unit = {
+      Description = "vibe-proxy: sends OpenCode's Mistral requests to api.mistral.ai as the Vibe CLI (loopback only)";
+      After = [ "network-online.target" ];
+      Wants = [ "network-online.target" ];
+    };
+    Service = {
+      Environment = [
+        "VIBE_PROXY_KEY_FILE=/dev/null"
+        "VIBE_PROXY_UPSTREAM=https://api.mistral.ai"
+      ];
+      ExecStart = "${lib.getExe vibeProxy} run --host 127.0.0.1 --port ${toString vibeProxyPort}";
+      Restart = "on-failure";
+      RestartSec = 3;
+    };
+    Install.WantedBy = [ "default.target" ];
   };
 
   systemd.user.services.infisical-agent = {

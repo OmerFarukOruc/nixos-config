@@ -690,6 +690,29 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   shell, instead of the OpenCode server that its npm package bundles, and
   reports an OpenCode update as unsupported, because the update would install
   a copy in `~/.opencode/bin` that Nix never moves.
+- `vibe-proxy.service` runs [vibe-proxy](https://github.com/pinion05/vibe-proxy)
+  (`pkgs/vibe-proxy.nix`) on 127.0.0.1:8788. It forwards each request to
+  `api.mistral.ai`, which the unit names in `VIBE_PROXY_UPSTREAM`, and gives a
+  chat request the Vibe CLI's `User-Agent` and `metadata`,
+  `call_source = "vibe_code"` included. OpenCode reaches it through the
+  provider `vibe-proxy` in its own settings file, which uses the package
+  `@opencode/ai/providers/openai-compatible`, the `baseURL`
+  `http://127.0.0.1:8788/openai/v1` and an `env` list that names
+  `MISTRAL_VIBE_API_KEY`, a record of `/harness/openchamber`. So OpenCode
+  sends the key, and the proxy never adds one, because the unit points its key
+  file at `/dev/null` (`VIBE_PROXY_KEY_FILE`). The unit runs `vibe-proxy run`
+  and the binary is not on omer's PATH, because every other command of the
+  proxy acts outside Nix: it writes a unit, the binary, the key file or the
+  agents' settings files. `journalctl --user -u vibe-proxy` shows one line for
+  each request that got an answer from upstream, with its method, path, status
+  and whether the metadata went in (`injected=1`). Mistral's
+  [billing page](https://docs.mistral.ai/admin/billing-usage/subscriptions)
+  counts usage through non-Mistral products toward the API allowance, and
+  which allowance a request through the proxy draws from is not measured, so
+  keep pay-as-you-go off on the account. A deploy that changes the unit
+  restarts the proxy and cuts the Mistral answers that stream through it. To
+  remove the proxy, delete the unit and the package, the provider in
+  OpenCode's settings file and the Infisical record.
 - `stay-green.timer` starts a run every 4 minutes around the clock. A run keeps
   Omer's Teams status Available on weekdays from 09:00 to 18:00 Istanbul time
   with `pkgs/stay-green.nix`, built from the `stay-green` flake input, and does
