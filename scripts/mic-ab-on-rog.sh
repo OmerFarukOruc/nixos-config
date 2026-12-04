@@ -161,7 +161,7 @@ else
 fi
 
 "${SSH_RSYNC[@]}" -a "$ROG_HOST:$remote/" "$out/"
-hushmic_status=$(rog_run 'hushmic status --json 2>/dev/null || echo null')
+hushmic_status=$(rog_run 'hushmic status --json 2>/dev/null || true')
 preset=$(rog_run 'grep -h "^lastLoadedInputPreset=" ~/.config/easyeffects/db/easyeffectsrc || true')
 
 python3 -I - "$out" "$mode" "$script_blob" "$original_volume" "$hushmic_status" "$preset" <<'PY'

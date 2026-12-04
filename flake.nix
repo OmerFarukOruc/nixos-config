@@ -72,7 +72,7 @@
     # scripts/move-inputs.sh from moving it, and the hosts from rebuilding it,
     # for every upstream move.
     hushmic = {
-      url = "github:Fovty/hushmic-nix/b2af2236e162a1d3454bc479125b6cb2a31fc029";
+      url = "github:Fovty/hushmic-nix/200488f60ec76a341c7541735821c4eeaf707f84";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Superwhisper's release tags lag its Nix package by a commit, so this

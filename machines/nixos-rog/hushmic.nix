@@ -96,7 +96,10 @@ in
       ExecStartPre = "${lib.getExe' pkgs.coreutils "install"} -Dm600 ${settings} ${config.xdg.configHome}/hushmic/config.toml";
       ExecStart = "${lib.getExe hushmic} --headless";
       Restart = "on-failure";
+      RestartPreventExitStatus = 3;
       RestartSec = 3;
+      KillMode = "mixed";
+      TimeoutStopSec = 25;
     };
     Install.WantedBy = [ "graphical-session.target" ];
   };

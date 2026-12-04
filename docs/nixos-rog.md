@@ -595,12 +595,27 @@ starts with `pods_input.`, without moving playback off A2DP.
 `left.in_ear` or `right.in_ear` is true and `mic_source` names a source, and
 with the internal microphone otherwise. It acts once the choice has held for
 1 s, so adjusting a bud does not switch twice. Each switch restarts HushMic's
-chain, so "HushMic" is gone for a moment. The service also runs
+chain, but "HushMic" stays: HushMic serves it from a separate process
+(`pipewire -c ~/.local/state/hushmic/source.conf`) that outlives the chain, so
+an app that records it stays linked and gets silence for a moment. On
+2026-12-04, when a bud went in and when it came out, the link from the chain
+into "HushMic" was down for 149 and 157 ms (`pw-link -l` sampled about every
+10 ms), and a `pw-record` of "HushMic" stayed linked through both.
+The service also runs
 `pods set microphone always`, which keeps the AirPods' microphone sending while
 a bud is worn. With `auto`, a recording
 waited 304 to 518 ms for the first audio (pods log, 2026-12-04), and the first
 word could be lost. pods asks once per connection to make its source the
 default, and the WirePlumber hook turns that choice into "HushMic".
+
+HushMic's window, which `hushmic` opens, changes the same settings, but each
+start of `hushmic.service` installs `config.toml` from `hushmic.nix` again, so
+a change made there lasts until the next start. Leave "Start HushMic when you
+log in" off: `hushmic.service` already starts HushMic, and the switch adds
+`~/.config/autostart/hushmic.desktop`, a second launcher that races the unit
+for HushMic's lock. The next time `hushmic.service` takes the lock, HushMic
+reads `autostart = false` from the installed `config.toml` and deletes that
+file.
 
 HushMic runs its default strength, 100 dB, on both microphones. On 2026-12-04
 the loudest 30 % of 50 ms slices of a spoken sentence through the AirPods lost
