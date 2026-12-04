@@ -182,8 +182,15 @@ Deque's `axe-mcp-server`, which reads `AXE_API_KEY` from the folder `/axe-mcp`
 of the Infisical project `personal-secrets` through `infisical run`. The same
 server list is in `~/.config/mcp/mcp.json`. The plugin also starts the
 `typescript` language server from nixpkgs' `typescript-language-server` and the
-`python` one, `ty server`, from nixpkgs' `ty`
-(`home-manager/modules/agents.nix`), each by its store path.
+`python` one, `ty server`, through the wrapper `ty-server`
+(`home-manager/modules/agents.nix`), each by its store path. The wrapper runs
+the `ty` of the session's project venv, `.devenv/state/venv/bin/ty` at the
+Git root of the folder the session started in, when that path is an executable
+regular file, no symlink leads to it, and Git answers that it does not track
+it, so a project whose devenv shell installs ty, such as Status Lantern, gets
+the version its lock pins and the rules its gate reads. Outside a Git
+repository, when Git refuses the repository (`safe.directory`), or when a clone
+ships that file, it runs nixpkgs' `ty`.
 `agents/claude/settings.json` turns off the marketplace plugins
 `typescript-lsp` and `pyright-lsp`, because they start bare commands that are not
 on PATH.

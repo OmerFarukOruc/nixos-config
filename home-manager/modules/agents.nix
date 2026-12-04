@@ -21,6 +21,15 @@ let
     ];
     text = builtins.readFile ./agents-pull.sh;
   };
+  tyServer = pkgs.writeShellApplication {
+    name = "ty-server";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.git
+      pkgs.ty
+    ];
+    text = builtins.readFile ./ty-server.sh;
+  };
   scheduledUnit = import ./scheduled-unit.nix { inherit config lib pkgs; };
 in
 {
@@ -82,7 +91,7 @@ in
           };
         };
         lspServers.python = {
-          command = lib.getExe pkgs.ty;
+          command = lib.getExe tyServer;
           args = [ "server" ];
           extensionToLanguage = {
             ".py" = "python";
