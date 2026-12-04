@@ -839,7 +839,9 @@ keys only while it is active. The looks are:
   island holds the macOS Tahoe theme's launcher and the active app, the
   middle one the clock, and the right one the song with a play/pause button
   while Spotify or Brave has a song loaded, then the system monitor, tray and
-  show-desktop button. Its Plasma style, `oruc-glass`
+  show-desktop button. On nixos-rog, `oruc.plasma.musicSkipButtons` adds the
+  previous and next track buttons beside play/pause; nixos-desktop hides them.
+  Its Plasma style, `oruc-glass`
   (`pkgs/oruc-glass-plasma-theme.nix`), is Breeze with see-through popups. Breeze
   fills the background of menus, popups, notifications and KRunner with the
   window color at 85% opacity. This style fills it at 50%, the opacity of the top

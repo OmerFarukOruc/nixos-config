@@ -190,8 +190,8 @@ let
       preferredPlayerIdentity = "Spotify,Brave Origin";
       useAlbumCoverAsPanelIcon = true;
       fallbackToIconWhenArtNotAvailable = true;
-      skipBackwardControlInPanel = false;
-      skipForwardControlInPanel = false;
+      skipBackwardControlInPanel = config.oruc.plasma.musicSkipButtons;
+      skipForwardControlInPanel = config.oruc.plasma.musicSkipButtons;
     };
   };
 
@@ -265,6 +265,7 @@ let
 in
 {
   options.oruc.plasma.claudeAccountsWidget = lib.mkEnableOption "the Claude accounts widget in the top bar";
+  options.oruc.plasma.musicSkipButtons = lib.mkEnableOption "the skip buttons of the music widget in the top bar";
 
   config = lib.mkIf isPlasma {
     home.packages = [

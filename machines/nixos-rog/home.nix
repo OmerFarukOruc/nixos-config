@@ -54,6 +54,8 @@
     key = "Launch (3)";
   };
 
+  oruc.plasma.musicSkipButtons = true;
+
   oruc.plasma.dockLaunchers = lib.mkAfter [
     "applications:org.opengamingcollective.rog-control-center.desktop"
   ];
