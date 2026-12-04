@@ -31,7 +31,7 @@ A triangular matrix with at least one off-diagonal mark is decoupled, never "unc
 2. List every top-level file and directory.
 3. Read what states the purpose: the README, the docs folder, a spec, user stories, the changelog, the public API or CLI help, and the test names. Then read the code and config: entry points, the package layout, build files, deploy and CI files.
 
-When you cannot open the files, stop here and say what failed. An audit written from memory of a project is worth nothing, so send no matrix in that case. You need not run the repository's code or tests, and the report says whether you did. Step 4 says which tool proves a mark.
+When you cannot open the files, stop here and say what failed. An audit written from memory of a project is worth nothing, so send no matrix in that case. When you can run commands, run the tool that step 4 names for a mark before you classify the mark, and the report says what you ran.
 
 Done when: you can name the commit hash, or say why you have none, and you have the full top-level list.
 
@@ -71,7 +71,7 @@ Record for each mark: the row, the column, the kind, the evidence as `path:line`
 - **Other kinds, or a language with no such tool**: a search command whose output shows both sides. Record the command and where its output is, and say that no stronger tool exists.
 - **When you cannot run commands**: you opened the files of both sides and quote the line of each.
 
-Every other mark carries the label `guess` and the command that would prove it. That holds when you did not open the file, when the mark rests on how a tool behaves and you did not check its documentation, and when a Code mark rests on reading alone although you could have run a class or syntax tool. For each document you read only in part, record the bytes you read and the bytes of the file. Search for the reverse direction of every mark before you leave it empty, because a pair of marks in both directions is what makes a design coupled.
+Every other mark carries the label `guess` and the command that would prove it. That holds when you did not open the file, when the mark rests on how a tool behaves and you did not check its documentation, and when a Code mark rests on reading alone because the class or syntax tool did not run, with the command you tried and its error. For each document you read only in part, record the bytes you read and the bytes of the file. Search for the reverse direction of every mark before you leave it empty, because a pair of marks in both directions is what makes a design coupled.
 
 Done when: every off-diagonal mark is proven or carries the label `guess` with the command that would prove it, and you have looked at both directions of every pair that has one mark.
 
@@ -154,14 +154,14 @@ Per group the changes of step 7, then the first three changes.
 ## Where the docs and the code disagree
 Each disagreement with both locations. The audit followed the code.
 
-## Not checked
-Every limit of this audit.
+## Limits
+Every limit of this audit that no run in this session could remove.
 ```
 
-Under "Not checked", always state these, each with what you did about it:
+Before you write "Limits", run each tool this session can run: the tests, a dependency tool, or a class or syntax tool, as step 4 names them for a mark, and report what each showed under Evidence. Under "Limits", always state these, each with what you did about it:
 
 - The Information Axiom (Axiom 2, "Minimize the information content of the design") needs the probability that each DP meets its FR. A read of the code does not give it, so say that this audit covers the Independence Axiom only.
-- The marks come from reading files. Say whether you ran the code, the tests or a dependency tool.
+- Which marks come from reading files alone, and for each tool you could not run, the command you tried and its error.
 - The directories and files you did not open, each document you read only in part with the bytes read and the bytes of the file, and the number of marks labelled `guess`.
 - The choice of FRs is a judgement. Another reader can choose other FRs and get another matrix. Name the two choices that changed your result most.
 

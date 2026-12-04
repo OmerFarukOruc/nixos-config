@@ -93,10 +93,10 @@ Use this skeleton every time. Findings first, ordered blocker, major, minor; the
 
 ## Evidence
 - Range, merge base, files and line counts changed
-- What you ran (read-only commands) and did not run
+- What you ran (read-only commands), with each command's result; a run that was blocked, with the command you tried and its error
 - Files read in full; any file read only in part, and which part. A truncated diff is not a full-file read.
 - Subagent scopes, if any, and any severity changed or finding dropped in the merge
-- What this structural pass did not verify: runtime behaviour on hot paths, deployment, or live services the diff touches
+- The scope of this structural pass, stated beside its verdict: it reads structure, so runtime behaviour on hot paths, deployment, and live services the diff touches are outside it. A run that settles a finding of this pass is run and reported under "What you ran".
 - Correctness bugs seen in passing, one line each, out of scope for this bar
 ```
 

@@ -38,6 +38,11 @@
             "type": "command",
             "command": "${HOME}/.claude/hooks/agent-left-open.py",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "${HOME}/.claude/hooks/unrun-checks.py",
+            "timeout": 10
           }
         ]
       }
