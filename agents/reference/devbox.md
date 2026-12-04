@@ -39,7 +39,12 @@ nixos-config `machines/devbox/home.nix` installs these user units.
 
 ## Show Omer a file
 
-Omer reads the box's files from nixos-desktop or nixos-rog through herdr, VS Code, or Dolphin ([agent-tools README](../../pkgs/agent-tools/README.md#read-remote-files)). For a markdown report, run `mdv PATH` from your herdr pane; it opens the rendered file in a new herdr tab and returns at once. For an HTML page, give him `xdg-open ~/remote/devbox<PATH>` to run on nixos-desktop or nixos-rog, because `ropen` shows HTML as source.
+Omer sits at nixos-desktop or nixos-rog, where a path on the box and a `localhost` link open nothing. When he should look at something on the box, run `show` and give him the https link it prints, on a line of its own:
+
+- `show PATH` for a file or a folder, such as an HTML page, an image, a folder of screenshots, a video, or a PDF. A Markdown file also opens rendered in a herdr tab (`mdv`).
+- `show PORT` for a server on the box, such as a dev server on `localhost:5173`. Give him the printed link in place of the `localhost` one.
+
+`show` prints the link only after it answered, and otherwise exits 1 with the status and the first line of the answer, which names the fix: a Vite dev server answers 403 until it runs with `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` set to the host in the link. The link opens from both PCs for 12 hours; `show --list` prints the live links and `show --stop` ends them. Every tailnet device that reaches the box opens a link without a login, so a file that holds a secret or a customer record stays out of `show`. A path in the reply says where a file lives; the link is what Omer opens. The other ways he reads the box's files (VS Code, Dolphin) are in the [agent-tools README](../../pkgs/agent-tools/README.md#read-remote-files).
 
 ## Sudo
 
