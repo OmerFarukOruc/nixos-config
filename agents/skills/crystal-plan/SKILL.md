@@ -85,8 +85,14 @@ detached worktree at the pinned SHA as the worktrees skill describes for a revie
 test cases Omer requested or the repository requires there, run the Red proof, and copy
 its output into the plan. When the target branch moves while you plan, re-pin to its new
 tip and observe the Reds again there. Remove the worktree with `git worktree remove
---force`, because added cases and run output leave it dirty. A Red you cannot run gets
-NOT RUN, as the Proof shape row says.
+--force`, because added cases and run output leave it dirty. Run the Install, Tests, and
+Gate commands of the Commands table there too, and copy each result into its Expected
+cell. Run the existing caller for every part of the behavior that the pinned SHA can
+already show, in the red worktree or on throwaway state the run owns in a test
+environment (`core.md`, Working). The Proof shape row gives the three forms of a Red:
+observed, NOT RUN, and BLOCKED RUN. A run that access blocks gets its probe and its error
+under Open decisions. A run that would write to production, staging, or state that lasts
+is never started; it gets the quoted rule under Open decisions.
 
 Done when a slice can be implemented and checked without choosing a product rule or a
 design.

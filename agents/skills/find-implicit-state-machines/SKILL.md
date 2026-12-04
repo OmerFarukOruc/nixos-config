@@ -98,7 +98,7 @@ Then try to disprove the sequence. Check the guards of every caller, controls th
 | Mark | Meaning |
 | --- | --- |
 | `impossible, reachable` | You read every step of the sequence in the code and found nothing that blocks it. A step that is an ordinary action of a user or caller counts as read. |
-| `impossible, unconfirmed` | One step depends on something you could not read or decide, such as a framework's ordering, a runtime timing, or how an outside system behaves. Name that step. |
+| `impossible, unconfirmed` | One step depends on something you could not read or decide, such as a framework's ordering, a runtime timing, or how an outside system behaves. Name that step, and the read or scratch run you tried with its error, or the quoted rule. |
 
 A mark says the code is the wrong side:
 
@@ -116,7 +116,7 @@ For each non-terminal state, list the rows that leave it and what fires each one
 2. `waits`: every exit is the normal next event from outside, such as an answer from another system, and the code sets no deadline for it. Name the event.
 3. `stuck: exit not guaranteed`: an exit exists, but a sequence loses it. Name the sequence, such as an error that skips the reset, retries that run out, or a timer held only in memory that a restart drops.
 4. `stuck: no exit`: no row leaves the state, and a rule says something has to. A cycle that no row leaves counts the same way when a rule says the machine has to reach a terminal state.
-5. `end unclear`: no row leaves the state, and no rule says whether it is an end. Name the evidence that is missing.
+5. `end unclear`: no row leaves the state, and no rule says whether it is an end. Name the evidence that is missing, and the read or scratch run that did not give it.
 
 A stuck verdict stays when a document records the state as an accepted risk; cite that document.
 
@@ -128,9 +128,9 @@ Before you report, open again every line cited in a marked row or a stuck verdic
 
 Every candidate is owed a table, so cover the scope this way:
 
-- **With read-only subagents**, when one context cannot trace the scope: give each subagent one subsystem, its candidates, and this skill. A machine belongs to the subsystem that holds most of its writers. The candidate list is a floor that the subagent adds to. Each subagent returns its machines as sections of the template below. Open the cited lines of every mark they return before you report it.
-- **Without subagents**: trace stored machines first and then the ones with the most writers, for as long as you can still read every writer in full. A table built from skimmed writers hides the conflicts this report exists to show.
-- **Not traced**: list every candidate you did not read in full, with its state variables and location, so a later run can start from that list.
+- **With read-only subagents**, when one context cannot trace the scope: give each subagent one subsystem, its candidates, and this skill. A machine belongs to the subsystem that holds most of its writers. The candidate list is a floor that the subagent adds to. Each subagent returns its machines as sections of the template below. Open the cited lines of every mark they return before you report it. Each subagent also returns the candidates it could not read, with the read it tried and its error; retry each read yourself, write the table when the read succeeds, and name under Open only what stays unread for you too.
+- **Without subagents**, when the scope fits one context or the harness starts none: trace stored machines first and then the ones with the most writers, read every writer in full, and write each finished table into the file the caller names, or into a scratch file outside the repository, before you start the next, so a long run loses none. A table built from skimmed writers hides the conflicts this report exists to show.
+- **Unread**: a candidate stays without a table only when a blocker kept you from reading it or from resolving its transitions. Name it under Open with its state variables and location, and with the read you tried and its error, or the quoted rule when the read is forbidden. A scope that outgrows one context in a harness that starts no subagent is such a blocker: name the candidates left under Open with that limit.
 
 Give the report in the reply, or in the file the caller names. This template binds; the rows in it are examples of the shape, and a heading or line with nothing to say is left out.
 
@@ -140,9 +140,9 @@ Give the report in the reply, or in the file the caller names. This template bin
 - A sequence with either mark goes under "Impossible but reachable" with its mark named. A forbidden combination starts with its values where a transition starts with its row.
 
 ````markdown
-# Implicit state machines: <scope>
+# Implicit state machines: <scope><, partial, only when Open names a candidate>
 
-Searched: <files and folders>. <n> machines traced, <n> candidates not traced.
+Searched: <files and folders>. <n> machines traced, <n> candidates unread.
 Rules read from: <documents and definitions read whole>. Searched only: <documents>.
 Checks run: <command and scratch folder of each check>.
 
@@ -182,16 +182,16 @@ Writers without a row: `path/to/model:30` copies `status` into the audit record 
 | sending | 3, 5, 6 | response, cancel | exits |
 | failed | none | | stuck: no exit. "A failed upload can be sent again" (`docs/uploads.md:14`), and no row leaves failed. |
 
-## Not traced
+## Open
 
-- <candidate>: <state variables>, `path:line`, <why it was left>.
+- <candidate>: <state variables>, `path:line`, <the read tried and its error, or the quoted rule>.
 
 ## Other findings
 
 - <anything else the run showed, such as a document that describes the code wrongly, with both locations>
 ````
 
-The report is complete when each candidate has its table, its marks with evidence, and a verdict for every non-terminal state. It is partial while "Not traced" names a candidate, and its first line then says so.
+The report is complete when each candidate of step 2, and each one a subagent added, has its table, its marks with evidence, and a verdict for every non-terminal state. It is partial while "Open" names a candidate, and its first line then says so.
 
 ## Stored machines
 

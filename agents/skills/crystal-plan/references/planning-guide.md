@@ -13,7 +13,12 @@ A planning claim has one of three forms: an observed repository fact with `path:
 and a fact line true at the recorded SHA; an externally verified rule with its version
 and official source, found by the docs discovery or source check; or an
 open assumption listed under Open decisions. A command found in a config file is a
-command, not an observed run; write NOT RUN beside an expectation you did not observe.
+command, not an observed run: run each command of the Commands table, the Red lines, and
+the Final gate at the pinned SHA, in the red worktree or on throwaway state the run owns
+in a test environment (`core.md`, Working), and copy the lines that show its result. A
+command that deploys, migrates, or writes to production, staging, or state that lasts is
+never run for a plan; it gets an Open decisions entry with the rule quoted. The Proof
+shape row of the readiness checklist says what stands beside a Red that cannot run.
 A load-bearing shape is a TARGET, and the plan says so.
 
 Read the source contract fully, then the decisive implementation unit, its callers, and

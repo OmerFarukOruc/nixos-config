@@ -33,7 +33,7 @@ Bounds: <who uses it, who operates it, which processes write the same state at o
 
 ## Commands
 
-| Purpose | Command (from `<config file>`) | Expected |
+| Purpose | Command (from `<config file>`) | Expected (copied from a run at the pinned SHA) |
 | --- | --- | --- |
 | Install | `<the install command a fresh worktree needs>` | exit 0 |
 | Tests | `<cmd>` | exit 0, <N> passed |
@@ -52,11 +52,11 @@ Behavior:
 
 - <An input and its output, a boundary, a failure, or an invariant. Each line can fail.>
 
-Red: `<cmd>` from `<directory>` drives <the cases>; it prints <the output the planner copied from a run at the pinned SHA, or the expected output followed by NOT RUN>. <Only when Omer requested a new test or the repository requires one: `<test file>::<owner test>` gains the cases, as <the message or issue that asked | `<instruction file>`, heading `<heading>`> requires.>
+Red: `<cmd>` from `<directory>` drives <the cases>; it prints <the output the planner copied from a run at the pinned SHA; or the expected output followed by NOT RUN and the command, file, or endpoint the change adds; or BLOCKED RUN and the name of its Open decisions entry>. <Only when Omer requested a new test or the repository requires one: `<test file>::<owner test>` gains the cases, as <the message or issue that asked | `<instruction file>`, heading `<heading>`> requires.>
 Change:
 
 1. Run the Install command, then `git diff --stat <pinned SHA> -- <every Current state and touch-set path>` and `git status --short -- <the same paths>`; they print no path outside the touch sets of earlier slices in this plan. <For a file another in-flight branch edits: `grep -n '<symbol>' <path>` prints the symbol.>
-2. <Add the required test cases, when Red names any, then> run `<cmd>`; it prints the Red output above. <When Red was observed on a stand-in because the behavior cannot fail at the pinned SHA, this step names the stand-in and runs on it.>
+2. <Add the required test cases, when Red names any, then> run `<cmd>`; it prints the Red output above. <When Red was observed on a stand-in because the behavior cannot fail at the pinned SHA, this step names the stand-in and runs on it. When Red is NOT RUN, this step runs the existing caller for the baseline, and the new command runs first after step 3.>
 3. <Edit at `<path::symbol>`; what replaces what. Name the exemplar to copy.>
 
    ```<lang>
@@ -97,4 +97,4 @@ Evidence: <the command and its output>
 
 ## Open decisions
 
-<BLOCKED only: each decision with its options, the evidence for each, a recommendation, and who decides. Otherwise "none".>
+<BLOCKED only: each decision with its options, the evidence for each, a recommendation, and who decides. A blocked run: its command, the probe and its error or the quoted rule, and who can clear it; one that Omer can clear keeps the plan BLOCKED, and one that a rule forbids does not. Otherwise "none".>
