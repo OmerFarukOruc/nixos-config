@@ -9,6 +9,7 @@ lib.mkIf (cfg.kind == "server") {
       "--ssh"
       "--advertise-exit-node"
       "--accept-dns=true"
+      "--operator=${cfg.user}"
     ];
   };
 

@@ -76,6 +76,9 @@ keeps 0.0.0.0 until `docker compose down` or `docker network rm` removes it.
 
 - Tailscale with its own SSH server (`--ssh`), an exit node, and IP forwarding
   (`useRoutingFeatures = "server"`).
+- The machine's user as Tailscale's operator (`--operator`), so omer runs
+  `tailscale serve`, `tailscale set` and `tailscale up` without root. Every process of
+  omer can therefore change this node's Tailscale settings.
 - Tailscale MagicDNS (`--accept-dns=true`): tailscaled gives systemd-resolved the
   tailnet's names on `tailscale0`. Every other name still goes to the resolvers
   of the public network file ([Network and secrets](#network-and-secrets)) while
