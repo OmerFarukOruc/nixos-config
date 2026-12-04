@@ -8,19 +8,17 @@ new file mode 100644
 diff --git a/references/measurement.md b/references/measurement.md
 --- a/references/measurement.md
 +++ b/references/measurement.md
-@@ -81,9 +81,11 @@ The SKILL.md body states this gate. Run `git status --porcelain`, filter the out
+@@ -81,7 +81,9 @@ The SKILL.md body states this gate. Run `git status --porcelain`, filter the out
  
- Run the measurement harness on the current code. Baseline and final confirmation always use the full configured protocol (`repeat_count` samples when mode is `repeat` or `ladder`; one run when mode is `stable`). Exploratory experiments later may spend less; the baseline must not.
+ The baseline does two jobs. It is the value later comparisons score against, and it measures how far this harness moves when nothing has changed. A gain no larger than that movement is not evidence, so the second job is done under every stability mode.
  
-+In every mode, compare the first baseline sample with a duration the spec, the plan, or the workload's own logs give for the same command, such as recent CI or benchmark times. When the sample falls outside that figure's range, or differs from a single figure by more than `measurement.stability.noise_threshold`, discard it and list what ran beside it (heavy processes in `ps`, `/proc/pressure/cpu` and `/proc/pressure/memory`), because a slowdown that hits every sample alike passes the variance check and skews every later comparison. When competing work shows up, wait until it ends and run the sample again. When none shows up, check that the figure measures the same work (cache state, command boundary); when the gap remains, record it as a measurement limitation for the 1.7 approval presentation and continue.
+-Run the unchanged code through the harness and keep each run's value as one sample per required objective; the validation run in 1.2 counts as the first. For a judge primary every run includes a fresh scoring pass, because a score reused from an earlier run of the same code would make the runs agree by construction (`references/loop.md`, Judge cache). Then ask `scripts/decide.mjs` what the runs show:
++When a required objective is a duration, or another figure that the spec, the plan, or the workload's own logs give for the same command (such as recent CI or benchmark times), compare the first baseline sample, the 1.2 validation run, with that figure in every mode. When the sample falls outside that figure's range, or differs from a single figure by more than `measurement.stability.noise_threshold` (an amount in the metric's own units), discard it and list what ran beside it (heavy processes in `ps`, `/proc/pressure/cpu` and `/proc/pressure/memory`), because a slowdown that hits every sample alike leaves the spread between identical runs small and skews every later comparison. When competing work shows up, wait until it ends and run the harness again; that run replaces the discarded one as the first sample. When none shows up, check that the figure measures the same work (cache state, command boundary); when the gap remains, record it as a measurement limitation for the 1.7 approval presentation and continue.
 +
- **If stability mode is `repeat` or `ladder`:**
- Do not start this protocol until the counts that mode uses are coherent. Repeat needs a positive `repeat_count`. Ladder needs positive `exploratory_pairs` and `confirmation_repeats` (falling back to `repeat_count`) with confirmation at least the exploratory count. That is the same rule `scripts/decide.mjs` uses. A repeat-mode spec does not need ladder fields.
--1. Run the harness that many times (`repeat_count` in repeat mode; the coherent confirmation count in ladder mode)
-+1. Run the harness that many times (`repeat_count` in repeat mode; the coherent confirmation count in ladder mode), one sample per call, and read each sample's output before the next one starts, so a broken metric or an out-of-range first sample stops the protocol after one run
- 2. Aggregate results using the configured aggregation method (median, mean, min, max)
- 3. Calculate variance across runs
- 4. If variance exceeds the configured comparison threshold, warn the user and suggest increasing `repeat_count`
++Run the unchanged code through the harness, one run per call, and read each run's output before the next one starts, so a broken metric or an out-of-range first sample stops the baseline after one run. Keep each run's value as one sample per required objective; the validation run in 1.2 counts as the first. For a judge primary every run includes a fresh scoring pass, because a score reused from an earlier run of the same code would make the runs agree by construction (`references/loop.md`, Judge cache). Then ask `scripts/decide.mjs` what the runs show:
+ 
+ ```bash
+ SKILL_DIR="<absolute path of the directory containing this SKILL.md>";
 diff --git a/references/optimize-spec-schema.yaml b/references/optimize-spec-schema.yaml
 --- a/references/optimize-spec-schema.yaml
 +++ b/references/optimize-spec-schema.yaml
@@ -88,7 +86,15 @@ diff --git a/scripts/experiment-worktree.sh b/scripts/experiment-worktree.sh
  
      # Create worktree from the base branch
      if ! git worktree add -b "$branch_name" "$worktree_path" "$base_branch" --quiet 2>/dev/null; then
-@@ -271,7 +258,7 @@ cleanup_all() {
+@@ -243,6 +230,7 @@ cleanup_all() {
+       worktree_name=$(basename "$worktree_path")
+       # Extract index from name
+       local index_str="${worktree_name#$prefix}"
++      [[ $index_str =~ ^[0-9]+$ ]] || continue
+ 
+       git worktree remove "$worktree_path" --force 2>/dev/null || {
+         remove_experiment_dir "$worktree_path" 2>/dev/null || true
+@@ -271,7 +259,7 @@ cleanup_all() {
  count_worktrees() {
    local count=0
    if [[ -d "$WORKTREE_DIR" ]]; then
@@ -97,7 +103,7 @@ diff --git a/scripts/experiment-worktree.sh b/scripts/experiment-worktree.sh
        if [[ -d "$worktree_path" ]] && [[ -e "$worktree_path/.git" ]]; then
          count=$((count + 1))
        fi
-@@ -316,7 +303,7 @@ Commands:
+@@ -316,7 +304,7 @@ Commands:
    cleanup-all  Remove all experiment worktrees for a spec
    count        Count total active worktrees (for budget checking)
  
