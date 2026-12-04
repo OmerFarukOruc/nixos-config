@@ -35,6 +35,42 @@ let
     autostart = false;
     tray = false;
   };
+  followAirpods = pkgs.writeShellApplication {
+    name = "hushmic-follow-airpods";
+    runtimeInputs = [
+      config.services.pods.package
+      hushmic
+      pkgs.jq
+    ];
+    text = ''
+      until hushmic status >/dev/null && pods status >/dev/null; do
+        sleep 1
+      done
+      pods set microphone always
+      trap 'hushmic config set mic ${audio.mic}' EXIT
+      want=
+      while :; do
+        if read -r -t 1 next; then
+          want=$next
+          continue
+        elif (($? <= 128)); then
+          break
+        fi
+        [[ -n $want ]] || continue
+        if [[ $(hushmic status --json | jq -r .mic.configured) != "$want" ]]; then
+          hushmic config set mic "$want" || continue
+        fi
+        want=
+      done < <(
+        pods watch |
+          jq -n --unbuffered -r --arg laptop ${audio.mic} '
+            def mic: if (.left.in_ear or .right.in_ear) and (.mic_source // "") != ""
+              then .mic_source else $laptop end;
+            foreach (inputs | mic) as $mic ({}; {last: .mic, mic: $mic};
+              select(.mic != .last) | .mic)'
+      )
+    '';
+  };
 in
 {
   home.packages = [ hushmic ];
@@ -63,5 +99,25 @@ in
       RestartSec = 3;
     };
     Install.WantedBy = [ "graphical-session.target" ];
+  };
+
+  systemd.user.services.hushmic-follow-airpods = {
+    Unit = {
+      Description = "Point HushMic at the AirPods microphone while a bud is in an ear";
+      After = [
+        "hushmic.service"
+        "podsd.service"
+      ];
+      PartOf = [ "hushmic.service" ];
+    };
+    Service = {
+      ExecStart = lib.getExe followAirpods;
+      Restart = "always";
+      RestartSec = 5;
+    };
+    Install.WantedBy = [
+      "graphical-session.target"
+      "hushmic.service"
+    ];
   };
 }

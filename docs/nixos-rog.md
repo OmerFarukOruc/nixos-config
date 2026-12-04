@@ -580,19 +580,39 @@ audio is denoised twice. `mic-default-source.service`, in
 microphone level after every HushMic start. While HushMic is not running,
 WirePlumber falls back to an earlier default source it remembers, such as
 "Easy Effects Source", or else to the raw microphone. While HushMic runs, a
-WirePlumber hook in `media.nix` turns any choice of the raw microphone as the
-default into "HushMic", so pick another source, or stop `hushmic.service`, to
-record the raw microphone by default. An app that names the raw
-microphone in its own settings skips the denoising; set it to the default
-source or to "HushMic".
+WirePlumber hook in `media.nix` turns any choice of the raw microphone, or of
+the AirPods' `pods_input.` source, as the default into "HushMic", so pick
+another source, or stop `hushmic.service`, to record a raw microphone by
+default. An app that names the raw microphone in its own settings skips the
+denoising; set it to the default source or to "HushMic".
 
-While a bud of the AirPods is in an ear, pods adds their microphone as a
-source whose node name starts with `pods_input.`, without moving playback off
-A2DP, and asks for it to become the default source, so apps that record from
-the default source then get the AirPods instead of HushMic. Superwhisper finds
-that source by its name, whatever the default is. While the AirPods are out,
-it records the default source when its microphone setting is the system
-default.
+While a bud of the AirPods is in an ear, HushMic denoises the AirPods'
+microphone instead of the internal one, so "HushMic" is the source to record
+in both cases. pods adds the AirPods' microphone as a source whose node name
+starts with `pods_input.`, without moving playback off A2DP.
+`hushmic-follow-airpods.service`, in `machines/nixos-rog/hushmic.nix`, reads
+`pods watch` and runs `hushmic config set mic` with that source while
+`left.in_ear` or `right.in_ear` is true and `mic_source` names a source, and
+with the internal microphone otherwise. It acts once the choice has held for
+1 s, so adjusting a bud does not switch twice. Each switch restarts HushMic's
+chain, so "HushMic" is gone for a moment. The service also runs
+`pods set microphone always`, which keeps the AirPods' microphone sending while
+a bud is worn. With `auto`, a recording
+waited 304 to 518 ms for the first audio (pods log, 2026-12-04), and the first
+word could be lost. pods asks once per connection to make its source the
+default, and the WirePlumber hook turns that choice into "HushMic".
+
+HushMic runs its default strength, 100 dB, on both microphones. On 2026-12-04
+the loudest 30 % of 50 ms slices of a spoken sentence through the AirPods lost
+1.8 dB in the median at 100 dB and 1.1 dB at 24 dB. Only 100 dB turned the
+background into silence, so it stays.
+
+Superwhisper records the microphone its settings name. On this laptop that is
+"HushMic", set in Superwhisper's settings window and kept in
+`~/.config/superwhisper/preferences.json`, not in Nix. pods' README says
+Superwhisper finds the `pods_input.` source by its name and its
+`pods.device.id` property; which Superwhisper setting uses that is not tested
+on nixos-rog.
 
 EasyEffects offers a second denoised source, "Easy Effects Source", made with
 DeepFilterNet from `machines/nixos-rog/easyeffects.nix`. It also reads the raw
@@ -615,12 +635,18 @@ scripts/mic-ab-on-rog.sh level 0.3 0.5 0.7
 scripts/mic-ab-on-rog.sh ab
 ```
 
-`micVolume` in `machines/nixos-rog/media.nix` is 0.25, the `wpctl` volume that
+`micVolume` in `machines/nixos-rog/media.nix` is 0.20, the `wpctl` volume that
 `mic-default-source.service` sets for the internal microphone. At 1.0 the codec
 adds 60 dB (Capture +30 dB and Internal Mic Boost +30 dB), and speech clips. On
 2026-10-13, `scripts/mic-ab-on-rog.sh` found that speech clipped 36726 samples
-at 0.45 and peaked at -3.2 dBFS at 0.3. At 0.25 the 60 s A/B take peaked at
--5.2 dBFS with no clipped samples.
+at 0.45 and peaked at -3.2 dBFS at 0.3 in its 60 s take. On 2026-12-04, 60 % of
+the samples clipped at 1.0 and Superwhisper wrote words that were not said. The
+same day one spoken sentence peaked at -10.9 dBFS at 0.20, -5.6 dBFS at 0.25 and
+-1.8 dBFS at 0.30, with no clipped samples, and sat 31.7 dB above the background
+at 0.20 and 26.5 to 28.4 dB at the other two. At 0.20 the peak is inside the -12
+to -6 dBFS range that `scripts/mic-ab-on-rog.sh` aims for, with about 11 dB left
+for louder speech. WirePlumber saves a level changed by hand, such as in
+Plasma's volume applet, and keeps it until the next HushMic start.
 
 Superwhisper types a dictation into the focused field through fcitx5, as
 [Dictation](workstations.md#dictation) describes.

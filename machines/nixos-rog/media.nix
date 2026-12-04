@@ -91,7 +91,7 @@ let
       @OBSThemeVars {
       ${lib.concatStrings (lib.mapAttrsToList (name: color: "    --${name}: #${color};\n") vars)}}
     '';
-  micVolume = "0.25";
+  micVolume = "0.20";
 
   easyeffectsSettings = pkgs.writeShellApplication {
     name = "easyeffects-settings";
@@ -259,8 +259,9 @@ in
     local function redirect ()
       local metadata = metadata_om:lookup ()
       local value = metadata and metadata:find (0, key)
-      if value and hushmic_om:lookup ()
-          and Json.Raw (value):parse ().name == "${mic}" then
+      local name = value and Json.Raw (value):parse ().name
+      if name and hushmic_om:lookup ()
+          and (name == "${mic}" or name:find ("^pods_input%.")) then
         metadata:set (0, key, "Spa:String:JSON",
           Json.Object { name = "hushmic_source" }:to_string ())
       end
