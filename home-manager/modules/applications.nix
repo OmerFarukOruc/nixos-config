@@ -64,6 +64,19 @@ let
           \~ | \~/*) set -- "$HOME''${1#\~}" ;;
         esac
       fi
+      if [[ $# -eq 1 && $1 == /* && ! -e $1 && ! -L $1 ]]; then
+        withoutSentencePunctuation=$1
+        while [[ $withoutSentencePunctuation == *[.,\):] ]]; do
+          withoutSentencePunctuation=''${withoutSentencePunctuation%?}
+          case ''${withoutSentencePunctuation##*/} in
+            "" | . | ..) break ;;
+          esac
+          if [[ -e $withoutSentencePunctuation || -L $withoutSentencePunctuation ]]; then
+            set -- "$withoutSentencePunctuation"
+            break
+          fi
+        done
+      fi
       exec ${lib.getExe' pkgs.xdg-utils "xdg-open"} "$@"
     '';
   };
