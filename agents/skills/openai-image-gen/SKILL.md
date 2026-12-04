@@ -40,6 +40,8 @@ Set `SKILL_DIR` to the loaded skill directory. Label each reference by role and 
 
 Inspect the saved image against the brief at its intended display size. Check exact text and layout, preserved details in edits, and cutout edges on a contrasting background. Deliver the file with its measured dimensions, the route used, the prompt, and any material mismatch. Distinguish requested settings from returned metadata. A retry that might add a charge needs to fit the agreed scope.
 
+Both routes save 8-bit pixels only. The scripts drop every other part of the response PNG and exit before saving when the rewritten file holds more than pixel data. A response on 2026-12-04 carried a [C2PA](https://spec.c2pa.org/specifications/specifications/2.2/specs/C2PA_Specification.html) manifest, signed provenance metadata, whose actions were `c2pa.created` with the source type `trainedAlgorithmicMedia` and `c2pa.watermarked.unbound`; the manifest is dropped, and a watermark in the pixels stays. For a still 8-bit PNG from another source, such as the ChatGPT app, run `python3 "$SKILL_DIR/scripts/strip_png.py" PNG...`, which needs Pillow and rewrites each file in place.
+
 ## Maintain
 
 Compare upstream changes with the revisions in `agents/skills/SOURCES.md`. Compile changed helpers and run each with `--help`. Ask before live maintenance requests and agree on the route, settings, and count. For OAuth probes, use the commands in [OAuth probe results](references/api-behavior.md). Record only the controls each route actually demonstrated.

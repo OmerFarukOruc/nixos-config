@@ -6,14 +6,15 @@ from pathlib import Path
 
 from generate_image import (
     IMAGE_TOOL_MODELS,
+    PNG_ERRORS,
     VALID_BACKGROUND,
     VALID_QUALITY,
     die,
     load_prompt,
+    pixel_png,
     validate_size,
 )
 from openai import APIError, APIStatusError, OpenAI
-from PIL import Image
 
 
 def main():
@@ -78,23 +79,21 @@ def main():
     if not result.data or not result.data[0].b64_json:
         raise SystemExit("Images API returned no image data.")
     try:
-        data = base64.b64decode(result.data[0].b64_json, validate=True)
+        response_png = base64.b64decode(result.data[0].b64_json, validate=True)
     except ValueError:
         raise SystemExit(
             "Invalid image encoding in a completed API response. Check usage before retrying."
         ) from None
-    with args.output.open("xb") as output:
-        output.write(data)
     try:
-        with Image.open(args.output, formats=["PNG"]) as image:
-            image.load()
-            size = f"{image.width}x{image.height}"
-            transparent = image.convert("RGBA").getchannel("A").getextrema()[0] < 255
-    except OSError:
-        die(
-            f"Saved {args.output}, but the returned bytes could not be verified as PNG.",
-            code=5,
-        )
+        pixels, clean_png = pixel_png(response_png)
+    except PNG_ERRORS as error:
+        raise SystemExit(
+            f"The completed API response is not a still 8-bit PNG ({error}); nothing was saved. Check usage before retrying."
+        ) from None
+    with args.output.open("xb") as output:
+        output.write(clean_png)
+    size = f"{pixels.width}x{pixels.height}"
+    transparent = pixels.mode == "RGBA" and pixels.getchannel("A").getextrema()[0] < 255
     print(f"Saved {args.output}; PNG {size}; transparent pixels: {transparent}")
     print(
         f"Requested {args.image_model}, quality {args.quality}; returned quality: {result.quality}"

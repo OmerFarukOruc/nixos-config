@@ -31,8 +31,8 @@ python3 "$SKILL_DIR/scripts/generate_image.py" \
 ```
 
 The script requests PNG from the image tool and converts a copy to WebP at encoder quality 88.
-The script adds no metadata of its own: the WebP carries none, and the PNG sidecar keeps whatever the response embedded.
-The PNG sidecar preserves the original response bytes; WebP encoder quality is separate from rendering quality.
+The script writes the WebP and the PNG sidecar from the decoded pixels, so neither holds the response's metadata ([SKILL.md](../SKILL.md), Generate, inspect, and deliver).
+The PNG sidecar holds the response's 8-bit pixels unchanged; WebP encoder quality is separate from rendering quality.
 Use `--n` for independent variations; the script sends separate requests and numbers their output files.
 Use a separate invocation and output name for each distinct asset or prompt.
 Use `--prompt-file` for a long structured prompt.
@@ -66,10 +66,10 @@ Read [API behavior](api-behavior.md) when a request needs unsupported controls o
 
 Read the `<output>.json` report for requested settings, returned settings, actual image properties, and verification status.
 Inspect each image against the requested subject, style, composition, exact text, and exclusions.
-The report measures actual properties from the decoded response image before WebP conversion.
+The report measures actual properties from the PNG rewritten from the response pixels, before WebP conversion.
 For `--background transparent`, the report adds `actual.transparent_pixels`; open the image on a contrasting backdrop, because a drawn checkerboard or a soft glow at the edges is not clean transparency.
 Inspect identity, composition, and preserved details when the request includes an edit.
-Deliver the original PNG for final-quality use and the WebP as a smaller preview.
+Deliver the PNG sidecar for final-quality use and the WebP as a smaller preview.
 For project assets, save selected finals in the consuming workspace and update the asset references required by the request.
 Report saved paths, the final prompt, the Codex OAuth route, and any mismatch with the requested output.
 When a visual requirement fails, make one targeted change and repeat inspection within the authorized request.

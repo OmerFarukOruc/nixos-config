@@ -13,7 +13,7 @@ uv run --no-project --with openai --with pillow python "$SKILL_DIR/scripts/image
 
 For an edit, pass the target as the first `--reference`. Add another `--reference` for each additional input in prompt order. The helper sends these files through the edits endpoint. For example, add `--reference ./slide-draft.png --complexity low` with the prompt “Change only the cup to yellow. Preserve the framing, shadows, and empty space.” Use `--prompt-file` for a longer brief or `--background transparent` for a cutout.
 
-The helper prints decoded dimensions and transparency, requested model and quality, and returned quality when available. Inspect the saved PNG before delivering. Exit 5 retains the returned file for inspection when the format or settings could not be verified. It does not authorize a retry. If a connection fails after sending, the billing outcome can be unknown. Report the failure before another attempt.
+The helper writes the PNG from the decoded 8-bit pixels, so the file holds none of the response's metadata, and exits without a file when the response is not a still 8-bit PNG. It prints decoded dimensions and transparency, requested model and quality, and returned quality when available. Inspect the saved PNG before delivering. Exit 5 retains the saved file for inspection when the settings could not be verified. It does not authorize a retry. If a connection fails after sending, the billing outcome can be unknown. Report the failure before another attempt.
 
 A live request on 2026-11-24 returned a 1024×1024 PNG and reported low quality with Flare requested. The edit request was checked locally with the SDK; a live edit was outside that check.
 

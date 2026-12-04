@@ -20,11 +20,12 @@ CLI:
   --image-model MODEL      gpt-image-2.6-sunburst (default) | gpt-image-2.6-flare
   --background MODE        auto | opaque | transparent
   --n COUNT                variations 1-10 (default 1); suffixed -1, -2, ...
-  --keep-png               also save the response PNG next to the WebP
+  --keep-png               also save a PNG of the same 8-bit pixels next to the WebP
   --preflight              run auth diagnostics only, then exit
   --auth-file PATH         override ~/.codex/auth.json
 
-The WebP is a re-encoded copy; --keep-png keeps the response bytes. Each image
+Both files are written from the decoded pixels, so neither holds the
+response's metadata, such as a C2PA manifest. Each image
 has an <output>.json report. The route does not report the image model, so the
 report holds requested_model unverified. Exit 5 means files were saved but a
 requested setting mismatched or could not be verified.
@@ -35,6 +36,7 @@ import base64
 import http.client
 import json
 import os
+import struct
 import sys
 import tempfile
 import time
@@ -59,6 +61,10 @@ RESPONSES_MODEL = "gpt-6-astra"
 IMAGE_TOOL_MODEL = "gpt-image-2.6-sunburst"
 IMAGE_TOOL_MODELS = (IMAGE_TOOL_MODEL, "gpt-image-2.6-flare")
 BACKEND_URL = "https://chatgpt.com/backend-api/codex/responses"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PIXEL_CHUNKS = {b"IHDR", b"IDAT", b"IEND"}
+IHDR_BIT_DEPTH_OFFSET = 24
+PNG_ERRORS = (ValueError, OSError, Image.DecompressionBombError)
 TIMEOUT_SECONDS = 300
 DEFAULT_AUTH_FILE = Path.home() / ".codex" / "auth.json"
 
@@ -645,14 +651,48 @@ def output_paths(base_output: Path, count: int) -> list[Path]:
     return [base_output.with_name(f"{stem}-{i + 1}{suffix}") for i in range(count)]
 
 
-def save_webp(png_bytes: bytes, output_path: Path, keep_png: bool) -> None:
+def png_extras(data: bytes) -> list[str]:
+    if not data.startswith(PNG_SIGNATURE):
+        return ["no PNG signature"]
+    extras = []
+    offset = len(PNG_SIGNATURE)
+    name = b""
+    length = 0
+    while name != b"IEND" and offset + 8 <= len(data):
+        length, name = struct.unpack(">I4s", data[offset:offset + 8])
+        if name not in PIXEL_CHUNKS:
+            extras.append(f"chunk {name.decode('latin-1')}")
+        offset += 12 + length
+    if name != b"IEND" or length != 0 or offset != len(data):
+        extras.append("data outside the chunk list")
+    return extras
+
+
+def pixel_png(png_bytes: bytes) -> tuple[Image.Image, bytes]:
+    with Image.open(BytesIO(png_bytes), formats=["PNG"]) as source:
+        if getattr(source, "n_frames", 1) > 1:
+            raise ValueError("an animated PNG has more than one frame")
+        bit_depth = png_bytes[IHDR_BIT_DEPTH_OFFSET]
+        if bit_depth > 8:
+            raise ValueError(f"the PNG holds {bit_depth} bits per channel")
+        source.load()
+        has_alpha = source.mode in ("LA", "RGBA") or "transparency" in source.info
+        mode = "RGBA" if has_alpha else "RGB"
+        pixels = Image.frombytes(mode, source.size, source.convert(mode).tobytes())
+    buffer = BytesIO()
+    pixels.save(buffer, format="PNG")
+    clean = buffer.getvalue()
+    extras = png_extras(clean)
+    if extras:
+        raise ValueError(f"the rewritten PNG still holds {', '.join(extras)}")
+    return pixels, clean
+
+
+def save_webp(pixels: Image.Image, clean_png: bytes, output_path: Path, keep_png: bool) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    with Image.open(BytesIO(png_bytes)) as image:
-        image.load()
-        image.save(output_path, format="WEBP", quality=88, method=6)
+    pixels.save(output_path, format="WEBP", quality=88, method=6)
     if keep_png:
-        png_path = output_path.with_suffix(".png")
-        png_path.write_bytes(png_bytes)
+        output_path.with_suffix(".png").write_bytes(clean_png)
 
 
 def parse_args() -> argparse.Namespace:
@@ -674,7 +714,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--reference", action="append", default=[],
                         help="Reference image for guided generation; repeat for several. Not with --style-reference.")
     parser.add_argument("--style-reference", help="Reference image for visual style anchoring (edit mode).")
-    parser.add_argument("--keep-png", action="store_true", help="Also save raw PNG next to WebP.")
+    parser.add_argument("--keep-png", action="store_true", help="Also save a PNG of the same 8-bit pixels next to the WebP.")
     parser.add_argument("--preflight", action="store_true", help="Run auth diagnostics only, then exit.")
     parser.add_argument("--auth-file", default=str(DEFAULT_AUTH_FILE),
                         help=f"Path to Codex auth.json (default: {DEFAULT_AUTH_FILE}).")
@@ -763,9 +803,13 @@ def main() -> int:
             requested = {"quality": args.quality, "size": size, "output_format": "png", "action": action}
             if args.background:
                 requested["background"] = args.background
-            evidence = image_report(png_bytes, generated[0]["metadata"], requested)
+            try:
+                pixels, clean_png = pixel_png(png_bytes)
+            except PNG_ERRORS as error:
+                die(f"The response is not a still 8-bit PNG ({error}); nothing was saved for {target}.", code=4)
+            evidence = image_report(clean_png, generated[0]["metadata"], requested)
             evidence["requested_model"] = args.image_model
-            save_webp(png_bytes, target, args.keep_png)
+            save_webp(pixels, clean_png, target, args.keep_png)
             metadata_path = Path(str(target) + ".json")
             metadata_path.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
             saved += 1

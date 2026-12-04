@@ -19,7 +19,7 @@ Public Responses documentation defines the analogous request fields, not this ro
 | Response | SSE; extracts base64 from completed `image_generation_call` output |
 | Storage | `store: false`; no response-ID continuation |
 | Variations | Independent requests; no tool-level `n` |
-| Local output | WebP conversion without metadata; optional unchanged PNG sidecar; JSON verification report |
+| Local output | WebP and optional PNG sidecar written from the decoded pixels, without the response's metadata; JSON verification report |
 
 The script sends no `reasoning` field because the route turns `reasoning.effort` into a `complexity` value that every image model rejects (see Probes).
 The [prompting guide](https://developers.openai.com/api/docs/guides/image-prompting), Model parameters, also says GPT Image 2.6 does not support `reasoning.summary` and asks to omit `input_fidelity` on edits.
@@ -101,7 +101,7 @@ A stream without a completed response also fails.
 
 Each output has a `<output>.json` sidecar with `requested`, `returned`, `actual`, `status`, `mismatches`, `unverified`, and `requested_model`.
 The report lists mismatched comparisons and unverified fields separately.
-Actual size and format come from the decoded response image, before local WebP conversion.
+Actual size and format come from the PNG rewritten from the response pixels, before local WebP conversion.
 With `--background transparent`, `actual.transparent_pixels` is true when the decoded image has a pixel below full alpha, and a false value is a mismatch.
 Concrete returned values satisfy `auto` requests; unspecified returned values cannot prove a concrete setting.
 
