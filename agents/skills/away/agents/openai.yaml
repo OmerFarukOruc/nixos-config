@@ -1,0 +1,6 @@
+interface:
+  display_name: "Away"
+  short_description: "Prepare this session for the user's absence, or merge the night's reports"
+  default_prompt: "$away"
+policy:
+  allow_implicit_invocation: false
