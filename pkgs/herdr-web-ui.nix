@@ -9,12 +9,12 @@
   makeWrapper,
 }:
 let
-  version = "0.5.14";
+  version = "0.5.15";
   src = fetchFromGitHub {
     owner = "devswha";
     repo = "ovis";
     tag = "v${version}";
-    hash = "sha256-qNdpGEN/rDD+0OfJfFCA/7NDsyrRA1xSgYby07mx6po=";
+    hash = "sha256-Adp867K5Oq8Oj9peNYTr+K2qwSTvEfdFiSxgFO5ozo8=";
   };
   deps = stdenvNoCC.mkDerivation {
     pname = "herdr-web-ui-deps";
