@@ -54,6 +54,7 @@ let
     jq
     less
     procps
+    python3
     util-linux
   ];
 in

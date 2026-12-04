@@ -78,7 +78,9 @@ keeps 0.0.0.0 until `docker compose down` or `docker network rm` removes it.
   (`useRoutingFeatures = "server"`).
 - The machine's user as Tailscale's operator (`--operator`), so omer runs
   `tailscale serve`, `tailscale set` and `tailscale up` without root. Every process of
-  omer can therefore change this node's Tailscale settings.
+  omer can therefore change this node's Tailscale settings. `show`
+  ([agent-tools README](../pkgs/agent-tools/README.md#read-remote-files)) uses it to
+  publish a file, a folder or a local port as an https link on a port from 8900 to 8999.
 - Tailscale MagicDNS (`--accept-dns=true`): tailscaled gives systemd-resolved the
   tailnet's names on `tailscale0`. Every other name still goes to the resolvers
   of the public network file ([Network and secrets](#network-and-secrets)) while

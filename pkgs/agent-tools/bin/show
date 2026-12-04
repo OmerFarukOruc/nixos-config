@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# usage: show FILE|DIR|PORT    publish a file, a folder, or the http server on a local port through Tailscale Serve
+#                              and print one https link that every device allowed to reach this host can open
+#        show --list           print the link of each publication
+#        show --stop [PORT...] end the publications on those link ports, or all of them
+# A publication ends by itself after 12 hours. A Markdown file also opens in a herdr tab through mdv.
+# A file named only with digits needs a path, such as ./5173, because bare digits are a port.
+set -euo pipefail
+
+first=8900
+last=8999
+usage="usage: show FILE|DIR|PORT | show --list | show --stop [PORT...]"
+file_server='
+import functools, http.server, os, sys
+
+root, port = sys.argv[1], int(sys.argv[2])
+parent = os.path.dirname(root)
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def translate_path(self, path):
+        real = os.path.realpath(super().translate_path(path))
+        inside = real == root or real.startswith(root + os.sep)
+        hidden = any(part.startswith(".") for part in os.path.relpath(real, root).split(os.sep))
+        return real if inside and (real == root or not hidden) else os.path.join(os.devnull, "refused")
+
+
+handler = functools.partial(Handler, directory=parent)
+http.server.ThreadingHTTPServer(("127.0.0.1", port), handler).serve_forever()
+'
+
+die() {
+  echo "show: $*" >&2
+  exit 1
+}
+
+published() {
+  tailscale serve status --json | jq -r '(.TCP // {}) | keys[]' |
+    awk -v first="$first" -v last="$last" '$1 >= first && $1 <= last'
+}
+
+units() {
+  systemctl --user list-units --plain --no-legend --state=active 'show-*.service' |
+    sed -nE 's/^show-([0-9]+)\.service .*/\1/p'
+}
+
+reconcile() {
+  local ports units port
+  ports=$(published) || die "cannot read tailscale serve status"
+  units=$(units) || die "cannot list the systemd user units"
+  live=
+  for port in $ports; do
+    if grep -qx "$port" <<<"$units"; then
+      live+=$port$'\n'
+    else
+      tailscale serve --https="$port" off >/dev/null
+    fi
+  done
+  for port in $units; do
+    grep -qx "$port" <<<"$ports" || systemctl --user stop "show-$port.service"
+  done
+}
+
+end() {
+  local ports
+  systemctl --user stop "show-$1.service"
+  ports=$(published) || die "cannot read tailscale serve status"
+  if grep -qx "$1" <<<"$ports"; then
+    tailscale serve --https="$1" off >/dev/null
+  fi
+}
+
+free_port() {
+  local port
+  for ((port = first; port <= last; port++)); do
+    grep -qx "$port" <<<"$live" && continue
+    [[ -z $(ss -Htln "sport = :$port") ]] || continue
+    echo "$port"
+    return
+  done
+  die "no free port from $first to $last; run show --stop"
+}
+
+status() {
+  local code
+  for _ in {1..15}; do
+    code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$1") || true
+    [[ $code == 000 || $code == 5* ]] || break
+    sleep 2
+  done
+  echo "$code"
+}
+
+if [[ ${1-} == -h || ${1-} == --help ]]; then
+  echo "$usage"
+  exit 0
+fi
+runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+exec {lock}>"$runtime/show.lock"
+flock "$lock"
+reconcile
+
+case ${1-} in
+  --list)
+    for port in $live; do
+      systemctl --user show --property=Description --value "show-$port.service"
+    done
+    exit 0
+    ;;
+  --stop)
+    shift
+    ports=("$@")
+    (($#)) || mapfile -t ports < <(printf %s "$live")
+    for port in "${ports[@]}"; do
+      grep -qxF -- "$port" <<<"$live" || die "no publication on port $port"
+    done
+    for port in "${ports[@]}"; do
+      end "$port"
+      echo "stopped $port"
+    done
+    exit 0
+    ;;
+esac
+(($# == 1)) || {
+  echo "$usage" >&2
+  exit 2
+}
+
+target=$1
+path=
+host=$(tailscale status --json | jq -er '.Self.DNSName | rtrimstr(".")')
+tailscale=$(command -v tailscale)
+port=$(free_port)
+if [[ $target =~ ^[0-9]+$ ]]; then
+  url="https://$host:$port/"
+  backend=http://localhost:$target
+  curl -s -o /dev/null -m 5 "$backend/" || die "nothing answers on $backend/"
+  command=("$(command -v sleep)" infinity)
+elif [[ -e $target ]]; then
+  path=$(
+    realpath -ze -- "$target" | tr -d '\0'
+    echo x
+  )
+  path=${path%x}
+  [[ $path != / ]] || die "the whole file system is not a target"
+  url="https://$host:$port/$(jq -rn --arg name "${path##*/}" '$name | @uri')"
+  [[ ! -d $path ]] || url+=/
+  backend=http://127.0.0.1:$port
+  command=("$(command -v python3)" -c "$file_server" "$path" "$port")
+else
+  die "no such file, folder, or port: $target"
+fi
+
+started=
+answered=
+trap '[[ -z $started || -n $answered ]] || end "$port"' EXIT
+systemd-run --user --quiet --collect --expand-environment=no --unit="show-$port" --description="$url" \
+  --property=Type=exec --property=RuntimeMaxSec=12h \
+  --property="ExecStopPost=-$tailscale serve --https=$port off" "${command[@]}"
+started=1
+tailscale serve --bg --https="$port" "$backend" >/dev/null ||
+  die "tailscale serve failed; when it says access denied, this user is not the Tailscale operator of this host"
+flock -u "$lock"
+
+code=$(status "$url")
+[[ $code == [23]* ]] || die "$url answered $code: $(curl -s -m 10 "$url" | head -n 1 | cut -c1-200)"
+answered=1
+echo "$url"
+
+if [[ -f $path && ${path,,} == *.md && ${HERDR_ENV:-} == 1 ]]; then
+  mdv "$path" >/dev/null || echo "show: mdv could not open $path in a herdr tab" >&2
+fi
