@@ -17,18 +17,25 @@ received, compactions, user messages, messages from other sessions and backgroun
 errors and hook blocks grouped by their failing line (with failure text in Bash results that
 were not flagged as errors listed as "unflagged"), calls repeated 3 or more times, and the
 subagent transcripts (agent-<id> first) with their names and whether each sent a final message. Its header counts
-tool calls by tool. Each section shows its first 30 items; --all shows every item. --out writes the digest to
-/tmp/agents/retro-<first 8 characters of the session id>/digest.txt, creating that folder, and prints the path.
+tool calls by tool, and the repeated calls leave out Poll. Each section shows its first 30 items; --all shows every item.
+
+--out writes the digest to digest-<first 8 characters of the reviewed session id, or the whole agent-<id>>.txt in the
+retro's scratch folder,
+/tmp/agents/retro-<first 8 characters of CLAUDE_CODE_SESSION_ID>/ (of the reviewed session when that variable is not
+set), and prints the path. It creates the folder, moves the files an earlier retro of the same session left there into
+earlier/L<line of that retro's start>/ (earlier/unmarked/ for a folder without that mark), and adds to dispositions.md one open "- [ ]" line per user message, error group,
+and repeated call of the reviewed session.
 
 The other modes:
-  --show LINE    one entry in full, up to --cap characters; --show A-B prints each entry of a range of up to 100 lines.
+  --show LINE    one entry in full, up to --cap characters; --show A-B prints each entry of a range of up to 100 lines,
+                 leaving out bookkeeping entries (api-request, mode, file-history and the like) and counting them.
   --grep REGEX   the lines whose text, full tool call, tool result, or queued message matches, then the count of
                  matching entries. Count with it instead of grep -c on a .jsonl, which also counts the api-request
                  entries that repeat each call. --agents also searches each subagent transcript the digest lists,
                  retro refuters excepted, and prints the hits under one heading per transcript, then the total
                  and the subagent transcripts it could not read; an unreadable main transcript exits 3.
-  --find REGEX   the same match over every transcript, one line per transcript with its count and title, then the
-                 total. --days N keeps transcripts changed in the last N days.
+  --find REGEX   the same match over every transcript changed in the last 30 days, or the last --days N, one line per
+                 transcript with its count and title, then the total.
   --timeline     one line per tool call: line, time, tool, and its description.
   --commands     each Bash command in full with its line.
   --replay HOOK  runs the PreToolUse hook HOOK (a file name under ~/.claude/hooks, or a path such as a prototype in
@@ -36,7 +43,7 @@ The other modes:
                  of every transcript changed in the last --days N. It prints how many the hook denied, how many calls
                  failed or timed out with the first error, the slowest call against the timeout settings.json gives a
                  hook of that file name, and the path of the JSON Lines file of the denied commands, which it writes
-                 to /tmp/agents/retro-<session8>/ (the current session's folder with --days). The kill-text check
+                 to the retro's scratch folder, the one --out names. The kill-text check
                  of the bash-guard.py hook, which denies a call that runs a script and names a file holding kill
                  commands, reads JSON as data, so a script can read that file. It runs a .py hook with python3 without -I and with
                  ~/.claude/hooks on PYTHONPATH, so the hook's sibling imports work from a copy too.
@@ -54,16 +61,21 @@ an invalid pattern or range, 3 transcript format not recognized.
 Python 3 standard library only.
 """
 import argparse
+import fcntl
 import functools
 import json
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
 import time
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from redaction import redact
 
 KNOWN_TYPES = {"user", "assistant", "system", "attachment", "summary", "queue-operation", "permission-mode", "mode",
                "ai-title", "last-prompt", "file-history-snapshot", "file-history-delta", "api-request", "api-request-blob",
@@ -72,45 +84,25 @@ ITEMS_PER_SECTION = 30
 REPEAT_MIN = 3
 FIRST_ERROR_CHARS = 1200
 SHOW_RANGE_MAX = 100
+FIND_DAYS = 30
+FIND_WORKERS = 4
+BOOKKEEPING_TYPES = {"api-request", "api-request-blob", "api-request-shape", "api-request-route", "mode", "permission-mode",
+                     "repl-mode", "session-owner", "atis-latch", "last-prompt", "ai-title", "custom-title",
+                     "file-history-snapshot", "file-history-delta", "cost-state", "agent-name", "tag", "pr-link",
+                     "queue-operation"}
+NOT_REPEATED = {"Poll"}
+TRANSCRIPT_PRINTING_CALL = re.compile(r"\S*session-digest\s[^|]*--(?:show|grep|find|commands|timeline)\b")
 EXPANDED_FIRST_OCCURRENCES = 5
+RETRO_SKILL = re.compile(r"(?:[\w.-]+:)?retro")
+RETRO_COMMAND = re.compile(r"<command-name>/(?:[\w.-]+:)?retro</command-name>")
 COMMAND_OUTPUT_KEY_PREFIXES = ("Exit code", "unflagged")
 HOOKS_DIR = Path.home() / ".claude" / "hooks"
 DEFAULT_HOOK_TIMEOUT = 60  # seconds Claude Code gives a command hook without a timeout (https://code.claude.com/docs/en/hooks)
 WORKFLOW_JOURNAL_NAMES = {"journal.jsonl"}
 
-SECRET_PATTERNS = [
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.DOTALL),
-    re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_-]{8,}|npm_[A-Za-z0-9]{8,})"),
-    re.compile(r"\b(?:sk-[A-Za-z0-9_-]{12,}|sk_(?:live|test)_[A-Za-z0-9]{10,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
-               r"|AIza[0-9A-Za-z_-]{30,}|cfut_[A-Za-z0-9_-]{12,}|ya29\.[A-Za-z0-9_-]{20,})"),
-    re.compile(r"(?i)\b(?:hooks\.slack\.com/services|discord(?:app)?\.com/api/webhooks)/\S+"),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
-]
-BEARER_TOKEN_WITH_DIGIT = re.compile(r"(?i)(?P<label>(?:bearer|basic|token)\s+)(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{8,}")
-LABELLED_SECRETS = [
-    re.compile(r"(?i)(?P<label>authorization:\s*(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}"),
-    BEARER_TOKEN_WITH_DIGIT,
-    re.compile(r"(?i)(?P<label>(?:set-)?cookie:\s*)[^\r\n]{8,}"),
-    re.compile(r"(?i)(?P<label>(?:x-amz-signature|x-amz-security-token|x-goog-signature|[?&]sig(?:nature)?)=)[^&\s\"']{8,}"),
-    re.compile(r"(?i)(?P<label>\bcurl\b[^\n|]*?\s-u\s+['\"]?[^\s:'\"]+:)[^\s'\"]{4,}"),
-    re.compile(r"(?i)(?P<label>(?<![a-z])tokens?\w*\\?[\"']?\s*[=:]\s*\\?[\"']?)(?!\d+(?:[\s,}\"'\\]|$))[^\s\"'\\,}]{6,}"),
-    re.compile(r"(?i)(?P<label>(?:password|passwd|passphrase|secret|api[_-]?key|access[_-]?key|private[_-]?key|credential|[a-z0-9]+_key)\w*"
-               r"\\?[\"']?\s*[=:]\s*\\?[\"']?)[^\s\"'\\,}]{6,}"),
-    re.compile(r"(?i)(?P<label>--(?:password|passwd|token|secret|api-key)[= ]\s*[\"']?)[^\s\"']{6,}"),
-    re.compile(r"(?P<label>://[^/\s:@]+:)[^@\s/]{3,}(?=@)"),
-]
 MACHINE_PREFIXES = ("<task-notification>", "<local-command-", "<system-reminder>", "Base directory for this skill",
                     "<cross-session-message", "Caveat:", "Another Claude session sent a message", 'Background agent "')
 NOTICE_PREFIXES = ("<task-notification>", "<cross-session-message", "Another Claude session sent a message", 'Background agent "')
-
-
-def redact(text):
-    text = str(text)
-    for pattern in SECRET_PATTERNS:
-        text = pattern.sub("[REDACTED]", text)
-    for pattern in LABELLED_SECRETS:
-        text = pattern.sub(lambda m: m.group("label") + "[REDACTED]", text)
-    return text
 
 
 def one_line(text, limit=160):
@@ -241,6 +233,11 @@ def call_text(name, inp):
     return json.dumps(inp, sort_keys=True, ensure_ascii=False)[:300]
 
 
+def prints_transcript(command):
+    parts = [p.strip() for p in re.split(r"&&|\|\||;|\n", command) if p.strip()]
+    return bool(parts) and all(TRANSCRIPT_PRINTING_CALL.match(p) for p in parts)
+
+
 def normalize(text):
     return re.sub(r"\d+", "N", " ".join(str(text).split()))
 
@@ -328,12 +325,12 @@ def retro_start(path):
             ts = str(entry.get("timestamp") or "")[:19]
             if entry["type"] == "user":
                 text = text_of(content).lstrip()
-                if text.startswith("<command-message>") and "<command-name>/retro</command-name>" in text:
+                if text.startswith("<command-message>") and RETRO_COMMAND.search(text):
                     start = n, ts
             elif isinstance(content, list):
                 for block in content:
                     if (isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "Skill"
-                            and isinstance(block.get("input"), dict) and block["input"].get("skill") == "retro"):
+                            and isinstance(block.get("input"), dict) and RETRO_SKILL.fullmatch(str(block["input"].get("skill")))):
                         start = n, ts
         except (AttributeError, TypeError, ValueError):
             continue
@@ -351,7 +348,7 @@ def reading_stop(path):
     return (retro_start(path)[0] or 0) if path.stem == session else 0
 
 
-def matches(path, regex, stop):
+def matches(path, regex, stop, prefilter=False):
     hits, readable, title = [], False, ""
     for n, entry in entries(path, stop):
         if isinstance(entry, dict) and entry.get("type") == "ai-title" and not title:
@@ -361,6 +358,8 @@ def matches(path, regex, stop):
         readable = readable or entry["type"] != "attachment"
         try:
             for kind, text in entry_blocks(entry):
+                if prefilter and not regex.search(text):
+                    continue
                 text = redact(text)
                 match = regex.search(text)
                 if match:
@@ -379,19 +378,25 @@ def grep(path, regex, stop, show_all):
     return "\n".join([*lines, f"{len({n for n, _ in hits})} matching entries"])
 
 
+def find_one(job):
+    path, regex = job
+    stop = reading_stop(path)
+    if stop is None:
+        return None
+    _, hits, title = matches(path, regex, stop, prefilter=True)
+    count = len({n for n, _ in hits})
+    return (count, transcript_label(path), title) if count else None
+
+
 def find(regex, extra_dirs, days):
-    rows = []
-    for path in all_transcripts(extra_dirs, days):
-        stop = reading_stop(path)
-        if stop is None:
-            continue
-        _, hits, title = matches(path, regex, stop)
-        count = len({n for n, _ in hits})
-        if count:
-            rows.append((count, transcript_label(path), title))
+    days = days or FIND_DAYS
+    paths = all_transcripts(extra_dirs, days)
+    with ProcessPoolExecutor(max_workers=FIND_WORKERS, mp_context=multiprocessing.get_context("fork")) as pool:
+        rows = [r for r in pool.map(find_one, [(p, regex) for p in paths], chunksize=4) if r]
     rows.sort(key=lambda r: (-r[0], r[1]))
     out = [f"{label} {count} {one_line(title, 80)}" for count, label, title in rows]
-    return "\n".join([*out, f"{sum(r[0] for r in rows)} matching entries in {len(rows)} transcripts"])
+    total = sum(r[0] for r in rows)
+    return "\n".join([*out, f"{total} matching entries in {len(rows)} of {len(paths)} transcripts changed in the last {days} days"])
 
 
 def capped(items, render, label, show_all):
@@ -494,7 +499,7 @@ def scan(path, stop=None, start=None):
     first_ts = last_ts = ""
     users, others, compactions, steering = [], [], [], OrderedDict()
     seen_user = {}
-    errors, calls, uses, tools = OrderedDict(), OrderedDict(), {}, {}
+    errors, calls, uses, tools, digest_calls = OrderedDict(), OrderedDict(), {}, {}, set()
     for n, entry in entries(path, stop, start):
         if not isinstance(entry, dict):
             malformed += 1
@@ -541,14 +546,17 @@ def scan(path, stop=None, start=None):
                     tools[block.get("name", "?")] = tools.get(block.get("name", "?"), 0) + 1
                     text = call_text(block.get("name", "?"), block.get("input"))
                     uses[block.get("id")] = f"{block.get('name', '?')}: {one_line(text, 100)}"
-                    key = f"{block.get('name', '?')}: {normalize(one_line(text, 200))}"
-                    calls.setdefault(key, []).append((n, text))
+                    if block.get("name") == "Bash" and prints_transcript(text):
+                        digest_calls.add(block.get("id"))
+                    if block.get("name") not in NOT_REPEATED:
+                        key = f"{block.get('name', '?')}: {normalize(one_line(text, 200))}"
+                        calls.setdefault(key, []).append((n, text))
                 elif block.get("type") == "tool_result":
                     text = text_of(block.get("content"))
                     call = uses.get(block.get("tool_use_id"), "")
                     if block.get("is_error"):
                         key = error_key(text)
-                    elif call.startswith("Bash: "):
+                    elif call.startswith("Bash: ") and block.get("tool_use_id") not in digest_calls:
                         key = unflagged_failure(text)
                     else:
                         key = None
@@ -579,8 +587,7 @@ def header(path, found):
     return out
 
 
-def digest(path, show_all, stop):
-    found = scan(path, stop)
+def digest(path, show_all, stop, found):
     if found is None:
         return None
     out = [f"# Session digest: {path}", *header(path, found),
@@ -596,10 +603,7 @@ def digest(path, show_all, stop):
 
     out.append("\n## User messages")
 
-    def render_user(u):
-        again = f" (also {', '.join(f'L{n}' for n in u[3][:5])})" if u[3] else ""
-        return f"L{u[0]} {u[1]} {u[2]}{again}"
-    out += capped(found["users"], render_user, "user messages", show_all) or ["none"]
+    out += capped(found["users"], lambda u: f"L{u[0]} {u[1]} {u[2]}{also(u)}", "user messages", show_all) or ["none"]
 
     out.append("\n## Messages from other sessions and tasks")
     out += capped(found["others"], lambda o: f"L{o[0]} {o[1]} {o[2]}", "messages", show_all) or ["none"]
@@ -618,6 +622,10 @@ def digest(path, show_all, stop):
     if results_dir.is_dir():
         out.append(f"large tool outputs spilled to {results_dir}")
     return "\n".join(out)
+
+
+def also(user):
+    return f" (also {', '.join(f'L{n}' for n in user[3][:5])})" if user[3] else ""
 
 
 def since_retro(path, show_all):
@@ -657,15 +665,32 @@ def friction(found, show_all):
 
 
 def show(path, first, last, cap):
-    shown = []
+    shown, skipped = [], {}
     with open(path, encoding="utf-8", errors="replace") as handle:
         for n, raw in enumerate(handle, 1):
             if n < first:
                 continue
             if n > last:
                 break
+            kind = entry_type(raw) if first != last else None
+            if kind in BOOKKEEPING_TYPES:
+                skipped[kind] = skipped.get(kind, 0) + 1
+                continue
             shown.append(render_entry(n, raw, cap))
+    if skipped:
+        kinds = ", ".join(f"{k} {v}" for k, v in sorted(skipped.items()))
+        total = sum(skipped.values())
+        shown.append(f"left out {total} bookkeeping {'entry' if total == 1 else 'entries'} ({kinds}); --show <line> prints one")
     return "\n\n".join(shown) if shown else None
+
+
+def entry_type(raw):
+    try:
+        entry = json.loads(raw)
+    except ValueError:
+        return None
+    kind = entry.get("type") if isinstance(entry, dict) else None
+    return kind if isinstance(kind, str) else None
 
 
 def cut_at(text, cap):
@@ -682,7 +707,10 @@ def render_entry(n, raw, cap):
     message = entry.get("message")
     content = message.get("content") if isinstance(message, dict) else message
     parts = [f"L{n} {entry.get('type')} {str(entry.get('timestamp') or '')[:19]}"]
-    if isinstance(content, list):
+    att = entry.get("attachment") if entry.get("type") == "attachment" else None
+    if isinstance(att, dict) and att.get("type") == "queued_command":
+        parts.append(f"queued message: {text_of(att.get('prompt'))}")
+    elif isinstance(content, list):
         for block in content:
             if isinstance(block, dict) and block.get("type") == "tool_use":
                 parts.append(f"tool_use {block.get('name')}: {json.dumps(block.get('input'), ensure_ascii=False)}")
@@ -757,7 +785,8 @@ def replay(hook, paths, out_dir, lines):
         results = dict(zip(distinct, verdicts, strict=True))
     by_outcome = {k: [(p, n, c) for p, n, c, d in calls if results[(c, d)][0] == k] for k in ("deny", "error", "timeout")}
     hits = by_outcome["deny"]
-    hits_file = out_dir / f"replay-{hook.stem}.jsonl"
+    owner = "" if hook.resolve().parent == HOOKS_DIR.resolve() else f"{hook.resolve().parent.name}-"
+    hits_file = out_dir / f"replay-{owner}{hook.stem}.jsonl"
     hits_file.write_text("".join(json.dumps({"at": f"{transcript_label(p)}:L{n}", "command": redact(c)}) + "\n"
                                  for p, n, c in hits), encoding="utf-8")
     slowest = max((s for _, s, _ in results.values()), default=0.0)
@@ -776,10 +805,46 @@ def replay(hook, paths, out_dir, lines):
         f"denied commands: {hits_file}"])
 
 
-def scratch_dir(session):
-    folder = Path("/tmp/agents") / f"retro-{session[:8]}"
+def retro_folder(reviewed):
+    folder = Path("/tmp/agents") / f"retro-{(os.environ.get('CLAUDE_CODE_SESSION_ID') or reviewed)[:8]}"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
+
+
+def rotate_earlier(folder, extra_dirs):
+    """Move an earlier retro's files into earlier/<its start mark>/ when this retro started at another line."""
+    current = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not current:
+        return
+    path, _ = find_transcript(current, extra_dirs)
+    mark = f"L{(retro_start(path)[0] if path else None) or 0}"
+    marker = folder / ".retro-start"
+    earlier_mark = marker.read_text(encoding="utf-8").strip() if marker.is_file() else "unmarked"
+    items = [i for i in folder.iterdir() if i.name not in ("earlier", ".lock")]
+    if earlier_mark != mark and items:
+        earlier = folder / "earlier" / earlier_mark
+        earlier.mkdir(parents=True, exist_ok=True)
+        for item in items:
+            item.rename(earlier / item.name)
+    marker.write_text(mark + "\n", encoding="utf-8")
+
+
+def add_dispositions(folder, path, found):
+    target = folder / "dispositions.md"
+    heading = f"## {path.stem}"
+    existing = target.read_text(encoding="utf-8") if target.is_file() else ""
+    if heading in existing.splitlines():
+        return
+    lines = [heading, ("Classify each open line as a candidate (name it) or task noise (say why), then tick it; "
+                       "delete a user message line that is neither a redirect nor a complaint.")]
+    lines += [f"- [ ] L{u[0]} user: {one_line(redact(u[2]), 160)}{also(u)}" for u in found["users"]]
+    lines += [f"- [ ] {len(g['lines'])}x error: {key} ({', '.join(f'L{n}' for n in g['lines'][:5])})"
+              for key, g in found["errors"].items()]
+    lines += [f"- [ ] {len(v)}x repeated: {one_line(redact(key), 160)} ({', '.join(f'L{n}' for n, _ in v[:5])})"
+              for key, v in found["calls"].items() if len(v) >= REPEAT_MIN]
+    with open(target, "a", encoding="utf-8") as handle:
+        handle.write(("\n" if existing and not existing.endswith("\n") else "") + ("\n" if existing else "")
+                     + "\n".join(lines) + "\n")
 
 
 def fail(message, code=2):
@@ -821,14 +886,15 @@ def main():
     parser.add_argument("--dir", action="append", default=[], help="extra projects directory to search")
     parser.add_argument("--all", action="store_true", help="list every item instead of the first 30 per section")
     parser.add_argument("--out", action="store_true",
-                        help="write the digest to /tmp/agents/retro-<session8>/digest.txt and print the path")
+                        help="write the digest to the retro's scratch folder, start dispositions.md, print the path")
     parser.add_argument("--cap", type=int, default=8000, help="characters --show prints per entry (default 8000)")
-    parser.add_argument("--days", type=int, help="with --find or --replay, every transcript changed in the last N days")
+    parser.add_argument("--days", type=int, help=f"with --find (default {FIND_DAYS}) or --replay, every transcript "
+                        "changed in the last N days")
     parser.add_argument("--agents", action="store_true", help="with --grep, also search the subagent transcripts")
     parser.add_argument("--lines", type=line_list, metavar="L1,L2", help="with --replay, only the Bash calls on these lines")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--show", type=line_range, metavar="LINE|A-B",
-                      help=f"print one transcript line, or a range of up to {SHOW_RANGE_MAX}, in full")
+                      help=f"print one transcript line in full, or a range of up to {SHOW_RANGE_MAX} without bookkeeping entries")
     mode.add_argument("--grep", type=pattern, metavar="REGEX", help="list the matching lines and count the entries")
     mode.add_argument("--find", type=pattern, metavar="REGEX", help="count matching entries in every transcript")
     mode.add_argument("--timeline", action="store_true", help="one line per tool call")
@@ -849,7 +915,7 @@ def main():
     if args.lines and (not args.replay or args.days):
         parser.error("--lines goes with --replay on the sessions given")
     if args.out and any((args.show, args.grep, args.find, args.timeline, args.commands, args.replay, args.since_retro)):
-        parser.error("--out goes with the digest; --replay always writes to /tmp/agents/retro-<session8>/")
+        parser.error("--out goes with the digest; --replay always writes to the retro's scratch folder")
     if args.find:
         print(find(args.find, args.dir, args.days))
         return 0
@@ -857,7 +923,7 @@ def main():
         current = os.environ.get("CLAUDE_CODE_SESSION_ID")
         if not current:
             return fail("--replay --days names its scratch folder after CLAUDE_CODE_SESSION_ID, which is not set")
-        print(replay(args.replay, all_transcripts(args.dir, args.days), scratch_dir(current), None))
+        print(replay(args.replay, all_transcripts(args.dir, args.days), retro_folder(current), None))
         return 0
     paths = []
     for session in args.session or [os.environ.get("CLAUDE_CODE_SESSION_ID", "")]:
@@ -867,7 +933,7 @@ def main():
         paths.append(path)
     path = paths[0]
     if args.replay:
-        print(replay(args.replay, paths, scratch_dir(session_id(path)), set(args.lines or ())))
+        print(replay(args.replay, paths, retro_folder(session_id(path)), set(args.lines or ())))
         return 0
     if args.show:
         text = show(path, *args.show, args.cap)
@@ -895,7 +961,8 @@ def main():
             return fail(f"unrecognized transcript format in {path}", 3)
         print(found)
         return 0
-    report = digest(path, args.all, stop)
+    found = scan(path, stop)
+    report = digest(path, args.all, stop, found)
     if report is None and stop:
         print(f"session-digest: {path} has no entries before the retro started at L{stop}; "
               "pass the id of the session to review", file=sys.stderr)
@@ -905,10 +972,15 @@ def main():
               file=sys.stderr)
         return 3
     if args.out:
-        out_dir = scratch_dir(session_id(path))
-        (out_dir / "digest.txt").write_text(report + "\n", encoding="utf-8")
-        print(f"digest of {path.stem} ({report.count(chr(10)) + 1} lines) written to {out_dir / 'digest.txt'}; "
-              f"scratch folder {out_dir}")
+        out_dir = retro_folder(session_id(path))
+        out_file = out_dir / f"digest-{path.stem if path.stem.startswith('agent-') else path.stem[:8]}.txt"
+        with open(out_dir / ".lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            rotate_earlier(out_dir, args.dir)
+            out_file.write_text(report + "\n", encoding="utf-8")
+            add_dispositions(out_dir, path, found)
+        print(f"digest of {path.stem} ({report.count(chr(10)) + 1} lines) written to {out_file}; "
+              f"open lines added to {out_dir / 'dispositions.md'}; scratch folder {out_dir}")
         return 0
     print(report)
     return 0
