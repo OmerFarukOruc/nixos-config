@@ -37,6 +37,8 @@ MODE_FOOTERS = {"acceptEdits": "accept edits on", "auto": "auto mode on", "bypas
 MODE_WAIT_S = 15
 NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 BUSY = ("working", "blocked")
+TURN_POLL_S = 1
+LAST_LINES = 20
 
 
 def agent_name(text: str) -> str:
@@ -292,11 +294,19 @@ def stop(settings: Settings, a: argparse.Namespace) -> None:
         return
     agent = data["result"]["agent"]
     status = agent.get("agent_status")
+    deadline = time.monotonic() + a.wait
+    while status == "working" and not a.force and time.monotonic() < deadline:
+        time.sleep(TURN_POLL_S)
+        agent = ag.herdr("agent", "get", a.name)["result"]["agent"]
+        status = agent.get("agent_status")
     if status in BUSY and not a.force:
         herdr = shlex.join(ag.herdr.cmd)
-        raise Failed(f"{a.name} is {status}. Read its pane with `{herdr} agent read {a.name} --source recent-unwrapped`, "
+        waited = f" after {a.wait} s" if status == "working" and a.wait else ""
+        raise Failed(f"{a.name} is {status}{waited}. Read its pane with `{herdr} agent read {a.name} --source recent-unwrapped`, "
                      f"then wait with `{herdr} agent wait {a.name} --until idle --until done` or answer its question. "
                      "Pass --force only to cut it off on purpose.")
+    print(f"claude-tools agent stop: the last lines of {a.name} before it ends:")
+    print(ag.herdr.screen(a.name, "recent-unwrapped", LAST_LINES).rstrip())
     try:
         ag.end(a.name, agent["pane_id"])
     except NoProcess as e:
@@ -355,13 +365,16 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     st.add_argument("--brief", type=brief_file, help="a file the agent reads as its brief")
     st.set_defaults(action=start)
     sp = cmds.add_parser("stop", help="end an agent and close its tab",
-                         description="Refuse while the agent is working or waits at a question or approval, unless --force. "
+                         description="Wait up to --wait seconds for a working agent to finish its turn, then refuse while it is "
+                                     "still working or waits at a question or approval, unless --force. "
                                      "Type /exit in a claude agent's pane, or press ctrl+c in a codex or opencode "
                                      "agent's pane until it quits, wait until herdr frees the name, and close the "
                                      "tab when it is named NAME and has one pane.")
     sp.add_argument("name")
     sp.add_argument("--force", action="store_true",
                     help="stop the agent even while it is working or waits at a question or approval")
+    sp.add_argument("--wait", type=int, default=60, metavar="SECONDS",
+                    help="give a working agent this long to finish its turn before refusing (default 60; 0 refuses at once)")
     sp.set_defaults(action=stop)
     wt = cmds.add_parser("watch", help="print one line when a named agent finishes a turn, blocks or leaves",
                          description="Follow herdr's agent events and print one line when an agent whose name "

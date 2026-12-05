@@ -180,7 +180,7 @@ step 6 "agent stop refuses a working agent and leaves it running"
 h agent prompt "$name" "Run the command python3 -c 'import time; time.sleep(60)' with the Bash tool in the foreground, without run_in_background, then reply with exactly one line: STATUS: slept" >/dev/null
 h agent wait "$name" --until working --timeout 30000 >/dev/null || fail "the agent did not start working"
 rc=0
-err=$("$tools" agent stop "$name" 2>&1) || rc=$?
+err=$("$tools" agent stop "$name" --wait 0 2>&1) || rc=$?
 [[ "$rc" == 1 ]] || fail "agent stop of a working agent exited $rc, wanted 1"
 grep -q "is working" <<<"$err" || fail "no 'is working' in: $err"
 agent_listed "$name" || fail "the refused agent stop removed the working agent"
@@ -195,7 +195,7 @@ wait_for 15 watch_matches "$name ALERT left the agent list" || fail "the watcher
 h agent prompt "$name" "Run the command python3 -c 'import time; time.sleep(60)' with the Bash tool in the foreground, without run_in_background, then reply with exactly one line: STATUS: slept" >/dev/null
 h agent wait "$name" --until working --timeout 30000 >/dev/null || fail "the restarted agent did not start working"
 rc=0
-err=$("$tools" agent stop "$name" 2>&1) || rc=$?
+err=$("$tools" agent stop "$name" --wait 0 2>&1) || rc=$?
 [[ "$rc" == 1 ]] || fail "the plain stop before --force exited $rc, wanted 1"
 grep -q "is working" <<<"$err" || fail "the plain stop before --force did not refuse a working agent: $err"
 "$tools" agent stop --force "$name" || fail "agent stop --force of a working agent exited $?"

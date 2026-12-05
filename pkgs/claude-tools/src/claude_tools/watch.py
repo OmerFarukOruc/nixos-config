@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -18,6 +19,9 @@ LOAD_PER_CORE = 2
 SWAP_MAX = 80
 INODES_MAX = 70
 METERS = {"load": "load1", "swap": "swap used %", "inodes": "/tmp inodes used %"}
+STALL_S = 600
+TURN_ENDS = ("task_complete", "turn_aborted")
+LAST_ENTRY_BYTES = 1 << 20
 
 
 @dataclass(frozen=True)
@@ -26,6 +30,7 @@ class Seen:
     status: str
     completion: int | None
     session: str | None
+    kind: str
 
 
 def say(msg: str) -> None:
@@ -34,7 +39,7 @@ def say(msg: str) -> None:
 
 def snapshot(agents: list[dict], names: re.Pattern) -> dict[str, Seen]:
     return {a["name"]: Seen(a["pane_id"], a.get("agent_status") or "unknown", a.get("completion_seq") or 0,
-                            session_of(a))
+                            session_of(a), a.get("agent") or "")
             for a in agents if a.get("name") and names.fullmatch(a["name"])}
 
 
@@ -79,6 +84,27 @@ def changes(prev: dict[str, Seen] | None, now: dict[str, Seen]) -> list[str]:
         lines += entered(name, was.status, seen.status)
     lines += [f"{name} ALERT left the agent list (was {prev[name].status})" for name in sorted(prev.keys() - now)]
     return lines
+
+
+def codex_home() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+def last_entry(rollout: Path) -> dict:
+    with rollout.open("rb") as f:
+        f.seek(max(0, rollout.stat().st_size - LAST_ENTRY_BYTES))
+        lines = f.read().splitlines()
+    try:
+        return json.loads(lines[-1]) if lines else {}
+    except ValueError:
+        return {}
+
+
+def codex_quiet(home: Path, session: str, now: float) -> bool:
+    rollouts = sorted(home.glob(f"sessions/*/*/*/rollout-*-{session}.jsonl"))
+    if not rollouts or now - rollouts[-1].stat().st_mtime < STALL_S:
+        return False
+    return (last_entry(rollouts[-1]).get("payload") or {}).get("type") not in TURN_ENDS
 
 
 def subscriptions(panes: frozenset[str]) -> list[dict]:
@@ -126,6 +152,7 @@ class Watcher:
         self.panes: frozenset[str] = frozenset()
         self.over: dict[str, bool] = {}
         self.failing: str | None = None
+        self.stalled: set[str] = set()
 
     def follow(self) -> Stream:
         while True:
@@ -169,9 +196,24 @@ class Watcher:
             if self.failing:
                 say("watcher follows herdr again")
             self.failing = None
+        for line in self.stalls(time.time()):
+            say(line)
         if self.host:
             for line in edges(self.over, meters()):
                 say(line)
+
+    def stalls(self, now: float) -> list[str]:
+        lines = []
+        for name, seen in sorted((self.known or {}).items()):
+            quiet = (seen.kind == "codex" and seen.status == "working" and seen.session is not None
+                     and codex_quiet(codex_home(), seen.session, now))
+            if not quiet:
+                self.stalled.discard(name)
+            elif name not in self.stalled:
+                self.stalled.add(name)
+                lines.append(f"{name} ALERT codex wrote nothing to its rollout for {STALL_S // 60} min while working; "
+                             "read its pane")
+        return lines
 
     def lost(self, e: Exception) -> None:
         msg = f"{type(e).__name__}: {e}"
