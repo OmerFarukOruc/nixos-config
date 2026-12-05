@@ -390,17 +390,17 @@
         "systems": "systems_3"
       },
       "locked": {
-        "lastModified": 1796398717,
-        "narHash": "sha256-T3ul2G7hDhxTh+24P5kDvRcvqdfm3VK3epMJ189dvfE=",
+        "lastModified": 1796473101,
+        "narHash": "sha256-ZardX6FQduXHKCNIca5+kw/EmQNio8RFD9FbBE0G+YM=",
         "owner": "OmerFarukOruc",
         "repo": "llm-agents.nix",
-        "rev": "3feefdf705fbe1ed644f03cbe6a1fd45ef2780ad",
+        "rev": "99865d0a41b7c8f68bbf3d8daf36f4e4a658199f",
         "type": "github"
       },
       "original": {
         "owner": "OmerFarukOruc",
         "repo": "llm-agents.nix",
-        "rev": "3feefdf705fbe1ed644f03cbe6a1fd45ef2780ad",
+        "rev": "99865d0a41b7c8f68bbf3d8daf36f4e4a658199f",
         "type": "github"
       }
     },
