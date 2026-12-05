@@ -141,11 +141,12 @@ post_failed() {
   number=$(open_issue) || return 1
   if [[ -n $number ]]; then
     gh issue comment "$number" -R "$repo" --body "$body" >/dev/null || return 1
+    gh issue edit "$number" -R "$repo" --add-assignee "${repo%%/*}" >/dev/null || return 1
     echo "install-report: commented on issue $number"
   else
     gh label create install-failed -R "$repo" --color B60205 --description "A host could not install main" --force >/dev/null || return 1
     gh label create "host:$host" -R "$repo" --color 5319E7 --description "Reported by $host" --force >/dev/null || return 1
-    gh issue create -R "$repo" --title "$host: hourly install fails at ${candidate:0:12} ($what)" "${labels[@]}" --body "$body" || return 1
+    gh issue create -R "$repo" --title "$host: hourly install fails at ${candidate:0:12} ($what)" "${labels[@]}" --assignee "${repo%%/*}" --body "$body" || return 1
   fi
   touch "$reported"
 }

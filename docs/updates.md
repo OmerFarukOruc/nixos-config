@@ -13,9 +13,19 @@ on GitHub every 2 hours. It runs the two steps of
 [Update by hand](#update-by-hand), apps and then inputs, commits each move,
 runs `ci/gate.sh --no-private-scan` on it (the pre-push gate without the private-value scan, whose values the runner lacks), and pushes to `main` the
 moves that pass. A move that fails a step stays out and turns the run red, and
-GitHub emails the failure. A warning that a move stays out, such as an app
-that does not build or nixpkgs held back, turns the run red too, except the
-one that llm-agents waits for cache.numtide.com, which clears by itself. When `main` moves during the run, the run moves the
+so does a warning that every input stays where it is. The run then opens the
+issue `update: a move stays out of main` with the label `update-stalled`, or
+comments on the open one when the failure differs, and a run in which every
+move passes its checks closes it. A warning that one app or input stays where
+it is, such as an app that does not build, nixpkgs held back or a patch that no
+longer applies, leaves the run green: the run opens the issue
+`update: <item> stays where it is` with the label `update-held`, comments on it
+when the warning changes, such as a new upstream revision, and closes it once a
+run no longer holds the item back. The warning that llm-agents waits for
+cache.numtide.com opens none, because it clears by itself. The run assigns each
+issue to the repository's owner, because the owner does not watch the
+repository and GitHub notifies an assignee anyway; GitHub also emails each
+failed run. When `main` moves during the run, the run moves the
 apps and inputs again from the new `main`, checks them and pushes them. When
 `main` moves a second time, the run pushes nothing and the next one tries
 again. Its run summary lists the moves and the
@@ -109,9 +119,12 @@ freshly fetched `origin/main`:
 Both modes take the host whose system decides the moves, and need nix, `gh`,
 curl and jq. A move that stays out prints a `warning:` line on
 stderr that names the cause, and the other moves go ahead. An optional fourth
-argument names a file that gets those warnings without the `warning:` prefix;
-`ci/update.sh` reads it, because Nix prints its own `warning:` lines on the
-same stderr.
+argument names a file that gets one line per warning,
+`KIND<tab>ITEM<tab>TEXT`, where KIND is `held`, `patch` (a patch no longer
+applies to the new ITEM), `wait` (it clears by itself) or `stalled` (no input
+moves); for a `patch` warning, `FILE.d/ITEM.md` holds the upstream change and
+the end of the patch's build log. `ci/update.sh` reads both to write its
+issues, because Nix prints its own `warning:` lines on the same stderr.
 
 On nixos-desktop and nixos-rog, neither Nix nor the shell holds a GitHub
 token, so a run soon hits GitHub's unauthenticated API limit. Nix then keeps an

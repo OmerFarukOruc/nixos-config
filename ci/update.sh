@@ -1,15 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=/dev/null
+. scripts/lib/build-error.sh
 
 logs=$(mktemp -d)
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
+run_url=${GITHUB_RUN_ID:+${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/$GITHUB_RUN_ID}
 base=$(git rev-parse HEAD)
 failed=()
-warned=false
+reasons=()
+stalled=false
+pushed=false
+owner=
 
+# drop STEP COMMIT LOG: undoes the move back to COMMIT and records STEP with
+# the error line of LOG.
 drop() {
   failed+=("$1")
+  reasons+=("$(build_error "$3")")
   echo "::error::$1 failed; nothing of it is pushed."
   echo "$1 failed; nothing of it is pushed." >>"$summary"
   git reset --quiet --hard "$2"
@@ -17,11 +26,11 @@ drop() {
 }
 
 report_warnings() {
-  local line
-  while IFS= read -r line; do
-    echo "::warning::$line"
-    echo "- $line" >>"$summary"
-    [[ $line == *'cache.numtide.com lacks'* ]] || warned=true
+  local kind item text
+  while IFS=$'\t' read -r kind item text; do
+    echo "::warning::$text"
+    echo "- $text" >>"$summary"
+    [[ $kind != stalled ]] || stalled=true
   done <"$1"
 }
 
@@ -42,9 +51,9 @@ move() {
   shift 2
   before=$(git rev-parse HEAD)
   echo "::group::Move the $mode"
-  if ! scripts/prepare-update.sh "$mode" nixos-rog "$changes" "$logs/$mode.warnings"; then
+  if ! scripts/prepare-update.sh "$mode" nixos-rog "$changes" "$logs/$mode.warnings" 2>&1 | tee "$logs/$mode.log"; then
     echo "::endgroup::"
-    drop "$mode" "$before"
+    drop "$mode" "$before" "$logs/$mode.log"
     return 0
   fi
   report_warnings "$logs/$mode.warnings"
@@ -53,16 +62,16 @@ move() {
     echo "::endgroup::"
     return 0
   fi
-  if ! commit "$subject" "$changes" "$@"; then
+  if ! commit "$subject" "$changes" "$@" 2>&1 | tee "$logs/$mode.log"; then
     echo "::endgroup::"
-    drop "$mode" "$before"
+    drop "$mode" "$before" "$logs/$mode.log"
     return 0
   fi
   echo "::endgroup::"
   echo "::group::Check the $mode"
-  if ! ci/gate.sh --no-private-scan; then
+  if ! ci/gate.sh --no-private-scan 2>&1 | tee "$logs/$mode-checks.log"; then
     echo "::endgroup::"
-    drop "$mode-checks" "$before"
+    drop "$mode-checks" "$before" "$logs/$mode-checks.log"
     return 0
   fi
   echo "::endgroup::"
@@ -70,6 +79,7 @@ move() {
     echo "Moved $mode:"
     cat "$changes"
   } >>"$summary"
+  cat "$changes" >>"$logs/moved"
 }
 
 push_moves() {
@@ -87,10 +97,130 @@ push_moves() {
   fi
 }
 
+open_issue() {
+  gh issue list --state open --label "$1" --limit 100 --json number,title |
+    jq -r --arg title "$2" 'map(select(.title == $title)) | .[0].number // empty'
+}
+
+# mark_of TAG TEXT: the first line of each body this run posts. A later run
+# comments only when its mark differs from the last one on the issue.
+mark_of() {
+  printf '<!-- %s %s -->' "$1" "$(sed -E 's|/nix/store/[a-z0-9]{32}-|/nix/store/…-|g' <<<"$2" | sha256sum | cut -c1-16)"
+}
+
+# post_issue LABEL TITLE MARK BODY: opens the issue TITLE with LABEL, assigned to
+# the repository's owner, or comments BODY on the open one when its last mark
+# is not MARK.
+post_issue() {
+  local label=$1 title=$2 mark=$3 body=$4 number seen
+  number=$(open_issue "$label" "$title") || return
+  if [[ -z $number ]]; then
+    gh label create "$label" --color FBCA04 --force >/dev/null || return
+    gh issue create --title "$title" --label "$label" --assignee "$owner" --body "$body" >/dev/null || return
+    return
+  fi
+  seen=$(gh issue view "$number" --json body,comments \
+    --jq '[.body, .comments[].body] | map(select(startswith("<!-- update-")) | split("\n")[0]) | last // ""') || return
+  [[ $seen == "$mark" ]] || gh issue comment "$number" --body "$body" >/dev/null
+}
+
+# held_items: prints "ITEM<tab>KIND<tab>TEXT" for each app or input that this run
+# holds back, one TEXT line per warning, without an app that the inputs move
+# moved after the apps move held it.
+held_items() {
+  local kind item text name
+  local -A kinds=() texts=()
+  while IFS=$'\t' read -r kind item text; do
+    [[ $kind == held || $kind == patch ]] || continue
+    [[ ${kinds[$item]:-} == patch ]] || kinds[$item]=$kind
+    texts[$item]+="${texts[$item]:+$'\n'}$text"
+  done < <(cat "$logs/apps.warnings" "$logs/inputs.warnings" 2>/dev/null)
+  while read -r name; do
+    [[ -e pkgs/$name.nix ]] || continue
+    unset "kinds[$name]" "texts[$name]"
+  done < <(sed -n 's/^- \([^: ]*\):.*/\1/p' "$logs/moved")
+  for item in "${!kinds[@]}"; do
+    printf '%s\t%s\t%s\n' "$item" "${kinds[$item]}" "${texts[$item]//$'\n'/$'\x1f'}"
+  done
+}
+
+held_issues() {
+  local item kind text mark body number title
+  local -A held=()
+  while IFS=$'\t' read -r item kind text; do
+    held[$item]=1
+    text=${text//$'\x1f'/$'\n'}
+    mark=$(mark_of "update-held $kind $item" "$text")
+    body=$(
+      printf '%s\n%s\n\n' "$mark" "$text"
+      [[ -z $run_url ]] || printf 'Run: %s\n\n' "$run_url"
+      cat "$logs/inputs.warnings.d/$item.md" 2>/dev/null || true
+      printf "This issue closes when a run of the \`update\` workflow no longer holds \`%s\` back.\n" "$item"
+    )
+    post_issue update-held "update: $item stays where it is" "$mark" "$body" || return
+  done < <(held_items)
+  while IFS=$'\t' read -r number title; do
+    item=${title#update: }
+    item=${item% stays where it is}
+    [[ -z ${held[$item]:-} ]] || continue
+    if awk -v item="$item" '$2 == item":" || $2 == item { found = 1 } END { exit !found }' "$logs/moved"; then
+      gh issue close "$number" --comment "\`$item\` moved in $(git rev-parse --short HEAD)." >/dev/null || return
+    else
+      gh issue close "$number" --comment "The \`update\` workflow no longer holds \`$item\` back${run_url:+ ($run_url)}." >/dev/null || return
+    fi
+  done < <(gh issue list --state open --label update-held --limit 100 --json number,title --jq '.[] | "\(.number)\t\(.title)"')
+}
+
+stalled_issue() {
+  local title='update: a move stays out of main' lines mark body number i
+  if ((${#failed[@]} == 0)) && ! $stalled; then
+    number=$(open_issue update-stalled "$title") || return
+    [[ -z $number ]] || gh issue close "$number" --comment "Every move passed its checks${run_url:+ in $run_url}." >/dev/null
+    return
+  fi
+  lines=$(
+    for i in "${!failed[@]}"; do
+      echo "- ${failed[$i]} failed: ${reasons[$i]:-no error line}"
+    done
+    cat "$logs/apps.warnings" "$logs/inputs.warnings" 2>/dev/null | awk -F '\t' '$1 == "stalled" { print "- " $3 }'
+  )
+  mark=$(mark_of update-stalled "$lines")
+  body=$(
+    printf '%s\n%s\n\n' "$mark" "$lines"
+    [[ -z $run_url ]] || printf 'Run: %s\n\n' "$run_url"
+    printf 'This issue closes after a run in which every move passes its checks.\n'
+  )
+  post_issue update-stalled "$title" "$mark" "$body"
+}
+
+# report_issues: keeps one update-held issue open per app or input that the run
+# holds back and one update-stalled issue while a move stays out of main, each
+# assigned to the repository's owner, because GitHub notifies an assignee even
+# when the owner does not watch the repository. An issue closes once a run no
+# longer reports its item or failure. A run whose apps or inputs could not be
+# prepared leaves the update-held issues alone, and a run whose push lost to a
+# moving main twice leaves every issue alone.
+report_issues() {
+  local step prepared=true
+  $pushed || return 0
+  for step in "${failed[@]}"; do
+    [[ $step == *-checks ]] || prepared=false
+  done
+  owner=$(gh repo view --json owner --jq .owner.login) || return
+  if $prepared; then
+    held_issues || return
+  fi
+  stalled_issue
+}
+
 for attempt in 1 2; do
+  : >"$logs/moved"
   move apps 'chore(pkgs): update apps to their newest releases' pkgs
   move inputs 'chore(flake): update inputs to their newest releases' flake.nix flake.lock devenv.lock pkgs
-  push_moves && break
+  if push_moves; then
+    pushed=true
+    break
+  fi
   if ((attempt == 2)); then
     echo "main moved again during the run; the next run tries again." | tee -a "$summary"
     break
@@ -101,9 +231,12 @@ for attempt in 1 2; do
   git reset --quiet --hard "$base"
   git clean -fdq
   failed=()
-  warned=false
+  reasons=()
+  stalled=false
 done
-if $warned; then
-  echo "::error::A move stayed out; the warnings above name the cause."
+issues=true
+if ! report_issues; then
+  echo "::error::The run could not update its issues on GitHub."
+  issues=false
 fi
-((${#failed[@]} == 0)) && ! $warned
+((${#failed[@]} == 0)) && ! $stalled && $issues

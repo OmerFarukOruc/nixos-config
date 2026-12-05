@@ -13,10 +13,15 @@ warnings=${4:-/dev/null}
 }
 : >"$out"
 : >"$warnings"
+[[ $warnings == /dev/null ]] || rm -rf -- "${warnings:?}.d"
 
+# warn KIND ITEM TEXT: prints TEXT and records "KIND<tab>ITEM<tab>TEXT" in the
+# warnings file. KIND is held (ITEM stays where it is), patch (a patch of this
+# repository no longer applies to the new ITEM, which stays where it is), wait
+# (ITEM waits for something that clears by itself) or stalled (no input moves).
 warn() {
-  echo "warning: $1" >&2
-  echo "$1" >>"$warnings"
+  echo "warning: $3" >&2
+  printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$warnings"
 }
 
 work=$(mktemp -d)
@@ -48,7 +53,7 @@ move_apps() {
     app=$(basename "$file" .nix)
     if ! version=$(scripts/update-app.sh "$app" 2>"$work/app.err"); then
       cat "$work/app.err" >&2
-      warn "$app stays where it is: $(tail -n 1 "$work/app.err")"
+      warn held "$app" "$app stays where it is: $(tail -n 1 "$work/app.err")"
       continue
     fi
     [[ -n $version ]] || continue
@@ -63,7 +68,7 @@ move_apps() {
     mapfile -t restore < <(app_files_with_npm_wrapper_dir "$file")
     git checkout -- "${restore[@]}"
     reason=$(build_error "$work/build.log")
-    warn "$app $version does not build: ${reason:-no error line}. It stays where it is."
+    warn held "$app" "$app $version does not build: ${reason:-no error line}. It stays where it is."
   done
 }
 
@@ -135,7 +140,7 @@ keep_start() {
   cp "$work/flake.nix" "$work/flake.lock" .
   tags=
 }
-# broken_patches: prints "INPUT<tab>SOURCE<tab>ERROR" for each source in the
+# broken_patches: prints "INPUT<tab>SOURCE<tab>ERROR<tab>DRV" for each source in the
 # patches check whose patch or patch-phase edit no longer applies. INPUT is the
 # flake input that holds the source, or nixpkgs for a source that a nixpkgs
 # package fetches.
@@ -150,12 +155,29 @@ broken_patches() {
     nix log "$drv" >"$work/drv.log" 2>&1 || continue
     line=$(grep -m 1 -E 'out of [0-9]+ hunks? (FAILED|ignored)|malformed patch|doesn.t match anything in' "$work/drv.log") || continue
     src=$(nix derivation show "$drv" | jq -r '.derivations // . | first(.[]) | (.structuredAttrs // .env).src // ""') || return
-    jq -r --arg src "$src" --arg drv "$(basename "$drv" .drv)" --arg line "$line" '
+    jq -r --arg src "$src" --arg path "$drv" --arg line "$line" '
       [to_entries[] | select(.value as $p | $src == $p or ($src | startswith($p + "/"))) | .key]
-      | "\(.[0] // "nixpkgs")\t\($drv | sub("^[a-z0-9]{32}-"; ""))\t\($line)"' "$work/inputs.json" || return
+      | "\(.[0] // "nixpkgs")\t\($path | ltrimstr("/nix/store/") | sub("^[a-z0-9]{32}-"; "") | rtrimstr(".drv"))\t\($line)\t\($path)"' "$work/inputs.json" || return
   done
 }
 nixpkgs_rev() { jq -r '.nodes[.nodes.root.inputs.nixpkgs].locked.rev' "$1"; }
+input_rev() { jq -r --arg i "$2" '.nodes[.nodes.root.inputs[$i]].locked | .rev // .narHash | .[0:12]' "$1"; }
+# patch_details INPUT DRV: appends the upstream change and the end of DRV's log
+# to WARNINGS.d/INPUT.md, which ci/update.sh puts in the input's issue.
+patch_details() {
+  [[ $warnings != /dev/null ]] || return 0
+  mkdir -p "$warnings.d"
+  {
+    jq -r --arg i "$1" --slurpfile old "$work/base.lock" '
+      .nodes[.nodes.root.inputs[$i]].locked as $new
+      | $old[0].nodes[$old[0].nodes.root.inputs[$i]].locked as $was
+      | select($new.type == "github")
+      | "Upstream change: https://github.com/\($new.owner)/\($new.repo)/compare/\($was.rev)...\($new.rev)\n"' flake.lock
+    printf 'Log of %s:\n\n```\n' "$(basename "$2")"
+    nix log "$2" 2>&1 | grep -v -e '^@nix ' -e '^got build log' | tail -n 40
+    printf '```\n\n'
+  } >>"$warnings.d/$1.md"
+}
 
 held=()
 tags=$(scripts/move-inputs.sh)
@@ -169,9 +191,9 @@ if [[ -n $failed ]]; then
     move_all_but_held
   fi
   if is_held nixpkgs && again=$(eval_error) && [[ -z $again ]]; then
-    warn "With the new nixpkgs, $failed; nixpkgs stays where it is."
+    warn held nixpkgs "With the new nixpkgs, $failed; nixpkgs stays where it is."
   else
-    warn "With the new inputs, $failed; every input stays where it is."
+    warn stalled inputs "With the new inputs, $failed; every input stays where it is."
     keep_start
   fi
 fi
@@ -179,11 +201,12 @@ patch_held=false
 while ! cmp -s flake.lock "$work/flake.lock"; do
   broken=$(broken_patches)
   declare -A new=()
-  while IFS=$'\t' read -r input source line; do
+  while IFS=$'\t' read -r input source line drv; do
     if [[ -z $input ]] || is_held "$input"; then
       continue
     fi
-    warn "The patch of $source no longer applies with the new $input ($line); $input stays where it is."
+    warn patch "$input" "The patch of $source no longer applies to $input $(input_rev "$work/base.lock" "$input") -> $(input_rev flake.lock "$input") ($line); $input stays where it is."
+    patch_details "$input" "$drv"
     new[$input]=1
   done <<<"$broken"
   ((${#new[@]})) || break
@@ -195,7 +218,7 @@ done
 if $patch_held && ! cmp -s flake.lock "$work/flake.lock"; then
   failed=$(eval_error)
   if [[ -n $failed ]]; then
-    warn "With the inputs that stay out, $failed; every input stays where it is."
+    warn stalled inputs "With the inputs that stay out, $failed; every input stays where it is."
     keep_start
   fi
 fi
@@ -240,7 +263,7 @@ nix flake update llm-agents
 if ! cmp -s flake.lock "$work/agents-base/flake.lock"; then
   uncached=$(uncached_agents)
   if [[ -n $uncached ]]; then
-    warn "cache.numtide.com lacks: ${uncached//$'\n'/ }. llm-agents stays where it is."
+    warn wait llm-agents "cache.numtide.com lacks: ${uncached//$'\n'/ }. llm-agents stays where it is."
     cp "$work/agents-base/flake.nix" "$work/agents-base/flake.lock" .
   fi
 fi
@@ -254,7 +277,7 @@ git diff --quiet && exit 0
 if ! { "$cached_devenv_of_main" update && "$cached_devenv_of_main" build shell; } >"$work/devenv.log" 2>&1; then
   tail -n 20 "$work/devenv.log" >&2
   git checkout -- devenv.lock
-  warn "devenv update or devenv build shell failed; devenv.lock stays where it is."
+  warn held devenv.lock "devenv update or devenv build shell failed; devenv.lock stays where it is."
 fi
 
 # Inputs that moved to a new release tag are listed by version instead.

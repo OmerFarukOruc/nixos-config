@@ -134,8 +134,9 @@ nixos-rog and devbox), which sets `oruc.autoUpgrade.issueReports` and
 decrypts the App's secrets, the same service also runs `install-report failed`
 (`scripts/install-report.sh`) after that second failure. It keeps one open
 GitHub issue per host, with the labels `install-failed` and `host:<host>`,
-posted by the GitHub App `nixos-config-hosts`, so GitHub notifies Omer; it never notifies a person of
-their own activity. The App can write only issues of this repository. A later
+posted by the GitHub App `nixos-config-hosts` and assigned to the repository's owner. Omer does not
+watch the repository, so the assignment is what makes GitHub notify him; it never notifies a person
+of their own activity. The App can write only issues of this repository. A later
 failure comments on the open issue. The issue holds what an agent needs to fix
 the failure without asking: the failed step (build or switch), the failed
 package and its last 40 log lines from `nix log`, or the units that failed
