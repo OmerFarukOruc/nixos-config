@@ -1,18 +1,10 @@
 #!/usr/bin/env python3
 """Stop hook: block the end of a turn while herdr agents this session started run with no watcher.
 
-The session started an agent when a Bash call of its transcript ran `herdr agent start NAME` or
-`claude-tools agent start NAME`, and stopped it when a later call ran `claude-tools agent stop NAME`. A call counts
-only when its result is in the transcript and is not an error. That result holds one exit code for the whole command
-line, so a start in a line that fails as a whole does not count, and a refused stop followed by `|| true` counts as
-a stop. A step that follows `||` does not count, because it may not have run; inside `bash -c` the hook does not see
-the `||`.
-
-`bash_call.commands_of` splits each command line into the commands it runs, as the guard hooks do, so the words count
-only as a command, also inside `$(...)` or `bash -c`. Inside quotes, a comment or a heredoc body they do not count.
-Code Mode records each command a REPL script runs as such a Bash call, so the script's own text, which can hold the
-same words in a fixture, is not read. Code Mode writes those calls when the script ends, so a start in a script that
-still runs counts at the first end of a turn after the script ends.
+The session started an agent when a command of its transcript ran `herdr agent start NAME` or
+`claude-tools agent start NAME`, and stopped it when a later one ran `claude-tools agent stop NAME`;
+`transcript_commands.py` says which commands count as run and what that reading misses. A start in a script that still
+runs counts at the first end of a turn after the script ends, because Code Mode writes the script's commands then.
 
 A watcher is a `monitor` task in the Stop input's `background_tasks` whose command holds `claude-tools agent watch`.
 When no watcher runs and `herdr agent list` still shows a started agent in a pane other than the session's own
@@ -29,11 +21,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from bash_call import commands_of
+from transcript_commands import ran_commands
 
 NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 STEP_WORDS = re.compile(r"agent(?:\s|\\\n)+(?:start|stop)")
-AFTER_OR = re.compile(r"\|\|(?:\s|\\\n)*\Z")
 VALUE_OPTIONS = {
     ("herdr", "start"): {"--kind", "--pane", "--timeout"},
     ("claude-tools", "start"): {
@@ -42,33 +33,6 @@ VALUE_OPTIONS = {
     ("claude-tools", "stop"): {"--wait"},
 }
 WATCH = "claude-tools agent watch"
-
-
-def content_blocks(path):
-    with open(path, encoding="utf-8", errors="replace") as transcript:
-        for line in transcript:
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
-            message = entry.get("message") if isinstance(entry, dict) else None
-            content = message.get("content") if isinstance(message, dict) else None
-            for block in content if isinstance(content, list) else []:
-                if isinstance(block, dict):
-                    yield entry, block
-
-
-def ran_commands(path):
-    commands, succeeded = [], set()
-    for entry, block in content_blocks(path):
-        if entry.get("type") == "assistant" and block.get("type") == "tool_use" and block.get("name") == "Bash":
-            tool_input = block.get("input")
-            command = tool_input.get("command") if isinstance(tool_input, dict) else None
-            if isinstance(command, str) and STEP_WORDS.search(command):
-                commands.append((block.get("id"), str(entry.get("timestamp")), command))
-        elif block.get("type") == "tool_result" and block.get("is_error") is not True:
-            succeeded.add(block.get("tool_use_id"))
-    return [(at, command) for use_id, at, command in commands if use_id in succeeded]
 
 
 def agent_name(values, args):
@@ -85,24 +49,23 @@ def agent_name(values, args):
     return None
 
 
-def steps(command):
-    for ran in commands_of(command):
-        step = ran.args[1] if ran.args[:1] == ["agent"] and len(ran.args) > 1 else None
-        values = VALUE_OPTIONS.get((ran.program, step))
-        if values is None or AFTER_OR.search(command, 0, ran.span[0]):
-            continue
-        if name := agent_name(values, ran.args[2:]):
-            yield step, name
+def agent_step(ran):
+    step = ran.args[1] if ran.args[:1] == ["agent"] and len(ran.args) > 1 else None
+    values = VALUE_OPTIONS.get((ran.program, step))
+    name = agent_name(values, ran.args[2:]) if values is not None else None
+    return (step, name) if name else None
 
 
 def started_agents(path):
     started = {}
-    for at, command in ran_commands(path):
-        for step, name in steps(command):
-            if step == "start":
-                started[name] = at
-            else:
-                started.pop(name, None)
+    for at, ran in ran_commands(path, STEP_WORDS):
+        if (found := agent_step(ran)) is None:
+            continue
+        step, name = found
+        if step == "start":
+            started[name] = at
+        else:
+            started.pop(name, None)
     return started
 
 
