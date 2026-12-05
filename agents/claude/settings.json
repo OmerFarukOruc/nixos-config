@@ -43,6 +43,11 @@
             "type": "command",
             "command": "${HOME}/.claude/hooks/unrun-checks.py",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "${HOME}/.claude/hooks/herdr-watch-lapsed.py",
+            "timeout": 10
           }
         ]
       }
@@ -79,6 +84,18 @@
             "command": "${HOME}/.claude/hooks/guard-main-edit.py",
             "timeout": 10,
             "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "code-reviewer",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${HOME}/.claude/hooks/codex-pass-check.py",
+            "timeout": 10
           }
         ]
       }
