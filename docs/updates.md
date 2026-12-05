@@ -134,7 +134,7 @@ build of that package.
 | Input | When it moves |
 | --- | --- |
 | llm-agents | Only when a cache holds its builds. See the paragraph below. |
-| kwin-effects-glass, glass-style, hushmic, mac-tahoe, nixpkgs-spotify, spicetify-nix, tinted-vscode and warm-burnout | Never. Their `flake.nix` URLs pin a commit, so moving one is a hand edit. |
+| kwin-effects-glass, glass-style, hushmic, llm-agents-codex, mac-tahoe, nixpkgs-spotify, spicetify-nix, tinted-vscode and warm-burnout | Never. Their `flake.nix` URLs pin a commit, so moving one is a hand edit. |
 
 When the new llm-agents revision has a coding agent that cache.numtide.com does
 not hold yet for the host's system, or the script cannot tell, llm-agents stays
@@ -260,9 +260,21 @@ devbox's OpenCode.
 The others are this repository's own code or follow a flake input or another
 package: claude-tools, the Claude accounts widget, the Mac Tahoe plasmoids, the
 glass Plasma style, stay-green, the cursor theme (from bibata-cursors) and the
-agents' Python (`agent-python.nix`). ChatGPT, Claude Desktop and herdr come from the llm-agents input
-and move with it. Claude Code (`pkgs/claude-code.nix`) is llm-agents' package, wrapper included, with
-the version and binary that Anthropic's release pointer names, so it moves even when llm-agents lags.
+agents' Python (`agent-python.nix`). ChatGPT, Claude Desktop and herdr come from the llm-agents
+input and move with it. Claude Code (`pkgs/claude-code.nix`) is llm-agents' package, wrapper
+included, with the version and binary that Anthropic's release pointer names, so it moves even when
+llm-agents lags.
+
+Codex comes from llm-agents too, except while the llm-agents-codex input, a commit of an
+llm-agents pull request, packages a newer release: `nixosModules/home-manager.nix` then puts that
+Codex in place of llm-agents' for every user, and a prerelease of the same version does not displace
+it. The input has no follows, so its nixpkgs and its Codex build stay fixed while llm-agents moves.
+A host builds that Codex itself when its store and its caches lack it; the cache check of
+`prepare-update.sh` covers only llm-agents' own packages, so a laptop on AC power compiles it at
+its next hourly install. Once llm-agents' Codex reaches the pinned version, delete the
+llm-agents-codex input, `pinnedCodex` and the `codex` line in `nixosModules/home-manager.nix`,
+and run `scripts/check.sh --fix`.
+
 The Grok Build CLI (`pkgs/grok-build-cli.nix`) is llm-agents' `grok` package,
 wrapper included, with the binary of xAI's `unified` feed, which llm-agents
 does not follow; `nixosModules/home-manager.nix` puts it in place of `grok` for

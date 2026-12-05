@@ -851,7 +851,8 @@ repository. The user can still install packages with `nix profile install`,
 because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
 
 - Packages: `devenv`, `git`, `jq`, `openssh`, Claude Code (`pkgs/claude-code.nix`),
-  Codex from `inputs.llm-agents` and the Grok Build CLI (`pkgs/grok-build-cli.nix`),
+  Codex (llm-agents' package, or the llm-agents-codex pin while that is newer,
+  `nixosModules/home-manager.nix`) and the Grok Build CLI (`pkgs/grok-build-cli.nix`),
   the same packages omer's profile takes,
   and the reviewer's four tools (Reviewer, below).
 - Sudo: `omer` may run any command as `sl-factory` without a password. The rule
