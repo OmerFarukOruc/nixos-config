@@ -579,6 +579,32 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   failed, and the reason:
   `journalctl --user -u claude-tools-limit-switch.service` and
   `~/.local/state/claude-tools/limit-switch/events.log`.
+- `update-fixer.timer` runs `update-fixer` (`machines/devbox/update-fixer.nix`)
+  every 15 minutes. It reads the open `update-held` issues of nixos-config
+  ([Update inputs](updates.md)) and takes the last
+  `<!-- update-held patch <input> <hash> -->` line of each, the line that
+  `ci/update.sh` writes when a patch no longer applies, only from the body or
+  comments of the workflow's account or the repository's owner, and only when
+  the input is a root input of `flake.lock` and the hash has 16 hex digits.
+  For the first such warning without a run, it makes a worktree from
+  `origin/main`, opens the herdr workspace `fixer` in the default session
+  without focus when it is missing, and starts the agent
+  `update-fix-<issue>-<hash>` there with `claude-tools agent start`, on
+  Sonnet 5.5 (`claude-sonnet-5-5`) at `high` effort, with the brief
+  `machines/devbox/update-fixer-brief.md`. The brief lets the agent write the
+  patch again or delete it, and land the fix with the moved input in one
+  commit after one `code-reviewer` review, pushed to `main` with omer's SSH
+  key; any other fix ends with a report and no push. One agent runs at a time,
+  and each warning gets one run. A start that fails is tried again at the next
+  runs, 3 times in all. Later runs comment on the issue: the report's
+  `RESULT:` line with at most 15 more lines in a code block, a question the
+  agent waits at, an agent that ended without a report, a start that failed 3
+  times, or a run without a report after 120 minutes, which they stop. A
+  finished run stops the agent and removes the worktree with `wt remove
+  --force`, which keeps uncommitted files in a `refs/wt-backup/` ref, and keeps
+  unlanded commits as the tag `archive/<branch>`. Each run's state, brief,
+  report and start log are in `~/.local/state/update-fixer/runs/<issue>-<hash>/`,
+  and a failed timer run leaves the failure marker below.
 - `home.nix` also installs the agents' CLIs (`home-manager/modules/agent-cli.nix`,
   which brings worktrunk and the daily `worktree-sweep.timer` of
   [Claude Code and Codex setup](nixos-rog.md#claude-code-and-codex-setup),

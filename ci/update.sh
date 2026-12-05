@@ -119,8 +119,10 @@ post_issue() {
     gh issue create --title "$title" --label "$label" --assignee "$owner" --body "$body" >/dev/null || return
     return
   fi
-  seen=$(gh issue view "$number" --json body,comments \
-    --jq '[.body, .comments[].body] | map(select(startswith("<!-- update-")) | split("\n")[0]) | last // ""') || return
+  seen=$(gh issue view "$number" --json author,body,comments | jq -r --arg owner "$owner" '
+    def trusted: . == "app/github-actions" or . == "github-actions" or . == $owner;
+    [(select(.author.login | trusted) | .body), (.comments[] | select(.author.login | trusted) | .body)]
+    | map(select(startswith("<!-- update-")) | split("\n")[0]) | last // ""') || return
   [[ $seen == "$mark" ]] || gh issue comment "$number" --body "$body" >/dev/null
 }
 
