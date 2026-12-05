@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -18,6 +19,9 @@ LOAD_PER_CORE = 2
 SWAP_MAX = 80
 INODES_MAX = 70
 METERS = {"load": "load1", "swap": "swap used %", "inodes": "/tmp inodes used %"}
+STALL_S = 600
+TURN_ENDS = ("task_complete", "turn_aborted")
+LAST_ENTRY_BYTES = 1 << 20
 
 
 @dataclass(frozen=True)
@@ -26,6 +30,7 @@ class Seen:
     status: str
     completion: int | None
     session: str | None
+    kind: str
 
 
 def say(msg: str) -> None:
@@ -34,7 +39,7 @@ def say(msg: str) -> None:
 
 def snapshot(agents: list[dict], names: re.Pattern) -> dict[str, Seen]:
     return {a["name"]: Seen(a["pane_id"], a.get("agent_status") or "unknown", a.get("completion_seq") or 0,
-                            session_of(a))
+                            session_of(a), a.get("agent") or "")
             for a in agents if a.get("name") and names.fullmatch(a["name"])}
 
 
@@ -81,6 +86,32 @@ def changes(prev: dict[str, Seen] | None, now: dict[str, Seen]) -> list[str]:
     return lines
 
 
+def last_record_type(rollout: Path) -> str | None:
+    with rollout.open("rb") as f:
+        start = max(0, os.fstat(f.fileno()).st_size - LAST_ENTRY_BYTES)
+        f.seek(start)
+        *whole, _unfinished = f.read().split(b"\n")
+    records = [line for line in whole[1 if start else 0:] if line.strip()]
+    try:
+        record = json.loads(records[-1]) if records else None
+    except ValueError:
+        return None
+    payload = record.get("payload") if isinstance(record, dict) else None
+    kind = payload.get("type") if isinstance(payload, dict) else None
+    return kind if isinstance(kind, str) else None
+
+
+def codex_quiet(codex_dir: Path, session: str, now: float) -> bool:
+    try:
+        rollouts = [(path.stat().st_mtime, path) for path in codex_dir.glob(f"sessions/*/*/*/rollout-*-{session}.jsonl")]
+        if not rollouts or now - max(rollouts)[0] < STALL_S:
+            return False
+        kind = last_record_type(max(rollouts)[1])
+    except OSError:
+        return False
+    return kind is not None and kind not in TURN_ENDS
+
+
 def subscriptions(panes: frozenset[str]) -> list[dict]:
     return [*({"type": t} for t in TOPOLOGY),
             *({"type": "pane.agent_status_changed", "pane_id": p} for p in sorted(panes))]
@@ -117,8 +148,9 @@ def edges(state: dict[str, bool], now: dict[str, tuple[float, float] | None]) ->
 
 
 class Watcher:
-    def __init__(self, herdr: Herdr, names: re.Pattern, host: bool):
+    def __init__(self, herdr: Herdr, names: re.Pattern, host: bool, codex_dir: Path):
         self.herdr = herdr
+        self.codex_dir = codex_dir
         self.names = names
         self.host = host
         self.known: dict[str, Seen] | None = None
@@ -126,6 +158,7 @@ class Watcher:
         self.panes: frozenset[str] = frozenset()
         self.over: dict[str, bool] = {}
         self.failing: str | None = None
+        self.stalled: dict[str, str] = {}
 
     def follow(self) -> Stream:
         while True:
@@ -169,9 +202,20 @@ class Watcher:
             if self.failing:
                 say("watcher follows herdr again")
             self.failing = None
+        for line in self.stalls(time.time()):
+            say(line)
         if self.host:
             for line in edges(self.over, meters()):
                 say(line)
+
+    def stalls(self, now: float) -> list[str]:
+        quiet = {name: seen.session for name, seen in (self.known or {}).items()
+                 if seen.kind == "codex" and seen.status == "working" and seen.session
+                 and codex_quiet(self.codex_dir, seen.session, now)}
+        new = sorted(name for name, session in quiet.items() if self.stalled.get(name) != session)
+        self.stalled = quiet
+        return [f"{name} ALERT codex wrote nothing to its rollout for {STALL_S // 60} min while working; read its pane"
+                for name in new]
 
     def lost(self, e: Exception) -> None:
         msg = f"{type(e).__name__}: {e}"
@@ -181,8 +225,8 @@ class Watcher:
         time.sleep(TICK_S)
 
 
-def watch(herdr: Herdr, pattern: str, host: bool) -> None:
-    watcher = Watcher(herdr, re.compile(pattern), host)
+def watch(herdr: Herdr, pattern: str, host: bool, codex_dir: Path) -> None:
+    watcher = Watcher(herdr, re.compile(pattern), host, codex_dir)
     say(f"watching herdr agents named {pattern!r}")
     while True:
         watcher.step()

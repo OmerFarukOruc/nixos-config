@@ -180,14 +180,17 @@ step 6 "agent stop refuses a working agent and leaves it running"
 h agent prompt "$name" "Run the command python3 -c 'import time; time.sleep(60)' with the Bash tool in the foreground, without run_in_background, then reply with exactly one line: STATUS: slept" >/dev/null
 h agent wait "$name" --until working --timeout 30000 >/dev/null || fail "the agent did not start working"
 rc=0
-err=$("$tools" agent stop "$name" 2>&1) || rc=$?
+err=$("$tools" agent stop "$name" --wait 0 2>&1) || rc=$?
 [[ "$rc" == 1 ]] || fail "agent stop of a working agent exited $rc, wanted 1"
 grep -q "is working" <<<"$err" || fail "no 'is working' in: $err"
 agent_listed "$name" || fail "the refused agent stop removed the working agent"
 h agent wait "$name" --until idle --until "done" --timeout 120000 >/dev/null || fail "the agent did not settle after the refused stop"
 
-step 7 "agent stop removes the agent and its tab, and the watcher says it left; the name starts again and --force stops it while it works"
-"$tools" agent stop "$name" || fail "agent stop exited $?"
+step 7 "agent stop waits for a working agent to finish its turn, prints its last lines, and removes the agent and its tab, and the watcher says it left; the name starts again and --force stops it while it works"
+h agent prompt "$name" "Run 'sleep 5' with the Bash tool, then reply with exactly one line: STATUS: short turn" >/dev/null
+h agent wait "$name" --until working --timeout 30000 >/dev/null || fail "the agent did not start the short turn"
+out=$("$tools" agent stop "$name") || fail "agent stop of an agent that finishes its turn inside the wait exited $?"
+grep -q "the last lines of $name before it ends" <<<"$out" || fail "agent stop printed no last lines: $out"
 agent_listed "$name" && fail "the agent is still listed after agent stop"
 tab_labelled "$name" && fail "the tab is still open after agent stop"
 wait_for 15 watch_matches "$name ALERT left the agent list" || fail "the watcher did not say $name left"
@@ -195,7 +198,7 @@ wait_for 15 watch_matches "$name ALERT left the agent list" || fail "the watcher
 h agent prompt "$name" "Run the command python3 -c 'import time; time.sleep(60)' with the Bash tool in the foreground, without run_in_background, then reply with exactly one line: STATUS: slept" >/dev/null
 h agent wait "$name" --until working --timeout 30000 >/dev/null || fail "the restarted agent did not start working"
 rc=0
-err=$("$tools" agent stop "$name" 2>&1) || rc=$?
+err=$("$tools" agent stop "$name" --wait 0 2>&1) || rc=$?
 [[ "$rc" == 1 ]] || fail "the plain stop before --force exited $rc, wanted 1"
 grep -q "is working" <<<"$err" || fail "the plain stop before --force did not refuse a working agent: $err"
 "$tools" agent stop --force "$name" || fail "agent stop --force of a working agent exited $?"

@@ -71,8 +71,12 @@ class Settings:
         return self.cache / "usage.json"
 
     @property
+    def codex_dir(self) -> Path:
+        return Path(self.codex_home or self.home / ".codex")
+
+    @property
     def codex_models(self) -> Path:
-        return Path(self.codex_home or self.home / ".codex") / "models_cache.json"
+        return self.codex_dir / "models_cache.json"
 
     @property
     def read_key(self) -> Path:

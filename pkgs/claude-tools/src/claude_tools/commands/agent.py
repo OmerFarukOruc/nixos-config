@@ -12,8 +12,8 @@ from pathlib import Path
 
 from claude_tools.accounts import account_of, accounts, config_dir_of
 from claude_tools.agents import SKIP_PERMISSIONS, UNNAMED, Agents, check_codex_choice, check_opencode_agent
-from claude_tools.errors import Failed, NoProcess
-from claude_tools.herdr import Herdr
+from claude_tools.errors import Failed, HerdrError, NoProcess
+from claude_tools.herdr import SETTLED, Herdr, session_of
 from claude_tools.selection import (
     START_MAX_AGE,
     configured_model,
@@ -36,7 +36,8 @@ MODE_FOOTERS = {"acceptEdits": "accept edits on", "auto": "auto mode on", "bypas
                 "manual": "manual mode on", "dontAsk": "", "plan": "plan mode on"}
 MODE_WAIT_S = 15
 NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
-BUSY = ("working", "blocked")
+TURN_POLL_S = 1
+LAST_LINES = 20
 
 
 def agent_name(text: str) -> str:
@@ -284,6 +285,38 @@ def close_unlisted(ag: Agents, name: str, data: dict) -> None:
     print(f"claude-tools agent stop: herdr no longer lists {name}; closed its tab {', '.join(own)}")
 
 
+def same_agent(first: dict, seen: dict) -> bool:
+    sessions = (session_of(first), session_of(seen))
+    return first["pane_id"] == seen["pane_id"] and (None in sessions or sessions[0] == sessions[1])
+
+
+def after_turn(ag: Agents, name: str, agent: dict, seconds: int) -> dict | None:
+    deadline = time.monotonic() + seconds
+    while agent.get("agent_status") == "working" and (left := deadline - time.monotonic()) > 0:
+        time.sleep(min(TURN_POLL_S, left))
+        try:
+            data = ag.herdr("agent", "get", name, check=False, deadline=deadline)
+        except HerdrError as e:
+            if e.code == "timeout":
+                break
+            raise Failed(f"{e}; {name} was not stopped") from e
+        if "result" not in data:
+            close_unlisted(ag, name, data)
+            return None
+        seen = data["result"]["agent"]
+        if not same_agent(agent, seen):
+            raise Failed(f"another agent took the name {name} during the wait; it was not stopped")
+        agent = seen
+    return agent
+
+
+def wait_seconds(text: str) -> int:
+    seconds = int(text)
+    if seconds < 0:
+        raise argparse.ArgumentTypeError("the wait is 0 or more seconds")
+    return seconds
+
+
 def stop(settings: Settings, a: argparse.Namespace) -> None:
     ag = Agents(settings)
     data = ag.herdr("agent", "get", a.name, check=False)
@@ -291,12 +324,21 @@ def stop(settings: Settings, a: argparse.Namespace) -> None:
         close_unlisted(ag, a.name, data)
         return
     agent = data["result"]["agent"]
-    status = agent.get("agent_status")
-    if status in BUSY and not a.force:
-        herdr = shlex.join(ag.herdr.cmd)
-        raise Failed(f"{a.name} is {status}. Read its pane with `{herdr} agent read {a.name} --source recent-unwrapped`, "
-                     f"then wait with `{herdr} agent wait {a.name} --until idle --until done` or answer its question. "
-                     "Pass --force only to cut it off on purpose.")
+    if not a.force:
+        waited = f" after {a.wait} s" if agent.get("agent_status") == "working" and a.wait else ""
+        agent = after_turn(ag, a.name, agent, a.wait)
+        if agent is None:
+            return
+        status = agent.get("agent_status") or "unknown"
+        if status not in SETTLED:
+            herdr = shlex.join(ag.herdr.cmd)
+            raise Failed(f"{a.name} is {status}{waited if status == 'working' else ''}. "
+                         f"Read its pane with `{herdr} agent read {a.name} --source visible`, "
+                         f"then wait with `{herdr} agent wait {a.name} --until idle --until done` or answer its question. "
+                         "Pass --force only to cut it off on purpose.")
+    last_lines = ag.herdr.screen(a.name, "recent-unwrapped", LAST_LINES).rstrip()
+    print(f"claude-tools agent stop: the last lines of {a.name} before it ends:\n{last_lines or '(the pane could not be read)'}",
+          flush=True)
     try:
         ag.end(a.name, agent["pane_id"])
     except NoProcess as e:
@@ -307,7 +349,7 @@ def stop(settings: Settings, a: argparse.Namespace) -> None:
 
 
 def follow(settings: Settings, a: argparse.Namespace) -> None:
-    watch(Herdr(settings), a.names, a.host)
+    watch(Herdr(settings), a.names, a.host, settings.codex_dir)
 
 
 def run(settings: Settings, a: argparse.Namespace) -> int:
@@ -355,13 +397,17 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     st.add_argument("--brief", type=brief_file, help="a file the agent reads as its brief")
     st.set_defaults(action=start)
     sp = cmds.add_parser("stop", help="end an agent and close its tab",
-                         description="Refuse while the agent is working or waits at a question or approval, unless --force. "
+                         description="Wait up to --wait seconds for a working agent to finish its turn, then refuse unless herdr "
+                                     "shows it idle or done, such as while it still works or waits at a question or "
+                                     "approval. --force skips the wait and the refusal. Print the last lines of its pane. "
                                      "Type /exit in a claude agent's pane, or press ctrl+c in a codex or opencode "
                                      "agent's pane until it quits, wait until herdr frees the name, and close the "
                                      "tab when it is named NAME and has one pane.")
     sp.add_argument("name")
     sp.add_argument("--force", action="store_true",
-                    help="stop the agent even while it is working or waits at a question or approval")
+                    help="stop the agent at once, whatever state herdr shows for it")
+    sp.add_argument("--wait", type=wait_seconds, default=60, metavar="SECONDS",
+                    help="give a working agent this long to finish its turn before refusing (default 60; 0 refuses at once)")
     sp.set_defaults(action=stop)
     wt = cmds.add_parser("watch", help="print one line when a named agent finishes a turn, blocks or leaves",
                          description="Follow herdr's agent events and print one line when an agent whose name "
