@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Stop hook: block the end of a turn while herdr agents this session started run with no watcher.
 
-The session started an agent when a Bash command or a REPL script of its transcript holds `herdr agent start NAME` or
-`claude-tools agent start NAME`, and stopped it when a later one holds `claude-tools agent stop NAME`. A watcher is a
-`monitor` task in the Stop input's `background_tasks` whose command holds `claude-tools agent watch`. When no watcher
-runs and `herdr agent list` still shows a started agent, the hook blocks once per set of names and start times. It
-prints nothing inside a subagent, while stop_hook_active is true, and on any error.
+The session started an agent when a Bash command or a REPL script of its transcript holds `herdr agent start NAME`
+or `claude-tools agent start NAME`, and stopped it when a later one holds `claude-tools agent stop NAME`. A watcher
+is a `monitor` task in the Stop input's `background_tasks` whose command holds `claude-tools agent watch`. When no
+watcher runs and `herdr agent list` still shows a started agent in a pane other than the session's own
+(`HERDR_PANE_ID`, when set), the hook blocks once per set of names and start times. It prints nothing inside a
+subagent, while stop_hook_active is true, and on any error.
 """
 
 import contextlib
@@ -65,7 +66,12 @@ def watched(hook_input):
 def listed_agents():
     raw = subprocess.run(["herdr", "agent", "list"], capture_output=True, text=True, timeout=5, check=True).stdout
     agents = json.loads(raw).get("result", {}).get("agents", [])
-    return {a["name"]: a.get("agent_status", "?") for a in agents if isinstance(a, dict) and a.get("name")}
+    own_pane = os.environ.get("HERDR_PANE_ID")
+    return {
+        a["name"]: a.get("agent_status", "?")
+        for a in agents
+        if isinstance(a, dict) and a.get("name") and (own_pane is None or a.get("pane_id") != own_pane)
+    }
 
 
 def first_block(session, open_agents):
