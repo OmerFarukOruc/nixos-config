@@ -24,7 +24,10 @@ system. Besides each host's unit files and the theme checks, it builds the
 `patches` check (`ci/patches.nix`), which unpacks each package that this
 repository patches and applies its patches, and builds each package whose
 overlay edits it after the build (GE-Proton's `proton` script), so a move
-after which a patch or edit no longer applies stays out. Any other move that evaluates but fails to build
+after which an edit no longer applies stays out. `prepare-update.sh inputs`
+builds the same check before the gate does, so when a patch no longer applies,
+only the input that holds the patched source stays where it is
+([Update by hand](#update-by-hand), step 2). Any other move that evaluates but fails to build
 reaches the hosts, which keep their system, try it once more at the next
 hourly run, then show "Update failed" and open a GitHub issue
 ([Failures and notifications](workstations.md#failures-and-notifications)).
@@ -69,7 +72,15 @@ freshly fetched `origin/main`:
 2. Move the inputs. The script moves every input that the table below does
    not name with `move-inputs.sh`, and the inputs in the table by the rules
    there. When a host's system no longer evaluates after those moves, nixpkgs
-   stays where it is, and when that is not enough, every input does. An app
+   stays where it is, and when that is not enough, every input does. Then it
+   builds the `patches` check. When a patch, or a `--replace-fail` edit of a
+   patch phase, no longer applies, the input that holds the patched source
+   stays where it is (nixpkgs for the source of a nixpkgs package), the other
+   inputs move again from `main`'s lock without it, and the check runs again.
+   After such a hold the hosts are evaluated again, and when that fails, every
+   input stays where it is. A skill patch must apply without fuzz (`-F0` in
+   `home-manager/modules/agent-skills/default.nix`), so a patch whose context
+   changed upstream stays out as well. An app
    with a `passthru.depsBun` line moves again, because its dependency hash
    follows nixpkgs' bun. When something moved, it also moves `devenv.lock`
    with `devenv update`, while the dev shell of `devenv.nix` still builds with

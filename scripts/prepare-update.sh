@@ -73,6 +73,7 @@ if [[ $mode == apps ]]; then
   exit 0
 fi
 
+git show HEAD:flake.nix >"$work/base.nix"
 git show HEAD:flake.lock >"$work/base.lock"
 git show HEAD:devenv.lock >"$work/base-devenv.lock"
 cp flake.nix flake.lock "$work/"
@@ -116,25 +117,86 @@ eval_line() {
   printf '%s\n' "${line:0:200}"
 }
 
+# is_held INPUT: whether held names INPUT.
+is_held() { [[ " ${held[*]} " == *" $1 "* ]]; }
+# move_all_but_held: moves every input of main's flake.nix and flake.lock except
+# the inputs in held, and sets tags.
+move_all_but_held() {
+  local input movable=()
+  cp "$work/base.nix" flake.nix
+  cp "$work/base.lock" flake.lock
+  tags=
+  while read -r input; do
+    is_held "$input" || movable+=("$input")
+  done < <(jq -r '.nodes.root.inputs | keys[]' flake.lock)
+  ((${#movable[@]} == 0)) || tags=$(scripts/move-inputs.sh "${movable[@]}")
+}
+keep_start() {
+  cp "$work/flake.nix" "$work/flake.lock" .
+  tags=
+}
+# broken_patches: prints "INPUT<tab>SOURCE<tab>ERROR" for each source in the
+# patches check whose patch or patch-phase edit no longer applies. INPUT is the
+# flake input that holds the source, or nixpkgs for a source that a nixpkgs
+# package fetches.
+broken_patches() {
+  local drv src line
+  nix build --no-link --keep-going .#checks.x86_64-linux.patches >"$work/patches.log" 2>&1 && return 0
+  cat "$work/patches.log" >&2
+  nix eval --json --impure --expr \
+    "builtins.mapAttrs (_: input: input.outPath) (builtins.getFlake \"git+file://$PWD\").inputs" \
+    >"$work/inputs.json" || return
+  sed -n "s/.*Cannot build '\([^']*\.drv\)'.*/\1/p" "$work/patches.log" | sort -u | while read -r drv; do
+    nix log "$drv" >"$work/drv.log" 2>&1 || continue
+    line=$(grep -m 1 -E 'out of [0-9]+ hunks? (FAILED|ignored)|malformed patch|doesn.t match anything in' "$work/drv.log") || continue
+    src=$(nix derivation show "$drv" | jq -r '.derivations // . | first(.[]) | (.structuredAttrs // .env).src // ""') || return
+    jq -r --arg src "$src" --arg drv "$(basename "$drv" .drv)" --arg line "$line" '
+      [to_entries[] | select(.value as $p | $src == $p or ($src | startswith($p + "/"))) | .key]
+      | "\(.[0] // "nixpkgs")\t\($drv | sub("^[a-z0-9]{32}-"; ""))\t\($line)"' "$work/inputs.json" || return
+  done
+}
+nixpkgs_rev() { jq -r '.nodes[.nodes.root.inputs.nixpkgs].locked.rev' "$1"; }
+
+held=()
 tags=$(scripts/move-inputs.sh)
 failed=
 if ! cmp -s flake.nix "$work/flake.nix" || ! cmp -s flake.lock "$work/flake.lock"; then
   failed=$(eval_error)
 fi
 if [[ -n $failed ]]; then
-  # Nix names lock nodes in walk order, so the root's nixpkgs can have another
-  # name in each lock.
-  jq --slurpfile old "$work/base.lock" '
-    .nodes[.nodes.root.inputs.nixpkgs] = $old[0].nodes[$old[0].nodes.root.inputs.nixpkgs]' \
-    flake.lock >"$work/lock"
-  cp "$work/lock" flake.lock
-  rev() { jq -r '.nodes[.nodes.root.inputs.nixpkgs].locked.rev' "$1"; }
-  if [[ $(rev flake.lock) == $(rev "$work/base.lock") ]] && again=$(eval_error) && [[ -z $again ]]; then
+  if [[ $(nixpkgs_rev flake.lock) != "$(nixpkgs_rev "$work/base.lock")" ]]; then
+    held=(nixpkgs)
+    move_all_but_held
+  fi
+  if is_held nixpkgs && again=$(eval_error) && [[ -z $again ]]; then
     warn "With the new nixpkgs, $failed; nixpkgs stays where it is."
   else
     warn "With the new inputs, $failed; every input stays where it is."
-    cp "$work/flake.nix" "$work/flake.lock" .
-    tags=
+    keep_start
+  fi
+fi
+patch_held=false
+while ! cmp -s flake.lock "$work/flake.lock"; do
+  broken=$(broken_patches)
+  declare -A new=()
+  while IFS=$'\t' read -r input source line; do
+    if [[ -z $input ]] || is_held "$input"; then
+      continue
+    fi
+    warn "The patch of $source no longer applies with the new $input ($line); $input stays where it is."
+    new[$input]=1
+  done <<<"$broken"
+  ((${#new[@]})) || break
+  held+=("${!new[@]}")
+  unset new
+  patch_held=true
+  move_all_but_held
+done
+if $patch_held && ! cmp -s flake.lock "$work/flake.lock"; then
+  failed=$(eval_error)
+  if [[ -n $failed ]]; then
+    warn "With the inputs that stay out, $failed; every input stays where it is."
+    keep_start
   fi
 fi
 # Prints the coding agents that HOST's system would compile because

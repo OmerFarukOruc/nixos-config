@@ -112,6 +112,10 @@ let
       name = "skill-${name}";
       src = if skill ? path then "${skill.src}/${skill.path}" else skill.src;
       patches = lib.optional (lib.elem name patched) (./patches + "/${name}.patch");
+      patchFlags = [
+        "-p1"
+        "-F0"
+      ];
       postPatch = ''
         if grep -qx '  allow_implicit_invocation: false' agents/openai.yaml 2>/dev/null \
           && ! grep -q '^disable-model-invocation:' SKILL.md; then
