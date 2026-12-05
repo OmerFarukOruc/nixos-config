@@ -86,7 +86,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     pods = {
-      url = "github:superultrainc/pods/v1.0.3";
+      url = "github:superultrainc/pods/v1.0.4";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixpkgs-spotify.url = "github:nixos/nixpkgs/7fd4004d0511991fff3a0524856a9be09e28c5f0";
@@ -107,7 +107,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     vscode-vibrancy = {
-      url = "github:illixion/vscode-vibrancy-continued/v1.6.4";
+      url = "github:illixion/vscode-vibrancy-continued/v1.6.6";
       flake = false;
     };
     stay-green = {
