@@ -78,7 +78,8 @@ cd ~/Desktop/workspace && \
 
 A record whose value is empty also reads `missing` here. To prove a record exists or is gone,
 use the exit status of `infisical-describe get` (Descriptions, below): 0 when the record
-exists, 1 when it does not.
+exists, 1 when the API answers that the record or its folder is absent. Exit 3 means the record
+was not read, such as a path the token may not read or no answer, and proves neither.
 
 Compare a stored value with a file without printing either. Compare the strings, not
 their hashes: `--plain` output and a file often differ only in a trailing newline, and a
@@ -182,11 +183,12 @@ into sudo -S. Must equal omer's password on devbox; reference/devbox.md, Sudo, s
 read it."
 
 The CLI has no comment flag; the script below uses the API and compares the description in
-the PATCH response with the requested description. It does not perform a separate readback;
-complete that check as described below:
+the PATCH response with the requested description. It authenticates with `INFISICAL_TOKEN`
+when set, else with the Infisical Agent's token on devbox, else with the CLI login. It does
+not perform a separate readback; complete that check as described below:
 
 ```bash
-infisical-describe check --projectId <project-id>   # lists env, path, key of records without one; exit 1 if any
+infisical-describe check --projectId <project-id>   # lists env, path, key of records without one; exit 1 if any, 3 if not read
 printf '%s' 'the description' | infisical-describe set KEY --projectId <project-id> --env <env> --path /the-folder
 ```
 
@@ -195,11 +197,14 @@ Before reporting an Infisical change as done:
 1. Read back metadata for each changed record with `infisical-describe get KEY
    --projectId <id> --env <env> --path /the-folder`, which prints no value. Check its
    project, environment, path, key, and description against the intended change and the
-   format above. For a rename or move, also check that `get` exits 1 at the old location.
+   format above. For a rename or move, also check that `get` exits 1 at the old location;
+   exit 3 means the old location was not read, so the check is still owed.
    For a deletion, check the same; for a retained retired record, check that its
    description states why it has no reader.
 2. Run the project-wide `check` above. It detects empty and template descriptions; it
-   does not check the full description format. Report failures on unrelated records as
+   does not check the full description format. It covers the records its token reads: with
+   devbox's agent token that is `/harness/**` of `personal-secrets` only, so audit a whole
+   project from a PC with the CLI login. It exits 3 when the token reads no record. Report failures on unrelated records as
    follow-ups. They do not block completion of the verified change or authorize repairs
    to those records.
 3. If an auth, permission, or API error prevents a check, report the missing evidence.
