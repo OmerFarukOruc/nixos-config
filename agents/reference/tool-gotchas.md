@@ -18,6 +18,7 @@ Facts the tools do not print. Confirm a flag with `--help` before relying on it.
 - To wait for the checks on a commit that is no PR's head, such as the default branch after a merge, run `gh-wait-checks <owner/repo> <sha> <seconds> [name-regex ...]` in the background; its `--help` says how a late check such as Cloudflare Workers Builds is caught. `gh run watch` sees only Actions runs.
 - `gh api .../actions/jobs/<id>/logs` exits 1 with only a stderr notice when the log holds terminal escape codes, which most CI logs do. Pass `--allow-escape-sequences`, and keep stderr apart from the saved log so the notice cannot pass for an empty log.
 - To read a file in a GitHub repo, use `gh api "repos/<owner>/<repo>/contents/<path>?ref=<commit-sha>" --jq '.content' | base64 -d`; to date it, `gh api "repos/<owner>/<repo>/commits?path=<path>&sha=<commit-sha>"`. Use the recorded revision for the side of the comparison being inspected. Outside a review, resolve the requested branch or tag to a commit first. A web fetch of the repo page returns metadata, not the file.
+- With `AI_AGENT` or `CLAUDECODE` set, gh 2.106.0 prints `hint: if you need to wait for this pull request …` on stderr for an open PR. A Code Mode `$` result holds stderr and stdout together, so `JSON.parse` of a `gh … --json` result throws `Unexpected identifier "hint"`. Send the stderr of a gh command whose output a script parses or copies into a report to a scratch file, and read that file only when the exit code is not 0.
 
 ## GitHub Actions
 
@@ -82,7 +83,7 @@ Claude Code's Bash tool runs bash. Codex runs `zsh -lc`, and a remote login shel
 
 ## Searching and reading
 
-- Read large files, or several files, in bounded sections. One combined read truncates silently.
+- Read large files, or several files, in bounded sections. One combined read is cut in the middle.
 
 ## Claude Code settings
 

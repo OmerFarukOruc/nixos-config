@@ -8,6 +8,7 @@
 - During a long-running gate, report the active stage, elapsed state, and next boundary. Claim completion only on explicit completion evidence.
 - A prompt that invokes a named skill carries only task-specific configuration; the skill supplies its own workflow and checklist.
 - On devbox, `cf` comes from nixos-config (`pkgs/cf.nix`). In a project with no Wrangler config, where `command -v cf` fails, say so and ask before using Wrangler instead.
+- One `exec` script returns 10000 tokens in total unless its first line is `// @exec: {"max_output_tokens": N}`. The `max_output_tokens` of an `exec_command` inside the script does not raise that total, and the cut takes the middle of the combined output. Before a script that reads files, run `wc -c` on them, take bytes divided by 4 as a token guess, and set N above the sum or split the reads over several scripts; `max_output_tokens: 19000` was honoured (Codex 0.172.0, 2026-12-04), and a higher value is untested. A result that opens with `Warning: truncated output (original token count: N)` lost text, so read each cut file again in its own script.
 
 ## Cloudflare CLI - cf - v20260928
 
