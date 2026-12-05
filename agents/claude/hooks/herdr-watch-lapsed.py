@@ -1,10 +1,21 @@
 #!/usr/bin/env python3
 """Stop hook: block the end of a turn while herdr agents this session started run with no watcher.
 
-The session started an agent when a Bash command or a REPL script of its transcript holds `herdr agent start NAME`
-or `claude-tools agent start NAME`, and stopped it when a later one holds `claude-tools agent stop NAME`. A watcher
-is a `monitor` task in the Stop input's `background_tasks` whose command holds `claude-tools agent watch`. When no
-watcher runs and `herdr agent list` still shows a started agent in a pane other than the session's own
+The session started an agent when a Bash call of its transcript ran `herdr agent start NAME` or
+`claude-tools agent start NAME`, and stopped it when a later call ran `claude-tools agent stop NAME`. A call counts
+only when its result is in the transcript and is not an error. That result holds one exit code for the whole command
+line, so a start in a line that fails as a whole does not count, and a refused stop followed by `|| true` counts as
+a stop. A step that follows `||` does not count, because it may not have run; inside `bash -c` the hook does not see
+the `||`.
+
+`bash_call.commands_of` splits each command line into the commands it runs, as the guard hooks do, so the words count
+only as a command, also inside `$(...)` or `bash -c`. Inside quotes, a comment or a heredoc body they do not count.
+Code Mode records each command a REPL script runs as such a Bash call, so the script's own text, which can hold the
+same words in a fixture, is not read. Code Mode writes those calls when the script ends, so a start in a script that
+still runs counts at the first end of a turn after the script ends.
+
+A watcher is a `monitor` task in the Stop input's `background_tasks` whose command holds `claude-tools agent watch`.
+When no watcher runs and `herdr agent list` still shows a started agent in a pane other than the session's own
 (`HERDR_PANE_ID`, when set), the hook blocks once per set of names and start times. It prints nothing inside a
 subagent, while stop_hook_active is true, and on any error.
 """
@@ -18,39 +29,79 @@ import subprocess
 import sys
 from pathlib import Path
 
-MENTION = re.compile(r"agent +(?:start|stop)")
-STEP = re.compile(
-    r"""(herdr|claude-tools)\s+agent\s+(start|stop)\s+(?:--force\s+|--wait\s+\d+\s+)*["']?([a-z][a-z0-9_-]{0,31})(?![a-z0-9_-])"""
-)
-SHELL_TEXT = {"Bash": "command", "REPL": "code"}
+from bash_call import commands_of
+
+NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+STEP_WORDS = re.compile(r"agent(?:\s|\\\n)+(?:start|stop)")
+AFTER_OR = re.compile(r"\|\|(?:\s|\\\n)*\Z")
+VALUE_OPTIONS = {
+    ("herdr", "start"): {"--kind", "--pane", "--timeout"},
+    ("claude-tools", "start"): {
+        "--cwd", "--kind", "--agent", "--account", "--model", "--effort", "--permission-mode", "--brief",
+    },
+    ("claude-tools", "stop"): {"--wait"},
+}
 WATCH = "claude-tools agent watch"
 
 
-def shell_texts(path):
+def content_blocks(path):
     with open(path, encoding="utf-8", errors="replace") as transcript:
         for line in transcript:
-            if not MENTION.search(line):
-                continue
             try:
                 entry = json.loads(line)
             except ValueError:
                 continue
-            message = entry.get("message") if isinstance(entry, dict) and entry.get("type") == "assistant" else None
+            message = entry.get("message") if isinstance(entry, dict) else None
             content = message.get("content") if isinstance(message, dict) else None
             for block in content if isinstance(content, list) else []:
-                tool_input = block.get("input") if isinstance(block, dict) and block.get("type") == "tool_use" else None
-                text = tool_input.get(SHELL_TEXT.get(block.get("name"), "")) if isinstance(tool_input, dict) else None
-                if isinstance(text, str):
-                    yield str(entry.get("timestamp")), text
+                if isinstance(block, dict):
+                    yield entry, block
+
+
+def ran_commands(path):
+    commands, succeeded = [], set()
+    for entry, block in content_blocks(path):
+        if entry.get("type") == "assistant" and block.get("type") == "tool_use" and block.get("name") == "Bash":
+            tool_input = block.get("input")
+            command = tool_input.get("command") if isinstance(tool_input, dict) else None
+            if isinstance(command, str) and STEP_WORDS.search(command):
+                commands.append((block.get("id"), str(entry.get("timestamp")), command))
+        elif block.get("type") == "tool_result" and block.get("is_error") is not True:
+            succeeded.add(block.get("tool_use_id"))
+    return [(at, command) for use_id, at, command in commands if use_id in succeeded]
+
+
+def agent_name(values, args):
+    args = iter(args)
+    for arg in args:
+        if arg == "--":
+            arg = next(args, "")
+        elif arg in values:
+            next(args, None)
+            continue
+        elif arg.startswith("-"):
+            continue
+        return arg if NAME.fullmatch(arg) else None
+    return None
+
+
+def steps(command):
+    for ran in commands_of(command):
+        step = ran.args[1] if ran.args[:1] == ["agent"] and len(ran.args) > 1 else None
+        values = VALUE_OPTIONS.get((ran.program, step))
+        if values is None or AFTER_OR.search(command, 0, ran.span[0]):
+            continue
+        if name := agent_name(values, ran.args[2:]):
+            yield step, name
 
 
 def started_agents(path):
     started = {}
-    for at, text in shell_texts(path):
-        for tool, step, name in STEP.findall(text):
+    for at, command in ran_commands(path):
+        for step, name in steps(command):
             if step == "start":
                 started[name] = at
-            elif tool == "claude-tools":
+            else:
                 started.pop(name, None)
     return started
 
