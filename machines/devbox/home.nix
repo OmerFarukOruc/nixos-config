@@ -65,6 +65,7 @@ let
   factoryRunMarker = failureMarker "statuslantern-factory-run" "journalctl --user -u statuslantern-factory-run -n 40; the run's folder is in ~/.local/state/statuslantern-factory/runs";
   triageMarker = failureMarker "statuslantern-factory-triage" "journalctl --user -u statuslantern-factory-triage -n 40; the day's starts are reserved in ~/.local/state/statuslantern-factory/starts";
   fixedMarker = failureMarker "statuslantern-factory-fixed" "journalctl --user -u statuslantern-factory-fixed -n 40";
+  warningIntakeMarker = failureMarker "statuslantern-factory-warning-intake" "journalctl --user -u statuslantern-factory-warning-intake -n 40";
   digestMarker = failureMarker "statuslantern-tracker-digest" "journalctl --user -u statuslantern-tracker-digest -n 40";
   factoryService =
     {
@@ -602,11 +603,11 @@ in
     }
   );
   systemd.user.services.statuslantern-factory-run = factoryService {
-    description = "Run the oldest Status Lantern factory event";
+    description = "Dispatch pending Status Lantern factory events";
     script = "factory-run";
     service = {
       Type = "oneshot";
-      TimeoutStartSec = "6h30min";
+      TimeoutStartSec = "infinity";
     }
     // factoryRunMarker.service;
     unit = {
@@ -639,8 +640,27 @@ in
     factoryRunMarker
     triageMarker
     fixedMarker
+    warningIntakeMarker
     digestMarker
   ];
+  systemd.user.services.statuslantern-factory-warning-intake = factoryService {
+    description = "Collect warnings for the Status Lantern factory";
+    script = "factory-warning-intake";
+    unit.X-SwitchMethod = "keep-old";
+    service = {
+      Type = "oneshot";
+      TimeoutStartSec = "15min";
+    }
+    // warningIntakeMarker.service;
+  };
+  systemd.user.timers.statuslantern-factory-warning-intake = {
+    Unit.Description = "Collect new Status Lantern warnings every minute";
+    Timer = {
+      OnCalendar = "minutely";
+      Persistent = true;
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
   systemd.user.services.statuslantern-factory-fixed = factoryService {
     description = "Mark each merged Status Lantern factory pull request fixed and reply in its alert thread";
     script = "factory-fixed";

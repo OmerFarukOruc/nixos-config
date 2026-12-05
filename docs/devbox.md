@@ -731,21 +731,25 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
 - The Status Lantern factory's user units (`machines/devbox/home.nix`):
   `statuslantern-audit.timer` at 06:00 Istanbul, `statuslantern-factory-triage.timer`
   every 15 minutes, `statuslantern-tracker-digest.timer` at 09:00 Istanbul,
-  `statuslantern-factory-fixed.timer` every hour, `statuslantern-nightly.timer`,
+  `statuslantern-factory-fixed.timer` every hour,
+  `statuslantern-factory-warning-intake.timer` every minute, `statuslantern-nightly.timer`,
   `statuslantern-gate-nightly.timer` at 03:17 UTC and
   `statuslantern-gate-stale.timer` at minute 47 of every hour, which start
   Status Lantern's `gate.yml` and `gate-stale.yml` with `gh workflow run`,
   `statuslantern-check-relay-watch.timer` every 10 minutes, which posts to
   Slack when the alert relay answers no webhook,
-  and `statuslantern-factory-run.path`. The triage unit runs Status Lantern's
+  and `statuslantern-factory-run.path`. Warning intake reads SigNoz and queues
+  investigations. Its service has a 15-minute timeout. The path starts a
+  dispatcher that takes pending events as capacity opens. Each worker has a
+  390-minute timeout. The triage unit runs Status Lantern's
   picker of Todo issues, which starts at most one run each time and holds at 3
   starts a UTC day. Its timer does not catch up after a boot. The digest unit
   posts the daily tracker digest to Slack, and its timer does catch up. Both
   run inside `check-event`, so each run that reaches `check-event` queues one
-  `check.run` record. Six services write the failure marker below to
+  `check.run` record. These services write the failure marker below to
   `~/.local/state/<unit>/failed`, which each new shell prints until a run
   succeeds: the audit, the nightly run, `factory-run`, the triage unit,
-  `factory-fixed` and the digest. SigNoz rules cover only part of these
+  `factory-fixed`, warning intake and the digest. SigNoz rules cover only part of these
   failures:
   - `audit-missed-run` fires when no `audit.run` log arrives.
   - `nightly-failed` fires when `nightly.run` reports the outcome `failed` or
@@ -759,7 +763,9 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   missed-run rule, on a triage or digest run whose `devenv shell` fails before
   `check-event` starts or whose record the gateway refuses, on a `factory-run`
   that fails without posting (an unhandled error, a timeout or a kill), or on
-  a `factory-fixed` run that exits 1, so the marker shows those. A founder's
+  a `factory-fixed` run that exits 1, so the marker shows those. If a worker
+  fails, the dispatcher reports the failure when its remaining workers finish
+  and the dispatcher exits. A founder's
   Stop and an error that the run posts to Linear end with exit 0 and clear the
   marker. Status Lantern's `docs/agents/factory.md` holds what each unit
   starts.
