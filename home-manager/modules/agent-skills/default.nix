@@ -102,7 +102,6 @@ let
     to-spec = matt "skills/engineering/to-spec";
     to-tickets = matt "skills/engineering/to-tickets";
     grill-me = matt "skills/productivity/grill-me";
-    grilling = matt "skills/productivity/grilling";
     handoff = matt "skills/productivity/handoff";
   };
   impeccableAgents = "${inputs.skills-impeccable}/.agents/skills/impeccable/agents";

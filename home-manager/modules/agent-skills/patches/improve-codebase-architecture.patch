@@ -30,7 +30,7 @@
  
 @@ -65,7 +65,7 @@
  
- Side effects happen inline as decisions crystallize; call the Skill tool with "domain-modeling" to keep the domain model current as you go:
+ Side effects happen inline as decisions crystallize:
  
 -- **Naming a deepened module after a concept not in `GLOSSARY.md`?** Add the term to `GLOSSARY.md`. Create the file lazily if it doesn't exist.
 +- **Naming a deepened module after a concept not in `GLOSSARY.md`?** Add the term only when it is domain language. If Omer says it is an implementation name only, keep it out of GLOSSARY.md.
