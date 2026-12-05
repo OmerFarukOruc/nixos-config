@@ -228,6 +228,25 @@ h agent wait "$name" --until idle --until "done" --timeout 60000 >/dev/null
 ask "Remember the code word PELICAN. Reply only OK."
 sid=$(session)
 [[ -n "$sid" && "$sid" != null ]] || fail "herdr reports no session id"
+answer_loop_question() {
+  local screen
+  h agent send-keys "$name" down >/dev/null
+  h pane wait-output "$pane" --source visible --match "❯ 2. This session only" --timeout 10000 >/dev/null ||
+    {
+      h agent read "$name" --source visible | tail -15
+      fail "the /loop question did not mark This session only"
+    }
+  for _ in $(seq 10); do
+    if screen=$(h agent read "$name" --source visible); then
+      grep -q "This session only" <<<"$screen" || return 0
+      grep -q "❯ 2. This session only" <<<"$screen" || break
+      h agent send-keys "$name" enter >/dev/null
+    fi
+    sleep 1
+  done
+  h agent read "$name" --source visible | tail -15
+  fail "the /loop question stayed open, or its mark left This session only"
+}
 start_loop() {
   local out
   if ! out=$(h agent prompt "$name" "/loop 6h reply only with the word tick" --wait --until working --until blocked \
@@ -240,8 +259,7 @@ start_loop() {
   fi
   h agent wait "$name" --until idle --until "done" --until blocked --timeout 120000 >/dev/null
   if h agent read "$name" --source visible | grep -q "This session only"; then
-    h agent send-keys "$name" down >/dev/null
-    h agent send-keys "$name" enter >/dev/null
+    answer_loop_question
   fi
   h agent wait "$name" --until idle --until "done" --timeout 120000 >/dev/null ||
     {
