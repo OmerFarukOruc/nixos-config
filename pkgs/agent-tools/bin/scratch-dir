@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Usage: scratch-dir <task>
+# Creates /tmp/agents/<task>-<session8> and prints its path, where <session8> is the first 8 characters of
+# CLAUDE_CODE_SESSION_ID (Claude Code) or CODEX_THREAD_ID (Codex). Exits 1 when neither holds a session id,
+# 2 on a task name outside a-z, 0-9 and -.
+set -euo pipefail
+usage="usage: scratch-dir <task>, with <task> of a-z, 0-9 and -, starting with a letter or digit"
+if [[ $# -eq 1 && ( $1 == -h || $1 == --help ) ]]; then
+	echo "$usage"
+	exit 0
+fi
+if [[ $# -ne 1 || ! $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+	echo "$usage" >&2
+	exit 2
+fi
+id=${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-}}
+if [[ ! $id =~ ^[0-9a-fA-F-]{8,}$ ]]; then
+	echo "scratch-dir: neither CLAUDE_CODE_SESSION_ID nor CODEX_THREAD_ID holds a session id" >&2
+	exit 1
+fi
+dir=/tmp/agents/$1-${id:0:8}
+mkdir -p -- "$dir"
+echo "$dir"
