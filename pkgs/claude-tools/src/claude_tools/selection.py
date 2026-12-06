@@ -79,44 +79,29 @@ def login_needed(e: dict) -> str | None:
     return None
 
 
-def free_time(e: dict, held: list[Hold], at: int, model: str | None = None) -> int | None:
+def blocker(e: dict, held: list[Hold], at: int, model: str | None = None) -> tuple[str, int | None] | None:
+    if why := login_needed(e):
+        return why, None
+    found = [(h.reason or "limit", h.until) for h in held if h.blocks(model)]
+    if not e.get("five_hour") and not e.get("seven_day"):
+        return " · ".join([*(why for why, _ in found), "no reading yet"]), None
     if not readable(e):
-        return None
-    t = max([at, *(h.until for h in held if h.blocks(model))])
+        return " · ".join([*(why for why, _ in found), "usage unreadable"]), None
     for key, cap in CAPS:
         used, reset = window_now(e.get(key), at)
-        if used >= cap:
-            t = max(t, reset)
+        if used >= cap and reset:
+            found.append((f"{LABELS[key]} at {used:.0f}%", reset))
     if full := full_window(e, at, model) if model else None:
-        t = max(t, full[0])
-    return t
-
-
-def limit_hit(e: dict, held: list[Hold], at: int, model: str | None) -> str | None:
-    if h := min((h for h in held if h.blocks(model)), key=lambda h: h.model is not None, default=None):
-        return h.reason or "limit"
-    if not readable(e):
+        found.append((f"{full[1].removesuffix(' limit')} at 100%", full[0]))
+    if not found:
         return None
-    for key, cap in CAPS:
-        used = window_now(e.get(key), at)[0]
-        if used >= cap:
-            return f"{LABELS[key]} at {used:.0f}%"
-    if full := full_window(e, at, model) if model else None:
-        return f"{full[1].removesuffix(' limit')} at 100%"
-    return None
+    why, end = max(found, key=lambda b: b[1])
+    return f"{why}, free in {span(end - at)}", end
 
 
-def blocked(e: dict, held: list[Hold], at: int, model: str | None = None) -> str | None:
-    if why := login_needed(e):
-        return why
-    if why := limit_hit(e, held, at, model):
-        free = free_time(e, held, at, model) or max(h.until for h in held if h.blocks(model))
-        return f"{why}, free in {span(free - at)}"
-    if not e.get("five_hour") and not e.get("seven_day"):
-        return "no reading yet"
-    if not readable(e):
-        return "usage unreadable"
-    return None
+def free_time(e: dict, held: list[Hold], at: int, model: str | None = None) -> int | None:
+    b = blocker(e, held, at, model)
+    return at if b is None else b[1]
 
 
 def runs_out(e: dict, key: str, cap: int, rate: float, at: int) -> float:
@@ -165,8 +150,8 @@ def order(readings: dict[str, dict], names: list[str], held: list[Hold], at: int
     places, rows = [], []
     for i, n in enumerate(names):
         e, mine = readings.get(n) or {}, [h for h in held if h.account == n]
-        if why := blocked(e, mine, at, model):
-            free = free_time(e, mine, at, model)
+        if b := blocker(e, mine, at, model):
+            why, free = b
             places.append(((True, free is None, free or 0, i), n, BLOCKED, why))
         else:
             rows.append((n, e, *place(e, rates, at)))

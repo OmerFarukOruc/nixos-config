@@ -36,13 +36,17 @@ for n in "$A" "$C" "$R"; do
 done
 D=$(profiles names | grep -vxF -e "$A" -e "$C" -e "$R" | head -n 1) M=e2e-no-folder
 [[ -n "$D" ]] || fail "no fourth account here to leave out of accounts.json"
+E=$(profiles names | grep -vxF -e "$A" -e "$C" -e "$R" -e "$D" | head -n 1)
+[[ -n "$E" ]] || fail "no fifth account here to hold from another host"
 mkdir -p "$dir/data"
 jq --arg d "$D" --arg m "$M" 'del(.accounts[$d]) | .accounts[$m] = {email: "e2e@example.invalid", org: "personal"}' \
   "${CLAUDE_TOOLS_DATA:-$HOME/.config/claude-tools}/accounts.json" >"$dir/data/accounts.json"
 
-jq --arg a "$A" --arg c "$C" --arg r "$R" --arg d "$D" --argjson now "$(date +%s)" '
+jq --arg a "$A" --arg c "$C" --arg r "$R" --arg d "$D" --arg e "$E" --argjson now "$(date +%s)" '
   def w($u): {used: $u, resets_at: ($now + 3600)};
-  .updated = $now | .hosts = []
+  .updated = $now
+  | .hosts = [{host: "e2e-peer", updated: $now, error: null, accounts: [],
+      holds: {($e): {until: ($now + 3 * 3600), reason: "e2e peer"}}}]
   | .accounts |= map(select(.name != $d) | .state = "ok" | del(.checked) | .five_hour = w(95) | .seven_day = w(95)
       | if .name == $a then .plan = "team 5x" | .checked = $now | .five_hour = {used: 1, resets_at: ($now + 4 * 3600)}
           | .seven_day = {used: 93, resets_at: ($now + 3 * 86400)}
@@ -78,8 +82,17 @@ grep -q "^      $M .*no login here · claude-tools accounts login $M" <<<"$scree
 grep -q "^ ❯ 1  $R .*★ " <<<"$screen" || fail "the picker does not hold $R first under the cursor"
 grep -A1 -- "── reaches a limit before its 5h reset" <<<"$screen" | grep -q "^   2  $A .*7d limit in about" ||
   fail "the picker does not put the team account $A, whose week is at 93%, after $R, under the reaches-a-limit line"
-sed -n "/^ ── can't start now/,\$p" <<<"$screen" | grep -q "^      $C .*e2e seed, free in " ||
+blocked=$(sed -n "/^ ── can't start now/,\$p" <<<"$screen")
+grep -q "^      $C .*e2e seed, free in " <<<"$blocked" ||
   fail "the picker does not list $C, held by the seed, without a number under the can't-start-now line"
+grep -q "^      $E .*e2e peer, free in [23]h" <<<"$blocked" ||
+  fail "the picker does not hold $E for the hold that host e2e-peer wrote into its usage.json"
+[[ $(grep -n "^      $C " <<<"$blocked" | cut -d: -f1) -lt $(grep -n "^      $E " <<<"$blocked" | cut -d: -f1) ]] ||
+  fail "the picker does not list $C, free in 1 h, before $E, free in 3 h"
+t send-keys -t "$run" 3
+sleep 1
+grep -q "choose the account for this session" <<<"$(t capture-pane -p -t "$run")" ||
+  fail "the digit 3 started an account, though only two rows can start"
 t send-keys -t "$run" Down
 sleep 1
 ! grep -q "^ ❯ [0-9]  $R " <<<"$(t capture-pane -p -t "$run")" || fail "Down did not move the cursor off $R"

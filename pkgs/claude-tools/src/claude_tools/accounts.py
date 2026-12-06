@@ -46,7 +46,7 @@ class Accounts:
 
     @property
     def usable(self) -> dict[str, str]:
-        return self.local if self.listed is None else {n: d for n, d in self.local.items() if n in self.listed}
+        return self.local if self.listed is None else {n: self.local[n] for n in self.listed if n in self.local}
 
     @property
     def names(self) -> list[str]:

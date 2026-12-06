@@ -51,10 +51,10 @@ def watch(settings: Settings, max_age: int) -> int:
 
 
 def run(settings: Settings, a: argparse.Namespace) -> int:
+    model = a.model or default_model(settings)
     if a.order:
         dirs = accounts(settings.accounts_file)
         names = [n for n in dirs if n not in a.skip]
-        model = a.model or default_model(settings)
         for n in startable(settings, entries(settings), names, model, live_sessions(settings, dirs)):
             print(n)
         return 0
@@ -62,13 +62,13 @@ def run(settings: Settings, a: argparse.Namespace) -> int:
         return watch(settings, WATCH_MAX_AGE if a.max_age is None else a.max_age)
     data = load_cache(settings) if a.cached else locked_refresh(settings, a.account, a.max_age)
     if a.json:
-        readings = by_name(data)
-        live = live_sessions(settings, accounts(settings.accounts_file))
+        dirs = accounts(settings.accounts_file)
+        live = live_sessions(settings, dirs)
         print(json.dumps({**data, "accounts": [annotate(entry) for entry in data.get("accounts", [])],
                           "combined": [annotate(entry) for entry in combined(data, settings.accounts_file)],
                           "order": [{"name": n, "group": GROUPS[g], "why": why}
-                                    for n, g, why in ranked(settings, readings, list(readings), default_model(settings),
-                                                            live)]}, indent=1))
+                                    for n, g, why in ranked(settings, by_name(data), list(dirs), model, live)]},
+                         indent=1))
     elif not a.quiet:
         print(show(settings, data))
     return 0
@@ -89,6 +89,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                     help="print the accounts to start on, best first, from the cache; check nothing")
     ap.add_argument("--skip", action="append", default=[], metavar="NAME", help="with --order: an account to leave out")
     ap.add_argument("--model", metavar="MODEL",
-                    help="with --order: the model the session runs on, so an account held back for that model is left "
-                         "out (default: ANTHROPIC_MODEL, then the model in ~/.claude/settings.json)")
+                    help="with --order or --json: the model the session runs on, so an account held back for that "
+                         "model goes last or is left out (default: ANTHROPIC_MODEL, then the model in "
+                         "~/.claude/settings.json)")
     ap.set_defaults(run=run)

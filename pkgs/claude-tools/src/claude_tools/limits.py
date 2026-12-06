@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from collections.abc import Iterator
@@ -112,8 +113,8 @@ def full_window(e: dict, at: int, model: str | None = None) -> tuple[int, str] |
         windows = [(x, f"{x['label']} limit") for x in e.get("scoped") or [] if covers(x["label"], model)]
     else:
         windows = [(e.get("seven_day"), "weekly limit"), (e.get("five_hour"), "session limit")]
-    return next(((w["resets_at"], reason) for w, reason in windows
-                 if w and w["used"] >= 100 and (w.get("resets_at") or 0) > at), None)
+    return max(((w["resets_at"], reason) for w, reason in windows
+                if w and w["used"] >= 100 and (w.get("resets_at") or 0) > at), default=None)
 
 
 @dataclass(frozen=True)
@@ -137,11 +138,12 @@ class Hold:
 def parse_holds(data: object, at: int) -> list[Hold]:
     found = []
     for key, v in data.items() if isinstance(data, dict) else ():
-        if not isinstance(v, dict) or not isinstance(v.get("until"), (int, float)) or v["until"] <= at:
+        until = v.get("until") if isinstance(v, dict) else None
+        if not isinstance(until, (int, float)) or not math.isfinite(until) or until <= at:
             continue
         model = v["model"] if isinstance(v.get("model"), str) and key.endswith(f":{v['model']}") else None
-        found.append(Hold(key.removesuffix(f":{model}") if model else key, int(v["until"]), str(v.get("reason") or ""),
-                          model))
+        reason = "".join(c for c in str(v.get("reason") or "") if c.isprintable())
+        found.append(Hold(key.removesuffix(f":{model}") if model else key, int(until), reason, model))
     return found
 
 
