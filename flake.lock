@@ -471,11 +471,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796022594,
-        "narHash": "sha256-Qe8pt4CGwko+PM9q69RPUXo2SzxUH7IRA0hUMj6rzn4=",
+        "lastModified": 1796554698,
+        "narHash": "sha256-HD+gzu9E9NDrh3T5CaZiCwP5JRKhu3PpNLgGcw9EtDk=",
         "owner": "nix-community",
         "repo": "nix-index-database",
-        "rev": "dc814325a5da6712f1eaa5f99cfa5f9ce4aa3cb5",
+        "rev": "8b44a868d76dad6f757029e918541b3803a3539d",
         "type": "github"
       },
       "original": {
@@ -749,11 +749,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1796553636,
-        "narHash": "sha256-59e0qOLl9ONgVEe5KLsR3/HlkwQxzshZY6AVdzpvYxc=",
+        "lastModified": 1796558991,
+        "narHash": "sha256-q08Pb3Fh7SQDvLElB4Uo3KJX3dTglaXWe0cbQ89G6Cs=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "2fc83bf45c6df5b7c4261c06a3356f0248cdbfca",
+        "rev": "26a5dc676d5f983c970a6d3707f566bd2250b57e",
         "type": "github"
       },
       "original": {
