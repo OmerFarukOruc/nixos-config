@@ -17,7 +17,7 @@ buildNpmPackage {
   };
 
   nodejs = nodejs_26;
-  npmDepsHash = "sha256-AUb0uZX5ftisqdd04H5Az3pmcwek04Tie5kWfFvY7/k=";
+  npmDepsHash = "sha256-UWi66YdrYcJolZOVPU2WIRCCNRIuKK/4RHDOzd7xydw=";
   dontNpmBuild = true;
 
   nativeBuildInputs = [ makeWrapper ];

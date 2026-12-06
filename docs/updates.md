@@ -327,9 +327,17 @@ repository's package record names SpaceXAI as the vendor.
 | cf, impeccable, Oracle, OpenChamber's web server | the `latest` dist-tag of the npm package in `passthru.npmPackage`; for cf, Oracle and `openchamber-web`, whose `pkgs/NAME/` holds a wrapper `package.json` and its lockfile, `update-app.sh` writes both again and sets `npmDepsHash` |
 
 The wrapper `package.json` of cf depends on cf, because cf has only beta releases
-and its own `package.json` pins dev dependencies that do not resolve. The wrapper
-of `openchamber-web` depends on `@openchamber/web`, the web server that
-devbox runs. `pkgs/openchamber.nix` is the OpenChamber desktop app. The
+and its own `package.json` pins dev dependencies that do not resolve. The cf
+wrapper also raises `ws` with an npm `overrides` entry to `^8.23.0`, because
+cf 1.0.0-rc.7 and `@cloudflare/runtime-types` pin miniflare
+5.20261127.1-beta, which pins `ws` 8.21.0, and `ws` 8.21.0 is affected by
+GHSA-37g9-w4hg-h9qr (memory exhaustion), fixed in the 8.x line in 8.23.0.
+`update-app.sh` keeps the entry, because it rewrites only the version and the
+cf dependency. Drop it once `npm ls ws` in the wrapper, after locking without
+the entry, lists only patched versions.
+
+The wrapper of `openchamber-web` depends on `@openchamber/web`, the web server
+that devbox runs. `pkgs/openchamber.nix` is the OpenChamber desktop app. The
 `workerd` binary that `cf dev` runs goes through nix-ld
 (`nixosModules/common.nix`).
 
