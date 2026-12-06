@@ -13,7 +13,7 @@ self=$(git rev-parse --show-toplevel)
 base=$(git rev-parse --abbrev-ref origin/HEAD 2>/dev/null) || base=origin/main
 specs=("${@/#/:(top)}")
 found=0
-self_id=${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-}}
+self_id=$(session-id 2>/dev/null) || self_id=
 readarray -t roots < <(realpath -e ~/.claude*/projects ~/.codex/sessions 2>/dev/null | sort -u)
 
 print_creator_sessions() {

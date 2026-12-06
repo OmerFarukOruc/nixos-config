@@ -35,7 +35,7 @@ if [[ ${1:-} == --run ]]; then
 	[[ $6 == 0 ]] || web=(--search)
 	scope=()
 	if command -v heavy >/dev/null; then scope=(heavy); fi
-	"${scope[@]}" codex "${web[@]}" exec --ephemeral --sandbox read-only --disable unbounded_connection_retries -m "$4" \
+	"${scope[@]}" env -u CLAUDE_CODE_SESSION_ID codex "${web[@]}" exec --ephemeral --sandbox read-only --disable unbounded_connection_retries -m "$4" \
 		-c model_reasoning_effort="$5" -C "$3" -o "$out/answer.md" - <"$out/prompt.md" >"$out/codex.log" 2>&1 &
 	child=$!
 	[[ $stop == 0 ]] || forward

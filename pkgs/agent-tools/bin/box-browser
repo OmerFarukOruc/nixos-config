@@ -9,7 +9,7 @@
 #       the app's one window. The app starts with the first command and stops after 30 min with no connection.
 #   box-browser [--on HOST] [--app ACCOUNT] status
 #   box-browser [--on HOST] --app ACCOUNT start
-# The session is NAME, else AGENT_BROWSER_SESSION, else CLAUDE_CODE_SESSION_ID, else CODEX_THREAD_ID.
+# The session is NAME, else AGENT_BROWSER_SESSION, else the id that session-id prints.
 # On the box browser, `close` closes the session's tab, then ends the session.
 # The first --brave call of a session waits up to 10 min for Omer to click Allow in Brave. Write `close` as the first
 # word of COMMAND, so it skips that wait.
@@ -21,7 +21,7 @@ fail_usage() {
   exit 2
 }
 
-session=${AGENT_BROWSER_SESSION:-${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-}}}
+session=${AGENT_BROWSER_SESSION:-$(session-id 2>/dev/null || true)}
 on=
 app=
 brave=false

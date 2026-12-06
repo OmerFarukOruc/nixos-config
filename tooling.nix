@@ -76,6 +76,8 @@ in
             "pkgs/agent-tools/bin/review-slices"
             "pkgs/agent-tools/bin/ropen"
             "pkgs/agent-tools/bin/sandbox-run"
+            "pkgs/agent-tools/bin/scratch-dir"
+            "pkgs/agent-tools/bin/session-id"
             "pkgs/agent-tools/bin/show"
             "pkgs/agent-tools/bin/wait-exit"
             "pkgs/agent-tools/bin/wait-until"
