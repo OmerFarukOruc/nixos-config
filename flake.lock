@@ -749,11 +749,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1796558991,
-        "narHash": "sha256-q08Pb3Fh7SQDvLElB4Uo3KJX3dTglaXWe0cbQ89G6Cs=",
+        "lastModified": 1796560401,
+        "narHash": "sha256-liucE8BxdtSdk4iKntQeTHvQog043H8rxoOI3D4NDqM=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "26a5dc676d5f983c970a6d3707f566bd2250b57e",
+        "rev": "0c968f643e96cba83a6e60c7d36a3235b8e1157f",
         "type": "github"
       },
       "original": {
@@ -942,11 +942,11 @@
     "skills-mattpocock": {
       "flake": false,
       "locked": {
-        "lastModified": 1796472294,
-        "narHash": "sha256-tYJ765Nncko2rgfh5UR1+mOMZTC1VCZCXsMXNBxJTk4=",
+        "lastModified": 1796563800,
+        "narHash": "sha256-nfoE6Ln3GUQe/+L4xl2GcPo+1ARXD05MtlVMKDvfRm8=",
         "owner": "mattpocock",
         "repo": "skills",
-        "rev": "f72828b1963140a33111a18bb3c4c64ebac305bc",
+        "rev": "c31e1691f9d22911b0819d8bf8e4624fdf190a9f",
         "type": "github"
       },
       "original": {
