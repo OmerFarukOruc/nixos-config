@@ -31,6 +31,27 @@ let
     text = builtins.readFile ./ty-server.sh;
   };
   scheduledUnit = import ./scheduled-unit.nix { inherit config lib pkgs; };
+  claude = config.programs.claude-code;
+  claudeDisabledMcpServers = lib.attrNames (
+    lib.filterAttrs (_: server: (server.enabled or null) == false || (server.disabled or false) == true)
+      (
+        lib.optionalAttrs (
+          claude.enableMcpIntegration && config.programs.mcp.enable
+        ) config.programs.mcp.servers
+        // claude.mcpServers
+      )
+  );
+  claudeStaticSettings = (pkgs.formats.json { }).generate "claude-code-settings.json" (
+    claude.settings
+    // {
+      "$schema" = "https://json.schemastore.org/claude-code-settings.json";
+    }
+    // lib.optionalAttrs (claudeDisabledMcpServers != [ ]) {
+      disabledMcpjsonServers = lib.unique (
+        (claude.settings.disabledMcpjsonServers or [ ]) ++ claudeDisabledMcpServers
+      );
+    }
+  );
 in
 {
   imports = [ ./agent-skills ];
@@ -108,6 +129,27 @@ in
           }
         ];
       };
+      assertions = [
+        {
+          assertion = claude.marketplaces == { };
+          message = "home-manager/modules/agents.nix builds the static Claude Code settings without extraKnownMarketplaces; add the key that the Home Manager module adds to its static file before setting programs.claude-code.marketplaces.";
+        }
+      ];
+      home.activation.claudeCodeSettings = lib.mkIf claude.mutableSettings (
+        lib.mkForce (
+          lib.hm.dag.entryAfter [ "linkGeneration" ] (
+            lib.hm.generators.mkImpureConfigMerger {
+              inherit pkgs;
+              format = "json";
+              empty = "{}";
+              mode = "600";
+              path = "${claude.configDir}/settings.json";
+              staticSettings = claudeStaticSettings;
+              jqOperation = ''if ($dynamic | type) == "object" and ($static | type) == "object" then ({hooks: {SessionStart: ($dynamic.hooks | objects | .SessionStart | values)}} // {}) * $static else error("expected JSON objects") end'';
+            }
+          )
+        )
+      );
       home.activation.agentsPull = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         run ${lib.getExe' pkgs.coreutils "timeout"} 2m ${lib.getExe pull} ${lib.escapeShellArg cfg.checkout} \
           || warnEcho "agents-pull failed, so links under ~/.claude can point at files the checkout lacks until a run succeeds"
