@@ -283,14 +283,17 @@ def free_at(settings: Settings, names: list[str], at: int, model: str | None = N
 
 def hold_limit(settings: Settings, name: str, text: str, said: int | None = None) -> Hold | None:
     at = now()
-    until, reason, model = parse_limit(text, said or at) or (None, "limit", None)
+    said = said or at
+    until, reason, model = parse_limit(text, said) or (None, "limit", None)
     if until is not None and until <= at:
         return None
     usable = name in accounts(settings.accounts_file)
     entry = by_name(locked_refresh(settings, [name], None)).get(name, {}) if usable else {}
-    full = full_window(entry, at, model)
+    full = full_window(entry, at, model) if readable(entry) else None
     if full is None:
-        until, reason = at + NO_RESET_WAIT, f"{reason} with no full window"
+        until, reason = said + NO_RESET_WAIT, f"{reason} with no full window"
     elif until is None:
         until, reason = full
+    if until <= at:
+        return None
     return hold(settings.holds_file, Hold(name, until, reason, model))
