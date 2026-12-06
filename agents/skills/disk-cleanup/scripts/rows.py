@@ -23,9 +23,9 @@ class CommandError(Exception):
     pass
 
 
-def run(cmd: list[str]) -> str:
+def run(cmd: list[str], stdin: str | None = None) -> str:
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=True).stdout
+        return subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=120, check=True).stdout
     except subprocess.CalledProcessError as e:
         raise CommandError(f"`{' '.join(cmd[:3])}` failed: {e.stderr.strip()[-200:]}") from e
     except (OSError, subprocess.SubprocessError) as e:

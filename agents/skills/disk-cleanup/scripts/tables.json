@@ -14,6 +14,7 @@
     "~/.cache/mesa_shader_cache": "the next shader compile",
     "~/.local/share/Trash": "never; files you sent to the Trash, without the /tmp folders disk-cleanup moved here, which group:tmp-trash offers after 7 days",
     "~/.cache/npm": "the next npm cache fill",
+    "~/.npm/_cacache": "the next npm install",
     "~/.gradle/caches": "the next Gradle build",
     "~/.cargo/registry": "the next `cargo fetch`",
     "~/.bun/install/cache": "the next bun install",

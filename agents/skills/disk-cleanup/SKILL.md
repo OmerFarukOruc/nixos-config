@@ -1,6 +1,6 @@
 ---
 name: disk-cleanup
-description: "Propose what to delete, what to look at, and what to leave on this host, each with a measured size."
+description: "Proposes what to delete, what to look at, and what to leave on this host, each with a measured size: caches, finished agent scratch folders in /tmp/agents and /tmp, leftover worktree folders, unused container images and build cache."
 disable-model-invocation: true
 ---
 
@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Build a disk-reclaim **proposal** for this host: three lists (delete, look, and leave), then one question. Deleting waits for a later message that names what to delete.
 
-`scripts/survey.py` is the command; it runs the modules beside it: `config.py` holds the floor, the windows, and the class tables, `measure.py` the walks and size estimates, `classify.py` the rules that sort paths into rows (`own_class`), `activity.py` the check for work that running agents hold, `docker.py`, `podman.py`, and `host_rows.py` the rows for other tools, `layers.py` the image sizes both engines share, and `report.py` the printed text. `scripts/tables.json`, merged with this host's overlay `${XDG_STATE_HOME:-~/.local/state}/disk-cleanup/tables.<hostname>.json`, and `own_class` are the class list, so a class change is an edit there. A person edits `tables.json`, which every host shares; only learn.py writes the overlay, and the overlay stays on its host. [references/choices.md](references/choices.md) holds the measurements and choices behind each window and path set. `scripts/remove.py` owns the delete checks, in the order its docstring lists. `scripts/holders.py` owns the process check both scripts use. `scripts/learn.py` owns the run records and the rules that update this host's overlay.
+`scripts/survey.py` is the command; it runs the modules beside it: `config.py` holds the floor, the windows, and the class tables, `measure.py` the walks and size estimates, `classify.py` the rules that sort paths into rows (`own_class`), `activity.py` the checks for work an agent still needs (open `TASKS.md` items, git work no other copy holds, documents and running agents that name a folder, leftover worktree folders), `docker.py`, `podman.py`, and `host_rows.py` the rows for other tools and other users' homes, `layers.py` the image sizes both engines share, and `report.py` the printed text. `scripts/tables.json`, merged with this host's overlay `${XDG_STATE_HOME:-~/.local/state}/disk-cleanup/tables.<hostname>.json`, and `own_class` are the class list, so a class change is an edit there. A person edits `tables.json`, which every host shares; only learn.py writes the overlay, and the overlay stays on its host. [references/choices.md](references/choices.md) holds the measurements and choices behind each window and path set. `scripts/remove.py` owns the delete checks, in the order its docstring lists. `scripts/holders.py` owns the process check both scripts use. `scripts/learn.py` owns the run records and the rules that update this host's overlay.
 
 ## 1. Survey
 
@@ -20,7 +20,7 @@ python3 ~/.claude/skills/disk-cleanup/scripts/survey.py
 
 A traceback is the survey failing; quote its last line and stop.
 
-The survey removes nothing. On 31-10-2026 it took 4 min 44 s to 6 min on nixos-desktop, where it proposed 22 delete rows, and 42 to 84 s on nixos-rog. It takes longer when the delete rows hold many GiB, since the estimate reads every compressed byte once, and when agent folders in `/tmp/claude-<uid>` grow (they held 25 GiB on 06-10-2026). It prints the proposal draft in Markdown and writes the uncapped list, with every group's paths, to the path on its last line.
+The survey removes nothing. On 31-10-2026 it took 4 min 44 s to 6 min on nixos-desktop, where it proposed 22 delete rows, and 42 to 84 s on nixos-rog; on 06-12-2026 it took 82 s on devbox. It takes longer when the delete rows hold many GiB, since the estimate reads every compressed byte once, and when agent folders in `/tmp/claude-<uid>` grow (they held 25 GiB on 06-10-2026). It prints the proposal draft in Markdown and writes the uncapped list, with every group's paths, to the path on its last line.
 
 Done when the survey printed its three lists.
 

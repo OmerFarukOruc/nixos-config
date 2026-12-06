@@ -6,11 +6,22 @@ import glob
 import json
 import os
 import re
+import stat
 import time
 from typing import NamedTuple
 
-from config import HANDOFFS, RECENT, UNFINISHED_DEPTH
-from holders import HOME, tilde
+from config import (
+    AGENT_RUNS,
+    AGENTS_TMP,
+    DOC_MAX,
+    HANDOFFS,
+    PLAN_NAME,
+    RECENT,
+    UNFINISHED_DEPTH,
+    WORKSPACE,
+    WORKTREE_CACHES,
+)
+from holders import HOME, inside, tilde
 from rows import CommandError, run
 
 
@@ -19,27 +30,19 @@ def unfinished(path: str) -> str | None:
     """Why a /tmp folder holds work an agent may still need, or None.
 
     An agent ticks the items in its TASKS.md as it finishes them, so an
-    unticked one means the task is open. A git repo or worktree with changes,
-    or with commits no remote has, holds the only copy of that work; a repo
-    git cannot read counts too. A worktree's `.git` is a file. An agent names
-    its scratch folder with its session ID or that ID's first 8 characters,
-    so a folder whose name holds the ID of a running agent (owner_reason)
-    belongs to that agent, and a handoff that names the folder passes it to
-    the next one.
-    --no-optional-locks keeps `git status` from rewriting the index, which
-    would make the folder look changed today.
+    unticked one means the task is open. A git repo or worktree that holds
+    work (holds_work) holds the only copy of it. A worktree's `.git` is a
+    file. An agent names its scratch folder with its session ID or that ID's
+    first 8 characters, so a folder whose name holds the ID of a running agent
+    (owner_reason) belongs to that agent, and a document that names the folder
+    (naming_doc) passes it to the next one.
     """
     items, repos = 0, 0
     for top, dirs, files in os.walk(path):
         if ".git" in dirs or ".git" in files:
-            repos += _git(top, "rev-list", "--count", "HEAD", "--not", "--remotes") != "0" or _git(
-                top, "--no-optional-locks", "status", "--porcelain") != ""
+            repos += holds_work(top)
         if "TASKS.md" in files:
-            try:
-                with open(os.path.join(top, "TASKS.md"), errors="replace") as f:
-                    items += sum(1 for line in f if re.match(r"\s*- \[ \]", line))
-            except OSError:
-                pass
+            items += open_items(os.path.join(top, "TASKS.md"))
         depth = 0 if top == path else os.path.relpath(top, path).count(os.sep) + 1
         dirs[:] = [d for d in dirs if d not in (".git", "node_modules")] if depth < UNFINISHED_DEPTH else []
     why = ([f"`TASKS.md` has {items} open item{'s' * (items > 1)}"] if items else []) + (
@@ -48,33 +51,254 @@ def unfinished(path: str) -> str | None:
     name = os.path.basename(path)
     if owner := owner_reason(name):
         why.append(owner)
-    if handoff := named_in_handoff(path):
-        why.append(f"`{tilde(handoff)}` names it")
+    if doc := naming_doc(path):
+        why.append(f"`{tilde(doc)}` names it")
     return "; ".join(why) or None
 
 
-def named_in_handoff(path: str) -> str | None:
-    """The first handoff file that names path or a path under it, or None.
+def open_items(tasks: str) -> int:
+    """The unticked `- [ ]` lines of a TASKS.md."""
+    try:
+        with open(tasks, errors="replace") as f:
+            return sum(1 for line in f if re.match(r"\s*- \[ \]", line))
+    except OSError:
+        return 0
 
-    A period after the path ends a sentence; one before a word character
-    names another path, such as `/tmp/x.bak`.
+
+def holds_work(top: str) -> bool:
+    """Whether the git repo at top holds work no other copy on this host or a remote has.
+
+    It does when it has changes, when git cannot read it, or when a commit
+    that HEAD, a local branch, a tag, or the stash reaches is on no branch of
+    a hosted remote (hosted_remotes), is not the commit a depth-1 clone of a
+    hosted remote fetched (shallow_commits), and no ref of a repo under
+    WORKSPACE reaches it (in_workspace). --single-worktree leaves out the HEADs of the repo's
+    other worktrees, which they hold themselves. --no-optional-locks keeps
+    `git status` from rewriting the index, which would make the folder look
+    changed today.
     """
-    rx = re.compile(re.escape(path) + r"(?![\w-]|\.\w)")
-    return next((f for f, text in handoff_texts().items() if rx.search(text)), None)
+    if _git(top, "--no-optional-locks", "status", "--porcelain") != "":
+        return True
+    commits = _git(top, "rev-list", "--single-worktree", "HEAD", "--all", "--not",
+                   *(f"--remotes={name}" for name in hosted_remotes(top)))
+    if commits is None:
+        return True
+    local = set(commits.split()) - shallow_commits(top)
+    return bool(local - in_workspace(local, top))
+
+
+def hosted_remotes(top: str) -> list[str]:
+    """The remotes of the repo at top whose URL names another host.
+
+    A remote that is a local path proves nothing: the path, and the only copy
+    of its commits, may be gone.
+    """
+    listing = _git(top, "config", "--get-regexp", r"^remote\..*\.url$") or ""
+    return [key.removeprefix("remote.").removesuffix(".url")
+            for key, _, url in (line.partition(" ") for line in listing.splitlines()) if hosted(url)]
+
+
+def hosted(url: str) -> bool:
+    return bool(url) and not url.startswith(("/", ".", "~", "file:")) and not os.path.exists(url)
+
+
+def shallow_commits(top: str) -> set[str]:
+    """The commits a depth-1 clone fetched, when its origin is a hosted remote."""
+    if not hosted(_git(top, "config", "--get", "remote.origin.url") or ""):
+        return set()
+    rel = _git(top, "rev-parse", "--git-path", "shallow")
+    try:
+        with open(os.path.join(top, rel or "")) as f:
+            return set(f.read().split())
+    except OSError:
+        return set()
 
 
 @functools.cache
-def handoff_texts() -> dict[str, str]:
-    texts = {}
-    for f in sorted(glob.glob(f"{HANDOFFS}/**", recursive=True)):
-        if not os.path.isfile(f):
+def workspace_repos() -> tuple[str, ...]:
+    """The checkouts under WORKSPACE; a worktree's `.git` is a file."""
+    try:
+        return tuple(e.path for e in os.scandir(WORKSPACE) if os.path.lexists(f"{e.path}/.git"))
+    except OSError:
+        return ()
+
+
+def in_workspace(commits: set[str], top: str) -> set[str]:
+    """The commits that a branch, tag, or remote branch of a repo under WORKSPACE reaches.
+
+    A commit only a worktree's HEAD or the reflog reaches goes when that
+    worktree goes. A repo that borrows objects from top (its
+    `objects/info/alternates`) shows top's own commits, and a lookup that
+    fails counts as no copy.
+    """
+    found: set[str] = set()
+    for repo in workspace_repos():
+        if not (wanted := commits - found):
+            break
+        if borrows_from(repo, top):
             continue
         try:
+            listed = run(["git", "-C", repo, "cat-file", "--batch-check"], "\n".join(wanted))
+            present = [line.split()[0] for line in listed.splitlines() if line.split()[1:2] == ["commit"]]
+            if present:
+                loose = run(["git", "-C", repo, "rev-list", *present, "--not", "--branches", "--tags", "--remotes"])
+                found |= set(present) - set(loose.split())
+        except CommandError:
+            continue
+    return found
+
+
+def borrows_from(repo: str, top: str) -> bool:
+    common = common_dir(repo)
+    try:
+        with open(f"{common}/objects/info/alternates") as f:
+            return any(inside(os.path.realpath(line.strip()), os.path.realpath(top)) for line in f if line.strip())
+    except OSError:
+        return common is None
+
+
+@functools.cache
+def common_dir(repo: str) -> str | None:
+    return _git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+
+
+PATH_TOKEN = re.compile(r"/(?:var/)?tmp/[^\s\"\\`]+")
+
+
+def path_names(text: str) -> set[str]:
+    """Every /tmp or /var/tmp path the text names, with each folder above it.
+
+    A period, comma, colon, or closing bracket after a path ends the
+    sentence; `/tmp/x.bak` and `/tmp/x-1` name other paths than `/tmp/x`.
+    """
+    out = set()
+    for token in PATH_TOKEN.findall(text):
+        token = token.rstrip(".,:;)]}>'")
+        out.add(token)
+        out.update(token[:i] for i in range(len(token)) if token[i] == "/")
+    return out
+
+
+def naming_doc(path: str) -> str | None:
+    """The first document outside path that names path or a path under it, or None."""
+    return next((f for f in doc_index().get(path, ()) if not inside(f, path)), None)
+
+
+@functools.cache
+def doc_index() -> dict[str, list[str]]:
+    """For each /tmp path the documents name, those documents in order (doc_files)."""
+    index: dict[str, list[str]] = {}
+    for f in doc_files():
+        try:
             with open(f, errors="replace") as fh:
-                texts[f] = fh.read()
+                names = path_names(fh.read())
         except OSError:
             continue
-    return texts
+        for name in names:
+            index.setdefault(name, []).append(f)
+    return index
+
+
+def doc_files() -> list[str]:
+    """The documents that pass work on: every file in HANDOFFS, the Markdown in AGENT_RUNS and in
+    each config home's plans folder, and the open documents in AGENTS_TMP (agent_docs). Only
+    regular files count, and outside HANDOFFS only those up to DOC_MAX."""
+    files = glob.glob(f"{HANDOFFS}/**", recursive=True, include_hidden=True)
+    files += glob.glob(f"{AGENT_RUNS}/**/*.md", recursive=True, include_hidden=True)
+    files += glob.glob(f"{HOME}/.claude*/plans/*.md", include_hidden=True)
+    return [f for f in sorted(files) if readable_doc(f, inside(f, HANDOFFS))] + agent_docs()
+
+
+def readable_doc(path: str, any_size: bool = False) -> bool:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and (any_size or st.st_size <= DOC_MAX)
+
+
+def agent_docs() -> list[str]:
+    """The TASKS.md files with an open item in AGENTS_TMP, and the plans, briefs, and handoffs there
+    whose entry is still open: it has an open TASKS.md, a running agent owns it, or a file in it
+    changed within RECENT. A file directly in AGENTS_TMP is an entry of its own."""
+    docs: dict[str, list[str]] = {}
+    for top, dirs, files in os.walk(AGENTS_TMP):
+        depth = os.path.relpath(top, AGENTS_TMP).count(os.sep) + (top != AGENTS_TMP)
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules")] if depth <= UNFINISHED_DEPTH else []
+        for f in files:
+            if PLAN_NAME.fullmatch(f) and readable_doc(path := os.path.join(top, f)):
+                docs.setdefault(path if top == AGENTS_TMP else entry_of(top), []).append(path)
+    out = []
+    for entry, found in docs.items():
+        tasks = [f for f in found if os.path.basename(f) == "TASKS.md" and open_items(f)]
+        rest = [f for f in found if os.path.basename(f) != "TASKS.md"]
+        if rest and (tasks or owner_reason(os.path.basename(entry)) or changed_within(entry, RECENT)):
+            out += rest
+        out += tasks
+    return out
+
+
+def entry_of(path: str) -> str:
+    return os.path.join(AGENTS_TMP, os.path.relpath(path, AGENTS_TMP).split(os.sep)[0])
+
+
+def changed_within(entry: str, seconds: int) -> bool:
+    """Whether a file in entry, down to UNFINISHED_DEPTH, changed in the last seconds."""
+    since = time.time() - seconds
+    if not os.path.isdir(entry):
+        return _mtime(entry) >= since
+    for top, dirs, files in os.walk(entry):
+        if any(_mtime(os.path.join(top, f)) >= since for f in files):
+            return True
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules")] if (
+            os.path.relpath(top, entry).count(os.sep) + (top != entry) < UNFINISHED_DEPTH) else []
+    return False
+
+
+def _mtime(path: str) -> float:
+    try:
+        return os.stat(path).st_mtime
+    except OSError:
+        return 0.0
+
+
+def worktree_use(path: str) -> str | None:
+    """Why a folder under WORKTREES is not a leftover worktree folder, or None.
+
+    `wt remove` deletes a work tree, and a tool that still runs there writes
+    its cache again, such as `.devenv/state/prek`. A folder that `git
+    worktree list` names, or that holds anything outside WORKTREE_CACHES and
+    the folders above them, stays.
+    """
+    if (names := registered_worktrees()) is None:
+        return "`git worktree list` failed in a repo under the workspace"
+    if path in names:
+        return "`git worktree list` names it"
+    above = {os.path.dirname(c) for c in WORKTREE_CACHES} - {""}
+    above |= {os.path.dirname(a) for a in above} - {""}
+    errors: list[OSError] = []
+    for top, dirs, files in os.walk(path, onerror=errors.append):
+        rel = os.path.relpath(top, path)
+        if rel in WORKTREE_CACHES:
+            dirs[:] = []
+            continue
+        stray = [os.path.normpath(os.path.join(rel, n)) for n in files + dirs]
+        if extra := [s for s in stray if s not in WORKTREE_CACHES and s not in above]:
+            return f"it holds `{extra[0]}`, which is no tool cache"
+    if errors:
+        return f"unreadable: {errors[0].strerror}"
+    return None
+
+
+@functools.cache
+def registered_worktrees() -> frozenset[str] | None:
+    """Every worktree `git worktree list` names in the repos under WORKSPACE, or None when one listing fails."""
+    out = set()
+    for repo in workspace_repos():
+        if (listing := _git(repo, "worktree", "list", "--porcelain")) is None:
+            return None
+        out |= {line.removeprefix("worktree ") for line in listing.splitlines() if line.startswith("worktree ")}
+    return frozenset(out)
 
 
 def _git(top: str, *args: str) -> str | None:
@@ -86,20 +310,28 @@ def _git(top: str, *args: str) -> str | None:
 
 
 def session_mentions(words: list[str]) -> dict[str, str]:
-    """For each word a running agent wrote in the last RECENT seconds, which agent."""
+    """For each word a running agent wrote in the last RECENT seconds, which agent.
+
+    The agent that runs this script is left out: it names every row when it
+    reads the survey, and would keep each of them.
+    """
     found: dict[str, str] = {}
+    paths = {w for w in words if w.startswith("/")}
+    others = [w for w in words if w not in paths]
     since = time.time() - RECENT
     cutoff = datetime.datetime.fromtimestamp(since, datetime.UTC).isoformat()
-    transcripts = [(f"live session {s.label}", t) for s in live_sessions() if words
+    me = {os.environ.get("CLAUDE_CODE_SESSION_ID"), os.environ.get("CODEX_THREAD_ID")} - {None}
+    transcripts = [(f"live session {s.label}", t) for s in live_sessions() if words and s.sid not in me
                    for t in glob.glob(f"{s.config_home}/projects/*/{s.sid}.jsonl")]
-    transcripts += [(codex_label(t), rollout) for t, rollout in recent_codex_threads() if words]
+    transcripts += [(codex_label(t), rollout) for t, rollout in recent_codex_threads() if words and t not in me]
     for label, transcript in transcripts:
         try:
             if os.stat(transcript).st_mtime < since:
                 continue
             with open(transcript, errors="replace") as f:
                 for line in f:
-                    hits = [w for w in words if w not in found and w in line]
+                    hits = [w for w in path_names(line) & paths if w not in found] if paths else []
+                    hits += [w for w in others if w not in found and w in line]
                     if hits and json.loads(line).get("timestamp", "") >= cutoff:
                         found |= dict.fromkeys(hits, f"{label} named it")
         except (OSError, ValueError):

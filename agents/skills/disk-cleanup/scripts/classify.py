@@ -7,7 +7,7 @@ import subprocess
 import time
 from collections.abc import Iterable
 
-from activity import unfinished
+from activity import session_mentions, unfinished, worktree_use
 from config import (
     AREAS,
     BACKUP_DELETE,
@@ -21,6 +21,7 @@ from config import (
     GROUP_DIRS,
     JUNK,
     LEAVE,
+    OUT_DIR,
     RECENT,
     RUNTIME_PREFIXES,
     SCAN,
@@ -28,6 +29,7 @@ from config import (
     TRASH_AGE,
     TRASH_DIR,
     TRASH_SUFFIX,
+    WORKTREES,
 )
 from filesystems import mount_points
 from holders import HOME, Hit, inside, tilde
@@ -165,12 +167,16 @@ def largest_part(path: str, sizes: dict[str, int]) -> str:
 
 
 def junk_rows(rows: dict[str, Row], stale: list[tuple[str, float, int]], empties: list[str],
-              found: dict[str, dict[str, int]], leaves: set[str]) -> list[Row]:
+              found: dict[str, dict[str, int]], leaves: set[str], taken: Iterable[str] = ()) -> list[Row]:
     """Turn stale entries at or above the floor into delete rows, and group the rest.
 
     A group member inside a delete row or a leave path, or a protected one,
-    drops out. A stale entry that holds a row stays out of the groups, so the
-    row's bytes count once.
+    drops out, and so does one inside a path in taken, which another group
+    holds. A stale entry that holds a row stays out of the groups, so the
+    row's bytes count once. A /tmp folder stays when it holds unfinished work
+    or a running agent named it. An unlisted area entry, in /tmp, /var/tmp, or
+    ~/.cache, whose nested rows are all delete rows takes them in, so the
+    whole entry goes as one row.
     """
     members = {g: dict(ps) for g, ps in found.items()}
     members["group:empty-dirs"] = dict.fromkeys(empties, 0)
@@ -178,21 +184,23 @@ def junk_rows(rows: dict[str, Row], stale: list[tuple[str, float, int]], empties
         members[g] = {}
     entries = {os.path.join(a, os.path.relpath(r, a).split(os.sep)[0])
                for r in rows for a in AREAS if inside(r, a) and r != a}
+    folders = {p for p, _, _ in stale if not inside(p, HOME) and os.path.isdir(p) and not os.path.islink(p)}
+    named = session_mentions(sorted(folders))
     for path, changed, alloc in stale:
         window, why = AREAS[os.path.dirname(path)]
         row = rows.get(path)
-        folder = not inside(path, HOME) and os.path.isdir(path) and not os.path.islink(path)
-        busy = folder and unfinished(path)
+        folder = path in folders
+        busy = folder and (unfinished(path) or named.get(path))
         if row is None:
             if path not in entries and not busy:
                 group = ("group:stale-cache" if inside(path, HOME)
                          else "group:stale-tmp-dirs" if folder else "group:stale-tmp")
                 members[group][path] = alloc
-        elif row.kind == "look" and row.reason.startswith("unlisted") and not row.rest and not busy:
+        elif row.kind == "look" and row.reason.startswith("unlisted") and not busy and absorb(row, rows):
             row.kind, row.window, row.reason = "delete", window, f"unchanged since {day(changed)}; {why}"
             if folder:
                 row.how, row.reason = "tmp-trash", f"{row.reason}; to the Trash, which frees it 7 days later"
-    dels = [r.path for r in rows.values() if r.kind == "delete" and r.path.startswith("/")]
+    dels = [r.path for r in rows.values() if r.kind == "delete" and r.path.startswith("/")] + list(taken)
     out = []
     for group, paths in members.items():
         keep = {p: b for p, b in paths.items()
@@ -201,6 +209,51 @@ def junk_rows(rows: dict[str, Row], stale: list[tuple[str, float, int]], empties
             kind, window, how, reason = JUNK[group]
             out.append(Row(group, kind, reason, window=window, how=how, members=keep))
     return out
+
+
+def absorb(row: Row, rows: dict[str, Row]) -> bool:
+    """Fold the rows nested in row into it when each is a delete row; False when one is not.
+
+    build_rows drops nested rows under the floor, so row's size is read again
+    from the tree.
+    """
+    nested = [p for p in rows if p != row.path and owner(p, rows) is row]
+    if any(rows[p].kind != "delete" for p in nested):
+        return False
+    for p in nested:
+        del rows[p]
+    row.alloc, row.rest = walk_tree(row.path).alloc, False
+    return True
+
+
+def worktree_rows(rows: dict[str, Row]) -> list[Row]:
+    """The folders under WORKTREES that are leftovers (activity.worktree_use) and unchanged for RECENT.
+
+    A folder that is a row, holds one, or sits in a delete row stays out, and
+    the row that holds a member gives up the member's bytes, so they count
+    once.
+    """
+    now, members = time.time(), {}
+    for repo in _subdirs(WORKTREES):
+        for path in _subdirs(repo):
+            up = owner(path, rows)
+            if (up and up.kind == "delete") or any(inside(r, path) for r in rows):
+                continue
+            if worktree_use(path) is None and now - (tree := walk_tree(path)).changed >= RECENT:
+                members[path] = tree.alloc
+                if up:
+                    up.alloc -= tree.alloc
+    if not members:
+        return []
+    kind, window, how, reason = JUNK["group:orphan-worktrees"]
+    return [Row("group:orphan-worktrees", kind, reason, window=window, how=how, members=members)]
+
+
+def _subdirs(path: str) -> list[str]:
+    try:
+        return [e.path for e in os.scandir(path) if e.is_dir(follow_symlinks=False)]
+    except OSError:
+        return []
 
 
 def trash_entries() -> dict[str, bool]:
@@ -263,6 +316,9 @@ def protected(path: str, leaves: set[str]) -> str | None:
         return "a symlink"
     if not any(inside(real, top) for top in SCAN):
         return "outside ~, /tmp, and /var/tmp"
+    out = os.path.realpath(OUT_DIR)
+    if inside(real, out) or inside(out, real):
+        return "the survey's own output folder, or a folder that holds it"
     if real in GROUP_DIRS:
         return f"`{tilde(real)}` itself"
     if kept := next((p for p in leaves if inside(p, real)), None):
@@ -278,7 +334,7 @@ def trash_dev() -> int:
 
 
 def not_yours(path: str, how: str) -> str | None:
-    if not path.startswith("/") or how not in ("rm", "tmp-trash", "trash-purge"):
+    if not path.startswith("/") or how not in ("rm", "worktree-rm", "tmp-trash", "trash-purge"):
         return None
     uid, parent = os.getuid(), os.path.dirname(path)
     try:

@@ -1,8 +1,10 @@
-"""Rows for the Nix store, the boot partition, the Brave model, and a failing command."""
+"""Rows for the Nix store, the boot partition, the Brave model, other users' homes, and a failing command."""
 
 import glob
 import json
 import os
+import pwd
+import subprocess
 
 from config import NIX_STORE
 from holders import HOME
@@ -41,6 +43,30 @@ def nix_rows() -> list[Row]:
     return [Row(NIX_STORE, "leave",
                 "the daily nix-gc frees what no GC root keeps; `result` links and `.direnv` folders in work "
                 "trees are GC roots", alloc=du_size(NIX_STORE))]
+
+
+def home_rows(homes: list[str]) -> tuple[list[Row], list[str]]:
+    """A leave row for each home that `du` measures as its owner through `sudo -n -u`, and the homes it cannot.
+
+    A service user's home, such as a factory or app user's, often allows that
+    without a password; the survey still removes nothing there.
+    """
+    rows, locked = [], []
+    for home in homes:
+        try:
+            user = pwd.getpwuid(os.stat(home).st_uid).pw_name
+            proc = subprocess.run(["sudo", "-n", "-u", user, "du", "-sxB1", home],
+                                  capture_output=True, text=True, timeout=600, check=False)
+        except (OSError, KeyError, subprocess.SubprocessError):
+            locked.append(home)
+            continue
+        if not (total := proc.stdout.split()[:1]):
+            locked.append(home)
+            continue
+        partly = "; some folders inside it stay unreadable, so the size is low" if proc.returncode else ""
+        rows.append(Row(home, "leave", f"`{user}`'s home, measured with `sudo -n -u {user}`{partly}",
+                        alloc=int(total[0])))
+    return rows, locked
 
 
 def brave_rows() -> list[Row]:

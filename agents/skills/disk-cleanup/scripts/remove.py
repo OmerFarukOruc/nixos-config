@@ -15,14 +15,19 @@ go on:
    user that appears after that read, such as while the row's earlier paths
    delete, is not seen.
 3. The path is not protected (classify.protected), whatever its class says: a
-   symlink; outside ~, /tmp, and /var/tmp; one of the survey's group
+   symlink; outside ~, /tmp, and /var/tmp; the survey's own output folder or
+   a folder that holds it; one of the survey's group
    directories, such as ~ or ~/.cache, itself; a leave path or a directory
    that holds one; or a directory with a mount point at or under it.
 4. No symlink in ~/.local/bin resolves inside it, which covers the live
    sibling of a versions/ tree.
 5. It has not changed within its row's window. The tree is read again here,
    since work may touch it after the survey. A /tmp folder bound for the
-   Trash also holds no unfinished work (activity.unfinished), read again here.
+   Trash also holds no unfinished work (activity.unfinished) and no running
+   agent named it in the last 24 h, read again here. A leftover worktree
+   folder (`worktree-rm`) is still one (activity.worktree_use), read again
+   just before it goes; only its tool caches are removed, then each folder
+   left empty, so a file written since keeps the folder.
 
 A path that is already gone gets no check and shows as "already gone".
 
@@ -96,9 +101,9 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 
-from activity import session_mentions, unfinished
+from activity import session_mentions, unfinished, worktree_use
 from classify import bin_links, leave_paths, protected, recent, scanned_engine_root
-from config import OUT_DIR, RECENT, TRASH_DIR
+from config import OUT_DIR, RECENT, TRASH_DIR, WORKTREE_CACHES
 from docker import ANONYMOUS, created, dangling_volumes
 from filesystems import filesystem, fs_mounts, used
 from holders import HOME, Hit, inside, tilde, users
@@ -225,7 +230,18 @@ def trash_purge(path: str) -> None:
     write_trashed({k: v for k, v in trashed().items() if k != name})
 
 
-MOVERS = {"rm": rm_tree, "tmp-trash": tmp_trash, "trash-purge": trash_purge}
+def worktree_rm(path: str) -> None:
+    """Remove a leftover worktree folder: its tool caches, then each folder left empty."""
+    if why := worktree_use(path):
+        raise OSError(why)
+    for rel in WORKTREE_CACHES:
+        if os.path.lexists(cache := os.path.join(path, rel)):
+            rm_tree(cache)
+    for top, _, _ in os.walk(path, topdown=False):
+        os.rmdir(top)
+
+
+MOVERS = {"rm": rm_tree, "worktree-rm": worktree_rm, "tmp-trash": tmp_trash, "trash-purge": trash_purge}
 NO_READING = ("trash", "tmp-trash")
 
 OBJECTS = {"docker-image": ("docker", "image"), "docker-untagged": ("docker", "image"),
@@ -269,8 +285,12 @@ def use_check(held: list[Hit]) -> str | None:
     return f"in use by `{held[0].name}` (pid {held[0].pid}, {held[0].how})" if held else None
 
 
-def path_check(path: str, row: Row, held: list[Hit], leaves: set[str], links: list[str]) -> str | None:
-    """The first check path fails, or None: 2 to 5, or an object's own checks."""
+def path_check(path: str, row: Row, held: list[Hit], leaves: set[str], links: list[str],
+               named: dict[str, str]) -> str | None:
+    """The first check path fails, or None: 2 to 5, or an object's own checks.
+
+    named holds, for each path a running agent named, which agent.
+    """
     if row.how in OBJECTS:
         return check(row.how.partition("-")[0], path) if (check := OBJECT_CHECKS.get(row.how)) else None
     if why := use_check(held):
@@ -281,7 +301,9 @@ def path_check(path: str, row: Row, held: list[Hit], leaves: set[str], links: li
         return f"4: `~/.local/bin` points into it ({tilde(live[0])})"
     if row.window and (reason := recent(walk_tree(path).changed, row.window)):
         return f"5: {reason}"
-    if row.how == "tmp-trash" and (why := unfinished(path)):
+    if row.how == "tmp-trash" and (why := unfinished(path) or named.get(path)):
+        return f"5: {why}"
+    if row.how == "worktree-rm" and (why := worktree_use(path)):
         return f"5: {why}"
     return None
 
@@ -499,9 +521,10 @@ def process(row: Row | None, held: dict[str, list[Hit]], leaves: set[str], links
     paths = row.targets()
     present = [p for p in paths if exists(row, p, inspected) is not False]
     fill_shared_caches(row)
+    named = session_mentions(present) if row.how == "tmp-trash" else {}
     with ThreadPoolExecutor(max_workers=8) as pool:
-        checks = dict(zip(present, pool.map(lambda p: path_check(p, row, held.get(p, []), leaves, links), present),
-                          strict=True))
+        checks = dict(zip(present, pool.map(lambda p: path_check(p, row, held.get(p, []), leaves, links, named),
+                                            present), strict=True))
     kept = [(p, f"check {c}") for p, c in checks.items() if c]
     going = [p for p, c in checks.items() if not c]
     out = Outcome("", frees=sum(paths[p] for p in going))

@@ -75,6 +75,9 @@ JUNK = {
     "group:empty-dirs": Junk("delete", RECENT, "rmdir", "in `~/.cache`, `/tmp`, `/var/tmp`; tidiness only"),
     "group:downloads": Junk("delete", RECENT, "rm", "incomplete downloads unchanged 24+ h; the download starts over"),
     "group:pycache": Junk("delete", 0, "rm", "outside git work trees; Python rebuilds them on import"),
+    "group:orphan-worktrees": Junk("delete", RECENT, "worktree-rm",
+                                   "worktree folders no `git worktree list` names that hold only tool caches; "
+                                   "`wt switch --create` makes the folder again"),
     "group:swap": Junk("look", 0, "trash", f"editor swap files; one can hold unsaved text; {TRASH_SUFFIX}"),
     "group:backups": Junk("look", 0, "trash", f"`*~` and `*.bak` backups; {TRASH_SUFFIX}"),
 }
@@ -88,6 +91,12 @@ UNFINISHED_DEPTH = 3
 BACKUP_HOME = re.compile(re.escape(f"{HOME}/backups/") + r"(?:[^/]+/)*?home/(.+)")
 USER_DIRS = [f"{HOME}/Downloads", f"{HOME}/Documents", f"{HOME}/Desktop"]
 HANDOFFS = f"{HOME}/handoffs"
+AGENT_RUNS = f"{HOME}/agent-runs"
+PLAN_NAME = re.compile(r"(?i).*(tasks|plan|brief|handoff|queue|work-order).*\.md")
+DOC_MAX = 2 * 2**20
+WORKSPACE = f"{HOME}/Desktop/workspace"
+WORKTREES = f"{WORKSPACE}/worktrees"
+WORKTREE_CACHES = {".devenv/state/prek", ".vite/deps", ".wrangler/cache"}
 OUT_DIR = os.path.join(tempfile.gettempdir(), "disk-cleanup")
 RUNTIME_PREFIXES = ("systemd-private-", ".X11-unix", "pulse-")
 NEEDS_PASSWORD = ["/var/log", "/var/cache"]

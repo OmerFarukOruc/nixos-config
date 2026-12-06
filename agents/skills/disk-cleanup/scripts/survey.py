@@ -6,11 +6,13 @@ look and leave capped for a phone screen, then a "Skill updates" section when
 a learn.py rule fires. Writes every row, uncapped, with allocated, exclusive,
 shared, and expected-drop bytes and each group's paths, to
 $TMPDIR/disk-cleanup/survey.md, the same rows as JSON to survey.json beside it
-for remove.py, and a run record for learn.py. Reads only: du, /proc,
-FIEMAP, which first writes a file's unwritten data to disk, SQLite file
-headers, TASKS.md files, ~/handoffs files, git status and rev-list, docker
-and its socket, Claude Code session files, the system profile links,
-/sys/fs/btrfs, stat, and df.
+for remove.py, and a run record for learn.py. Reads only: du, also as the
+owner of another user's home through `sudo -n -u`, /proc, FIEMAP, which
+first writes a file's unwritten data to disk, SQLite file headers, TASKS.md
+files, the documents in ~/handoffs, ~/agent-runs, plans folders, and
+/tmp/agents, git status, rev-list, cat-file, and worktree list, docker and its socket,
+Claude Code session files, the system profile links, /sys/fs/btrfs, stat,
+and df.
 
 A delete row's "Frees" is the expected `df` drop, from the facts of the
 filesystem each path is on (filesystem()). `du` and `btrfs filesystem du`
@@ -49,6 +51,7 @@ from classify import (
     scanned_engine_root,
     split_trash,
     trash_rows,
+    worktree_rows,
 )
 from config import (
     AREAS,
@@ -61,7 +64,7 @@ from config import (
 )
 from docker import Engine, docker, engine_root_rows
 from holders import HOME, inside, users
-from host_rows import boot_rows, brave_rows, nix_rows, side_rows
+from host_rows import boot_rows, brave_rows, home_rows, nix_rows, side_rows
 from learn import record, section, updates
 from measure import area_walk, name_walk, scan
 from podman import podman
@@ -80,6 +83,8 @@ def main() -> int:
             ("Docker", dock.source), ("Podman", pod.source), ("Nix store", nix_rows),
             ("Boot", boot_rows), ("Brave", brave_rows))]
         header = pool.submit(pool_line, dock.root, pod.root)
+        others = [f"/home/{u}" for u in os.listdir("/home") if f"/home/{u}" != HOME]
+        homes = pool.submit(home_rows, [p for p in others if not os.access(p, os.R_OK | os.X_OK)])
         names = pool.submit(name_walk, prune)
         areas = pool.submit(area_walk)
         sizes, unreadable = scan()
@@ -91,7 +96,9 @@ def main() -> int:
         split_trash(rows, sizes)
         leaves = leave_paths(rows.values(), root, pod_root)
         stale, empties = areas.result()
-        groups = junk_rows(rows, stale, list(empties), found, leaves) + trash_rows()
+        orphans = worktree_rows(rows)
+        taken = [p for g in orphans for p in g.members]
+        groups = junk_rows(rows, stale, list(empties), found, leaves, taken) + trash_rows() + orphans
         cands = [r for r in rows.values() if r.kind == "delete"]
         tmp = [r for r in rows.values()
                if r.kind == "look" and os.path.dirname(r.path) in TMP_DIRS]
@@ -105,12 +112,12 @@ def main() -> int:
         groups = [g for g in groups if g.members]
         estimate([r for r in cands + groups if r.kind == "delete"])
         date_tmp(tmp, held)
-    everything = list(rows.values()) + groups + [r for f in side for r in f.result()]
+    home_leaves, locked_homes = homes.result()
+    everything = list(rows.values()) + groups + [r for f in side for r in f.result()] + home_leaves
     lists = {k: sorted((r for r in everything if r.kind == k),
                        key=lambda r: -(r.frees if k == "delete" else r.alloc))
              for k in ("delete", "look", "leave")}
-    others = [f"/home/{u}" for u in os.listdir("/home") if f"/home/{u}" != HOME]
-    locked = NEEDS_PASSWORD + [p for p in others if not os.access(p, os.R_OK | os.X_OK)]
+    locked = NEEDS_PASSWORD + locked_homes
 
     generated = time.time()
     ordered = lists["delete"] + lists["look"] + lists["leave"]
