@@ -21,7 +21,7 @@ tool calls by tool, and the repeated calls leave out Poll. Each section shows it
 
 --out writes the digest to digest-<first 8 characters of the reviewed session id, or the whole agent-<id>>.txt in the
 retro's scratch folder,
-/tmp/agents/retro-<first 8 characters of CLAUDE_CODE_SESSION_ID>/ (of the reviewed session when that variable is not
+/tmp/agents/retro-<last 8 characters of CLAUDE_CODE_SESSION_ID>/ (of the reviewed session when that variable is not
 set), and prints the path. It creates the folder, moves the files an earlier retro of the same session left there into
 earlier/L<line of that retro's start>/ (earlier/unmarked/ for a folder without that mark), and adds to dispositions.md one open "- [ ]" line per user message, error group,
 and repeated call of the reviewed session.
@@ -806,7 +806,7 @@ def replay(hook, paths, out_dir, lines):
 
 
 def retro_folder(reviewed):
-    folder = Path("/tmp/agents") / f"retro-{(os.environ.get('CLAUDE_CODE_SESSION_ID') or reviewed)[:8]}"
+    folder = Path("/tmp/agents") / f"retro-{(os.environ.get('CLAUDE_CODE_SESSION_ID') or reviewed)[-8:]}"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 

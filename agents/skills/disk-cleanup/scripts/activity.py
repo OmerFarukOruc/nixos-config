@@ -32,8 +32,8 @@ def unfinished(path: str) -> str | None:
     An agent ticks the items in its TASKS.md as it finishes them, so an
     unticked one means the task is open. A git repo or worktree that holds
     work (holds_work) holds the only copy of it. A worktree's `.git` is a
-    file. An agent names its scratch folder with its session ID or that ID's
-    first 8 characters, so a folder whose name holds the ID of a running agent
+    file. An agent names its scratch folder with its session ID or 8 of that
+    ID's characters, so a folder whose name holds the ID of a running agent
     (owner_reason) belongs to that agent, and a document that names the folder
     (naming_doc) passes it to the next one.
     """
@@ -368,14 +368,18 @@ def codex_label(thread: str) -> str:
 def owner_reason(name: str) -> str | None:
     """Why a folder name ties the folder to a running agent, or None.
 
-    A full ID in the name names one agent. Only its first 8 characters may
-    name several: a Codex thread ID is a UUIDv7, whose first 8 characters are
-    a timestamp that changes about once a minute.
+    A full ID in the name names one agent, and so do its last 8 characters,
+    which scratch-dir puts in the name and which are random. Its first 8
+    characters, which older folders hold, may name several: a Codex thread ID
+    is a UUIDv7, whose first 8 characters are a timestamp that changes about
+    once a minute.
     """
     owners = [(f"live session {s.label}", s.sid) for s in live_sessions()]
     owners += [(codex_label(t), t) for t, _ in recent_codex_threads()]
     full = set(UUID.findall(name))
     return (next((f"its name holds the ID of {label}" for label, sid in owners if sid in full), None)
+            or next((f"its name holds the last 8 characters of the ID of {label}"
+                     for label, sid in owners if name.endswith(f"-{sid[-8:]}")), None)
             or next((f"its name holds the first 8 characters of the ID of {label}"
                      for label, sid in owners if sid[:8] in name), None))
 
