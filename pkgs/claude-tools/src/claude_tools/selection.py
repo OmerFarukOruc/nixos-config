@@ -6,10 +6,10 @@ import re
 from claude_tools.accounts import accounts
 from claude_tools.agents import sessions
 from claude_tools.errors import Failed
-from claude_tools.limits import NO_RESET_WAIT, WINDOWS, Hold, full_window, hold, holds, parse_limit
+from claude_tools.limits import NO_RESET_WAIT, WINDOWS, Hold, full_window, hold, holds, parse_holds, parse_limit
 from claude_tools.settings import Settings
 from claude_tools.store import locked, now, read_json, write_json
-from claude_tools.usage import LOGGED_OUT, WRONG_LOGIN, by_name, entries, locked_refresh
+from claude_tools.usage import LOGGED_OUT, WRONG_LOGIN, by_name, entries, load_cache, locked_refresh
 
 SESSION_MAX, WEEK_MAX = 90, 95
 EVEN_BURN = {key: 100 / (length / 3600) for key, length in WINDOWS.items()}
@@ -79,22 +79,29 @@ def login_needed(e: dict) -> str | None:
     return None
 
 
-def blocked(e: dict, held: list[Hold], at: int, model: str | None = None) -> str | None:
+def blocker(e: dict, held: list[Hold], at: int, model: str | None = None) -> tuple[str, int | None] | None:
     if why := login_needed(e):
-        return why
-    if h := min((h for h in held if h.blocks(model)), key=lambda h: h.model is not None, default=None):
-        return f"held back after a {h.model} limit" if h.model else "held back after a limit"
+        return why, None
+    found = [(h.reason or "limit", h.until) for h in held if h.blocks(model)]
     if not e.get("five_hour") and not e.get("seven_day"):
-        return "no reading yet"
+        return " · ".join([*(why for why, _ in found), "no reading yet"]), None
     if not readable(e):
-        return "usage unreadable"
+        return " · ".join([*(why for why, _ in found), "usage unreadable"]), None
     for key, cap in CAPS:
-        used = window_now(e.get(key), at)[0]
-        if used >= cap:
-            return f"{LABELS[key]} at {used:.0f}%"
+        used, reset = window_now(e.get(key), at)
+        if used >= cap and reset:
+            found.append((f"{LABELS[key]} at {used:.0f}%", reset))
     if full := full_window(e, at, model) if model else None:
-        return f"{full[1].removesuffix(' limit')} at 100%"
-    return None
+        found.append((f"{full[1].removesuffix(' limit')} at 100%", full[0]))
+    if not found:
+        return None
+    why, end = max(found, key=lambda b: b[1])
+    return f"{why}, free in {span(end - at)}", end
+
+
+def free_time(e: dict, held: list[Hold], at: int, model: str | None = None) -> int | None:
+    b = blocker(e, held, at, model)
+    return at if b is None else b[1]
 
 
 def runs_out(e: dict, key: str, cap: int, rate: float, at: int) -> float:
@@ -142,9 +149,10 @@ def order(readings: dict[str, dict], names: list[str], held: list[Hold], at: int
     rates = {key: burn(list(readings.values()), key, at) for key in WINDOWS}
     places, rows = [], []
     for i, n in enumerate(names):
-        e = readings.get(n) or {}
-        if why := blocked(e, [h for h in held if h.account == n], at, model):
-            places.append(((True, i), n, BLOCKED, why))
+        e, mine = readings.get(n) or {}, [h for h in held if h.account == n]
+        if b := blocker(e, mine, at, model):
+            why, free = b
+            places.append(((True, free is None, free or 0, i), n, BLOCKED, why))
         else:
             rows.append((n, e, *place(e, rates, at)))
     if live is None:
@@ -155,7 +163,9 @@ def order(readings: dict[str, dict], names: list[str], held: list[Hold], at: int
 
 
 def current_holds(settings: Settings) -> list[Hold]:
-    return holds(settings.holds_file, now())
+    at = now()
+    remote = [h for x in load_cache(settings).get("hosts", []) for h in parse_holds(x.get("holds"), at)]
+    return list({h.key: h for h in sorted([*holds(settings.holds_file, at), *remote], key=lambda h: h.until)}.values())
 
 
 def ranked(settings: Settings, readings: dict[str, dict], names: list[str], model: str | None = None,
@@ -247,7 +257,7 @@ def next_account(settings: Settings, skip: str | None, model: str | None = None,
     dirs = accounts(settings.accounts_file)
     names = [n for n in dirs if n != skip]
     at, readings = now(), entries(settings)
-    held = {h.account for h in holds(settings.holds_file, at) if h.blocks(model)}
+    held = {h.account for h in current_holds(settings) if h.blocks(model)}
     fresh = [n for n in names if n not in held and at - ((readings.get(n) or {}).get("checked") or 0) > RECENT]
     if fresh:
         data = locked_refresh(settings, fresh, RECENT, at + REFRESH_BUDGET)
@@ -266,30 +276,24 @@ def refuse_fallback(settings: Settings, name: str) -> None:
 
 
 def free_at(settings: Settings, names: list[str], at: int, model: str | None = None) -> int | None:
-    readings, held = entries(settings), holds(settings.holds_file, at)
-    times = []
-    for n in names:
-        e = readings.get(n) or {}
-        if not readable(e):
-            continue
-        t = max([at, *(h.until for h in held if h.account == n and h.blocks(model))])
-        for key, cap in CAPS:
-            used, reset = window_now(e.get(key), at)
-            if used >= cap:
-                t = max(t, reset)
-        if full := full_window(e, at, model) if model else None:
-            t = max(t, full[0])
-        times.append(t)
-    return min(times, default=None)
+    readings, held = entries(settings), current_holds(settings)
+    times = [free_time(readings.get(n) or {}, [h for h in held if h.account == n], at, model) for n in names]
+    return min((t for t in times if t is not None), default=None)
 
 
 def hold_limit(settings: Settings, name: str, text: str, said: int | None = None) -> Hold | None:
     at = now()
-    until, reason, model = parse_limit(text, said or at) or (None, "limit", None)
-    if until is None:
-        usable = name in accounts(settings.accounts_file)
-        entry = by_name(locked_refresh(settings, [name], None)).get(name, {}) if usable else {}
-        until, reason = full_window(entry, at, model) or (at + NO_RESET_WAIT, f"{reason} with no full window")
+    said = said or at
+    until, reason, model = parse_limit(text, said) or (None, "limit", None)
+    if until is not None and until <= at:
+        return None
+    usable = name in accounts(settings.accounts_file)
+    entry = by_name(locked_refresh(settings, [name], None)).get(name, {}) if usable else {}
+    full = full_window(entry, at, model) if readable(entry) else None
+    if full is None:
+        until, reason = said + NO_RESET_WAIT, f"{reason} with no full window"
+    elif until is None:
+        until, reason = full
     if until <= at:
         return None
     return hold(settings.holds_file, Hold(name, until, reason, model))
