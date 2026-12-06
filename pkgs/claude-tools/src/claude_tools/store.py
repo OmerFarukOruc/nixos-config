@@ -17,6 +17,12 @@ def now() -> int:
     return int(time.time())
 
 
+def epoch(iso: str | None) -> int | None:
+    if not iso:
+        return None
+    return int(datetime.fromisoformat(iso).timestamp())
+
+
 @contextmanager
 def locked(path: Path) -> Iterator[None]:
     path.parent.mkdir(parents=True, exist_ok=True)

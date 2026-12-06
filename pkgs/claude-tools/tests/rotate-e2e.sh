@@ -78,7 +78,8 @@ grep -q "^      $M .*no login here · claude-tools accounts login $M" <<<"$scree
 grep -q "^ ❯ 1  $R .*★ " <<<"$screen" || fail "the picker does not hold $R first under the cursor"
 grep -A1 -- "── reaches a limit before its 5h reset" <<<"$screen" | grep -q "^   2  $A .*7d limit in about" ||
   fail "the picker does not put the team account $A, whose week is at 93%, after $R, under the reaches-a-limit line"
-grep -q "^   [0-9]  $C .*held back after a limit" <<<"$screen" || fail "the picker does not show $C as held back"
+sed -n "/^ ── can't start now/,\$p" <<<"$screen" | grep -q "^      $C .*e2e seed, free in " ||
+  fail "the picker does not list $C, held by the seed, without a number under the can't-start-now line"
 t send-keys -t "$run" Down
 sleep 1
 ! grep -q "^ ❯ [0-9]  $R " <<<"$(t capture-pane -p -t "$run")" || fail "Down did not move the cursor off $R"

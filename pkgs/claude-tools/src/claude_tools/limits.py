@@ -9,8 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from claude_tools.store import locked, now, read_json, write_json
-from claude_tools.usage import epoch
+from claude_tools.store import epoch, locked, now, read_json, write_json
 
 NO_RESET_WAIT = 3600
 TRANSCRIPT_TAIL = 256 * 1024
@@ -135,15 +134,19 @@ class Hold:
         return self.model is None or covers(self.model, model)
 
 
-def holds(path: Path, at: int) -> list[Hold]:
+def parse_holds(data: object, at: int) -> list[Hold]:
     found = []
-    for key, v in read_json(path).items():
+    for key, v in data.items() if isinstance(data, dict) else ():
         if not isinstance(v, dict) or not isinstance(v.get("until"), (int, float)) or v["until"] <= at:
             continue
         model = v["model"] if isinstance(v.get("model"), str) and key.endswith(f":{v['model']}") else None
         found.append(Hold(key.removesuffix(f":{model}") if model else key, int(v["until"]), str(v.get("reason") or ""),
                           model))
     return found
+
+
+def holds(path: Path, at: int) -> list[Hold]:
+    return parse_holds(read_json(path), at)
 
 
 def hold(path: Path, new: Hold) -> Hold:

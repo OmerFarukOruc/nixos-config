@@ -10,13 +10,13 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, wait
-from datetime import datetime
 from pathlib import Path
 
 from claude_tools.accounts import accounts, env_for, folder, listed_accounts, other_login, outside_session
 from claude_tools.errors import Failed
+from claude_tools.limits import holds
 from claude_tools.settings import Settings
-from claude_tools.store import locked, now, read_json, write_json
+from claude_tools.store import epoch, locked, now, read_json, write_json
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 FRESH = 300
@@ -45,12 +45,6 @@ def identity(config_dir: str, creds: dict, home: Path) -> dict:
     if plan and tier.endswith("x") and tier[:-1].isdigit():
         plan = f"{plan} {tier}"
     return {"email": email, "org": org, "plan": plan}
-
-
-def epoch(iso: str | None) -> int | None:
-    if not iso:
-        return None
-    return int(datetime.fromisoformat(iso).timestamp())
 
 
 def claude_version() -> str:
@@ -238,11 +232,12 @@ def remote(host: str, old: dict | None, read_key: Path) -> dict:
         if p.returncode != 0:
             raise OSError(p.stderr.strip().splitlines()[-1][:200] if p.stderr.strip() else f"ssh exited {p.returncode}")
         data = json.loads(p.stdout)
-        return {"host": host, "updated": data.get("updated"), "error": None, "accounts": data.get("accounts", [])}
+        return {"host": host, "updated": data.get("updated"), "error": None, "accounts": data.get("accounts", []),
+                "holds": data.get("holds", {})}
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as e:
         kept = old or {"updated": None, "accounts": []}
         return {"host": host, "updated": kept["updated"], "error": f"could not read its cache: {e}",
-                "accounts": kept["accounts"]}
+                "accounts": kept["accounts"], "holds": kept.get("holds", {})}
 
 
 def load_cache(settings: Settings) -> dict:
@@ -297,6 +292,7 @@ def refresh(settings: Settings, dirs: dict[str, str], only: list[str], max_age: 
             result.append(failed_entry(n, old.get(n), e))
     partial = any(n not in only for n in dirs) if only else False
     data = {"version": 1, "host": me, "updated": data.get("updated", 0) if partial else oldest, "accounts": result,
+            "holds": {h.key: h.json() for h in holds(settings.holds_file, now())},
             "hosts": [f.result() for f in reads] if not only else data.get("hosts", [])}
     write_json(settings.usage_cache, data)
     return data

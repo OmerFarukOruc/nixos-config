@@ -31,6 +31,7 @@ class Picker:
         self.recommend = next((n for n, g, _ in self.ranked if g != BLOCKED), None)
         self.choices = [n for n in self.rows if n in dirs and not login_needed(self.entries.get(n) or {})]
         self.pickable = set(self.choices)
+        self.numbered = [n for n in self.choices if self.group[n] != BLOCKED]
         first = next((x for x in (cursor, self.recommend) if x in self.choices),
                      self.choices[0] if self.choices else None)
         self.i = self.choices.index(first) if first else 0
@@ -67,11 +68,11 @@ class Picker:
         sel = self.choices and name == self.choices[self.i]
         cards = Cards(self.color, width)
         cards.bar = max(6, min(14, (width - wname - 58) // 2))
-        pick = name in self.pickable
-        num = str(self.choices.index(name) + 1) if pick and self.choices.index(name) < 9 else " "
+        numbered = name in self.numbered
+        num = str(self.numbered.index(name) + 1) if numbered and self.numbered.index(name) < 9 else " "
         head = (cards.c("❯", ACCENT, BOLD) if sel else " ") + " " + cards.c(num, DIM) + "  "
-        head += cards.c(f"{name:<{wname}}", BOLD) if sel else (cards.c(f"{name:<{wname}}", DIM) if not pick else
-                                                              f"{name:<{wname}}")
+        head += cards.c(f"{name:<{wname}}", BOLD) if sel else (f"{name:<{wname}}" if numbered else
+                                                              cards.c(f"{name:<{wname}}", DIM))
         head += "  " + cards.c(f"{e.get('plan') or '':<8}", DIM)
         if e and name in self.pickable:
             at, stale = e.get("checked") or now(), e.get("source") == "stale"
@@ -114,6 +115,8 @@ class Picker:
             first_short = k == 0 or self.group[self.rows[k - 1]] != SHORT
             if self.group[n] == SHORT and first_short and all(g == SHORT for g in rest):
                 lines.append(" " + cards.c("── reaches a limit before its 5h reset ", DIM))
+            if self.group[n] == BLOCKED and (k == 0 or self.group[self.rows[k - 1]] != BLOCKED):
+                lines.append(" " + cards.c("── can't start now ", DIM))
             lines.append(self.row(n, width, wname))
         if self.choices:
             lines += ["", " " + cards.c("─" * max(10, width - 2), DIM), *self.detail(self.choices[self.i], width)]
@@ -131,8 +134,8 @@ class Picker:
             return REFRESH, current
         if key in (b"\r", b"\n") and current:
             return PICKED, current
-        if key.isdigit() and 0 < int(key) <= min(9, len(self.choices)):
-            return PICKED, self.choices[int(key) - 1]
+        if key.isdigit() and 0 < int(key) <= min(9, len(self.numbered)):
+            return PICKED, self.numbered[int(key) - 1]
         if key in MOVES and self.choices:
             self.i = (self.i + MOVES[key]) % len(self.choices)
         return None
