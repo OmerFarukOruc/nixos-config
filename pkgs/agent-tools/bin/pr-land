@@ -3,6 +3,9 @@
 #   pr-land <number> [gh pr merge flags]   wait for the checks, squash-merge, confirm MERGED, clean up the head branch,
 #                                          and fast-forward the local base branch. Rerunning on a merged PR is safe.
 #   pr-land --after <m> <number> [flags]   first wait until PR m is MERGED, then land <number> as above
+#   pr-land --who-merged <number> <head>   print the receipt line below for a merged PR whose merge request named the
+#                                          commit <head>, from GitHub's record alone; it merges and removes nothing
+#                                          and judges the PR by the merge controller the default branch has now
 #
 # Checks: an open PR waits for the base branch's required checks, or for its own checks when none are readable. A required
 #   check that failed or was cancelled stops the run, or one of the PR's own when none are readable. GitHub refuses the
@@ -16,13 +19,18 @@
 #   PR once the cause is gone; rerun pr-land to wait again.
 # Cleanup: a worktree, local branch, or remote branch goes only when its tip equals the merged PR's head or is contained
 #   in it. A branch that any PR uses as its base, or that an open PR uses as its head, stays.
+# Receipt: right after it confirms MERGED, and before its own cleanup, pr-land prints one line on stdout:
+#   pr-land: merged-by-this-run <number> <merge commit>   its own request merged the PR at the head the request named
+#   pr-land: merged-elsewhere <number>                     every other merge, such as one before or during its wait,
+#                                                          and every merge it cannot attribute, such as one with --auto
+#   A gh pr merge flag -d deletes the branches inside the merge request, before the receipt.
 #
 # Exit codes:
 #   0  done
 #   1  a required check failed or was cancelled (or, when none are readable, one of the PR's own), a wait ran out,
 #      a read of the PR failed, the PR was not MERGED after the merge command, or the merge or label request failed
-#   2  bad usage, a PR already closed without a merge (without --after), a failed lookup of the repository, or in
-#      controller mode a draft PR or gh pr merge flags
+#   2  bad usage, a PR already closed without a merge (without --after), a failed lookup of the repository, in
+#      controller mode a draft PR or gh pr merge flags, or with --who-merged a PR that is not merged
 #   3  something was kept after the merge, or nothing will merge the PR now; the reason is printed. Nothing merges it
 #      when the repository has no default branch, when --after finds PR m or <number> closed unmerged, when without
 #      the controller the PR is a draft as the wait starts, when the PR was closed, became a draft, got a new head, or
@@ -40,6 +48,11 @@ set -euo pipefail
 
 remote=origin
 controller_workflow=merge-controller.yml
+controller_login=OmerFarukOruc
+# gh prints this notice, and exits 0 without a merge request, when its own read finds the PR merged; with a terminal on
+# stdin and stdout it asks a question instead, which GH_PROMPT_DISABLED turns off:
+# https://github.com/cli/cli/blob/v2.105.0/pkg/cmd/pr/merge/merge.go#L385-L396
+gh_merged_notice='was already merged'
 run_bucket='def bucket: if .status != "completed" then "pending" elif (.conclusion | IN("success", "neutral", "skipped")) then "pass" elif .conclusion == "cancelled" then "cancel" else "fail" end;'
 controller_wait=13200
 max_updates=3
@@ -48,6 +61,8 @@ checks_pending=10
 checks_failed=11
 checks_absent=12
 kept=0
+request_path=
+request_head=
 
 say() { printf '%s\n' "$*" || exit 1; }
 keep() { say "kept $*"; kept=1; }
@@ -172,10 +187,9 @@ pr_json_rollup() {
 
 has_label() { jq -e --arg l "$2" '[.labels[].name] | index($l) != null' <<<"$1" >/dev/null; }
 
-# Succeeds when the default branch has the merge controller workflow and fails when GitHub answers Not Found for the path.
-# Any other answer stops the run with exit 3, because a direct merge in a controller repository would skip the gate receipt
-# and overlap check.
-uses_controller() {
+# Returns 0 when the default branch has the merge controller workflow, 1 when GitHub answers Not Found for the path, and 2
+# with the reason on stdout for any other answer.
+controller_lookup() {
   local out reason
   if out=$(gh api "repos/$GH_REPO/contents/.github/workflows/$controller_workflow" -X GET -f ref="$default" --jq .name 2>"$ERR") \
       && [[ "$out" == "$controller_workflow" ]]; then
@@ -183,8 +197,19 @@ uses_controller() {
   fi
   ! grep -q 'Not Found (HTTP 404)' "$ERR" || return 1
   reason=$(head -n 1 "$ERR")
-  say "pr-land: could not tell whether $GH_REPO has the merge controller (${reason:-unexpected answer: ${out:0:80}}); not merging, because a direct merge would skip it. Rerun when the lookup works." >&2
-  exit 3
+  printf '%s\n' "${reason:-unexpected answer: ${out:0:80}}"
+  return 2
+}
+
+# Succeeds where controller_lookup finds the workflow and fails on Not Found. Any other answer stops the run with exit 3,
+# because a direct merge in a controller repository would skip the gate receipt and overlap check.
+uses_controller() {
+  local reason rc=0
+  reason=$(controller_lookup) || rc=$?
+  (( rc != 2 )) || {
+    say "pr-land: could not tell whether $GH_REPO has the merge controller ($reason); not merging, because a direct merge would skip it. Rerun when the lookup works." >&2
+    exit 3; }
+  return "$rc"
 }
 
 # Reads a PR object. Prints "<conclusion> <url>" of the newest check run named gate on the PR head when it ended without a
@@ -235,6 +260,8 @@ await_controller() {
       || { say "pr-land: could not add the automerge label to PR #$n" >&2; exit 1; }
     say "added the automerge label to PR #$n at ${head:0:12}"
   fi
+  request_path=controller
+  request_head=$head
   say "waiting for the merge controller to merge PR #$n, for up to ${limit}s"
   while :; do
     waited=$((waited + $(sleep_within_limit 60 "$limit" "$started")))
@@ -637,9 +664,12 @@ merge_direct() {
     wait_required "$n" "$sha" "$base" || break
     pr_unchanged "$n" "$sha" "$base" || break
     rc=0
-    gh pr merge "$n" --squash --match-head-commit "$sha" "${flags[@]}" 2>"$ERR" || rc=$?
+    GH_PROMPT_DISABLED=1 gh pr merge "$n" --squash --match-head-commit "$sha" "${flags[@]}" 2>"$ERR" || rc=$?
     cat "$ERR" >&2
-    (( rc )) || break
+    if (( rc == 0 )); then
+      if direct_request_made "$n" "${flags[@]}"; then request_path=direct; request_head=$sha; fi
+      break
+    fi
     if ! is_behind "$n"; then
       say "pr-land: the merge command for PR #$n failed" >&2
       break
@@ -654,6 +684,59 @@ merge_direct() {
     update_behind "$n" "$sha" || break
     sha=$updated_head
   done
+}
+
+direct_request_made() {
+  local n=$1 a text
+  shift
+  for a in "$@"; do
+    case "$a" in --auto | --auto=* | --disable-auto | --disable-auto=*) return 1 ;; esac
+  done
+  text=$(sed 's/\x1b\[[0-9;]*m//g' "$ERR")
+  ! grep -qE "^[^[:alnum:]]*Pull request [^ ]+#$((10#$n)) $gh_merged_notice\$" <<<"$text"
+}
+
+label_actor() {
+  local events
+  events=$(gh api "repos/$GH_REPO/issues/$1/events" --paginate --slurp 2>/dev/null) || return 1
+  jq -r '[.[][]] | (map(.event) | index("merged")) as $merged | select($merged != null) | .[:$merged]
+    | map(select(.event == "labeled" and .label.name == "automerge")) | last | .actor.login // empty' <<<"$events"
+}
+
+merged_by_request() {
+  local n=$1 json=$2 path=$3 head=$4 me actor fulfiller
+  [[ "$(jq -r .headRefOid <<<"$json")" == "$head" ]] || return 1
+  [[ "$(jq -r '.mergeCommit.oid // empty' <<<"$json")" =~ ^[0-9a-f]{40}$ ]] || return 1
+  me=$(gh api user --jq .login 2>/dev/null) && [[ -n "$me" ]] || return 1
+  fulfiller=$me
+  if [[ "$path" == controller ]]; then
+    actor=$(label_actor "$n") || return 1
+    [[ "$actor" == "$me" ]] || return 1
+    fulfiller=$controller_login
+  fi
+  [[ "$(jq -r '.mergedBy.login // empty' <<<"$json")" == "$fulfiller" ]]
+}
+
+receipt() {
+  local n=$((10#$1)) json=$2 path=$3 head=$4
+  if [[ -n "$path" ]] && merged_by_request "$n" "$json" "$path" "$head"; then
+    say "pr-land: merged-by-this-run $n $(jq -r .mergeCommit.oid <<<"$json")"
+  else
+    say "pr-land: merged-elsewhere $n"
+  fi
+}
+
+who_merged() {
+  local n=$1 json state path=direct rc=0
+  json=$(pr_json "$n" mergedBy,mergeCommit) || { say "pr-land: could not read PR #$n" >&2; exit 1; }
+  state=$(jq -r .state <<<"$json")
+  [[ "$state" == MERGED ]] || die "PR #$n is $state, not merged"
+  controller_lookup >/dev/null || rc=$?
+  case $rc in
+    0) path=controller ;;
+    2) path= ;;
+  esac
+  receipt "$n" "$json" "$path" "$2"
 }
 
 land() {
@@ -672,7 +755,7 @@ land() {
   esac
   state=unreadable
   for i in 1 2 3 4 5 6; do
-    if json=$(pr_json "$n") && state=$(jq -r .state <<<"$json"); then
+    if json=$(pr_json "$n" mergedBy,mergeCommit) && state=$(jq -r .state <<<"$json"); then
       [[ "$state" == MERGED ]] && break
     else
       state=unreadable
@@ -685,6 +768,7 @@ land() {
     exit 1
   fi
   say "PR #$n is MERGED"
+  receipt "$n" "$json" "$request_path" "$request_head"
   if [[ "$(jq -r .isCrossRepository <<<"$json")" == true ]]; then say "fork PR: no branch to clean up"; return 0; fi
   local b blocker
   b=$(jq -r .headRefName <<<"$json"); merged_oid=$(jq -r .headRefOid <<<"$json")
@@ -708,6 +792,9 @@ case "${1:-}" in
     for a in "$@"; do [[ "$a" != --after ]] || die "give --after once, before the PR number"; done
     (( m != n )) || die "PR #$n cannot wait for itself"
     setup; await_merged "$m" "$n"; land "$n" "$@" ;;
+  --who-merged)
+    (( $# == 3 )) && [[ "$2" =~ ^[0-9]{1,9}$ && "$3" =~ ^[0-9a-f]{40}$ ]] || die "usage: pr-land --who-merged <number> <head sha>"
+    setup; who_merged "$((10#$2))" "$3"; exit 0 ;;
   *[!0-9]*) die "expected a PR number or --after, got: $1" ;;
   *)
     n=$1; shift
