@@ -113,12 +113,14 @@ eval_error() {
     return
   done
 }
-# eval_line LOG: the line of a failed evaluation that names the cause, such as
-# a failed assertion, which Nix prints below its error: line.
+# eval_line LOG: the line of a failed evaluation that names the cause: the
+# first failed assertion of a NixOS module, which Nix lists as "- MESSAGE", or
+# else the Nix error message.
 eval_line() {
   local line
   line=$(sed -n 's/^[[:space:]]*- //p' "$1" | head -n 1)
-  [[ -n $line ]] || line=$(grep -m 1 'error:' "$1" | sed 's/^[[:space:]]*//')
+  [[ -n $line ]] || line=$(nix_error_line "$1")
+  line=${line%.}
   printf '%s\n' "${line:0:200}"
 }
 
