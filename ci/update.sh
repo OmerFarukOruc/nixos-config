@@ -133,7 +133,7 @@ held_items() {
   local kind item text name
   local -A kinds=() texts=()
   while IFS=$'\t' read -r kind item text; do
-    [[ $kind == held || $kind == patch ]] || continue
+    [[ $kind == held || $kind == patch || $kind == eval ]] || continue
     [[ ${kinds[$item]:-} == patch ]] || kinds[$item]=$kind
     texts[$item]+="${texts[$item]:+$'\n'}$text"
   done < <(cat "$logs/apps.warnings" "$logs/inputs.warnings" 2>/dev/null)

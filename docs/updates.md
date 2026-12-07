@@ -13,12 +13,14 @@ on GitHub every 2 hours. It runs the two steps of
 [Update by hand](#update-by-hand), apps and then inputs, commits each move,
 runs `ci/gate.sh --no-private-scan` on it (the pre-push gate without the private-value scan, whose values the runner lacks), and pushes to `main` the
 moves that pass. A move that fails a step stays out and turns the run red, and
-so does a warning that every input stays where it is. The run then opens the
+so does a warning that every input stays where it is (llm-agents still moves
+by its own check). The run then opens the
 issue `update: a move stays out of main` with the label `update-stalled`, or
 comments on the open one when the failure differs, and a run in which every
 move passes its checks closes it. A warning that one app or input stays where
-it is, such as an app that does not build, nixpkgs held back or a patch that no
-longer applies, leaves the run green: the run opens the issue
+it is, such as an app that does not build, nixpkgs held back, a patch that no
+longer applies or an input after whose move a host does not evaluate, leaves
+the run green: the run opens the issue
 `update: <item> stays where it is` with the label `update-held`, comments on it
 when the warning changes, such as a new upstream revision, and closes it once a
 run no longer holds the item back. On devbox, `update-fixer.timer` starts an agent that
@@ -84,13 +86,20 @@ freshly fetched `origin/main`:
 2. Move the inputs. The script moves every input that the table below does
    not name with `move-inputs.sh`, and the inputs in the table by the rules
    there. When a host's system no longer evaluates after those moves, nixpkgs
-   stays where it is, and when that is not enough, every input does. Then it
+   stays where it is. When that is not enough, the script searches the moved
+   inputs for each input whose move alone from `main`'s lock fails, does not
+   fetch, or leaves a host that does not evaluate: it moves half of them from
+   `main`'s lock, evaluates every host, and searches each half that fails
+   again, so one such input among 16 moved inputs costs about 8 evaluations of
+   every host. It holds back each input it finds and moves the others again.
+   When the hosts still do not evaluate, every input except llm-agents stays
+   where it is. Then it
    builds the `patches` check. When a patch, or a `--replace-fail` edit of a
    patch phase, no longer applies, the input that holds the patched source
    stays where it is (nixpkgs for the source of a nixpkgs package), the other
    inputs move again from `main`'s lock without it, and the check runs again.
    After such a hold the hosts are evaluated again, and when that fails, every
-   input stays where it is. A skill patch must apply without fuzz (`-F0` in
+   input except llm-agents stays where it is. A skill patch must apply without fuzz (`-F0` in
    `home-manager/modules/agent-skills/default.nix`), so a patch whose context
    changed upstream stays out as well. An app
    with a `passthru.depsBun` line moves again, because its dependency hash
@@ -122,10 +131,15 @@ Both modes take the host whose system decides the moves, and need nix, `gh`,
 curl and jq. A move that stays out prints a `warning:` line on
 stderr that names the cause, and the other moves go ahead. An optional fourth
 argument names a file that gets one line per warning,
-`KIND<tab>ITEM<tab>TEXT`, where KIND is `held`, `patch` (a patch no longer
-applies to the new ITEM), `wait` (it clears by itself) or `stalled` (no input
-moves); for a `patch` warning, `FILE.d/ITEM.md` holds the upstream change and
-the end of the patch's build log. `ci/update.sh` reads both to write its
+`KIND<tab>ITEM<tab>TEXT`, where KIND is `held` (ITEM stays where it is,
+such as an app that does not build, nixpkgs after whose move a host does not
+evaluate, or an input whose move fails or does not fetch), `patch` (a patch
+no longer applies to the new ITEM), `eval` (a host does not evaluate with the
+new ITEM alone, which a change to the Nix code that reads ITEM can fix),
+`wait` (it clears by itself) or `stalled` (no input moves); for a `patch` or
+`eval` warning, and a `held` warning of the inputs search, `FILE.d/ITEM.md`
+holds the upstream change and the end of the patch's build log or of the
+evaluation log. `ci/update.sh` reads both to write its
 issues, because Nix prints its own `warning:` lines on the same stderr.
 
 On nixos-desktop and nixos-rog, neither Nix nor the shell holds a GitHub

@@ -17,7 +17,8 @@ warnings=${4:-/dev/null}
 
 # warn KIND ITEM TEXT: prints TEXT and records "KIND<tab>ITEM<tab>TEXT" in the
 # warnings file. KIND is held (ITEM stays where it is), patch (a patch of this
-# repository no longer applies to the new ITEM, which stays where it is), wait
+# repository no longer applies to the new ITEM, which stays where it is), eval
+# (a host does not evaluate with the new ITEM, which stays where it is), wait
 # (ITEM waits for something that clears by itself) or stalled (no input moves).
 warn() {
   echo "warning: $3" >&2
@@ -92,26 +93,32 @@ eval_host() {
   echo "$rc" >"$work/eval-$1.status"
   return "$rc"
 }
+fetch_failure='the flake inputs could not be fetched'
+# eval_error: prints why the flake does not fetch or a host does not evaluate,
+# and nothing when every host evaluates. The log of the failure goes to
+# $work/failed.log.
 eval_error() {
   local names h hosts
   fetch_inputs . 2>"$work/fetch.log" >&2 || {
-    cat "$work/fetch.log" >&2
-    printf 'the flake inputs could not be fetched: %s\n' "$(eval_line "$work/fetch.log")"
+    eval_failure "$work/fetch.log" "$fetch_failure"
     return
   }
   names=$(host_names . 2>"$work/eval.log") || {
-    cat "$work/eval.log" >&2
-    printf 'the flake does not evaluate: %s\n' "$(eval_line "$work/eval.log")"
+    eval_failure "$work/eval.log" 'the flake does not evaluate'
     return
   }
   mapfile -t hosts <<<"$names"
   parallel_each eval_host "${hosts[@]}" && return
   for h in "${hosts[@]}"; do
     [[ $(cat "$work/eval-$h.status" 2>/dev/null) == 0 ]] && continue
-    cat "$work/eval-$h.log" >&2
-    printf '%s does not evaluate: %s\n' "$h" "$(eval_line "$work/eval-$h.log")"
+    eval_failure "$work/eval-$h.log" "$h does not evaluate"
     return
   done
+}
+eval_failure() {
+  cat "$1" >&2
+  cp "$1" "$work/failed.log"
+  printf '%s: %s\n' "$2" "$(eval_line "$1")"
 }
 # eval_line LOG: the line of a failed evaluation that names the cause: the
 # first failed assertion of a NixOS module, which Nix lists as "- MESSAGE", or
@@ -142,6 +149,12 @@ keep_start() {
   cp "$work/flake.nix" "$work/flake.lock" .
   tags=
 }
+# stall CAUSE: keeps every input where it is, except llm-agents, which the step
+# after this one moves by its own check.
+stall() {
+  warn stalled inputs "$1; every input except llm-agents stays where it is."
+  keep_start
+}
 # broken_patches: prints "INPUT<tab>SOURCE<tab>ERROR<tab>DRV" for each source in the
 # patches check whose patch or patch-phase edit no longer applies. INPUT is the
 # flake input that holds the source, or nixpkgs for a source that a nixpkgs
@@ -163,22 +176,96 @@ broken_patches() {
   done
 }
 nixpkgs_rev() { jq -r '.nodes[.nodes.root.inputs.nixpkgs].locked.rev' "$1"; }
-input_rev() { jq -r --arg i "$2" '.nodes[.nodes.root.inputs[$i]].locked | .rev // .narHash | .[0:12]' "$1"; }
-# patch_details INPUT DRV: appends the upstream change and the end of DRV's log
-# to WARNINGS.d/INPUT.md, which ci/update.sh puts in the input's issue.
-patch_details() {
+# locked(NODES; INPUT): the locked source of a root input, or null for an input
+# that the lock does not have or that follows another input.
+# shellcheck disable=SC2016 # jq variables, not shell ones
+lock_of='def locked($nodes; $input):
+  $nodes.root.inputs[$input] | if type == "string" then $nodes[.].locked else null end;'
+input_rev() { jq -r --arg i "$2" "$lock_of"' locked(.nodes; $i) | .rev // .narHash // "none" | .[0:12]' "$1"; }
+# held_details INPUT TITLE LOG: appends the upstream change of INPUT between
+# main's lock and flake.lock, and the end of LOG under the heading "Log of
+# TITLE", to WARNINGS.d/INPUT.md, which ci/update.sh puts in the input's issue.
+held_details() {
   [[ $warnings != /dev/null ]] || return 0
   mkdir -p "$warnings.d"
   {
-    jq -r --arg i "$1" --slurpfile old "$work/base.lock" '
-      .nodes[.nodes.root.inputs[$i]].locked as $new
-      | $old[0].nodes[$old[0].nodes.root.inputs[$i]].locked as $was
-      | select($new.type == "github")
-      | "Upstream change: https://github.com/\($new.owner)/\($new.repo)/compare/\($was.rev)...\($new.rev)\n"' flake.lock
-    printf 'Log of %s:\n\n```\n' "$(basename "$2")"
-    nix log "$2" 2>&1 | grep -v -e '^@nix ' -e '^got build log' | tail -n 40
+    jq -r --arg i "$1" --slurpfile old "$work/base.lock" "$lock_of"'
+      def source: if . == null then "none"
+        elif .type == "github" then "github:\(.owner)/\(.repo)/\(.rev)"
+        else "\(.url // .path // .type) (\(.narHash))" end;
+      locked(.nodes; $i) as $new | locked($old[0].nodes; $i) as $was
+      | if $new.type == "github" and $was.type == "github" then
+          "Upstream change: https://github.com/\($new.owner)/\($new.repo)/compare/\($was.rev)...\($new.rev)\n"
+        else
+          "Upstream change: \($was | source) -> \($new | source)\n"
+        end' flake.lock
+    printf 'Log of %s:\n\n```\n' "$2"
+    tail -n 40 "$3"
     printf '```\n\n'
   } >>"$warnings.d/$1.md"
+}
+# moved_inputs: prints each root input that flake.lock locks elsewhere than
+# main's lock.
+moved_inputs() {
+  jq -r --slurpfile old "$work/base.lock" "$lock_of"'
+    .nodes as $new | $old[0].nodes as $was
+    | .nodes.root.inputs | keys[] | select(locked($new; .) != locked($was; .))' flake.lock
+}
+# moves_break_evaluation INPUT...: moves only the INPUTs from main's lock, and
+# succeeds when the move fails, the flake inputs do not fetch or a host does
+# not evaluate, with the cause in $breaking, the step that failed, move or
+# evaluation, in $breaking_step, and its log in $work/failed.log.
+moves_break_evaluation() {
+  cp "$work/base.nix" flake.nix
+  cp "$work/base.lock" flake.lock
+  if ! scripts/move-inputs.sh "$@" >/dev/null 2>"$work/move.log"; then
+    cat "$work/move.log" >&2
+    cp "$work/move.log" "$work/failed.log"
+    breaking_step=move
+    breaking="the move failed: $(eval_line "$work/move.log")"
+    return 0
+  fi
+  cat "$work/move.log" >&2
+  breaking_step=evaluation
+  breaking=$(eval_error)
+  [[ -n $breaking ]]
+}
+# hold_inputs_that_break_evaluation INPUT...: holds back each INPUT for which
+# moves_break_evaluation succeeds. It halves the INPUTs and searches each half
+# whose move breaks, so one such input among N costs about 2 log2(N)
+# evaluations.
+hold_inputs_that_break_evaluation() {
+  case $# in
+    0) return 0 ;;
+    1) moves_break_evaluation "$1" || return 0 ;;
+  esac
+  hold_within "$@"
+}
+# hold_within INPUT...: the search of hold_inputs_that_break_evaluation among
+# INPUTs whose move breaks; for one INPUT, the working tree, $breaking and
+# $work/failed.log hold its move.
+hold_within() {
+  local half=$(($# / 2))
+  if (($# == 1)); then
+    hold_breaking "$1"
+    return
+  fi
+  if moves_break_evaluation "${@:1:half}"; then
+    hold_within "${@:1:half}"
+  fi
+  if moves_break_evaluation "${@:half+1}"; then
+    hold_within "${@:half+1}"
+  fi
+}
+# hold_breaking INPUT: records the hold of INPUT, whose move alone breaks.
+hold_breaking() {
+  local kind='eval'
+  if [[ $1 == nixpkgs || $breaking_step == move || $breaking == "$fetch_failure:"* ]]; then
+    kind=held
+  fi
+  warn "$kind" "$1" "With the new $1 ($(input_rev "$work/base.lock" "$1") -> $(input_rev flake.lock "$1")), $breaking; $1 stays where it is."
+  held_details "$1" "the $breaking_step" "$work/failed.log"
+  held+=("$1")
 }
 
 held=()
@@ -188,6 +275,7 @@ if ! cmp -s flake.nix "$work/flake.nix" || ! cmp -s flake.lock "$work/flake.lock
   failed=$(eval_error)
 fi
 if [[ -n $failed ]]; then
+  mapfile -t moved < <(moved_inputs)
   if [[ $(nixpkgs_rev flake.lock) != "$(nixpkgs_rev "$work/base.lock")" ]]; then
     held=(nixpkgs)
     move_all_but_held
@@ -195,8 +283,15 @@ if [[ -n $failed ]]; then
   if is_held nixpkgs && again=$(eval_error) && [[ -z $again ]]; then
     warn held nixpkgs "With the new nixpkgs, $failed; nixpkgs stays where it is."
   else
-    warn stalled inputs "With the new inputs, $failed; every input stays where it is."
-    keep_start
+    held=()
+    hold_inputs_that_break_evaluation "${moved[@]}"
+    if ((${#held[@]} == 0)); then
+      stall "With the new inputs, $failed"
+    else
+      move_all_but_held
+      again=$(eval_error)
+      [[ -z $again ]] || stall "With the inputs that stay out, $again"
+    fi
   fi
 fi
 patch_held=false
@@ -208,7 +303,8 @@ while ! cmp -s flake.lock "$work/flake.lock"; do
       continue
     fi
     warn patch "$input" "The patch of $source no longer applies to $input $(input_rev "$work/base.lock" "$input") -> $(input_rev flake.lock "$input") ($line); $input stays where it is."
-    patch_details "$input" "$drv"
+    nix log "$drv" 2>&1 | grep -v -e '^@nix ' -e '^got build log' >"$work/drv.log" || true
+    held_details "$input" "$(basename "$drv")" "$work/drv.log"
     new[$input]=1
   done <<<"$broken"
   ((${#new[@]})) || break
@@ -219,10 +315,7 @@ while ! cmp -s flake.lock "$work/flake.lock"; do
 done
 if $patch_held && ! cmp -s flake.lock "$work/flake.lock"; then
   failed=$(eval_error)
-  if [[ -n $failed ]]; then
-    warn stalled inputs "With the inputs that stay out, $failed; every input stays where it is."
-    keep_start
-  fi
+  [[ -z $failed ]] || stall "With the inputs that stay out, $failed"
 fi
 # Prints the coding agents that HOST's system would compile because
 # cache.numtide.com does not hold their new build yet, or "unknown" when it
