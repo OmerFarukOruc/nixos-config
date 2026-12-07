@@ -645,16 +645,16 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796410206,
-        "narHash": "sha256-LoXdICcUwXU5c6iueGBz+ga7fcdA9IdfNeWAieaVj20=",
+        "lastModified": 1796665662,
+        "narHash": "sha256-9XoGaBhXM18K4dmscp5r5KAbGQMT7AKPV0jAQhVLTRw=",
         "owner": "superultrainc",
         "repo": "pods",
-        "rev": "661ebdd323ac9468e1a66cf07f4ac3e3b655e138",
+        "rev": "4b03bb2eef3ccdff13314da147af79212a9b6a42",
         "type": "github"
       },
       "original": {
         "owner": "superultrainc",
-        "ref": "v1.0.4",
+        "ref": "v1.0.5",
         "repo": "pods",
         "type": "github"
       }
@@ -910,11 +910,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1796667393,
-        "narHash": "sha256-z+821BpM2HqWmZqGqoZQ26MNnciuUYvAtxC5paLJJqI=",
+        "lastModified": 1796669014,
+        "narHash": "sha256-VV8PS4ClYSaRrS6hNAfAdUZ57+HQxOgVMUrwk3D/jM4=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "15d4e38d7737fb77b49e3f50395fe5fc02aa1974",
+        "rev": "b6e1e04ed0b3b9ec870663eeba4d5a5de7d93b3b",
         "type": "github"
       },
       "original": {
