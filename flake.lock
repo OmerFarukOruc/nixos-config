@@ -765,11 +765,11 @@
     "skills-avoid-ai-writing": {
       "flake": false,
       "locked": {
-        "lastModified": 1796347720,
-        "narHash": "sha256-Z00VX57cKwCt7J/cvwjn9BPKZ4C8rYHimm1fUmxBGYs=",
+        "lastModified": 1796670802,
+        "narHash": "sha256-n1iEMC4CO3gwtoKA9kOwZV5NK6hqVPEBErOh/EIikRY=",
         "owner": "conorbronsdon",
         "repo": "avoid-ai-writing",
-        "rev": "76f901c5eb8be037b7c2701c81bd210c5bd33945",
+        "rev": "8a588e8bbe310d9efa57002c861068df9924babf",
         "type": "github"
       },
       "original": {
@@ -910,11 +910,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1796669014,
-        "narHash": "sha256-VV8PS4ClYSaRrS6hNAfAdUZ57+HQxOgVMUrwk3D/jM4=",
+        "lastModified": 1796673423,
+        "narHash": "sha256-uNCp916/SEGVt+gmkF6futujTWGUeE7z6W9NT5Hlul0=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "b6e1e04ed0b3b9ec870663eeba4d5a5de7d93b3b",
+        "rev": "aee6b15fb55249a129ddbc5f822ed9ed3d4d796a",
         "type": "github"
       },
       "original": {
