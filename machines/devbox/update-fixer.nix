@@ -21,9 +21,9 @@ let
 in
 scheduledUnit {
   name = "update-fixer";
-  description = "Start a fixing agent for a patch that holds back an input of the update workflow";
-  timerDescription = "Look for update-held issues of a broken patch every 15 minutes";
-  execStart = "${lib.getExe fixer} ${./update-fixer-brief.md}";
+  description = "Start a fixing agent for a patch or Nix code that holds back an input of the update workflow";
+  timerDescription = "Look for update-held issues of a broken patch or evaluation every 15 minutes";
+  execStart = "${lib.getExe fixer} ${./update-fixer-briefs}";
   timeout = "20min";
   hint = "journalctl --user -u update-fixer -n 40; each run's folder is in ~/.local/state/update-fixer/runs";
   onCalendar = "*:07/15";

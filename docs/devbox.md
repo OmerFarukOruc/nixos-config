@@ -582,20 +582,33 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
 - `update-fixer.timer` runs `update-fixer` (`machines/devbox/update-fixer.nix`)
   every 15 minutes. It reads the open `update-held` issues of nixos-config
   ([Update inputs](updates.md)) and takes the last
-  `<!-- update-held patch <input> <hash> -->` line of each, the line that
-  `ci/update.sh` writes when a patch no longer applies, only from the body or
-  comments of the workflow's account or the repository's owner, and only when
-  the input is a root input of `flake.lock` and the hash has 16 hex digits.
+  `<!-- update-held <kind> <input> <hash> -->` line of each, which
+  `ci/update.sh` writes, only from the body or comments of the workflow's
+  account or the repository's owner, only when the kind is `patch` (a patch
+  no longer applies to the new input) or `eval` (a host does not evaluate
+  with the new input), and only when the input is a root input of
+  `flake.lock` and the hash has 16 hex digits.
   For the first such warning without a run, it makes a worktree from
   `origin/main`, opens the herdr workspace `fixer` in the default session
   without focus when it is missing, and starts the agent
   `update-fix-<issue>-<hash>` there with `claude-tools agent start`, on
-  Sonnet 5.5 (`claude-sonnet-5-5`) at `high` effort, with the brief
-  `machines/devbox/update-fixer-brief.md`. The brief lets the agent write the
-  patch again or delete it, and land the fix with the moved input in one
-  commit after one `code-reviewer` review, pushed to `main` with omer's SSH
-  key; any other fix ends with a report and no push. One agent runs at a time,
-  and each warning gets one run. A start that fails is tried again at the next
+  Sonnet 5.5 (`claude-sonnet-5-5`) at `high` effort, with a brief made of
+  `<kind>.md` and `land.md` from `machines/devbox/update-fixer-briefs/`.
+  The agent reads the issue from `issue.md` in the run's folder, the post
+  that holds the warning, because anyone can comment on the public issue.
+  The `patch` brief lets the agent write the patch again or delete it. The
+  `eval` brief lets it change only `flake.lock`, the input's `url` line in
+  `flake.nix`, and the other `.nix` files that name the input outside
+  `ci/`, `scripts/`, `.github/`, `agents/` and
+  `machines/devbox/update-fixer*`, so the code that reads the input matches
+  the new upstream; any other file, holding or pinning the input, an overlay
+  or patch that brings back the old upstream, and removing a feature end with
+  a report instead. Both land the fix with the moved input in one commit after
+  one `code-reviewer` review, pushed to `main` with omer's SSH key; any
+  other fix ends with a report and no push. One agent runs at a time, and
+  each warning gets one run. An issue with a run that ended without a push or
+  a `nothing to fix` result in the last 24 hours gets no new run, because
+  each new upstream revision of the held input makes a new warning. A start that fails is tried again at the next
   runs, 3 times in all. Later runs comment on the issue: the report's
   `RESULT:` line with at most 15 more lines in a code block, a question the
   agent waits at, an agent that ended without a report, a start that failed 3

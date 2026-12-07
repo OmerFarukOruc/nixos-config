@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# usage: update-fixer BRIEF
-# Starts one fixing agent in herdr for the newest patch warning of an open
-# update-held issue of nixos-config, from the template BRIEF, and posts its
-# result, a block, a missed deadline or a failed start on the issue.
+# usage: update-fixer BRIEFS
+# Starts one fixing agent in herdr for the newest patch or eval warning of an
+# open update-held issue of nixos-config, from the templates KIND.md and
+# land.md in the folder BRIEFS, and posts its result, a block, a missed
+# deadline or a failed start on the issue.
 set -euo pipefail
 
-brief=${1:?usage: update-fixer BRIEF}
+briefs=${1:?usage: update-fixer BRIEFS}
 repo=OmerFarukOruc/nixos-config
 owner=${repo%%/*}
 checkout=$HOME/Desktop/workspace/nixos-config
 runs=${STATE_DIRECTORY:?}/runs
 deadline=$((120 * 60))
+retry_after=$((24 * 3600))
 attempts_max=3
 mkdir -p "$runs"
 
@@ -95,8 +97,9 @@ fixer_pane() {
 }
 
 start_agent() {
-  local run=$1 name branch path pane attempts create=(--create)
+  local run=$1 name branch path pane attempts kind create=(--create)
   name=$(<"$run/name")
+  kind=$(cat "$run/kind" 2>/dev/null || echo patch)
   branch=$(<"$run/branch")
   attempts=$(($(cat "$run/attempts" 2>/dev/null || echo 0) + 1))
   echo "$attempts" >"$run/attempts"
@@ -106,8 +109,10 @@ start_agent() {
   if {
     git -C "$checkout" fetch -q origin &&
       path=$(wt -C "$checkout" switch "${create[@]}" "$branch" --base origin/main --no-cd --format json | jq -er .path) &&
+      { cat "$briefs/$kind.md" && echo && cat "$briefs/land.md"; } |
       sed -e "s|@ISSUE@|$(<"$run/issue")|g" -e "s|@INPUT@|$(<"$run/item")|g" -e "s|@WORKTREE@|$path|g" \
-        -e "s|@BRANCH@|$branch|g" -e "s|@REPORT@|$run/report.md|g" "$brief" >"$run/brief.md" &&
+        -e "s|@BRANCH@|$branch|g" -e "s|@REPORT@|$run/report.md|g" -e "s|@ISSUE_TEXT@|$run/issue.md|g" \
+        >"$run/brief.md" &&
       pane=$(fixer_pane) &&
       HERDR_PANE_ID=$pane claude-tools agent start "$name" --cwd "$path" \
         --model claude-sonnet-5-5 --effort high --brief "$run/brief.md"
@@ -118,6 +123,26 @@ start_agent() {
   elif ((attempts >= attempts_max)); then
     finish "$run" "The fixing agent \`$name\` could not start on devbox after $attempts attempts. The log is on devbox in \`~/.local/state/update-fixer/runs/$(basename "$run")/start.log\`."
   fi
+}
+
+# trusted_posts NUMBER: the body and comments of issue NUMBER that the
+# workflow's account or the repository's owner wrote, as a JSON array.
+trusted_posts() {
+  gh issue view "$1" -R "$repo" --json author,body,comments | jq --arg owner "$owner" '
+    def trusted: . == "app/github-actions" or . == "github-actions" or . == $owner;
+    [(select(.author.login | trusted) | .body), (.comments[] | select(.author.login | trusted) | .body)]'
+}
+
+# unfixed_lately NUMBER: whether a run for issue NUMBER ended without a push or
+# a "nothing to fix" result within the last day.
+unfixed_lately() {
+  local run
+  for run in "$runs/$1"-*/; do
+    [[ -s $run/final.md ]] || continue
+    (($(date +%s) - $(stat -c %Y "$run/final.md") < retry_after)) || continue
+    grep -qE '^RESULT: (pushed|nothing to fix)' "$run/final.md" || return 0
+  done
+  return 1
 }
 
 herdr workspace list >/dev/null 2>&1 || systemctl --user start herdr-default.service
@@ -140,23 +165,28 @@ issues=$(gh issue list -R "$repo" --label update-held --state open --limit 100 -
 inputs=$(git -C "$checkout" show origin/main:flake.lock | jq -r '.nodes.root.inputs | keys[]')
 while read -r number; do
   [[ -n $number ]] || continue
-  mark=$(gh issue view "$number" -R "$repo" --json author,body,comments | jq -r --arg owner "$owner" '
-    def trusted: . == "app/github-actions" or . == "github-actions" or . == $owner;
-    [(select(.author.login | trusted) | .body), (.comments[] | select(.author.login | trusted) | .body)]
-    | map(select(startswith("<!-- update-held ")) | split("\n")[0]) | last // ""')
+  posts=$(trusted_posts "$number")
+  warning=$(jq -r 'map(select(startswith("<!-- update-held "))) | last // ""' <<<"$posts")
+  mark=$(head -n 1 <<<"$warning")
   read -r _ _ kind item hash _ <<<"$mark"
-  if [[ ${kind:-} != patch ]]; then
+  if [[ ${kind:-} != patch && ${kind:-} != eval ]]; then
     continue
   fi
   if ! [[ $hash =~ ^[0-9a-f]{16}$ ]] || ! grep -qxF -- "$item" <<<"$inputs"; then
-    echo "update-fixer: issue $number has a malformed patch warning; skipped" >&2
+    echo "update-fixer: issue $number has a malformed $kind warning; skipped" >&2
     continue
   fi
   run=$runs/$number-$hash
   [[ ! -e $run ]] || continue
+  if unfixed_lately "$number"; then
+    echo "update-fixer: issue $number had a run without a fix in the last $((retry_after / 3600)) hours; skipped" >&2
+    continue
+  fi
   mkdir "$run.new"
+  printf '%s\n' "$warning" >"$run.new/issue.md"
   echo "$number" >"$run.new/issue"
   echo "$item" >"$run.new/item"
+  echo "$kind" >"$run.new/kind"
   echo "update-fix-$number-${hash:0:8}" >"$run.new/name"
   echo "fix/update-held-$number-${hash:0:8}" >"$run.new/branch"
   echo starting >"$run.new/phase"

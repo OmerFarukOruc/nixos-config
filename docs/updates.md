@@ -24,7 +24,8 @@ the run green: the run opens the issue
 `update: <item> stays where it is` with the label `update-held`, comments on it
 when the warning changes, such as a new upstream revision, and closes it once a
 run no longer holds the item back. On devbox, `update-fixer.timer` starts an agent that
-fixes the patch of a `patch` issue and lands the fix
+fixes the patch of a `patch` issue, or the Nix code that reads the input of
+an `eval` issue, and lands the fix
 ([Agent runtime](devbox.md#agent-runtime)). The warning that llm-agents waits for
 cache.numtide.com opens none, because it clears by itself. The run assigns each
 issue to the repository's owner, because the owner does not watch the
