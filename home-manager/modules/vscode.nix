@@ -15,9 +15,41 @@ let
 
   vibrancyThemes = lib.genAttrs [ "Default Dark" "Default Light" ] (name: {
     theme = lib.importJSON (vibrancy + "/themes/${name}.json");
-    css = builtins.readFile (vibrancy + "/themes/${name}.css");
+    css = lib.concatMapStringsSep "\n" (sheet: builtins.readFile (vibrancy + "/themes/${sheet}.css")) [
+      name
+      "modern-ui"
+    ];
   });
   vibrancyVersion = (lib.importJSON "${vibrancy}/package.json").version;
+  scmRefBadgeCSS =
+    lib.concatMapStrings
+      (
+        token:
+        let
+          variable = "var(--vscode-scmGraph-${token})";
+          textColor = "oklch(from ${variable} clamp(0, (0.57 - l) * 1000, 1) 0 0)"; # theme-drift-ok: black or white by the badge's lightness, as upstream colors the other badges
+          selectors =
+            lib.concatMap
+              (scope: [
+                ''${scope}[style*="background-color: ${variable}"]''
+                ''${scope}[style*="background-color:${variable}"]''
+              ])
+              [
+                ".scm-view .monaco-list-row .history-item > .label-container > .label"
+                ".monaco-hover span"
+              ];
+        in
+        ''
+
+          ${lib.concatStringsSep ",\n" selectors} {
+            color: ${textColor} !important;
+          }
+        ''
+      )
+      [
+        "historyItemRefColor"
+        "historyItemRemoteRefColor"
+      ];
 
   vibrancyFor =
     { scheme, theme }:
@@ -42,7 +74,7 @@ let
           "rgba(58, 61, 65,0.6)" = rgbOf "base02" "0.6"; # theme-drift-ok: the upstream literal it replaces
           "rgba(38, 79, 120,0.6)" = rgbOf "base02" "0.6"; # theme-drift-ok: the upstream literal it replaces
           "rgba(37, 37, 38, 0.3)" = rgbOf "base01" "0.3"; # theme-drift-ok: the upstream literal it replaces
-          "color: white" = "color: #${scheme.base05}";
+          "rgba(37, 37, 37, 0.3)" = rgbOf "base01" "0.3"; # theme-drift-ok: the upstream literal it replaces
         };
         "Default Light" = {
           "rgba(228, 230, 241,0.3)" = rgbOf "base01" "0.3"; # theme-drift-ok: the upstream literal it replaces
@@ -55,7 +87,6 @@ let
           "hsla(210, 100%, 80%, 0.3)" = rgbOf "base02" "0.3"; # theme-drift-ok: the upstream literal it replaces
           "#616161" = "#${scheme.base04}"; # theme-drift-ok: the upstream literal it replaces
           "#000 " = "#${scheme.base05} ";
-          "color: white" = "color: #${scheme.base05}";
         };
       };
       themeCSS =
@@ -67,7 +98,7 @@ let
         assert lib.assertMsg (
           missing == [ ]
         ) "vscode-vibrancy's ${themeName}.css no longer holds ${builtins.toJSON missing}.";
-        builtins.replaceStrings (lib.attrNames colors) (lib.attrValues colors) css;
+        builtins.replaceStrings (lib.attrNames colors) (lib.attrValues colors) css + scmRefBadgeCSS;
 
       injectData = {
         inherit vibrancyVersion;
@@ -78,7 +109,7 @@ let
         config = {
           type = "auto";
           opacity = -1;
-          backgroundOverride = "#${scheme.base00}";
+          backgroundOverride = "";
           theme = themeName;
           enableAutoTheme = false;
           preferredDarkTheme = "Default Dark";
@@ -95,7 +126,9 @@ let
           disableThemeFixes = false;
           disableColorCustomizations = false;
         };
-        theme = vibrancyTheme;
+        theme = vibrancyTheme // {
+          background = scheme.base00;
+        };
         inherit themeCSS;
         imports = {
           css = "";
@@ -147,6 +180,7 @@ let
           "notificationCenterHeader.background"
           "menu.background"
           "quickInput.background"
+          "scmGraph.historyItemHoverLabelForeground"
         ]
         // vibrancyTheme.colorCustomizations
         // {

@@ -1227,16 +1227,16 @@
     "vscode-vibrancy": {
       "flake": false,
       "locked": {
-        "lastModified": 1796483652,
-        "narHash": "sha256-mj58Vdr9O8u7FfWQxK9rdyZCSfiLGhvdvE9p0hSWrKM=",
+        "lastModified": 1796642758,
+        "narHash": "sha256-0Qq1x+UcF1bWP2GcenMgPk4ptoB35fdQe9qC9c6hAQI=",
         "owner": "illixion",
         "repo": "vscode-vibrancy-continued",
-        "rev": "98312e0ffbcf296614ff9a15b06988cde645152f",
+        "rev": "831cb13672ce51f7901200bda077ee0649696848",
         "type": "github"
       },
       "original": {
         "owner": "illixion",
-        "ref": "v1.6.6",
+        "ref": "v1.7.0",
         "repo": "vscode-vibrancy-continued",
         "type": "github"
       }
