@@ -30,7 +30,7 @@ name = "xAI Official"
 git = "https://github.com/xai-org/plugin-marketplace.git"
 
 [models]
-default = "grok-4.7-build-fast"
+default = "grok-4.7[fast=true,context=500k]"
 default_reasoning_effort = "high"
 
 [model."grok-4.7"]

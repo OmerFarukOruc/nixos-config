@@ -14,14 +14,14 @@ Per-CLI depth — sandboxing, session ids, output formats, prompt files, auth re
 | Lane | Plain command | Models | Reach for |
 | --- | --- | --- | --- |
 | Claude | `claude -p --model claude-fable-5-2 "<brief>"` | `claude-fable-5-2`, `claude-opus-5-5` | the hardest reverse engineering, decoding, algorithms, subtle bugs; premium quota |
-| Grok | `grok -p "<brief>"` | `grok-4.7`, `grok-4.6` (default `grok-4.7-build-fast`) | quick sanity checks, reasoning, review-shaped consults |
+| Grok | `grok -p "<brief>"` | `grok-4.7`, `grok-4.6` (default `grok-4.7[fast=true,context=500k]`) | quick sanity checks, reasoning, review-shaped consults |
 | Codex | `codex-ask` | `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` | deep reasoning, math, architecture review |
 | Gemini (agy) | `agy --model gemini-4-neon-high -p "<brief>"` | `gemini-4-neon-{low,medium,high,xhigh}` | good all-round reasoning, cheap consultations, long-context analysis |
 
 Lane notes:
 
 - **Claude**: the two IDs are the pinned full names; the `fable` alias also resolves to Fable 5.2. A weekly usage cap applies, and a capped run prints the limit message with the reset time and exits 0 — check the reply text, not only the exit code. Record the cap in `notes.md` and route elsewhere until the reset.
-- **Grok**: the default model is the build-fast variant; pass `-m grok-4.7` for the general model. `grok models` may print `not authenticated` while `-p` runs still work — trust a probe. A review-shaped consult can take `--agent code-reviewer`; plain runs need no agent.
+- **Grok**: the default is `grok-4.7` with its fast option, set in `agents/grok/managed_config.toml`; Grok 2.0 writes an option in brackets after the model id, and the separate id `grok-4.7-build-fast` no longer exists. Pass `-m grok-4.7` for the model without the fast option. `grok models` may print `not authenticated` while `-p` runs still work — trust a probe. A review-shaped consult can take `--agent code-reviewer`; plain runs need no agent.
 - **Codex**: `codex-ask` wraps `codex exec`, backgrounds it, and prints the `wait-exit` invocation to use; the unwrapped form is `codex exec --skip-git-repo-check -s read-only -m gpt-6.2-astra "<brief>"`. Reasoning effort defaults to `low`; pass `-c model_reasoning_effort=high` (up to `ultra`) for a hard question. The token-usage footer in the output is normal.
 - **Gemini (agy)**: put `--model` before `-p`, or agy reads the model flag as the prompt. Gate before routing — `timeout 20 agy models` must list models; a sign-in prompt or a timeout means the lane waits on Omer's interactive `agy` sign-in. Neon is the workhorse; carbon is new and unrated; argon is retired (operator decision 2026-11-28) even though the catalog still lists it; hydrogen only for trivial lookups. The catalog also mirrors `claude-opus-5-5-*`, `claude-sonnet-5-5-*` and `gemini-3.8-flash-*`, useful for a cross-family check without a second login.
 - **Oracle** (ChatGPT Pro through the browser) is a lane Omer starts himself with `/oracle`; the skill of that name holds its procedure. It spends his ChatGPT Pro allowance, so never fire it on your own.
