@@ -694,6 +694,9 @@ These stay fixed on purpose, and the check does not cover them:
 - The Breeze desktop theme SVGs (their colors come from kdeglobals at run time)
   and the Glass Qt style.
 - The print stylesheet of the Markdown viewer.
+- The text of the Source Control Graph's branch and tag badges in VS Code,
+  black or white by the badge's lightness, as vscode-vibrancy colors it;
+  `vscode.nix` adds the same rule for the current and remote branch badges.
 - The keyboard's Aura color on nixos-rog shows the machine record's base09,
   because asusd reads it from a system file (`machines/nixos-rog/asus.nix`).
   nixos-desktop's case lights show the fixed `openrgb-boot` profile. `theme`
