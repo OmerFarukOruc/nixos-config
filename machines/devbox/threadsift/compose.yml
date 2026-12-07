@@ -28,7 +28,7 @@ services:
       - ${THREADSIFT_DATA_PATH:?set THREADSIFT_DATA_PATH}:/data
 
   cloudflared:
-    image: docker.io/cloudflare/cloudflared:2026.10.7@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba
+    image: docker.io/cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
     pull_policy: missing
     container_name: threadsift-cloudflared
     restart: unless-stopped
