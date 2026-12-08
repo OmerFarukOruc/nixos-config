@@ -97,8 +97,17 @@ freshly fetched `origin/main`:
    where it is. Then it
    builds the `patches` check. When a patch, or a `--replace-fail` edit of a
    patch phase, no longer applies, the input that holds the patched source
-   stays where it is (nixpkgs for the source of a nixpkgs package), the other
-   inputs move again from `main`'s lock without it, and the check runs again.
+   stays where it is. For a source that no moved input holds, such as a
+   package's download, each moved input stays where it is whose return to
+   `main`'s lock changes the attributes the check unpacks and patches with
+   (`ci/patch-attrs.nix`): nixpkgs for most packages, nix-cachyos-kernel for
+   the NVIDIA driver that its own nixpkgs builds. A store path in a phase
+   script counts only when it is a flake input, so a nixpkgs move that rebuilds
+   a tool the script calls does not hold nixpkgs. The script evaluates the
+   check once per moved input, with that input's part of `main`'s lock put
+   back; an input whose evaluation fails that way prints a warning and is not
+   held for the patch. The other inputs move again from `main`'s lock
+   without the held ones, and the check runs again.
    After such a hold the hosts are evaluated again, and when that fails, every
    input except llm-agents stays where it is. A skill patch must apply without fuzz (`-F0` in
    `home-manager/modules/agent-skills/default.nix`), so a patch whose context

@@ -28,23 +28,7 @@ let
       rog.asar
     ];
   };
-  unpackAndPatchAttrs = [
-    "__structuredAttrs"
-    "name"
-    "src"
-    "srcs"
-    "sourceRoot"
-    "setSourceRoot"
-    "unpackCmd"
-    "preUnpack"
-    "unpackPhase"
-    "postUnpack"
-    "patches"
-    "patchFlags"
-    "prePatch"
-    "patchPhase"
-    "postPatch"
-  ];
+  unpackAndPatchAttrs = import ./patch-attrs.nix;
   patchOnly =
     name: pkg:
     (rog.srcOnly (

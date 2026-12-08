@@ -596,8 +596,11 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `<kind>.md` and `land.md` from `machines/devbox/update-fixer-briefs/`.
   The agent reads the issue from `issue.md` in the run's folder, the post
   that holds the warning, because anyone can comment on the public issue.
-  The `patch` brief lets the agent write the patch again or delete it. The
-  `eval` brief lets it change only `flake.lock`, the input's `url` line in
+  The `patch` brief lets the agent write the patch again or delete it. When
+  the named input moves cleanly but a move of every input still breaks the
+  patch, the agent searches for the one input whose move alone breaks it and
+  fixes that input's move instead, or ends with `RESULT: refused` when no
+  single move breaks it. The `eval` brief lets it change only `flake.lock`, the input's `url` line in
   `flake.nix`, and the other `.nix` files that name the input outside
   `ci/`, `scripts/`, `.github/`, `agents/` and
   `machines/devbox/update-fixer*`, so the code that reads the input matches

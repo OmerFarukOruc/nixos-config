@@ -1,0 +1,17 @@
+[
+  "__structuredAttrs"
+  "name"
+  "src"
+  "srcs"
+  "sourceRoot"
+  "setSourceRoot"
+  "unpackCmd"
+  "preUnpack"
+  "unpackPhase"
+  "postUnpack"
+  "patches"
+  "patchFlags"
+  "prePatch"
+  "patchPhase"
+  "postPatch"
+]

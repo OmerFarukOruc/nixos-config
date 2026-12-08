@@ -156,23 +156,134 @@ stall() {
   keep_start
 }
 # broken_patches: prints "INPUT<tab>SOURCE<tab>ERROR<tab>DRV" for each source in the
-# patches check whose patch or patch-phase edit no longer applies. INPUT is the
-# flake input that holds the source, or nixpkgs for a source that a nixpkgs
-# package fetches.
+# patches check whose patch or patch-phase edit no longer applies, once per
+# moved input it holds against: the moved input that holds the source, or else
+# each moved input whose return to main's lock changes the source's fingerprint,
+# such as nix-cachyos-kernel for the NVIDIA driver that its own nixpkgs builds.
 broken_patches() {
-  local drv src line
+  local drv src line source owners owner text
+  local -a moved=() failing=()
   nix build --no-link --keep-going .#checks.x86_64-linux.patches >"$work/patches.log" 2>&1 && return 0
   cat "$work/patches.log" >&2
   nix eval --json --impure --expr \
     "builtins.mapAttrs (_: input: input.outPath) (builtins.getFlake \"git+file://$PWD\").inputs" \
     >"$work/inputs.json" || return
-  sed -n "s/.*Cannot build '\([^']*\.drv\)'.*/\1/p" "$work/patches.log" | sort -u | while read -r drv; do
+  text=$(moved_inputs) || return
+  [[ -z $text ]] || mapfile -t moved <<<"$text"
+  text=$(sed -n "s/.*Cannot build '\([^']*\.drv\)'.*/\1/p" "$work/patches.log" | sort -u) || return
+  [[ -z $text ]] || mapfile -t failing <<<"$text"
+  rm -rf -- "${work:?}/without"
+  for drv in "${failing[@]}"; do
     nix log "$drv" >"$work/drv.log" 2>&1 || continue
-    line=$(grep -m 1 -E 'out of [0-9]+ hunks? (FAILED|ignored)|malformed patch|doesn.t match anything in' "$work/drv.log") || continue
+    line=$(patch_failure_lines "$work/drv.log") || continue
+    line=${line%%$'\n'*}
     src=$(nix derivation show "$drv" | jq -r '.derivations // . | first(.[]) | (.structuredAttrs // .env).src // ""') || return
-    jq -r --arg src "$src" --arg path "$drv" --arg line "$line" '
-      [to_entries[] | select(.value as $p | $src == $p or ($src | startswith($p + "/"))) | .key]
-      | "\(.[0] // "nixpkgs")\t\($path | ltrimstr("/nix/store/") | sub("^[a-z0-9]{32}-"; "") | rtrimstr(".drv"))\t\($line)\t\($path)"' "$work/inputs.json" || return
+    owners=$(jq -r --arg src "$src" '
+      [to_entries[] | select(.value as $p | $src == $p or ($src | startswith($p + "/"))) | .key] | .[0] // empty' \
+      "$work/inputs.json") || return
+    if [[ -z $owners || " ${moved[*]} " != *" $owners "* ]]; then
+      [[ -d $work/without ]] || fingerprint_returns "${moved[@]}" || return
+      owners=$(inputs_changing "$drv") || return
+    fi
+    source=${drv#/nix/store/*-}
+    while read -r owner; do
+      [[ -z $owner ]] || printf '%s\t%s\t%s\t%s\n' "$owner" "${source%.drv}" "$line" "$drv"
+    done <<<"$owners"
+  done
+}
+# The fingerprint of a package of the patches check holds the attributes that
+# ci/patches.nix unpacks and patches with. Store paths in the source and the
+# patches name their content; other store paths, such as a tool in postPatch,
+# change with every nixpkgs move, so only those of flake inputs stay whole.
+# shellcheck disable=SC2016 # jq variables, not shell ones
+fingerprint='def scrub($keep): if type == "string" then
+    gsub("/nix/store/(?<h>[a-z0-9]{32})-"; "/nix/store/\(.h as $h | if any($keep[]; contains($h)) then $h else "" end)-")
+  else . end;
+.derivations // . | to_entries[] | (.value.structuredAttrs // .value.env) as $a
+| {drv: (.key | ltrimstr("/nix/store/")),
+   f: ([$attrs[] | . as $k | $a[$k] | if ($k | IN("src", "srcs", "patches")) then . else scrub($keep) end] | tojson)}'
+# patch_fingerprints LOCK: prints {"drv": DRV, "f": FINGERPRINT} for each
+# package of the patches check with the inputs that LOCK locks, and fails when
+# Nix would lock an input otherwise.
+patch_fingerprints() {
+  local check text
+  local -a drvs
+  check=$(nix eval --raw --no-write-lock-file --reference-lock-file "$1" .#checks.x86_64-linux.patches.drvPath 2>"$1.err") || {
+    cat "$1.err" >&2
+    return 1
+  }
+  if grep -q 'Updated input' "$1.err"; then
+    echo "error: Nix locks an input otherwise than $1: $(grep -m 1 'Updated input' "$1.err")" >&2
+    return 1
+  fi
+  text=$(nix derivation show "$check" | jq -r '
+    .derivations // . | first(.[]) | (.inputDrvs // .inputs.drvs) | keys[]
+    | if startswith("/") then . else "/nix/store/" + . end') || return
+  mapfile -t drvs <<<"$text"
+  nix derivation show "${drvs[@]}" |
+    jq -c --argjson attrs "$patch_attrs" --argjson keep "$(jq -c '[.[]]' "$work/inputs.json")" "$fingerprint"
+}
+# without(INPUT; OLD): the lock with INPUT and the nodes it reaches put back as
+# OLD locks them, under a node name prefix that the lock does not use yet.
+# INPUT keeps its original from the lock, which flake.nix decides, so Nix does
+# not lock it again after a release tag moved.
+# shellcheck disable=SC2016 # jq variables, not shell ones
+without='def reach($nodes): . as $name
+  | [$name] + ([($nodes[$name].inputs // {})[] | strings | reach($nodes)] | add // []);
+def without($input; $old):
+  . as $lock
+  | ($old.root.inputs[$input]
+    | if type == "string" then . else error("\($input) has no node of its own in the old lock") end) as $top
+  | first(range(1; 100) | "was\(.)-" | select(. as $p | $lock.nodes | keys | any(.[]; startswith($p)) | not)) as $prefix
+  | ($top | reach($old) | unique) as $names
+  | .nodes += ($names | map({key: "\($prefix)\(.)", value: ($old[.]
+      | if has("inputs") then .inputs |= map_values(if type == "string" then "\($prefix)\(.)" else . end) else . end)})
+      | from_entries)
+  | .nodes["\($prefix)\($top)"].original = $lock.nodes[$lock.nodes.root.inputs[$input]].original
+  | .nodes.root.inputs[$input] = "\($prefix)\($top)";'
+fingerprint_without() {
+  local out=$work/without/$1 reason
+  if jq --arg i "$1" --slurpfile old "$work/base.lock" "$without"' without($i; $old[0].nodes)' flake.lock \
+    >"$out.lock" 2>"$out.log" && patch_fingerprints "$out.lock" >"$out.fp" 2>>"$out.log"; then
+    return 0
+  fi
+  rm -f -- "$out.fp"
+  reason=$(eval_line "$out.log")
+  [[ -n $reason ]] || reason=$(tail -n 1 "$out.log")
+  printf '%s\n' "$reason" >"$out.failed"
+}
+# fingerprint_returns INPUT...: writes the fingerprints of the patches check
+# with flake.lock to $work/without/current.fp, and with each INPUT back at
+# main's lock to $work/without/INPUT.fp. An INPUT whose evaluation fails gets
+# a warning and no fingerprint, so it is not found as a cause.
+fingerprint_returns() {
+  local input
+  mkdir "$work/without"
+  patch_attrs=$(nix eval --json --file ci/patch-attrs.nix) || return
+  cp flake.lock "$work/without/current.lock"
+  patch_fingerprints "$work/without/current.lock" >"$work/without/current.fp" || return
+  (($#)) || return 0
+  parallel_each fingerprint_without "$@" >&2 || return
+  for input; do
+    [[ ! -e $work/without/$input.failed ]] ||
+      echo "warning: $input is not checked as a cause of a broken patch: $(<"$work/without/$input.failed")" >&2
+  done
+}
+# inputs_changing DRV: prints each input whose fingerprint file holds no package
+# with DRV's fingerprint.
+inputs_changing() {
+  local fingerprint fp rc
+  fingerprint=$(jq -r --arg drv "${1#/nix/store/}" 'select(.drv == $drv) | .f' "$work/without/current.fp") || return
+  [[ -n $fingerprint ]] || return 0
+  for fp in "$work"/without/*.fp; do
+    [[ $fp != */current.fp ]] || continue
+    rc=0
+    jq -e -n --arg f "$fingerprint" 'any(inputs; .f == $f)' "$fp" >/dev/null || rc=$?
+    case $rc in
+      0) ;;
+      1) basename "$fp" .fp ;;
+      *) return "$rc" ;;
+    esac
   done
 }
 nixpkgs_rev() { jq -r '.nodes[.nodes.root.inputs.nixpkgs].locked.rev' "$1"; }
