@@ -660,11 +660,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1796712757,
-        "narHash": "sha256-1HBNFbI1uobxnC1Puay00T0q17auUtWW9vPeoMsLy1o=",
+        "lastModified": 1796747289,
+        "narHash": "sha256-74C+RPF0bxxohn1OlLXl8KlOKWqj1EjzF6wpIw0I7Kg=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "382aa1db137b7ee3a6ba881dc1c69f388ae47728",
+        "rev": "6aeebd3978c23270b33016d14f48c72a313a2f04",
         "type": "github"
       },
       "original": {
@@ -708,11 +708,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1796716850,
-        "narHash": "sha256-uDBCP9uXdmjlzsJ4xS5gi0Ix0DW/P0VS/RjVY571Uy0=",
+        "lastModified": 1796748048,
+        "narHash": "sha256-huxK6siZd0rCWYZX2UO0ZmzgiuJ/DOdDxV9l1cLQ9Fk=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "7d9443658b9d9ed67b325378bbc540e6905c8f04",
+        "rev": "ae7c28d916447db080e7ad173e8a5778ac4eb39a",
         "type": "github"
       },
       "original": {
@@ -724,11 +724,11 @@
     "skills-demolab": {
       "flake": false,
       "locked": {
-        "lastModified": 1795787250,
-        "narHash": "sha256-Mbhmr/V9as9LFfl132EhD9MR2Hngi1ApmUEMDgeXF3Y=",
+        "lastModified": 1796748411,
+        "narHash": "sha256-hRMokgnK0Rc4tOd6svUKFUVsEtyTN2vALrquFUvkj2A=",
         "owner": "google-gemini",
         "repo": "demolab",
-        "rev": "6a5e364114af46a31afd64f833a41e3d83271da6",
+        "rev": "482f4ef68d6faf4daca4443aca7a63d073f8f21d",
         "type": "github"
       },
       "original": {
@@ -821,11 +821,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1796733899,
-        "narHash": "sha256-7OTFNA2AzYHqDAgQDhueOcIQT8rqIfJiCG0Eu8Ie4NA=",
+        "lastModified": 1796756271,
+        "narHash": "sha256-ac99udG6Cc+JIrmASdGUmTo2dvUqzLlHXGwVr8k1ScQ=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "9196bd73e0dd7c6b949ace432922ed1fbc1236e8",
+        "rev": "fc0f3c83518e0abe00ea49711196d39d43f7133e",
         "type": "github"
       },
       "original": {
