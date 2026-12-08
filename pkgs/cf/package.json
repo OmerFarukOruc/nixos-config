@@ -1,9 +1,9 @@
 {
   "name": "cf-cli",
-  "version": "1.0.0-rc.9",
+  "version": "1.0.0",
   "private": true,
   "dependencies": {
-    "cf": "1.0.0-rc.9"
+    "cf": "1.0.0"
   },
   "overrides": {
     "ws": "^8.23.0"
