@@ -749,11 +749,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1796656815,
-        "narHash": "sha256-sDlshKLlaWqpj7G2n2cGb/N0P1jaHTRoPLA91rOqRpA=",
+        "lastModified": 1796693372,
+        "narHash": "sha256-BZOT9vf5oEE44QIwz1q7T1bBNCMam2cu5EzMBWCPLs0=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "686cfe363487bfa7814840eba0a1f44f06b2c4c5",
+        "rev": "a8f69f75e66591625aa3921ebd53667c80d80185",
         "type": "github"
       },
       "original": {
@@ -910,11 +910,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1796691081,
-        "narHash": "sha256-uCs4ZWJjXErDX8uGbV7SNgXujD5kR9NOBvjpsF8gnGM=",
+        "lastModified": 1796692777,
+        "narHash": "sha256-Trauv0lNfTvRFwgpW+eBX7PQq6Gi5KfcNFmwubNNlHo=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "02457f73bf7efeb373c7297cdedf6ad0b1fb32b5",
+        "rev": "9a3b10596d595ec7e97064f0d439b7bc4576c366",
         "type": "github"
       },
       "original": {
@@ -974,11 +974,11 @@
     "skills-oh-my-opencode-slim": {
       "flake": false,
       "locked": {
-        "lastModified": 1796630625,
-        "narHash": "sha256-HbcLUzxhCwkyhnyjbRRHgQUT/Tq+4NRe0RZIoi6AYtI=",
+        "lastModified": 1796695424,
+        "narHash": "sha256-IElhPDxiF/a6Wmss4eE6iUVZGKkCvegZWF1iVnDQ9ac=",
         "owner": "alvinunreal",
         "repo": "oh-my-opencode-slim",
-        "rev": "373db26e64f66ba12e6ee79a4584d149ed6b51a5",
+        "rev": "4c22f13ffd7b5dfb7ea134d7f2a459a9960d5357",
         "type": "github"
       },
       "original": {
