@@ -829,11 +829,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1796716446,
-        "narHash": "sha256-qqLIIEd2jnJskl1+EPfPmvYIeOaYZvZFfrEAP/RyP7Q=",
+        "lastModified": 1796725456,
+        "narHash": "sha256-A/WHZo6ccLsTlIzZ4c9gTqVmRlMtlawzmtSE3PhvstE=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "04705dd521e07ee53cca6801df27e2a2c0f81136",
+        "rev": "44e2ae83a73dc9af86d8233e4d11afbeab170e24",
         "type": "github"
       },
       "original": {
@@ -910,11 +910,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1796718963,
-        "narHash": "sha256-YFeI03t4UD+NfOrCjLLCyZkbA2oeVuzI/t+8PWQt2rc=",
+        "lastModified": 1796719550,
+        "narHash": "sha256-I5Mz5kKu81vHpYakx4M7M9wrX5vEtKd82vqVkGlIw8Q=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "dbe3a49d3ed1eab3f630a256d7f43d2f5a1eda99",
+        "rev": "f28c8037d990fc9231c2bf7d80bd5e2bdad246dd",
         "type": "github"
       },
       "original": {
@@ -942,11 +942,11 @@
     "skills-mattpocock": {
       "flake": false,
       "locked": {
-        "lastModified": 1796641915,
-        "narHash": "sha256-FU/CPeAqkPG/uxgr5whV8KHBMIDeGlNlvnt8bJm4dt4=",
+        "lastModified": 1796721584,
+        "narHash": "sha256-s94/7q35fb6EYrElqOZpOhc2SgxzG1WYgCCIiya75yM=",
         "owner": "mattpocock",
         "repo": "skills",
-        "rev": "b2fb44151ea2afdfc7a15b5928eff495285e2dc4",
+        "rev": "9169c92c5e536f285f006f878095963b4afc675e",
         "type": "github"
       },
       "original": {
@@ -974,11 +974,11 @@
     "skills-oh-my-opencode-slim": {
       "flake": false,
       "locked": {
-        "lastModified": 1796695424,
-        "narHash": "sha256-IElhPDxiF/a6Wmss4eE6iUVZGKkCvegZWF1iVnDQ9ac=",
+        "lastModified": 1796719158,
+        "narHash": "sha256-rD8CCX0JxjEA0hCAxjtRP5wRSEAB2y2J/6hdCH5TnMY=",
         "owner": "alvinunreal",
         "repo": "oh-my-opencode-slim",
-        "rev": "4c22f13ffd7b5dfb7ea134d7f2a459a9960d5357",
+        "rev": "7d48eb03c6a03b3f605c4369283516eab3cf1dc2",
         "type": "github"
       },
       "original": {
