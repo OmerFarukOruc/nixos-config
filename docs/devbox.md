@@ -692,7 +692,10 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   also commits the container as an image under that ID, and later threads of
   the project start from it. A thread's deletion removes its container but not
   the project's snapshot images, so remove those with `docker rmi` when
-  `docker images` shows them piling up. Orbs have no CPU or memory limit. `amp
+  `docker images` shows them piling up. Each container is limited to 4 CPUs and
+  8 GB, with no swap of its own, so one orb cannot take this 16 CPU, 62 GB host
+  from the runner and the OS. A container made before that limit gets it at its
+  next spawn. `amp
   orb provider create devbox` stored the provider's token in
   `~/.local/share/amp/secrets.json`, where the provider reads it; run it again
   to get a new token. The unit runs the dispatch script through omer's
