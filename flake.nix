@@ -34,10 +34,6 @@
     };
     # No nixpkgs follows, because cache.numtide.com holds builds for its own nixpkgs.
     llm-agents.url = "github:numtide/llm-agents.nix";
-    # llm-agents' updater times out on Codex since 0.173.0
-    # (https://github.com/numtide/llm-agents.nix/issues/13199). This commit of
-    # https://github.com/numtide/llm-agents.nix/pull/13200 packages 0.174.0.
-    llm-agents-codex.url = "github:OmerFarukOruc/llm-agents.nix/99865d0a41b7c8f68bbf3d8daf36f4e4a658199f";
     rex = {
       url = "https://pkgs.superlogical.com/rex/nix/preview.tar.gz";
       inputs.nixpkgs.follows = "nixpkgs";

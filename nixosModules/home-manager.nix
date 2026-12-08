@@ -1,24 +1,14 @@
 {
   config,
   inputs,
-  lib,
   pkgs,
   sessions,
   ...
 }:
 let
-  pinnedCodex = inputs.llm-agents-codex.packages.${pkgs.stdenv.hostPlatform.system}.codex;
   llmAgents = pkgs.llm-agents // {
     claude-code = pkgs.callPackage ../pkgs/claude-code.nix { };
     grok = pkgs.callPackage ../pkgs/grok-build-cli.nix { };
-    codex =
-      if
-        lib.versionOlder pkgs.llm-agents.codex.version pinnedCodex.version
-        || lib.hasPrefix "${pinnedCodex.version}-" pkgs.llm-agents.codex.version
-      then
-        pinnedCodex
-      else
-        pkgs.llm-agents.codex;
   };
   homeManagerBackup = pkgs.writeShellScript "home-manager-backup" ''
     set -euo pipefail
