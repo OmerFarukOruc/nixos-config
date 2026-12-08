@@ -1,7 +1,7 @@
 export type Run =
-  | { kind: 'idle'; isDraftBack: boolean }
+  | { kind: 'idle'; isDraftBack: boolean; dismissed: RunRecord<Enhanced> | null }
   | { kind: 'running'; runId: string; copyId: string; seconds: number; progress: string | null }
-  | { kind: 'ready'; copyId: string; record: RunRecord<Enhanced>; restore: string; isFilled: boolean }
+  | { kind: 'ready'; copyId: string; record: RunRecord<Enhanced>; restore: string; isFilled: boolean; isCopied: boolean }
   | { kind: 'failed'; reason: string; notes: string; draft: string; isDraftBack: boolean }
 
 export type Receiver = 'this-conversation' | 'new-session'
@@ -21,10 +21,10 @@ export type Spent = { costUsd: number | null; turns: number; tokens: Tokens }
 
 export type Guide = { url: string; sha256: string; isDownloaded: boolean }
 
-export type Delivery = { sent: 'as-is' | 'own-draft' | 'dropped' | null; sentText: null } | { sent: 'edited'; sentText: string }
+export type Delivery = { sent: 'as-is' | 'own-draft' | 'dropped' | 'copied' | null; sentText: null } | { sent: 'edited'; sentText: string }
 
 export type RunRecord<Outcome extends RunOutcome = RunOutcome> = Spent & Delivery & {
-  version: 4
+  version: 5
   model: string | null
   skillSha256: string | null
   guides: Guide[]

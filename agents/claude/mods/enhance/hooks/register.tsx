@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, PluginOptions, Register, RenderSurface } from 'claude-code'
+import type { EngineInterface, PluginOptions, PromptSubmitCommand, Register, RenderSurface } from 'claude-code'
 
 import type { Delivery, Enhanced, Receiver, Run, RunOutcome, RunRecord, Session } from '../types'
 import { conversationOf } from './conversation'
@@ -10,22 +10,22 @@ import type { Cancel, Copy, Turn, Writer } from './copies'
 import { missingNotes } from './missing'
 import { RECEIVER_WORDS, bulletOf, receiverOf, withNotes, withReading } from './notes'
 import { forgetRecall, forgetRecallIfShown, offerDraft, recallDraft, recallTicket } from './recall'
-import { DROPPED, NOT_SENT, deliveryOf, guidesOf, pruneRecords, recentRuns, skillSha256, writeRecord } from './records'
+import { COPIED, DROPPED, NOT_SENT, deliveryOf, guidesOf, isDraftOf, opensWithPrompt, pruneRecords, recentRuns, skillSha256, writeRecord } from './records'
 import { NOTHING_SPENT, parseReply, plus } from './reply'
 import { failedPane, idleRow, readyPane, rowOf, runningPane, runsPane } from './rows'
-import type { Ready, Running } from './rows'
+import type { Failed, Ready, Running } from './rows'
 
 const NOTES_PANE = 'enhance-notes'
 const RUNS_PANE = 'enhance-runs'
 const PLUGIN = 'enhance'
 const TRANSCRIPT_ROW = 'enhance-row'
-const IDLE: Run = { kind: 'idle', isDraftBack: false }
+const IDLE: Run = { kind: 'idle', isDraftBack: false, dismissed: null }
 const NO_DRAFT = 'Type the draft after /enhance'
 const PASTE_LABEL = /\[(?:Pasted text #\d+(?: \+\d+ lines)?|✦ Team setup guide #\d+(?: \+\d+ lines)?|\.\.\.Truncated text #\d+ \+\d+ lines\.\.\.)\]/
 const PASTE_IS_LABEL = 'The box shows pasted text as a short label, and the draft would hold only that label. Paste again to expand it, or type /enhance and paste after it'
 const NO_ANSWER = 'Answer: none; continue, and state what you assume as an `Assuming:` line in the prompt'
 
-const run = atom({ plugin: 'enhance', key: 'run' } as const, IDLE, { shape: 'run-7' })
+const run = atom({ plugin: 'enhance', key: 'run' } as const, IDLE, { shape: 'run-8' })
 const lastDraft = atom({ plugin: 'enhance', key: 'lastDraft' } as const, null, { shape: 'draft-1' })
 const recent = atom({ plugin: 'enhance', key: 'recent' } as const, [], { shape: 'recent-2' })
 
@@ -220,7 +220,7 @@ async function recordOf<Outcome extends RunOutcome>(
   return {
     ...plus(prior ?? NOTHING_SPENT, turns),
     ...NOT_SENT,
-    version: 4,
+    version: 5,
     model: turns.model ?? prior?.model ?? null,
     skillSha256: await skillSha256($),
     guides: [...(prior?.guides ?? []).filter(old => !guides.some(guide => guide.url === old.url)), ...guides],
@@ -251,7 +251,7 @@ async function settle($: EngineInterface, me: ActiveRun, task: Task, began: Bega
   const record = await recordOf($, me, task, began, outcome)
   const isUntouched = !me.isBoxTouched && box.text === me.boxAtStart
   const isFilled = isUntouched && (await isCurrent($, me)) && (await $.prompt.fill({ text: outcome.prompt })).isFilled
-  if (!(await commit($, me, { kind: 'ready', copyId: me.copyId, record, restore, isFilled }))) {
+  if (!(await commit($, me, { kind: 'ready', copyId: me.copyId, record, restore, isFilled, isCopied: false }))) {
     return recordOf($, me, task, began, CANCELLED)
   }
   keepRecord($, record)
@@ -331,7 +331,7 @@ function keepRecord($: EngineInterface, record: RunRecord): void {
 }
 
 async function leaveReady($: EngineInterface, ready: Ready, delivery: Delivery): Promise<void> {
-  keepRecord($, { ...ready.record, ...delivery })
+  keepRecord($, { ...ready.record, ...(delivery.sent === 'dropped' && ready.isCopied ? COPIED : delivery) })
   await forget($, ready.copyId)
 }
 
@@ -427,17 +427,11 @@ async function cancelActive(): Promise<ActiveRun | null> {
   return me
 }
 
-async function stopRevise($: EngineInterface): Promise<void> {
-  if ((active?.task.revise ?? null) !== null) {
-    await cancel($)
-  }
-}
-
 async function markTouched($: EngineInterface): Promise<void> {
   if (active !== null) {
     active.isBoxTouched = true
   }
-  await update($, run, cur => (cur.kind === 'idle' && cur.isDraftBack ? IDLE : cur))
+  await update($, run, cur => (cur.kind === 'idle' && cur.isDraftBack ? { ...cur, isDraftBack: false } : cur))
 }
 
 export async function enhanceBox($: EngineInterface): Promise<void> {
@@ -545,10 +539,13 @@ export function restoreDraft($: EngineInterface): Promise<void> {
   return moveBox($, false, ready => ready.restore)
 }
 
-export async function copyPrompt($: EngineInterface, prompt: string, surface: RenderSurface): Promise<void> {
+export async function copyPrompt($: EngineInterface, prompt: string, surface: RenderSurface, readyId?: string): Promise<void> {
   try {
     const result = await $.ui.copy({ text: prompt, surface })
     $.ui.toast(result.isCopied ? 'Copied the enhanced prompt' : `Could not copy the enhanced prompt: ${result.reason}`)
+    if (result.isCopied) {
+      await update($, run, cur => (cur.kind === 'ready' && cur.record.id === readyId ? { ...cur, isCopied: true } : cur))
+    }
   } catch (error) {
     $.ui.toast(`Could not copy the enhanced prompt: ${reasonOf(error)}`)
   }
@@ -578,7 +575,7 @@ export async function cancel($: EngineInterface): Promise<void> {
   await transition(
     $,
     cur => (cur.kind === 'running' && (me === null || cur.runId === me.id) ? cur : null),
-    () => earlier ?? { kind: 'idle', isDraftBack },
+    () => earlier ?? { ...IDLE, isDraftBack },
   )
   if (me !== null) {
     await offerDraft($, me.recallTicket, me.task.draft)
@@ -615,22 +612,77 @@ export async function putBack($: EngineInterface, draft: string): Promise<void> 
   await leaveBox($)
 }
 
-export async function clear($: EngineInterface, delivery: (record: RunRecord<Enhanced>) => Delivery): Promise<void> {
-  const from = await transition(
-    $,
-    cur => (cur.kind === 'ready' || cur.kind === 'failed' ? cur : null),
-    () => IDLE,
-  )
+type Submit = { text: string; command: PromptSubmitCommand | undefined; isComposer: boolean }
+
+async function closeNotes($: EngineInterface): Promise<void> {
+  try {
+    await $.ui.close({ id: NOTES_PANE })
+  } catch (error) {
+    $.ui.toast(reasonOf(error))
+  }
+}
+
+async function clear(
+  $: EngineInterface,
+  delivery: (record: RunRecord<Enhanced>) => Delivery,
+  idleAfter: (from: Ready | Failed) => Run = () => IDLE,
+): Promise<void> {
+  const from = await transition($, cur => (cur.kind === 'ready' || cur.kind === 'failed' ? cur : null), idleAfter)
   if (from === null) {
     return
   }
   if (from.kind === 'ready') {
     await leaveReady($, from, delivery(from.record))
   }
-  try {
-    await $.ui.close({ id: NOTES_PANE })
-  } catch (error) {
-    $.ui.toast(reasonOf(error))
+  await closeNotes($)
+}
+
+export function dismiss($: EngineInterface): Promise<void> {
+  return clear($, () => DROPPED, from => (from.kind === 'ready' ? { ...IDLE, dismissed: from.record } : IDLE))
+}
+
+function opensWithCommand(prompt: string, command: PromptSubmitCommand): boolean {
+  return prompt.trimStart().split(/\s/, 1)[0] === `/${command.name}`
+}
+
+function isSendOf(ready: Ready, submit: Submit): boolean {
+  if (opensWithPrompt(ready.record, submit.text) || isDraftOf(ready.record, submit.text)) {
+    return true
+  }
+  if (submit.command !== undefined) {
+    return opensWithCommand(ready.record.outcome.prompt, submit.command)
+  }
+
+  return submit.isComposer && ready.isFilled
+}
+
+function takenBy(cur: Run, submit: Submit): Run | null {
+  switch (cur.kind) {
+    case 'ready':
+      return isSendOf(cur, submit) ? cur : null
+    case 'failed':
+      return submit.command === undefined ? cur : null
+    case 'idle':
+      return cur.dismissed === null ? null : cur
+    case 'running':
+      return null
+  }
+}
+
+async function noteSubmit($: EngineInterface, submit: Submit): Promise<void> {
+  const earlier = active?.task.revise?.from
+  if (submit.isComposer && earlier !== undefined && isSendOf(earlier, submit)) {
+    await cancel($)
+  }
+  const from = await transition($, cur => takenBy(cur, submit), () => IDLE)
+  if (from?.kind === 'idle' && from.dismissed !== null && opensWithPrompt(from.dismissed, submit.text)) {
+    keepRecord($, { ...from.dismissed, ...deliveryOf(from.dismissed, submit.text) })
+  }
+  if (from?.kind === 'ready') {
+    await leaveReady($, from, deliveryOf(from.record, submit.text))
+  }
+  if (from?.kind === 'ready' || from?.kind === 'failed') {
+    await closeNotes($)
   }
 }
 
@@ -723,12 +775,7 @@ export const register: Register = (on, options) => {
     if (e.origin.kind === 'composer' || e.origin.kind === 'bridge') {
       if (!('drop' in entered)) {
         forgetRecall()
-        if (e.command === undefined) {
-          if (e.origin.kind === 'composer') {
-            await stopRevise($)
-          }
-          await clear($, record => deliveryOf(record, entered.text))
-        }
+        await noteSubmit($, { text: entered.text, command: e.command, isComposer: e.origin.kind === 'composer' })
       }
       await markTouched($)
     }

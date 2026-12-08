@@ -65,6 +65,9 @@ The buttons, in screen order:
 | Dismiss | Drops the result |
 
 - You can also edit the prompt in the box and press Enter.
+- A slash command sends the prompt when the prompt starts with that command, or when the prompt follows the command word, as in `/handoff <prompt>`.
+- While the box holds something else, a message counts only when it starts with the whole prompt, as a paste of a copied prompt does, or equals your draft. Other messages leave the result waiting.
+- **Dismiss** leaves the box as it is. When your next message starts with the whole prompt, the run record counts it as sent.
 - Under the buttons are up to two lines from the notes: `Goal:` and `Effort:`.
 - "Draft already clear, nothing changed" means the prompt equals your draft.
 - **Cancel** during a Revise brings back the earlier prompt.
@@ -111,7 +114,6 @@ These lines in **Notes** tell you whether to trust the prompt:
 
 - `Understood goal:` is what the copy thinks you want.
 - `Cold reader:` is a second run of the writer model, with no tools and without the conversation. It says what it would do with the prompt, then names what the prompt relies on without explaining, or says "Nothing unresolved." It runs only on a prompt for a new session: the notes' `Receiver:` bullet says so, or without that bullet the notes that a Revise replaced say so, or else the session has no turn yet. Without the bullet, the mod adds a `Receiver:` line that names the receiver it took. The line is missing on a prompt for this conversation, and when that run fails or takes more than 120 s.
-- `Deeper:` names what a specialist would add to this task. It is not in the prompt. To add an item, press **Revise** and name it.
 - `Not in the prompt:` names a path, URL or code span from your draft that the prompt lacks, in the draft's order. More than 5 of them, as after a pasted report, become one line with their count and the first 3.
 - `Cost: $0.12, time: 34 s` is the last line. It says `Cost: not reported` when Claude Code gave no cost.
 
@@ -175,7 +177,8 @@ ${XDG_STATE_HOME:-~/.local/state}/enhance/runs/<start time>-<run id>.json
 | `as-is` | You sent the prompt unchanged |
 | `edited` | You sent it after changing it. `sentText` holds what you sent |
 | `own-draft` | You sent your own draft instead |
-| `dropped` | You dismissed it, or a new run or the session's end replaced it |
+| `dropped` | You dismissed it, or a new run or the session's end replaced it, and did not send it |
+| `copied` | As `dropped`, after **Copy prompt** copied it, so you may have sent it in another session |
 | `null` | The run failed or was cancelled, or the result is still waiting |
 
 List the runs:

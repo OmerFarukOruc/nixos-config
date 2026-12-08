@@ -7,6 +7,7 @@ import type { HeadlessResult } from '../hooks/reply'
 import { ERROR_STREAM, NOTICE_STREAM } from './fixtures'
 import { HELD, RUNS_DIR, SESSION_ID, TRANSCRIPT, lastRecord, resultLine, stubSession } from './session'
 import type { Said, Seen } from './session'
+import type { RunRecord } from '../types'
 
 const TYPED = { command: 'enhance', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } } as const
 const DRAFT_FILE = /^\/tmp\/agents\/enhance-copy-[0-9a-f-]+\/draft\.md$/
@@ -334,6 +335,16 @@ async function shown($: Engine, site: Site, text: RegExp): Promise<string | unde
   return found?.text
 }
 
+function recordOfDraft(seen: Seen, draft: string): RunRecord {
+  const records = [...seen.written].flatMap(([path, text]) => (path.startsWith(`${RUNS_DIR}/`) ? [JSON.parse(text) as RunRecord] : []))
+  const found = records.find(record => record.draft === draft)
+  if (found === undefined) {
+    throw new Error(`no record of the draft "${draft}"`)
+  }
+
+  return found
+}
+
 function draftsOf(seen: Seen): string[] {
   return [...seen.handed].flatMap(([path, text]) => (DRAFT_FILE.test(path) ? [text] : []))
 }
@@ -468,12 +479,13 @@ test('a prompt equal to the draft says that nothing changed', async ($, on) => {
   expect(await shown($, BAND, /Enhanced prompt|nothing changed/)).toBe('Draft already clear, nothing changed')
 })
 
-for (const [sent, text, sentText] of [
-  ['as-is', 'prompt', null],
-  ['edited', 'prompt, and the signup too', 'prompt, and the signup too'],
-  ['own-draft', 'a draft', null],
+for (const [what, sent, text, sentText] of [
+  ['the prompt', 'as-is', 'prompt', null],
+  ['the prompt as a paste', 'as-is', '\n\n<pasted_content id="ab12">\nprompt\n</pasted_content id="ab12">', null],
+  ['a changed prompt', 'edited', 'prompt, and the signup too', 'prompt, and the signup too'],
+  ['the draft', 'own-draft', 'a draft', null],
 ] as const) {
-  test(`a submit of ${sent === 'as-is' ? 'the prompt' : sent === 'edited' ? 'a changed prompt' : 'the draft'} records ${sent}`, async ($, on) => {
+  test(`a submit of ${what} records ${sent}`, async ($, on) => {
     const seen = stubSession(on, { replies: [PROMPT, READING] })
     await typed($, seen, 'a draft')
 
@@ -483,6 +495,115 @@ for (const [sent, text, sentText] of [
     expect(lastRecord(seen)).toMatchObject({ sent, sentText, earlierPrompts: [] })
   })
 }
+
+const COMMAND_PROMPT = resultLine('```paste\n/grill-me the plan\n```\n- Understood goal: Grill the plan.')
+
+for (const [what, sent, args, sentText] of [
+  ['the prompt', 'as-is', 'the plan', null],
+  ['a changed prompt', 'edited', 'the budget', '/grill-me the budget'],
+] as const) {
+  test(`a slash command that sends ${what} records ${sent}`, async ($, on) => {
+    const seen = stubSession(on, { replies: [COMMAND_PROMPT, READING] })
+    await typed($, seen, 'a draft')
+
+    await $.prompt.submit({ text: `/grill-me ${args}`, wait: false, origin: { kind: 'composer' }, command: { name: 'grill-me', args } })
+    await seen.clock.settle()
+
+    expect(lastRecord(seen)).toMatchObject({ sent, sentText })
+  })
+}
+
+test('a submit of the draft after Restore draft records own-draft', async ($, on) => {
+  const seen = stubSession(on, { replies: [PROMPT, READING] })
+  await typed($, seen, 'a draft')
+  await press($, seen, BAND, 'band-restore')
+
+  await $.prompt.submit({ text: 'a draft', wait: false, origin: { kind: 'composer' } })
+  await seen.clock.settle()
+
+  expect(lastRecord(seen)).toMatchObject({ sent: 'own-draft', sentText: null })
+})
+
+test('a message through Remote Control that is not the prompt leaves the result ready', async ($, on) => {
+  const seen = stubSession(on, { replies: [PROMPT, READING] })
+  await typed($, seen, 'a draft')
+
+  await $.prompt.submit({ text: 'a message from my phone', wait: false, origin: { kind: 'bridge' } })
+  await seen.clock.settle()
+
+  expect(await shown($, BAND, /Enhanced prompt/)).toBe('Enhanced prompt is in the box')
+  expect(lastRecord(seen).sent).toBe(null)
+})
+
+test('a plain message clears a failed run, and a slash command leaves it', async ($, on) => {
+  const seen = stubSession(on, { replies: [NO_RESULT] })
+  await typed($, seen, 'a draft')
+
+  await $.prompt.submit({ text: '/effort high', wait: false, origin: { kind: 'composer' }, command: { name: 'effort', args: 'high' } })
+  await seen.clock.settle()
+  expect(await shown($, BAND, /Enhance failed/)).toMatch(/Enhance failed/)
+
+  await $.prompt.submit({ text: 'what does the build log say?', wait: false, origin: { kind: 'composer' } })
+  await seen.clock.settle()
+  expect(await shown($, BAND, /Enhance failed/)).toBeUndefined()
+})
+
+test('a submit of other text while the prompt is not in the box leaves the result ready', async ($, on) => {
+  const seen = stubSession(on, { replies: [PROMPT, READING] })
+  await typed($, seen, 'a draft')
+  await press($, seen, BAND, 'band-restore')
+
+  await $.prompt.submit({ text: 'what does the build log say?', wait: false, origin: { kind: 'composer' } })
+  await seen.clock.settle()
+  expect(await shown($, BAND, /Enhanced prompt/)).toBe('Enhanced prompt is ready')
+
+  await press($, seen, BAND, 'band-use')
+  await $.prompt.submit({ text: 'prompt', wait: false, origin: { kind: 'composer' } })
+  await seen.clock.settle()
+
+  expect(lastRecord(seen)).toMatchObject({ sent: 'as-is', sentText: null })
+})
+
+for (const [what, sent, texts] of [
+  ['the prompt', 'as-is', ['prompt']],
+  ['the prompt with more', 'edited', ['prompt\n\nAlso check the signup.']],
+  ['other text, then the prompt', 'dropped', ['what changed?', 'prompt']],
+] as const) {
+  test(`a submit of ${what} after Dismiss records ${sent}`, async ($, on) => {
+    const seen = stubSession(on, { replies: [PROMPT, READING] })
+    await typed($, seen, 'a draft')
+    await press($, seen, BAND, 'band-dismiss')
+
+    for (const text of texts) {
+      await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+      await seen.clock.settle()
+    }
+
+    expect(lastRecord(seen).sent).toBe(sent)
+  })
+}
+
+test('a new run after Dismiss ends the wait for a send of the dismissed prompt', async ($, on) => {
+  const seen = stubSession(on, { replies: [PROMPT, READING, resultLine('```paste\nsecond prompt\n```'), READING] })
+  await typed($, seen, 'a draft')
+  await press($, seen, BAND, 'band-dismiss')
+  await typed($, seen, 'another draft')
+
+  await $.prompt.submit({ text: 'prompt', wait: false, origin: { kind: 'composer' } })
+  await seen.clock.settle()
+
+  expect(recordOfDraft(seen, 'a draft').sent).toBe('dropped')
+})
+
+test('a copied prompt that is dismissed records copied', async ($, on) => {
+  const seen = stubSession(on, { replies: [PROMPT, READING] })
+  await typed($, seen, 'a draft')
+
+  await press($, seen, BAND, 'band-copy')
+  await press($, seen, BAND, 'band-dismiss')
+
+  expect(lastRecord(seen)).toMatchObject({ sent: 'copied', sentText: null })
+})
 
 const PAST = {
   startedAt: '2026-11-20T10:00:00.000Z',
@@ -729,6 +850,35 @@ test('a prompt sent from the box during a Revise stops the Revise and records th
   expect(lastRecord(seen)).toMatchObject({ outcome: { kind: 'enhanced', prompt: 'prompt' }, sent: 'as-is', earlierPrompts: [] })
   expect(await shown($, BAND, /Enhanc/)).toBeUndefined()
   expect(seen.notified).toEqual(['Enhanced prompt is ready'])
+})
+
+test('other text sent during a Revise while the box holds something else leaves the Revise running', async ($, on) => {
+  const seen = stubSession(on, { replies: [PROMPT, READING, HELD], answers: ['make it shorter'] })
+  await typed($, seen, 'a draft')
+  await press($, seen, BAND, 'band-restore')
+  await press($, seen, BAND, 'band-revise')
+
+  const sent = $.prompt.submit({ text: 'what does the build log say?', wait: false, origin: { kind: 'composer' } })
+  await seen.clock.advance(1000)
+  await sent
+  await seen.clock.advance(1000)
+
+  expect(await shown($, BAND, /Enhancing the draft/)).toMatch(/Enhancing the draft/)
+  expect(lastRecord(seen).sent).toBe(null)
+})
+
+test('a slash command that sends the prompt during a Revise stops the Revise and records the prompt as sent', async ($, on) => {
+  const seen = stubSession(on, { replies: [COMMAND_PROMPT, READING, HELD], answers: ['make it shorter'] })
+  await typed($, seen, 'a draft')
+  await press($, seen, BAND, 'band-revise')
+
+  const sent = $.prompt.submit({ text: '/grill-me the plan', wait: false, origin: { kind: 'composer' }, command: { name: 'grill-me', args: 'the plan' } })
+  await seen.clock.advance(1000)
+  await sent
+  await seen.clock.advance(1000)
+
+  expect(lastRecord(seen)).toMatchObject({ outcome: { prompt: '/grill-me the plan' }, sent: 'as-is' })
+  expect(await shown($, BAND, /Enhanc/)).toBeUndefined()
 })
 
 test('a Send that is refused keeps the result and records nothing as sent', async ($, on) => {

@@ -9,16 +9,33 @@ const KEEP_MS = 30 * 24 * 60 * 60 * 1000
 const RECORD_NAME = /^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2}\.\d{3}Z)-.+\.json$/
 const SKILL_FILE = 'skills/enhance-prompt/SKILL.md'
 const SENT_AS_IS: Delivery = { sent: 'as-is', sentText: null }
+const PASTE_TAG = /<\/?pasted_content(?: id="[^"]*")?>/g
+const COMMAND_WORD = /^\/\S+\s+/
 
 export const NOT_SENT: Delivery = { sent: null, sentText: null }
 export const DROPPED: Delivery = { sent: 'dropped', sentText: null }
+export const COPIED: Delivery = { sent: 'copied', sentText: null }
+
+function bodiesOf(text: string): string[] {
+  return [text.trim(), text.replaceAll(PASTE_TAG, '').trim()]
+}
+
+export function opensWithPrompt(record: RunRecord<Enhanced>, text: string): boolean {
+  const prompt = record.outcome.prompt.trim()
+
+  return bodiesOf(text).some(body => body.startsWith(prompt) || body.replace(COMMAND_WORD, '').startsWith(prompt))
+}
+
+export function isDraftOf(record: RunRecord<Enhanced>, text: string): boolean {
+  return bodiesOf(text).includes(record.draft.trim())
+}
 
 export function deliveryOf(record: RunRecord<Enhanced>, text: string): Delivery {
-  if (text.trim() === record.outcome.prompt.trim()) {
+  if (bodiesOf(text).includes(record.outcome.prompt.trim())) {
     return SENT_AS_IS
   }
 
-  return text.trim() === record.draft.trim() ? { sent: 'own-draft', sentText: null } : { sent: 'edited', sentText: text }
+  return isDraftOf(record, text) ? { sent: 'own-draft', sentText: null } : { sent: 'edited', sentText: text }
 }
 
 async function recordsDir($: EngineInterface): Promise<string> {

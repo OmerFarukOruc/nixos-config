@@ -3,8 +3,7 @@ import type { Elements, EngineInterface, RenderSurface } from 'claude-code'
 import type { Run, RunSummary } from '../types'
 import { factsOf, markOf } from './facts'
 import { bulletOf, shownNotes, withBoldLabels } from './notes'
-import { DROPPED } from './records'
-import { cancel, clear, copyPrompt, enhanceBox, openNotes, putBack, restoreDraft, retry, revise, send, usePrompt } from './register'
+import { cancel, copyPrompt, dismiss, enhanceBox, openNotes, putBack, restoreDraft, retry, revise, send, usePrompt } from './register'
 
 export type Running = Extract<Run, { kind: 'running' }>
 export type Ready = Extract<Run, { kind: 'ready' }>
@@ -30,7 +29,7 @@ function runningRow({ Box, Button, Text }: Ui, $: EngineInterface, running: Runn
 }
 
 function dismissButton({ Button }: Ui, $: EngineInterface, site: Site) {
-  return <Button key={`${site}-dismiss`} label="Dismiss" role="dismiss" onPress={() => clear($, () => DROPPED)} />
+  return <Button key={`${site}-dismiss`} label="Dismiss" role="dismiss" onPress={() => dismiss($)} />
 }
 
 function retryButton({ Button }: Ui, $: EngineInterface, site: Site) {
@@ -54,7 +53,7 @@ function readyActions({ Button, Text }: Ui, $: EngineInterface, ready: Ready, si
       key={`${site}-copy`}
       label="Copy prompt"
       variant={ready.isFilled ? 'primary' : 'secondary'}
-      onPress={press => copyPrompt($, ready.record.outcome.prompt, press.surface)}
+      onPress={press => copyPrompt($, ready.record.outcome.prompt, press.surface, ready.record.id)}
     />,
     ready.isFilled && <Button key={`${site}-restore`} label="Restore draft" onPress={() => restoreDraft($)} />,
     <Button key={`${site}-send`} label="Send" onPress={() => send($)} />,
