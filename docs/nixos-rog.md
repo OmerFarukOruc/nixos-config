@@ -529,23 +529,19 @@ architecture (sm_89), as `media.nix` does for whisper-cpp. It exits 75 when anot
   2026-12-01.
 - The driver is the `stable` release of the nixpkgs that `nix-cachyos-kernel`
   locks, so it moves with that input. `machines/nixos-rog/graphics.nix` adds
-  three patches to its open module, and the `patches` check of `ci/checks.sh`
+  two patches to its open module, and the `patches` check of `ci/checks.sh`
   applies them, so a release that breaks one fails the check before the
   laptop builds it.
-- On Linux 7.3 the stock driver never lets the card sleep.
+- On Linux 7.3 the stock driver 620.73.04 never lets the card sleep.
   `/proc/driver/nvidia/gpus/0000:65:00.0/power` then reads
   `Runtime D3 status: Not supported`, where a working setup reads
   `Enabled (fine-grained)`. Kernel threads start in an empty root since 7.3,
   so the driver's probe cannot open the card's sysfs `config` file and turns
   runtime power management off
   ([NVIDIA issue 1507](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1507)).
-  Driver 620.73.04 still has the fault. The patch of
-  [NVIDIA pull request 1512](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1512)
-  fixes it; drop it when a driver release includes that pull request.
-  Measured 2026-11-24 on driver 620.73.04 with the patch, kernel 7.3.5, on AC
-  with no display on the HDMI port: the file read `Enabled (fine-grained)`,
-  and 4 minutes after boot the card had been suspended for 206 s and read
-  `suspended` in 30 of 30 readings one second apart.
+  Driver 620.85.02 no longer opens the file: `nv_pm_runtime_available` returns
+  true whenever the kernel has runtime power management. Check the file after
+  a driver update.
 - To see whether it sleeps, read
   `/sys/bus/pci/devices/0000:65:00.0/power/runtime_status` once a second. It
   reads `suspended`, `resuming` or `active`. Never poll with `nvidia-smi`, which

@@ -53,11 +53,6 @@ in
               # https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1299
               ./nvidia-patches/nvidia-nvpcf-refcount.patch
               ./nvidia-patches/nvidia-nvpcf-defer.patch
-              # Linux 7.3 starts kernel threads in an empty root, so the probe
-              # cannot open the GPU's sysfs config file and the driver turns
-              # runtime D3 off.
-              # https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1512
-              ./nvidia-patches/nvidia-sysfs-init-root.patch
             ];
           });
         };
