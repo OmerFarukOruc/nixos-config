@@ -2,7 +2,7 @@
 # shellcheck disable=SC2016,SC2034,SC2086,SC2154,SC2155
 check captive-dns-off "$(captive-dns status)" test "$(captive-dns status)" = off
 check captive-dns-dispatcher "NetworkManager runs captive-dns-follow-portal" \
-  bash -c 'grep -lq captive-dns-follow-portal /etc/NetworkManager/dispatcher.d/*'
+  bash -c 'grep -lq nextdns_answers_within_15s /etc/NetworkManager/dispatcher.d/*'
 check nextdns-secret "/run/secrets/nextdns-profile" sudo test -s /run/secrets/nextdns-profile
 check resolved-dot-nextdns "global DNS uses DoT to NextDNS" \
   bash -c 'resolvectl status | sed -n "/^Global/,/^Link/p" | grep -q "+DNSOverTLS" && resolvectl dns | grep -q "^Global:.*dns\.nextdns\.io"'
