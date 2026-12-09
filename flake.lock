@@ -1106,11 +1106,11 @@
     "update-canary": {
       "flake": false,
       "locked": {
-        "lastModified": 1796836097,
-        "narHash": "sha256-nq1heeX2AuvHC6vE2/MOyr6dZgU+YmmNqpEQPhYg3d8=",
+        "lastModified": 1796846997,
+        "narHash": "sha256-r1LDsg7IXJax8dh4phMX88LJhS1TePAFI0rRqFNhu8g=",
         "owner": "OmerFarukOruc",
         "repo": "nixos-config",
-        "rev": "7bdcf93fa40398fa8aa601bc457778fdafc96e2b",
+        "rev": "f18c6f6d5acc8a6974cc467f2d7a913145f5c3cd",
         "type": "github"
       },
       "original": {
