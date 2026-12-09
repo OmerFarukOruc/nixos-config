@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts a read-only Codex session detached and returns at once, so the caller keeps working and no tool-call limit of
 # the caller ends the session.
-# Usage: codex-ask [--model <model>] [--effort <level>] [--search] <advise|review|plain> <checkout> <brief-file> <out-dir>
+# Usage: codex-ask [--model <model>] [--effort <level>] [--search] <advise|review|plain> <folder> <brief-file> <out-dir>
 # The default is gpt-6.2-astra at medium effort; --search turns on Codex's web search. advise appends the consult
 # instructions, review the reviewer instructions, and plain sends the brief alone. <out-dir> must be new or empty.
 # <out-dir>/answer.md gets the final message, <out-dir>/codex.log the session's output, and <out-dir>/status the line
@@ -10,7 +10,7 @@
 # 125 means the session died without a status. `kill <pid>` with the printed PID stops the session and writes the status.
 set -euo pipefail
 
-usage_line="usage: codex-ask [--model <model>] [--effort <level>] [--search] <advise|review|plain> <checkout> <brief-file> <out-dir>"
+usage_line="usage: codex-ask [--model <model>] [--effort <level>] [--search] <advise|review|plain> <folder> <brief-file> <out-dir>"
 usage() {
 	echo "$usage_line" >&2
 	exit 2
@@ -35,7 +35,7 @@ if [[ ${1:-} == --run ]]; then
 	[[ $6 == 0 ]] || web=(--search)
 	scope=()
 	if command -v heavy >/dev/null; then scope=(heavy); fi
-	"${scope[@]}" env -u CLAUDE_CODE_SESSION_ID codex "${web[@]}" exec --ephemeral --sandbox read-only --disable unbounded_connection_retries -m "$4" \
+	"${scope[@]}" env -u CLAUDE_CODE_SESSION_ID codex "${web[@]}" exec --ephemeral --skip-git-repo-check --sandbox read-only --disable unbounded_connection_retries -m "$4" \
 		-c model_reasoning_effort="$5" -C "$3" -o "$out/answer.md" - <"$out/prompt.md" >"$out/codex.log" 2>&1 &
 	child=$!
 	[[ $stop == 0 ]] || forward
@@ -75,14 +75,14 @@ if [[ -e $4 && -n $(ls -A "$4") ]]; then
 	echo "codex-ask: $4 is not empty; give each run a new folder" >&2
 	exit 2
 fi
-checkout=$(cd "$2" && pwd)
+folder=$(cd "$2" && pwd)
 mkdir -p "$4"
 out=$(cd "$4" && pwd)
 {
 	cat "$3"
 	[[ -z $role ]] || printf '\n\n%s\n' "$role"
 } >"$out/prompt.md"
-setsid "$0" --run "$out" "$checkout" "$model" "$effort" "$search" </dev/null >"$out/launch.log" 2>&1 &
+setsid "$0" --run "$out" "$folder" "$model" "$effort" "$search" </dev/null >"$out/launch.log" 2>&1 &
 pid=$!
 until [[ -e $out/codex.log || -e $out/status ]]; do
 	if ! ps -p "$pid" >/dev/null; then
@@ -92,5 +92,5 @@ until [[ -e $out/codex.log || -e $out/status ]]; do
 	fi
 	sleep 0.05
 done
-echo "codex-ask: $model $effort $1 started for $checkout as pid $pid"
+echo "codex-ask: $model $effort $1 started for $folder as pid $pid"
 printf 'wait-exit --pid %s %q %s\n' "$pid" "$out/status" "$wait_slice"
