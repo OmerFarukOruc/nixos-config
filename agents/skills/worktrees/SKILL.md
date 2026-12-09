@@ -33,6 +33,8 @@ git worktree remove ~/Desktop/workspace/worktrees/<repo>/review-<sha7>
 
 Name a detached worktree `<purpose>-<sha7>`, such as `review-<sha7>` or `deploy-<sha7>`, and remove it when the review or deploy ends.
 
+Every worktree, detached or not, gets its own dependency install from the repository's install command, such as `pnpm install --frozen-lockfile --prefer-offline`. Never link or copy `node_modules`, `.venv`, or `target` from another checkout. With pnpm 12.24.0 on 2026-12-09, `pnpm exec` in a review worktree whose `node_modules` was a symlink to the reviewed worktree's pointed every package link of the reviewed worktree into the review worktree, and removing the review worktree broke the reviewed one in the middle of its test run.
+
 ## Finish
 
 Land the change the way the repository's rules say. `pr-land <n>` removes the worktree and its branch once the PR merges. When the change goes straight to the default branch, as in nixos-config, remove the worktree yourself once the push is on the remote:
