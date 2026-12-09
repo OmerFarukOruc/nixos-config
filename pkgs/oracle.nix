@@ -6,7 +6,7 @@
 }:
 buildNpmPackage {
   pname = "oracle";
-  version = "0.25.0";
+  version = "0.26.0";
 
   src = lib.fileset.toSource {
     root = ./oracle;
@@ -17,7 +17,7 @@ buildNpmPackage {
   };
 
   nodejs = nodejs_26;
-  npmDepsHash = "sha256-shta/KOyf1+jvtALkn2ZZCaQ+LGEy5aBISzWCwQlDmk=";
+  npmDepsHash = "sha256-Yw4y2bnCzMobjDL7AdQTsuQcPOSrFPoUs7k74DG+WeE=";
   dontNpmBuild = true;
 
   nativeBuildInputs = [ makeWrapper ];
