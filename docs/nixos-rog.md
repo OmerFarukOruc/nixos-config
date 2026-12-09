@@ -648,6 +648,24 @@ Superwhisper finds the `pods_input.` source by its name and its
 `pods.device.id` property; which Superwhisper setting uses that is not tested
 on nixos-rog.
 
+`airpods-dictation-transparency.service`, in
+`machines/nixos-rog/airpods-dictation-transparency.nix`, switches the AirPods to
+Transparency while Superwhisper records, so the room stays audible while you
+speak. It reads the `class` field of `superwhisper status --bar --follow`,
+which is `recording` during a dictation. When the class changes, such as to
+`transcribing`, it restores the earlier noise mode, unless the mode was changed
+during the dictation; then it keeps that mode. A stop of the service during a
+dictation, such as a restart or logout, also tries to restore it. It does
+nothing when the mode is already Transparency. While a restore is owed, the mode
+to restore is in `$XDG_RUNTIME_DIR/airpods-dictation-transparency`, and the next
+event or start retries it, so a crash or a refused restore is repaired later in
+the same login. Logout removes that folder, so a restore that pods refuses at
+logout is lost. With the AirPods out of the ears pods refuses the switch, and
+the service leaves the mode as it is. While the AirPods are disconnected the
+mode is unknown, and the service neither switches nor restores. For a moment
+after they connect, pods reports Off until the AirPods send their mode, so a
+dictation that starts in that moment saves Off.
+
 EasyEffects offers a second denoised source, "Easy Effects Source", made with
 DeepFilterNet from `machines/nixos-rog/easyeffects.nix`. It also reads the raw
 microphone, so pick one of the two sources in an app, never both. In the

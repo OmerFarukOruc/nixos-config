@@ -19,3 +19,5 @@ check default-source "${default_source:-none}" test "$default_source" = hushmic_
 check hushmic-active "${hushmic_running:-not running} on $expected_mic" test "$hushmic_running" = "$hushmic_model"
 follow_airpods=$(systemctl --user is-active hushmic-follow-airpods.service 2>&1)
 check hushmic-follow-airpods "hushmic-follow-airpods.service is ${follow_airpods}" test "$follow_airpods" = active
+dictation_transparency=$(systemctl --user is-active airpods-dictation-transparency.service 2>&1)
+check airpods-dictation-transparency "airpods-dictation-transparency.service is ${dictation_transparency}" test "$dictation_transparency" = active

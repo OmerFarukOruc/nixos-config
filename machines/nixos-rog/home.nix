@@ -12,6 +12,7 @@
   ];
 
   imports = [
+    ./airpods-dictation-transparency.nix
     ./easyeffects.nix
     ./hdr.nix
     ./hushmic.nix
