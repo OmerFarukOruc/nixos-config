@@ -661,7 +661,9 @@ to restore is in `$XDG_RUNTIME_DIR/airpods-dictation-transparency`, and the next
 event or start retries it, so a crash or a refused restore is repaired later in
 the same login. Logout removes that folder, so a restore that pods refuses at
 logout is lost. With the AirPods out of the ears pods refuses the switch, and
-the service leaves the mode as it is. While the AirPods are disconnected the
+the service leaves the mode as it is. On 2026-12-09 the AirPods read
+Transparency 0.13 s after `superwhisper start` was called (`pods status` polled
+every 0.1 s). While the AirPods are disconnected the
 mode is unknown, and the service neither switches nor restores. For a moment
 after they connect, pods reports Off until the AirPods send their mode, so a
 dictation that starts in that moment saves Off.
