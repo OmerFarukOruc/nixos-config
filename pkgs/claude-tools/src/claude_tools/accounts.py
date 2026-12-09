@@ -66,7 +66,9 @@ def accounts(accounts_file: Path) -> dict[str, str]:
 
 
 ROTATE_ID = "CLAUDE_TOOLS_ROTATE_ID"
-SESSION_VARS = (ROTATE_ID, "CLAUDE_TOOLS_START_ACCOUNT", "CLAUDE_TOOLS_PICK", "CLAUDE_TOOLS_PLAIN", "CLAUDE_CONFIG_DIR")
+API_KEY_VAR = "CLAUDE_TOOLS_API_KEY"
+SESSION_VARS = (ROTATE_ID, API_KEY_VAR, "CLAUDE_TOOLS_START_ACCOUNT", "CLAUDE_TOOLS_PICK", "CLAUDE_TOOLS_PLAIN",
+                "CLAUDE_CONFIG_DIR")
 
 
 def outside_session(env: Mapping[str, str]) -> dict[str, str]:

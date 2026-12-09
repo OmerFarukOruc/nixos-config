@@ -17,6 +17,9 @@ jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    environment:
+      name: update-triage
+      deployment: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,8 +36,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           PARALLEL_EACH_JOBS: 3
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          ci/update.sh
+          exec ci/update.sh

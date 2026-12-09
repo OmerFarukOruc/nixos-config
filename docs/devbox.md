@@ -596,6 +596,9 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `<kind>.md` and `land.md` from `machines/devbox/update-fixer-briefs/`.
   The agent reads the issue from `issue.md` in the run's folder, the post
   that holds the warning, because anyone can comment on the public issue.
+  That post can end with the `## Triage` section of the `update` workflow
+  ([Update inputs](updates.md)), which the briefs tell the agent to check
+  before it acts on it.
   The `patch` brief lets the agent write the patch again or delete it. When
   the named input moves cleanly but a move of every input still breaks the
   patch, the agent searches for the one input whose move alone breaks it and
@@ -613,11 +616,19 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   a `nothing to fix` result in the last 24 hours gets no new run, because
   each new upstream revision of the held input makes a new warning. While
   `claude-tools usage --order` names no account with room for Sonnet 5.5, a
-  run waits and tries the start again at each timer run for up to 24 hours,
-  because an agent started without room does no work and uses up the
-  warning's run; the wait counts as no attempt. When the usage reading or the
-  order cannot be read, the run starts anyway, on the account
-  `claude-tools agent start` picks. A start that fails is tried again at the
+  run starts on the Anthropic API key when `update-fixer.env` (below) holds
+  `ANTHROPIC_API_KEY`: it writes `api-settings.json` in the run's folder,
+  whose `apiKeyHelper` reads the key from that file, passes it to
+  `claude-tools agent start --api-key-settings`, and says so in its start
+  comment. The key bills the Anthropic organization it belongs to, so only
+  this fallback uses it, and the 120-minute deadline below and that
+  organization's spend limit in the Claude Console bound the cost. Without
+  the key, the run waits and tries the start again at each timer run for up
+  to 24 hours, because an agent started without room does no work and uses up
+  the warning's run; the wait counts as no attempt. The agent on the key counts
+  as no session of an account in the start order, and `limit-switch` leaves
+  it where it is. When the usage reading or the order cannot be read, the run
+  starts anyway, on the account `claude-tools agent start` picks. A start that fails is tried again at the
   next timer runs, 3 times in all. The runs comment on the issue: a wait for
   an account, the report's `RESULT:` line with at most 15 more lines in a
   code block, a question the agent waits at, an agent that ended without a
@@ -829,16 +840,18 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `machines/devbox/services.nix` renders, so the project id stays out of this
   repository. It logs in with the machine identity's universal-auth client id
   and secret, keeps the access token in `$XDG_RUNTIME_DIR/infisical-agent/token`,
-  and writes two folders as env files next to it,
-  `/harness/openrouter-guardrail` as `openrouter-guardrail.env` and
-  `/harness/openchamber` as `openchamber.env` (`harnessEnvFile` in
-  `services.nix`), checking for changes every 5 minutes (the agent's default).
+  and writes three folders as env files next to it,
+  `/harness/openrouter-guardrail` as `openrouter-guardrail.env`,
+  `/harness/openchamber` as `openchamber.env` and `/harness/update-fixer`
+  as `update-fixer.env` (`harnessEnvFile` in `services.nix`), checking for
+  changes every 5 minutes (the agent's default).
   An empty folder gives an empty file. The config names these files relative
   to the unit's `WorkingDirectory`, which is that folder. The unit counts as
   started only once `openrouter-guardrail.env` holds a record
   (`ExecStartPost`, at most 60 s), so a unit ordered after it finds that
-  file; `openchamber.env` is not part of that check, so a fault in its folder
-  leaves the agent and the guardrail's file alone. The folder is mode 0700 and the files 0600
+  file; `openchamber.env` and `update-fixer.env` are not part of that check,
+  so a fault in their folders leaves the agent and the guardrail's file
+  alone. The folder is mode 0700 and the files 0600
   (`RuntimeDirectoryMode`, `UMask`), and systemd deletes them when the unit
   stops. A change to the config restarts the unit (`X-Restart-Triggers`); a
   rotated client secret in sops needs `systemctl --user restart infisical-agent`.

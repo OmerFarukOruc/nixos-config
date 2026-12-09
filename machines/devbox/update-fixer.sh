@@ -15,6 +15,7 @@ model=claude-sonnet-5-5
 deadline=$((120 * 60))
 retry_after=$((24 * 3600))
 account_wait_max=$((24 * 3600))
+api_key_env=${XDG_RUNTIME_DIR:?}/infisical-agent/update-fixer.env
 attempts_max=3
 mkdir -p "$runs"
 
@@ -104,16 +105,28 @@ account_free() {
   [[ -n $order ]]
 }
 
+# api_key_settings RUN: writes RUN/api-settings.json, whose apiKeyHelper prints
+# the Anthropic API key that infisical-agent renders from /harness/update-fixer,
+# and fails when that file holds no key.
+api_key_settings() {
+  grep -q '^ANTHROPIC_API_KEY=.' "$api_key_env" 2>/dev/null || return
+  jq -n --arg file "$api_key_env" '{apiKeyHelper: "sed -n s/^ANTHROPIC_API_KEY=//p \($file | @sh)"}' >"$1/api-settings.json"
+}
+
 start_agent() {
-  local run=$1 name branch path pane attempts kind create=(--create)
+  local run=$1 name branch path pane attempts kind create=(--create) login=() on=
   name=$(<"$run/name")
   if ! account_free; then
-    if (($(date +%s) - $(stat -c %Y "$run/issue") > account_wait_max)); then
+    if api_key_settings "$run"; then
+      login=(--api-key-settings "$run/api-settings.json")
+      on=", on the Anthropic API key because no Claude account had room for it"
+    elif (($(date +%s) - $(stat -c %Y "$run/issue") > account_wait_max)); then
       finish "$run" "The fixing agent \`$name\` did not start: no Claude account had room for it within $((account_wait_max / 3600)) hours."
+      return
     else
       comment_once "$run" waiting "The fixing agent \`$name\` has not started yet: no Claude account has room for it. It tries again at each timer run for up to $((account_wait_max / 3600)) hours."
+      return
     fi
-    return
   fi
   kind=$(cat "$run/kind" 2>/dev/null || echo patch)
   branch=$(<"$run/branch")
@@ -131,11 +144,11 @@ start_agent() {
         >"$run/brief.md" &&
       pane=$(fixer_pane) &&
       HERDR_PANE_ID=$pane claude-tools agent start "$name" --cwd "$path" \
-        --model "$model" --effort high --brief "$run/brief.md"
+        --model "$model" --effort high "${login[@]}" --brief "$run/brief.md"
   } 2>>"$run/start.log"; then
     touch "$run/started"
     echo started >"$run/phase"
-    comment_once "$run" started "A fixing agent started on devbox: the herdr agent \`$name\` in the \`fixer\` workspace, on the branch \`$branch\`. Its result follows here."
+    comment_once "$run" started "A fixing agent started on devbox: the herdr agent \`$name\` in the \`fixer\` workspace, on the branch \`$branch\`$on. Its result follows here."
   elif ((attempts >= attempts_max)); then
     finish "$run" "The fixing agent \`$name\` could not start on devbox after $attempts attempts. The log is on devbox in \`~/.local/state/update-fixer/runs/$(basename "$run")/start.log\`."
   fi

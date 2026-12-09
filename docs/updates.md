@@ -7,6 +7,7 @@
 - [Spotify and Spicetify](#spotify-and-spicetify)
 - [Apps](#apps)
 - [Workflow actions](#workflow-actions)
+- [Canary](#canary)
 
 The `update` workflow (`.github/workflows/update.yml`) runs `ci/update.sh`
 on GitHub every 2 hours. It runs the two steps of
@@ -26,7 +27,25 @@ when the warning changes, such as a new upstream revision, and closes it once a
 run no longer holds the item back. On devbox, `update-fixer.timer` starts an agent that
 fixes the patch of a `patch` issue, or the Nix code that reads the input of
 an `eval` issue, and lands the fix
-([Agent runtime](devbox.md#agent-runtime)). The warning that llm-agents waits for
+([Agent runtime](devbox.md#agent-runtime)). When the run opens a new
+`patch` or `eval` issue, `ci/triage.sh` first runs a read-only Claude Code
+session on Opus 5.5, with at most $2 and 8 minutes, on the warning, a copy of
+the checkout and the input's old and new upstream source, and the issue gets
+its verdict as a `## Triage` section, a hint the fixing agent checks before
+it acts on it. A later warning on the same issue gets no triage, and a run
+triages at most 2 issues and none after its first 50 minutes, so the triages
+end inside the job's 90 minutes and cost at most $4 a run. The session can
+only read those folders: it runs with the `Read`, `Grep` and `Glob` tools,
+without the runner's environment and its GitHub token, and its answer passes a
+JSON schema before it reaches the issue. It pays with the `ANTHROPIC_API_KEY`
+secret of the GitHub environment `update-triage`, which only `main` may use,
+so `gh workflow run update.yml` runs from `main`. The workflow step
+replaces itself with `ci/update.sh`, which starts itself again without the
+variable and keeps the key on a file descriptor, so no process that the moves
+start can read it from an environment or a file; `ci/triage.sh` writes it to
+a 0600 file only for the Claude session. Without the secret, the issue opens
+without the section and the run leaves a notice; when the session fails, a
+warning, and the issue keeps no triage. The warning that llm-agents waits for
 cache.numtide.com opens none, because it clears by itself. The run assigns each
 issue to the repository's owner, because the owner does not watch the
 repository and GitHub notifies an assignee anyway; GitHub also emails each
@@ -383,3 +402,25 @@ Dependabot also checks the pinned connector image of devbox's Threadsift stack
 Land its pull request the same way, then run `./deploy.sh devbox switch`, or
 leave it to the hourly install, and check `threadsift.service` as the user
 `threadsift` ([Threadsift](devbox.md#threadsift), Run user).
+
+## Canary
+
+The flake input `update-canary` follows the branch `update-canary` of this
+repository, which holds only `canary.txt`. `ci/canary.patch` changes its
+`value:` line, and the `patches` check applies the patch. No host uses the
+input. It tests the `update-held` loop from end to end: a commit to the branch
+that changes the line above `value:` breaks the patch, so the next `update`
+run holds the input back and opens an `update-held` issue of kind `patch`,
+with the triage when the key is there. The fixing agent on devbox then writes
+the patch again, never deletes it, lands it with the moved input and starts
+the workflow, which closes the issue. To run the test from a checkout of this
+repository, whose pre-push hook runs the gate on the push:
+
+```sh
+git fetch origin update-canary
+blob=$(git show origin/update-canary:canary.txt |
+  sed "s/^line: one.*/line: one, changed $(date -u +%FT%TZ)/" | git hash-object -w --stdin)
+tree=$(printf '100644 blob %s\tcanary.txt\n' "$blob" | git mktree)
+git push origin "$(git commit-tree "$tree" -p origin/update-canary -m 'test: break the update canary'):refs/heads/update-canary"
+gh workflow run update.yml
+```

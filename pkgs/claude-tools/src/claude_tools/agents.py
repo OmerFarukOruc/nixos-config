@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from claude_tools.accounts import normalize
+from claude_tools.accounts import API_KEY_VAR, normalize
 from claude_tools.composer import composer_holds, opencode_footer_agent
 from claude_tools.errors import Failed, HerdrError, NoProcess
 from claude_tools.herdr import SETTLED, Herdr, remaining_seconds, until
@@ -67,6 +67,8 @@ def sessions(home: Path) -> dict[str, int]:
             if not os.readlink(p / "fd/0").startswith("/dev/pts/"):
                 continue
         except OSError:
+            continue
+        if API_KEY_VAR in env:
             continue
         d = normalize(env.get("CLAUDE_CONFIG_DIR", ""), home)
         count[d] = count.get(d, 0) + 1
@@ -370,10 +372,10 @@ class Agents:
             tail = f"; last visible screen: {screen[-400:]}" if screen else ""
             raise Failed(f"{name} did not start a turn on its brief within {PROMPT_WAIT_S} s ({e.code}){tail}") from e
 
-    def start_claude(self, pane: str, name: str, config_dir: str, args: list[str]) -> None:
+    def start_claude(self, pane: str, name: str, config_dir: str, args: list[str], api_key: bool = False) -> None:
         env = "export CLAUDE_TOOLS_PLAIN=1; " + (
             f"export CLAUDE_CONFIG_DIR={shlex.quote(config_dir)}" if config_dir else "unset CLAUDE_CONFIG_DIR"
-        )
+        ) + (f"; export {API_KEY_VAR}=1" if api_key else f"; unset {API_KEY_VAR}")
         self.start_in_pane(pane, name, "claude", env, args)
 
     def start_rotated(self, pane: str, name: str, account: str, args: list[str]) -> None:

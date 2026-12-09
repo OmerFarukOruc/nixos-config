@@ -67,6 +67,10 @@ def brief_file(text: str) -> Path:
     return Path(text)
 
 
+def settings_file(text: str) -> Path:
+    return brief_file(text).resolve()
+
+
 def permission_flags(mode: str | None) -> list[str]:
     if mode is None:
         return [SKIP_PERMISSIONS]
@@ -153,21 +157,26 @@ def prepare_claude(settings: Settings, a: argparse.Namespace) -> Starter:
     refuse_agent(a)
     if a.effort and a.effort not in EFFORTS:
         raise Failed(f"--effort {a.effort} is not one of {', '.join(EFFORTS)}")
-    dirs = accounts(settings.accounts_file)
-    if a.account:
+    if a.api_key_settings:
+        refuse(("--account", a.account, "--api-key-settings starts the agent on an API key, not on an account"))
+        config_dir, picked = settings.config_dir, None
+    elif a.account:
+        dirs = accounts(settings.accounts_file)
         config_dir = config_dir_of(a.account, dirs)
         picked = next((n for n, d in dirs.items() if d == config_dir), None)
         if picked:
             record_pick(settings, picked, dirs)
     else:
+        dirs = accounts(settings.accounts_file)
         picked = picked_account(settings, a, dirs)
         config_dir = dirs[picked] if picked else settings.config_dir
     flags = [*permission_flags(a.permission_mode), *(["--model", a.model] if a.model else []),
-             *(["--effort", a.effort] if a.effort else [])]
+             *(["--effort", a.effort] if a.effort else []),
+             *(["--settings", str(a.api_key_settings)] if a.api_key_settings else [])]
 
     def start_claude(ag: Agents, pane: str, brief: str | None) -> None:
         try:
-            ag.start_claude(pane, a.name, config_dir, flags)
+            ag.start_claude(pane, a.name, config_dir, flags, bool(a.api_key_settings))
         except BaseException:
             if picked:
                 drop_pick(settings, picked)
@@ -219,6 +228,7 @@ def codex_sandbox_flags(home: Path, xdg_runtime: Path | None, cwd: Path) -> list
 def prepare_codex(settings: Settings, a: argparse.Namespace) -> Starter:
     refuse_agent(a)
     refuse(("--account", a.account, "it picks a Claude account; Codex uses the login in its CODEX_HOME"),
+           ("--api-key-settings", a.api_key_settings, "Claude only; Codex uses the login in its CODEX_HOME"),
            ("--permission-mode", a.permission_mode,
             "it is a Claude mode; Codex starts in the workspace-write sandbox with no approval prompts"))
     check_codex_choice(settings.codex_models, a.model, a.effort)
@@ -240,6 +250,7 @@ def prepare_opencode(settings: Settings, a: argparse.Namespace) -> Starter:
     own = f"the opencode agent {a.agent} sets its own model and permissions"
     refuse(("--account", a.account, f"Claude only; {own}"), ("--model", a.model, f"Claude only; {own}"),
            ("--effort", a.effort, f"Claude only; {own}"),
+           ("--api-key-settings", a.api_key_settings, f"Claude only; {own}"),
            ("--permission-mode", a.permission_mode, f"Claude only; {own}"))
     check_opencode_agent(a.cwd, a.agent)
 
@@ -388,6 +399,9 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     st.add_argument("--account", type=nonempty,
                     help="an account name or a CLAUDE_CONFIG_DIR folder; default: the account rotate would start a "
                          "session on")
+    st.add_argument("--api-key-settings", type=settings_file,
+                    help="a Claude settings file whose apiKeyHelper prints an Anthropic API key: the agent runs on "
+                         "that key in the caller's CLAUDE_CONFIG_DIR, and no account is picked")
     st.add_argument("--model", type=nonempty, help="Claude: a model name or alias; Codex: a model that its models_cache.json lists")
     st.add_argument("--effort", type=nonempty, help="Claude: one of " + ", ".join(EFFORTS) + "; Codex: one of the reasoning efforts "
                                      "that models_cache.json lists for --model, which it needs")

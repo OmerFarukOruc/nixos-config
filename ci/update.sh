@@ -1,5 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ -v ANTHROPIC_API_KEY ]]; then
+  exec env -u ANTHROPIC_API_KEY UPDATE_TRIAGE_KEY_FD=3 "$0" "$@" 3<<<"$ANTHROPIC_API_KEY"
+fi
+triage_key=
+if [[ ${UPDATE_TRIAGE_KEY_FD:-} == 3 ]]; then
+  IFS= read -r -u 3 triage_key || true
+  exec 3<&-
+  unset UPDATE_TRIAGE_KEY_FD
+fi
 cd "$(dirname "$0")/.."
 # shellcheck source=/dev/null
 . scripts/lib/build-error.sh
@@ -108,13 +117,18 @@ mark_of() {
   printf '<!-- %s %s -->' "$1" "$(sed -E 's|/nix/store/[a-z0-9]{32}-|/nix/store/…-|g' <<<"$2" | sha256sum | cut -c1-16)"
 }
 
-# post_issue LABEL TITLE MARK BODY: opens the issue TITLE with LABEL, assigned to
-# the repository's owner, or comments BODY on the open one when its last mark
+# post_issue LABEL TITLE MARK BODY [COMMAND...]: opens the issue TITLE with
+# LABEL, assigned to the repository's owner, with BODY and what COMMAND prints
+# with BODY on its stdin, or comments BODY on the open one when its last mark
 # is not MARK.
 post_issue() {
   local label=$1 title=$2 mark=$3 body=$4 number seen
+  shift 4
   number=$(open_issue "$label" "$title") || return
   if [[ -z $number ]]; then
+    if (($#)) && "$@" <<<"$body" >"$logs/addition"; then
+      body+=$(<"$logs/addition")
+    fi
     gh label create "$label" --color FBCA04 --force >/dev/null || return
     gh issue create --title "$title" --label "$label" --assignee "$owner" --body "$body" >/dev/null || return
     return
@@ -124,6 +138,19 @@ post_issue() {
     [(select(.author.login | trusted) | .body), (.comments[] | select(.author.login | trusted) | .body)]
     | map(select(startswith("<!-- update-")) | split("\n")[0]) | last // ""') || return
   [[ $seen == "$mark" ]] || gh issue comment "$number" --body "$body" >/dev/null
+}
+
+# triage KIND ITEM: runs ci/triage.sh with the API key on file descriptor 3, at
+# most twice a run and only in the first 50 minutes, so the triages, each
+# bounded to about 15 minutes, end inside the job's 90 minutes.
+triage_runs=0
+triage() {
+  if ((triage_runs >= 2 || SECONDS > 50 * 60)); then
+    echo "::notice::The triage of $2 did not run: this run has used its triage time." >&2
+    return 1
+  fi
+  triage_runs=$((triage_runs + 1))
+  ci/triage.sh "$1" "$2" 3<<<"$triage_key"
 }
 
 # held_items: prints "ITEM<tab>KIND<tab>TEXT" for each app or input that this run
@@ -148,6 +175,7 @@ held_items() {
 
 held_issues() {
   local item kind text mark body number title
+  local -a addition
   local -A held=()
   while IFS=$'\t' read -r item kind text; do
     held[$item]=1
@@ -159,7 +187,9 @@ held_issues() {
       cat "$logs/inputs.warnings.d/$item.md" 2>/dev/null || true
       printf "This issue closes when a run of the \`update\` workflow no longer holds \`%s\` back.\n" "$item"
     )
-    post_issue update-held "update: $item stays where it is" "$mark" "$body" || return
+    addition=()
+    [[ $kind != patch && $kind != eval ]] || addition=(triage "$kind" "$item")
+    post_issue update-held "update: $item stays where it is" "$mark" "$body" "${addition[@]}" || return
   done < <(held_items)
   while IFS=$'\t' read -r number title; do
     item=${title#update: }
