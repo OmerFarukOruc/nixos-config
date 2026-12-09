@@ -3,7 +3,7 @@ foreign_available() {
   sudo -n -u sl-factory true 2>/dev/null && [[ -n "$(foreign_account)" ]]
 }
 foreign_account() {
-  sudo -n -u sl-factory sh -c 'for t in "$HOME"/.config/claude-tokens/*; do [ -s "$t" ] && [ -d "$HOME/.claude-accounts/${t##*/}" ] && basename "$t" && break; done' 2>/dev/null
+  sudo -n -u sl-factory sh -c 'for t in "$HOME"/.config/claude-tokens/*; do n=${t##*/}; case $n in *[!A-Za-z0-9._-]* | [._-]*) continue ;; esac; [ -s "$t" ] && [ -d "$HOME/.claude-accounts/$n" ] && echo "$n" && break; done' 2>/dev/null
 }
 foreign_sid=""
 foreign_pids() {
@@ -27,7 +27,7 @@ CLAUDE_CODE_OAUTH_TOKEN=$(<"$HOME/.config/claude-tokens/$account")
 export CLAUDE_CODE_OAUTH_TOKEN
 exec claude "$@"
 RUN
-  printf '%s\n' '#!/usr/bin/env bash' "exec sudo -n -u sl-factory -i bash $shim/as-sl-factory.sh $account \"\$@\"" >"$shim/claude"
+  printf '%s\n' '#!/usr/bin/env bash' "exec sudo -n -u sl-factory -i bash $(printf %q "$shim/as-sl-factory.sh") $(printf %q "$account") \"\$@\"" >"$shim/claude"
   chmod 755 "$shim/claude" "$shim/as-sl-factory.sh" "$shim"
   chmod 711 "$dir"
   pane=$(h workspace create --cwd "$dir" --label "$name" --no-focus --env DIRENV_DIFF= \

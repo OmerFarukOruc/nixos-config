@@ -30,6 +30,11 @@ if [[ -n $base ]]; then
     fi
     agents+=("$path")
     if git grep -qF -e "$path" "$head" -- '*.nix'; then nix=1; fi
+    folder=${path%/*}
+    while [[ $folder == agents/* ]]; do
+      if ! git cat-file -e "$head:$folder" 2>/dev/null && git grep -qF -e "$folder" "$head" -- '*.nix'; then nix=1; fi
+      folder=${folder%/*}
+    done
     listed=
     if [[ $path == agents/skills/*/* ]]; then
       listed=${path#agents/skills/}

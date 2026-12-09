@@ -207,6 +207,23 @@ in
       name = "factory-pane";
       text = ''
         worktree=''${1:?usage: factory-pane WORKTREE ACCOUNT COMMAND [ARGS...]}
+        account=''${2:?usage: factory-pane WORKTREE ACCOUNT COMMAND [ARGS...]}
+        if [ "$account" != - ]; then
+          [[ $account =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || {
+            echo "factory-pane: $account is not an account name" >&2
+            exit 1
+          }
+          { set +x; } 2>/dev/null
+          token=$HOME/.config/claude-tokens/$account
+          CLAUDE_CODE_OAUTH_TOKEN=
+          [ ! -r "$token" ] || CLAUDE_CODE_OAUTH_TOKEN=$(<"$token")
+          CLAUDE_CODE_OAUTH_TOKEN=''${CLAUDE_CODE_OAUTH_TOKEN//[[:space:]]/}
+          [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || {
+            echo "factory-pane: $token is missing or empty, so $account has no factory token" >&2
+            exit 1
+          }
+          export CLAUDE_CODE_OAUTH_TOKEN
+        fi
         exec bash "$worktree/nix/devenv/factory-pane.sh" "$@"
       '';
     })

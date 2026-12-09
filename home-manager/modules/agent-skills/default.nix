@@ -145,6 +145,12 @@ let
   };
 in
 {
+  options.oruc.agents.claudeSkills = lib.mkOption {
+    type = lib.types.package;
+    readOnly = true;
+    description = "Every skill that ~/.claude/skills links, own ones included, as store paths, for a user that cannot read the checkout (machines/devbox/factory-agent-files.nix).";
+  };
+
   options.oruc.agents.upstreamSkills = lib.mkOption {
     type = lib.types.package;
     readOnly = true;
@@ -163,6 +169,16 @@ in
       }
     ];
     oruc.agents.upstreamSkills = pkgs.linkFarm "agent-skills" built;
+    oruc.agents.claudeSkills = pkgs.linkFarm "claude-skills" (
+      map (name: {
+        inherit name;
+        path = ../../../agents/skills + "/${name}";
+      }) own
+      ++ lib.mapAttrsToList (name: _: {
+        inherit name;
+        path = "${cfg.upstreamSkills}/${name}";
+      }) (lib.filterAttrs (_: skill: lib.elem ".claude/skills" (dirsFor skill)) upstream)
+    );
     home.sessionVariables.ARCHIFY_UPDATE_CHECK_DISABLED = "1";
     home.packages = [ pkgs.nodejs_26 ];
     home.file = lib.listToAttrs (

@@ -41,20 +41,18 @@ let
         // claude.mcpServers
       )
   );
-  claudeStaticSettings = (pkgs.formats.json { }).generate "claude-code-settings.json" (
-    claude.settings
-    // {
-      "$schema" = "https://json.schemastore.org/claude-code-settings.json";
-    }
-    // lib.optionalAttrs (claudeDisabledMcpServers != [ ]) {
-      disabledMcpjsonServers = lib.unique (
-        (claude.settings.disabledMcpjsonServers or [ ]) ++ claudeDisabledMcpServers
-      );
-    }
-  );
+  claudeStaticSettings =
+    (pkgs.formats.json { }).generate "claude-code-settings.json"
+      cfg.claudeSettings;
 in
 {
   imports = [ ./agent-skills ];
+
+  options.oruc.agents.claudeSettings = lib.mkOption {
+    type = lib.types.attrsOf lib.types.anything;
+    readOnly = true;
+    description = "The Claude Code settings this module writes to ~/.claude/settings.json; machines/devbox/factory-agent-files.nix derives the factory run user's settings from them.";
+  };
 
   options.oruc.agents.checkout = lib.mkOption {
     type = lib.types.str;
@@ -64,6 +62,16 @@ in
 
   config = lib.mkMerge [
     {
+      oruc.agents.claudeSettings =
+        claude.settings
+        // {
+          "$schema" = "https://json.schemastore.org/claude-code-settings.json";
+        }
+        // lib.optionalAttrs (claudeDisabledMcpServers != [ ]) {
+          disabledMcpjsonServers = lib.unique (
+            (claude.settings.disabledMcpjsonServers or [ ]) ++ claudeDisabledMcpServers
+          );
+        };
       home.packages = [
         pull
         (pkgs.callPackage ../../pkgs/agent-tools.nix { })

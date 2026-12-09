@@ -50,11 +50,22 @@ machine.fail("grep -E '^sl-factory:' /etc/subuid /etc/subgid")
 machine.succeed("test -e /var/lib/systemd/linger/sl-factory")
 FACTORY_ACCOUNTS = ["own-team", "work1", "work1-team", "work2", "work2-team"]
 for config_dir in ["/home/sl-factory/.claude", *(f"/home/sl-factory/.claude-accounts/{name}" for name in FACTORY_ACCOUNTS)]:
-    for reviewer_file in ["agents/code-reviewer.md", "agents/comment-sicko.md", "skills/ub-mode/SKILL.md", "skills/thermo-nuclear-code-quality-review/SKILL.md"]:
-        machine.succeed(f"runuser -u sl-factory -- test -f {config_dir}/{reviewer_file} -a -s {config_dir}/{reviewer_file}")
+    for linked in ["settings.json", "CLAUDE.md", "rules", "agents", "skills"]:
+        machine.succeed(f"readlink -f {config_dir}/{linked} | grep -E '^/nix/store/'")
+    for config_file in ["settings.json", "CLAUDE.md", "rules/voice.md", "agents/code-reviewer.md", "agents/comment-sicko.md", "skills/ub-mode/SKILL.md", "skills/thermo-nuclear-code-quality-review/SKILL.md"]:
+        machine.succeed(f"runuser -u sl-factory -- test -f {config_dir}/{config_file} -a -s {config_dir}/{config_file}")
+    for desktop_only in ["statusLine", "stop-sound.sh", "rotate-on-limit", "/home/omer"]:
+        machine.fail(f"grep -F {desktop_only} {config_dir}/settings.json")
+for linked in ["shared", "reference", "hooks", "infisical.md"]:
+    machine.succeed(f"readlink -f /home/sl-factory/.claude/{linked} | grep -E '^/nix/store/'")
 for rule_file in ["core.md", "testing-discipline.md", "flaky-load.md", "engineering.md", "reviews.md"]:
     machine.succeed(f"runuser -u sl-factory -- test -f /home/sl-factory/.claude/shared/{rule_file} -a -s /home/sl-factory/.claude/shared/{rule_file}")
-for tool in ["codex-ask", "wait-exit", "sandbox-run", "dryer", "codex"]:
+machine.succeed("runuser -u sl-factory -- grep -F /home/sl-factory/.claude/hooks/bash-env.sh /home/sl-factory/.claude/settings.json")
+machine.succeed("runuser -u sl-factory -- test -s /home/sl-factory/.claude/hooks/bash-env.sh")
+machine.succeed("""echo '{"tool_name":"Bash","tool_input":{"command":"true"},"cwd":"/tmp"}' | runuser -l sl-factory -c /home/sl-factory/.claude/hooks/bash-guard.py""")
+machine.succeed("test $(stat -c %U:%a /home/sl-factory/.config) = sl-factory:700")
+machine.succeed("test $(stat -c %U:%a /home/sl-factory/.config/claude-tokens) = sl-factory:700")
+for tool in ["codex-ask", "wait-exit", "sandbox-run", "dryer", "review-slices", "removed-defs", "path-claims", "scratch-dir", "codex"]:
     machine.succeed(f"runuser -l sl-factory -c 'command -v {tool}'")
 machine.succeed("runuser -u sl-factory -- bash -c 'mkdir -p /tmp/agents && mktemp -d -p /tmp/agents probe-review.XXXXXX'")
 machine.fail("runuser -u sl-factory -- ls /tmp/agents")
@@ -62,15 +73,6 @@ machine.succeed(f"runuser -u {BOX_USER} -- bash -c 'umask 022 && mkdir /tmp/agen
 machine.succeed("test $(( $(stat -c %a /tmp/agents/box-probe) % 10 )) = 0")
 machine.fail("runuser -u sl-factory -- cat /tmp/agents/box-probe/note")
 machine.succeed(f"runuser -u {BOX_USER} -- ls /tmp/agents | grep -Fx box-probe")
-for config_dir in ["/home/sl-factory/.claude", *(f"/home/sl-factory/.claude-accounts/{name}" for name in FACTORY_ACCOUNTS)]:
-    for config_file in ["settings.json", "CLAUDE.md", "rules/voice.md"]:
-        machine.succeed(f"runuser -u sl-factory -- test -s {config_dir}/{config_file}")
-    machine.succeed(f"runuser -u sl-factory -- grep -F bash-guard.py {config_dir}/settings.json")
-    for desktop_only in ["statusLine", "stop-sound.sh", "rotate-on-limit", "/home/omer"]:
-        machine.fail(f"grep -F {desktop_only} {config_dir}/settings.json")
-for home_file in ["hooks/bash-guard.py", "hooks/bash-env.sh", "infisical.md", "reference"]:
-    machine.succeed(f"runuser -u sl-factory -- test -e /home/sl-factory/.claude/{home_file}")
-machine.succeed("test $(stat -c %U:%a /home/sl-factory/.config/claude-tokens) = sl-factory:700")
 machine.succeed("test $(sysctl -n dev.tty.legacy_tiocsti) = 0")
 machine.succeed(f"sudo -l -U {BOX_USER} | grep -F -e 'Defaults>sl-factory' | grep -F -e '!use_pty'")
 machine.fail(f"sudo -l -U {BOX_USER} | sed -n '/^Matching Defaults/,/^$/p' | grep -F -e use_pty")
