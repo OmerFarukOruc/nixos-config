@@ -319,11 +319,11 @@
         "systems": "systems_2"
       },
       "locked": {
-        "lastModified": 1796842047,
-        "narHash": "sha256-MyD84rJriHGi1LksdWpOEefRosSCWxbYiApYYfIMV+0=",
+        "lastModified": 1796842283,
+        "narHash": "sha256-JjubZlT56sJFzKNVwltl42tHGHgGxnZn20Au5ANEyOY=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "f6b4fbfe73322daaa59488caae1d5e740c02f1ea",
+        "rev": "f46e5c53ed027aa52192272dc151e9666922f3ff",
         "type": "github"
       },
       "original": {
@@ -741,11 +741,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1796832590,
-        "narHash": "sha256-yNPVRJaQJuy8dYh0bpAiPgW4fbloPmnrJEV33Sowdos=",
+        "lastModified": 1796842336,
+        "narHash": "sha256-Glb5CSC+EYxmCX6ZvkVtLtFmWF4uKshTwHCqdW2KYqY=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "c3865e1ff9fad11172e1fc3316ce6b30112c878e",
+        "rev": "650f6f83ce6c3047c8823f8ea0e4aec343c28dd8",
         "type": "github"
       },
       "original": {
@@ -902,11 +902,11 @@
     "skills-security-audit": {
       "flake": false,
       "locked": {
-        "lastModified": 1789414134,
-        "narHash": "sha256-oVVACjotkHvllQGxEP8yWaEt4c3GxT0d909TUM5P3NM=",
+        "lastModified": 1796848081,
+        "narHash": "sha256-MEeXrTUn8ki0XnP7Kzi+A+IDXCvIGsfpBUMne2P4tCk=",
         "owner": "cloudflare",
         "repo": "security-audit-skill",
-        "rev": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8",
+        "rev": "0af7d42f2e1f57bcf3b9fe9fb461f2798d84fcb4",
         "type": "github"
       },
       "original": {
