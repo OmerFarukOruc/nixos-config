@@ -319,11 +319,11 @@
         "systems": "systems_2"
       },
       "locked": {
-        "lastModified": 1796838761,
-        "narHash": "sha256-XSy0SRqtCm7u6ly3AYlTtLLdRhJbY66yuhDNy+BvS9Y=",
+        "lastModified": 1796842047,
+        "narHash": "sha256-MyD84rJriHGi1LksdWpOEefRosSCWxbYiApYYfIMV+0=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "aa9fc07aaa76bccb4f2e3b7c49af0bfb70627871",
+        "rev": "f6b4fbfe73322daaa59488caae1d5e740c02f1ea",
         "type": "github"
       },
       "original": {
@@ -822,11 +822,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1796807135,
-        "narHash": "sha256-iaPozQVKrey/ZDRNmgqylTOiMZFK9oINHR48RIGJO0E=",
+        "lastModified": 1796840255,
+        "narHash": "sha256-N/S5rczMKQW+Mi3Man484i+qLnWtZNUpvOXntLWvQJU=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "446a8aa66ce04ca9cfc5290c8b6352507cb57942",
+        "rev": "06588f921cfe1dd0d4744976a8ca71edb2955237",
         "type": "github"
       },
       "original": {
@@ -1028,11 +1028,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796188368,
-        "narHash": "sha256-E8GOfGZzmQFp5fMXyL2bEpY/3rXYv3svSaC45z8TlP4=",
+        "lastModified": 1796840908,
+        "narHash": "sha256-HGn37UO9zlXBKvjxpHEMaaSWycLfvmYE7RGh38Vi0mA=",
         "owner": "superultrainc",
         "repo": "superwhisper-linux-releases",
-        "rev": "9faa36da8f1887d9a6d541165c1c85461a7ef034",
+        "rev": "f0c7f4f7764fc8ae238d4d5e1b6bb56043be93cf",
         "type": "github"
       },
       "original": {
