@@ -660,11 +660,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1796795753,
-        "narHash": "sha256-Aiq2AaGgjmx/yIFtUhsOQXnTB61wAg0l/EriyMZQde4=",
+        "lastModified": 1796830492,
+        "narHash": "sha256-yMAcz5dW5bHdCV0Oy9tqmfcK0GlcZ+sESOOd0TGDal8=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "f12817338825602e894f2cd4cbe353d25595409a",
+        "rev": "ab5b2bc1db94ae3a49763f81b049f79a75f7298a",
         "type": "github"
       },
       "original": {
@@ -740,11 +740,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1796778837,
-        "narHash": "sha256-JEY3w4ws9677o5PUK8jEDedvpEASGZVbE+AxUhvGVKk=",
+        "lastModified": 1796830199,
+        "narHash": "sha256-gIxhYzoLRFq5ym4wqDGuQEMWdggVEJF5XOaZFUas6W8=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "28471cd234817497e551aac4bbbdd4120ea800ef",
+        "rev": "00b6d2a503ca3fa70c6d3164bf423d70c1fd361c",
         "type": "github"
       },
       "original": {
