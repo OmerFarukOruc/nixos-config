@@ -620,9 +620,10 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `ANTHROPIC_API_KEY`: it writes `api-settings.json` in the run's folder,
   whose `apiKeyHelper` reads the key from that file, passes it to
   `claude-tools agent start --api-key-settings`, and says so in its start
-  comment. The key bills the Anthropic organization it belongs to, so only
-  this fallback uses it, and the 120-minute deadline below and that
-  organization's spend limit in the Claude Console bound the cost. Without
+  comment. The key draws on the prepaid credit of the Anthropic organization
+  it belongs to, which sets no spend limit, so only this fallback uses it and
+  the 120-minute deadline below bounds each run; once the credit is used up,
+  the agent's requests fail and the run ends at that deadline. Without
   the key, the run waits and tries the start again at each timer run for up
   to 24 hours, because an agent started without room does no work and uses up
   the warning's run; the wait counts as no attempt. The agent on the key counts
