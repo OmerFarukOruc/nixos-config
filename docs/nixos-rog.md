@@ -70,19 +70,42 @@ server were down. The `risoluto-dev-allowlisted` or
 `statuslantern-com-allowlisted` check in `scripts/verify-nixos-rog.sh` also
 fails.
 
-A Wi-Fi sign-in page (hotel, cafe) often blocks DNS-over-TLS until you log in.
-When it does not load, switch to the network's own plain DNS until you are
-logged in. `captive-dns on` (`nixosModules/nextdns.nix`) adds a drop-in under
-`/run/systemd/resolved.conf.d/` that sorts after `nextdns.conf`, clears the
-NextDNS servers and uses the network's own DNS in plain text. The first command
-switches, and the second removes the drop-in and switches back:
+A Wi-Fi sign-in page (hotel, cafe) blocks DNS-over-TLS until you log in, so
+NextDNS cannot answer there and NetworkManager reports `limited`. A
+NetworkManager dispatcher script in `nixosModules/nextdns.nix`,
+`captive-dns-follow-portal`, handles this when the connectivity state
+changes:
+
+- `LIMITED`: when NextDNS does not answer a DNS-over-TLS query (`dig +tls`
+  to its addresses), it runs `captive-dns on`. The browser then resolves the
+  sign-in page, and NetworkManager's check reports `portal` when the page
+  redirects it.
+- `PORTAL`: `captive-dns on`.
+- `FULL`: `captive-dns off` once NextDNS answers again, tried for 15 seconds.
+  A network that blocks DNS-over-TLS without a sign-in page therefore keeps
+  plain DNS until the laptop leaves it.
+- `NONE`: `captive-dns off`.
+
+NetworkManager reports one state for all devices, so a working wired link
+hides a sign-in page on Wi-Fi.
+
+Not every sign-in page redirects the browser. If `http://neverssl.com` does
+not show it, open the address the network names, such as the Starbucks page
+`https://starbucks.wifiprofesyonel.com/`.
+
+`captive-dns on` adds a drop-in under `/run/systemd/resolved.conf.d/` that
+sorts after `nextdns.conf`, clears the NextDNS servers and uses the network's
+own DNS in plain text with DNSSEC off, because a sign-in network's resolver
+gives DNSSEC nothing to protect. It reloads systemd-resolved, which keeps each
+link's DNS servers. To switch by hand:
 
 ```sh
 sudo captive-dns on
 sudo captive-dns off
 ```
 
-A reboot also switches back.
+A reboot also switches back, and so does the dispatcher script as described
+above.
 
 ## Apps through devbox
 

@@ -112,8 +112,8 @@ This is my own setup, not a framework. Read it and copy the parts you need.
   with the age key derived from that host's SSH host key.
   [`machines/nixos-rog/configuration.nix`](machines/nixos-rog/configuration.nix)
 - **🧭 Private DNS on nixos-desktop and nixos-rog.** Public names go only to NextDNS over TLS and
-  tailnet names go to Tailscale's MagicDNS. A `captive-dns` switch handles Wi-Fi
-  sign-in pages.
+  tailnet names go to Tailscale's MagicDNS. `captive-dns` switches to the
+  network's plain DNS by itself while a Wi-Fi sign-in page waits.
   [`nixosModules/nextdns.nix`](nixosModules/nextdns.nix)
 
 ## Gaming
