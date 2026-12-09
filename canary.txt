@@ -1,0 +1,8 @@
+update canary
+This file is the upstream of the update-canary flake input of nixos-config.
+ci/canary.patch changes the value line below; docs/updates.md (Canary) says
+how to break the patch on purpose to test the update-held loop.
+
+line: one
+value: upstream
+line: two
