@@ -611,11 +611,20 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   other fix ends with a report and no push. One agent runs at a time, and
   each warning gets one run. An issue with a run that ended without a push or
   a `nothing to fix` result in the last 24 hours gets no new run, because
-  each new upstream revision of the held input makes a new warning. A start that fails is tried again at the next
-  runs, 3 times in all. Later runs comment on the issue: the report's
-  `RESULT:` line with at most 15 more lines in a code block, a question the
-  agent waits at, an agent that ended without a report, a start that failed 3
-  times, or a run without a report after 120 minutes, which they stop. A
+  each new upstream revision of the held input makes a new warning. While
+  `claude-tools usage --order` names no account with room for Sonnet 5.5, a
+  run waits and tries the start again at each timer run for up to 24 hours,
+  because an agent started without room does no work and uses up the
+  warning's run; the wait counts as no attempt. When the usage reading or the
+  order cannot be read, the run starts anyway, on the account
+  `claude-tools agent start` picks. A start that fails is tried again at the
+  next timer runs, 3 times in all. The runs comment on the issue: a wait for
+  an account, the report's `RESULT:` line with at most 15 more lines in a
+  code block, a question the agent waits at, an agent that ended without a
+  report, a start that failed 3 times or found no account within 24 hours,
+  or a run without a report after 120 minutes, which they stop. A run whose
+  agent herdr cannot report, or whose herdr server is down, still ends at
+  those 120 minutes. A
   finished run stops the agent and removes the worktree with `wt remove
   --force`, which keeps uncommitted files in a `refs/wt-backup/` ref, and keeps
   unlanded commits as the tag `archive/<branch>`. Each run's state, brief,

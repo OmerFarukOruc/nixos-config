@@ -11,8 +11,10 @@ repo=OmerFarukOruc/nixos-config
 owner=${repo%%/*}
 checkout=$HOME/Desktop/workspace/nixos-config
 runs=${STATE_DIRECTORY:?}/runs
+model=claude-sonnet-5-5
 deadline=$((120 * 60))
 retry_after=$((24 * 3600))
+account_wait_max=$((24 * 3600))
 attempts_max=3
 mkdir -p "$runs"
 
@@ -25,7 +27,7 @@ comment_once() {
 
 agent_state() {
   local out
-  out=$(herdr agent get "$1" 2>/dev/null) || true
+  out=$(herdr agent get "$1" 2>/dev/null) || out=$(herdr agent get "$1" 2>&1 >/dev/null) || true
   [[ -n $out ]] || return 1
   jq -er 'if .result.agent.agent_status then .result.agent.agent_status
     elif .error.code == "agent_not_found" then "gone" else empty end' <<<"$out"
@@ -58,10 +60,10 @@ finish() {
   name=$(<"$run/name")
   [[ -s $run/final.md ]] || printf '%s\n' "$text" >"$run/final.md"
   echo finishing >"$run/phase"
-  comment_once "$run" final "$(<"$run/final.md")"
-  if [[ -e $run/started ]] && state=$(agent_state "$name") && [[ $state != gone ]]; then
+  if [[ -e $run/started ]] && state=$(agent_state "$name" || echo unknown) && [[ $state != gone ]]; then
     claude-tools agent stop --force "$name" >/dev/null
   fi
+  comment_once "$run" final "$(<"$run/final.md")"
   remove_worktree "$(<"$run/branch")"
   echo "done" >"$run/phase"
 }
@@ -69,15 +71,14 @@ finish() {
 check_run() {
   local run=$1 name state
   name=$(<"$run/name")
+  state=$(agent_state "$name") || state=unknown
   if [[ -s $run/report.md ]]; then
     finish "$run" "The fixing agent \`$name\` finished on devbox.
 
 $(report_text "$run/report.md")"
     return
   fi
-  state=$(agent_state "$name") || return 0
   if [[ $state == gone ]]; then
-    [[ ! -s $run/report.md ]] || return 0
     finish "$run" "The fixing agent \`$name\` ended without a report. Its session transcript is on devbox under \`~/.claude*/projects/\`."
   elif (($(date +%s) - $(stat -c %Y "$run/started") > deadline)); then
     finish "$run" "The fixing agent \`$name\` wrote no report within $((deadline / 60)) minutes, so it was stopped. Its session transcript is on devbox under \`~/.claude*/projects/\`."
@@ -96,9 +97,24 @@ fixer_pane() {
   fi
 }
 
+account_free() {
+  local order
+  claude-tools usage --quiet --max-age 300 >/dev/null 2>&1 || return 0
+  order=$(claude-tools usage --order --model "$model" 2>/dev/null) || return 0
+  [[ -n $order ]]
+}
+
 start_agent() {
   local run=$1 name branch path pane attempts kind create=(--create)
   name=$(<"$run/name")
+  if ! account_free; then
+    if (($(date +%s) - $(stat -c %Y "$run/issue") > account_wait_max)); then
+      finish "$run" "The fixing agent \`$name\` did not start: no Claude account had room for it within $((account_wait_max / 3600)) hours."
+    else
+      comment_once "$run" waiting "The fixing agent \`$name\` has not started yet: no Claude account has room for it. It tries again at each timer run for up to $((account_wait_max / 3600)) hours."
+    fi
+    return
+  fi
   kind=$(cat "$run/kind" 2>/dev/null || echo patch)
   branch=$(<"$run/branch")
   attempts=$(($(cat "$run/attempts" 2>/dev/null || echo 0) + 1))
@@ -115,7 +131,7 @@ start_agent() {
         >"$run/brief.md" &&
       pane=$(fixer_pane) &&
       HERDR_PANE_ID=$pane claude-tools agent start "$name" --cwd "$path" \
-        --model claude-sonnet-5-5 --effort high --brief "$run/brief.md"
+        --model "$model" --effort high --brief "$run/brief.md"
   } 2>>"$run/start.log"; then
     touch "$run/started"
     echo started >"$run/phase"
@@ -145,7 +161,8 @@ unfixed_lately() {
   return 1
 }
 
-herdr workspace list >/dev/null 2>&1 || systemctl --user start herdr-default.service
+herdr workspace list >/dev/null 2>&1 || systemctl --user start herdr-default.service ||
+  echo "update-fixer: herdr's server is unreachable; open runs still reach their deadline" >&2
 
 active=false
 for run in "$runs"/*/; do
