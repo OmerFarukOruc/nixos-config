@@ -902,11 +902,11 @@
     "skills-security-audit": {
       "flake": false,
       "locked": {
-        "lastModified": 1796848081,
-        "narHash": "sha256-MEeXrTUn8ki0XnP7Kzi+A+IDXCvIGsfpBUMne2P4tCk=",
+        "lastModified": 1796849374,
+        "narHash": "sha256-aruBfxcPaPqbQvc4b80a+5+ZWjoXQpQSZVLpSP8vQ3E=",
         "owner": "cloudflare",
         "repo": "security-audit-skill",
-        "rev": "0af7d42f2e1f57bcf3b9fe9fb461f2798d84fcb4",
+        "rev": "b76cf16b6b6b9d386f37ca15dbc8b4d292c9a7f6",
         "type": "github"
       },
       "original": {
