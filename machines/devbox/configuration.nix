@@ -216,7 +216,7 @@ in
           { set +x; } 2>/dev/null
           token=$HOME/.config/claude-tokens/$account
           CLAUDE_CODE_OAUTH_TOKEN=
-          [ ! -r "$token" ] || CLAUDE_CODE_OAUTH_TOKEN=$(<"$token")
+          [ ! -f "$token" ] || CLAUDE_CODE_OAUTH_TOKEN=$(<"$token")
           CLAUDE_CODE_OAUTH_TOKEN=''${CLAUDE_CODE_OAUTH_TOKEN//[[:space:]]/}
           [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || {
             echo "factory-pane: $token is missing or empty, so $account has no factory token" >&2

@@ -1016,9 +1016,10 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
 - `factory-pane` is a launcher that runs `<worktree>/nix/devenv/factory-pane.sh`
   from the statuslantern checkout, so that script changes with the repository.
   For an account other than `-`, it first exports the account's token as
-  `CLAUDE_CODE_OAUTH_TOKEN` and refuses to start when the token file is missing
-  or holds only white space, so an agent in a worktree at an older revision gets
-  the token too.
+  `CLAUDE_CODE_OAUTH_TOKEN` and refuses to start when the token file is missing,
+  is no regular file or holds only white space, so an agent in a worktree at an
+  older revision gets the token too, and a FIFO in its place cannot block the
+  start.
 - The tokens, the clone and the SigNoz key of `sl-factory` are state, not
   configuration. Statuslantern's `docs/agents/factory.md`, Run user, lists them.
 
