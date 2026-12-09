@@ -186,6 +186,10 @@
       url = "github:warpdotdev/common-skills";
       flake = false;
     };
+    update-canary = {
+      url = "github:OmerFarukOruc/nixos-config/update-canary";
+      flake = false;
+    };
   };
 
   outputs =
@@ -209,6 +213,9 @@
           inherit inputs;
           host = inventory.nixosConfigurations.nixos-rog;
         }
-        // import ./ci/patches.nix { inherit (inventory) nixosConfigurations; };
+        // import ./ci/patches.nix {
+          inherit (inventory) nixosConfigurations;
+          inherit (inputs) update-canary;
+        };
     };
 }

@@ -1,0 +1,9 @@
+--- a/canary.txt
++++ b/canary.txt
+@@ -4,5 +4,5 @@
+ how to break the patch on purpose to test the update-held loop.
+ 
+ line: one
+-value: upstream
++value: patched
+ line: two

@@ -1,4 +1,4 @@
-{ nixosConfigurations }:
+{ nixosConfigurations, update-canary }:
 let
   rog = nixosConfigurations.nixos-rog.pkgs;
   inherit (rog) lib;
@@ -14,6 +14,11 @@ let
       sunshine
       ;
     vscode = nixosConfigurations.nixos-rog.config.home-manager.users.oruc.programs.vscode.package;
+    update-canary = rog.stdenvNoCC.mkDerivation {
+      name = "update-canary";
+      src = update-canary;
+      patches = [ ./canary.patch ];
+    };
   };
   fixedUp = {
     proton-ge-bin = rog.proton-ge-bin.steamcompattool;

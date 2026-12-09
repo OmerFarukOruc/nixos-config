@@ -632,6 +632,7 @@
         "stay-green": "stay-green",
         "superwhisper": "superwhisper",
         "tinted-vscode": "tinted-vscode",
+        "update-canary": "update-canary",
         "vscode-vibrancy": "vscode-vibrancy",
         "warm-burnout": "warm-burnout"
       }
@@ -1099,6 +1100,23 @@
         "owner": "tinted-theming",
         "repo": "tinted-vscode",
         "rev": "3beb4614b6eea1ce60524a404977ee16ff931bfb",
+        "type": "github"
+      }
+    },
+    "update-canary": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796833685,
+        "narHash": "sha256-wY6dCAkIE1OVQm7Fckxaqq8c7rJJ6PA7G2b26gp7sXo=",
+        "owner": "OmerFarukOruc",
+        "repo": "nixos-config",
+        "rev": "3ec4363f0f601996476bc68342f00e09c053b3ea",
+        "type": "github"
+      },
+      "original": {
+        "owner": "OmerFarukOruc",
+        "ref": "update-canary",
+        "repo": "nixos-config",
         "type": "github"
       }
     },
