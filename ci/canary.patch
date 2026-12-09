@@ -3,7 +3,7 @@
 @@ -4,5 +4,5 @@
  how to break the patch on purpose to test the update-held loop.
  
- line: one
+ line: one, changed 2026-12-09T17:08:17Z
 -value: upstream
 +value: patched
  line: two
