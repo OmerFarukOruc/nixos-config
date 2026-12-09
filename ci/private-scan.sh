@@ -47,6 +47,6 @@ git -c core.quotePath=false log --text -p --diff-merges=first-parent --format='c
     }
     END { exit failed }
   ' || {
-  echo "private-scan: replace each value with a placeholder such as <tailnet-name> and rewrite those commits, because a pushed commit stays public" >&2
-  exit 1
-}
+    echo "private-scan: replace each value with a placeholder such as <tailnet-name> and rewrite those commits, because a pushed commit stays public" >&2
+    exit 1
+  }

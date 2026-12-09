@@ -151,9 +151,9 @@ depsbun=$(attr passthru.depsBun)
 if [[ -n $depsbun ]]; then
   bunv=$(nix eval --raw --impure --expr \
     "(builtins.getFlake \"path:$root\").inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}.bun.version") || {
-    echo "could not read the bun version of nixpkgs" >&2
-    exit 1
-  }
+      echo "could not read the bun version of nixpkgs" >&2
+      exit 1
+    }
 fi
 [[ $latest == "$current" && $newbuild == "$build" && ${depsbun:-} == "${bunv:-}" ]] && exit 0
 

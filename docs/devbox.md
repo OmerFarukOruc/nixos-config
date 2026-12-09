@@ -1295,9 +1295,8 @@ that give a graphical user fonts, a browser and the keyboard layout to apply
   without an H.264 encoder; xrdp's own `gfx.toml` then prefers H.264, and a
   client that asks for it (FreeRDP's `/gfx:AVC420`) gets it.
 - **Keyboard.** The session takes the keyboard layout that the client sends
-  with the login. xrdp 0.10.6.1 has no map for the Turkish Q layout, so
-  `overlays/xrdp.nix` adds the two patches from xrdp's v0.10 branch that map
-  it to X's `tr`.
+  with the login. Since 0.10.7, xrdp maps the Turkish Q layout (RDP layout
+  0x041F) to X's `tr`.
 - **Session bus.** The session runs under `dbus-run-session`. sesman starts a
   second session for omer when a client asks for another color depth
   (`Policy=Default` in its `sesman.ini`), and a second `xfce4-session` on
@@ -1527,8 +1526,7 @@ off to a desktop's daemon stops as `inactive` and leaves both lists empty
   orders; Caddy down after a renewal shows it.
 - **The streamed desktop.** H.264 from xrdp (`overlays/xrdp.nix`), the `tr`
   layout, the reconnect to the same session, and the desktop that starts only
-  at the first login show at the next RDP login. A patch that stops applying
-  fails the build.
+  at the first login show at the next RDP login.
 - **The hourly install.** `nixos-upgrade.service` switches with no rollback
   timer, session check or SSH check, so a unit that fails after its switch
   stays failed.

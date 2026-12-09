@@ -37,8 +37,8 @@ cleanup() {
   if [[ -d "$dir/opencode" ]]; then
     (cd "$dir" && OPENCODE_CONFIG_DIR="$dir/opencode" opencode session list --standalone --format json 2>/dev/null) |
       jq -r '.[].id' 2>/dev/null | while IFS= read -r sid; do
-      (cd "$dir" && OPENCODE_CONFIG_DIR="$dir/opencode" opencode session delete "$sid" >/dev/null 2>&1)
-    done
+        (cd "$dir" && OPENCODE_CONFIG_DIR="$dir/opencode" opencode session delete "$sid" >/dev/null 2>&1)
+      done
   fi
   if ((ok)); then
     rm -rf "$dir" "${HOME:?}/.claude/projects/$(tr '/.' '--' <<<"$dir")"

@@ -4,7 +4,7 @@ if [[ -n $nvidia_dev ]]; then
   outputs=()
   for connector in "/sys/bus/pci/devices/$nvidia_dev"/drm/card*/card*-*; do
     [[ $(cat "$connector/status" 2>/dev/null) == connected &&
-    $(cat "$connector/enabled" 2>/dev/null) == enabled ]] || continue
+      $(cat "$connector/enabled" 2>/dev/null) == enabled ]] || continue
     name=${connector##*/}
     outputs+=("${name#card*-}")
   done

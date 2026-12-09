@@ -3,7 +3,6 @@ let
   rog = nixosConfigurations.nixos-rog.pkgs;
   inherit (rog) lib;
   patched = {
-    xrdp = nixosConfigurations.devbox.pkgs.xrdp;
     graphics = nixosConfigurations.nixos-rog.config.hardware.nvidia.package.open;
     inherit (rog.kdePackages) ksystemstats;
     inherit (rog)

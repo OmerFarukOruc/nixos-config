@@ -162,20 +162,20 @@ box_browser_host() {
   }
   jq -e '.displayCommand | contains(" -localhost ") and contains(" -nolisten tcp ") and contains(" -SecurityTypes None")' \
     <<<"$record" >/dev/null || {
-    echo "$host: the box display no longer runs Xvnc as -localhost and -nolisten tcp with -SecurityTypes None." >&2
-    return 1
-  }
+      echo "$host: the box display no longer runs Xvnc as -localhost and -nolisten tcp with -SecurityTypes None." >&2
+      return 1
+    }
   jq -e '(.displayCommand | capture(" (?<display>:[0-9]+) -auth (?<auth>[^ ]+) ")) as $x
     | .browserEnvironment | .DISPLAY == $x.display and .XAUTHORITY == $x.auth' \
     <<<"$record" >/dev/null || {
-    echo "$host: box-browser.service does not use the display and the -auth file of box-display, so under Plasma it reads KDE's xauth file and cannot open the display." >&2
-    return 1
-  }
+      echo "$host: box-browser.service does not use the display and the -auth file of box-display, so under Plasma it reads KDE's xauth file and cannot open the display." >&2
+      return 1
+    }
   jq -e '.browserTargets == [if .desktop then "graphical-session.target" else "default.target" end]' \
     <<<"$record" >/dev/null || {
-    echo "$host: box-browser.service must start with the desktop session on a host that has one, and at boot on one without." >&2
-    return 1
-  }
+      echo "$host: box-browser.service must start with the desktop session on a host that has one, and at boot on one without." >&2
+      return 1
+    }
   jq -e 'if .plasma then
       (.browserCommand | test("(^| )--password-store=kwallet6( |$)")) and (.browserPreStart | contains("box-browser-wallet-open"))
     else
@@ -195,9 +195,9 @@ box_browser_host() {
     | (map("grok-bot-box-" + .) | sort) == ($ARGS.named.bots | keys)
       and all(.[]; . as $a | ["display", "wm", "box", "idle"] | all(.[]; . as $kind | $units | index("grok-bot-\($kind)-\($a)") != null))' \
     --argjson bots "$(jq -c '.grokBots' <<<"$record")" <<<"$record" >/dev/null || {
-    echo "$host: a host with features.grokBotBox must have the display, window manager, app and idle check unit of each account in nixosModules/grok-bot-accounts.nix, and no other Grok Bot app unit." >&2
-    return 1
-  }
+      echo "$host: a host with features.grokBotBox must have the display, window manager, app and idle check unit of each account in nixosModules/grok-bot-accounts.nix, and no other Grok Bot app unit." >&2
+      return 1
+    }
   jq -e '.ownerLoopbackPorts as $owned | (.grokBots | length) as $units
     | [.grokBots[]
         | (.command | capture("--remote-debugging-port=(?<port>[0-9]+)") | .port | tonumber) as $port
@@ -212,9 +212,9 @@ box_browser_host() {
     | length == $units and all(.guarded) and ([.[] | .port, .vnc] | unique | length) == 2 * length
       and (map(.profile) | unique | length) == length and (map(.display) | unique | length) == length' \
     <<<"$record" >/dev/null || {
-    echo "$host: each Grok Bot unit must run on an Xvnc display of its own that is -localhost and -nolisten tcp with -SecurityTypes None, keep DevTools on 127.0.0.1, name its VNC and DevTools ports in oruc.ownerLoopbackPorts and its DevTools port in its /etc/grok-bot-box file, keep a profile folder of its own, start on demand, with no unit or timer of its account wanted by a target, and want its idle timer, which stops with its display." >&2
-    return 1
-  }
+      echo "$host: each Grok Bot unit must run on an Xvnc display of its own that is -localhost and -nolisten tcp with -SecurityTypes None, keep DevTools on 127.0.0.1, name its VNC and DevTools ports in oruc.ownerLoopbackPorts and its DevTools port in its /etc/grok-bot-box file, keep a profile folder of its own, start on demand, with no unit or timer of its account wanted by a target, and want its idle timer, which stops with its display." >&2
+      return 1
+    }
 }
 
 server_record() {
@@ -229,9 +229,9 @@ server_record() {
     and .sshPorts == [2222] and .sshListenAddresses == [] and .sshAuthentication == "publickey"
     and .udpPorts == [.tailscalePort]' \
     <<<"$out" >/dev/null || {
-    echo "The server record's access setup changed: $(jq -c .access <<<"$out")" >&2
-    return 1
-  }
+      echo "The server record's access setup changed: $(jq -c .access <<<"$out")" >&2
+      return 1
+    }
   jq -e '.firewallVariantsNotFailing == []' <<<"$out" >/dev/null || {
     echo "The Tailscale-only firewall assertion does not fail for these firewall variants: $(jq -c .firewallVariantsNotFailing <<<"$out")" >&2
     return 1
@@ -239,28 +239,28 @@ server_record() {
   jq -e '.boot | .enable and .efiSupport and .biosSupport and .biosDevice == "/dev/vda"
     and (.canTouchEfiVariables | not) and .efiInstallAsRemovable and .additionalFiles == {}' \
     <<<"$out" >/dev/null || {
-    echo "The server record's boot loader does not follow its record: $(jq -c .boot <<<"$out")" >&2
-    return 1
-  }
+      echo "The server record's boot loader does not follow its record: $(jq -c .boot <<<"$out")" >&2
+      return 1
+    }
   jq -e '.limineHosts | (keys | contains(["nixos-desktop", "nixos-rog"]))
     and all(.[]; (.efiInstallAsRemovable | not) and .fallbackCopy)' \
     <<<"$out" >/dev/null || {
-    echo "A Limine host lost the fallback copy of its EFI binary: $(jq -c .limineHosts <<<"$out")" >&2
-    return 1
-  }
+      echo "A Limine host lost the fallback copy of its EFI binary: $(jq -c .limineHosts <<<"$out")" >&2
+      return 1
+    }
   jq -e '.limineHosts | .["nixos-desktop"].secureBoot and all(.[]; .secureBoot == .signingKeyCheck)' \
     <<<"$out" >/dev/null || {
-    echo "The firmware of nixos-desktop refuses an unsigned Limine, so its record sets secureBoot, and a secureBoot host checks its signing key before an install: $(jq -c .limineHosts <<<"$out")" >&2
-    return 1
-  }
+      echo "The firmware of nixos-desktop refuses an unsigned Limine, so its record sets secureBoot, and a secureBoot host checks its signing key before an install: $(jq -c .limineHosts <<<"$out")" >&2
+      return 1
+    }
   jq -e '.streamed | .accepted and .workstationAccepted
     and ([.workstation | to_entries[] | select(.value) | .key] | sort)
       == ["browserCertificates", "browserVariable", "desktopPackages", "fontconfig", "mimeApps", "xkbLayout"]
     and (.desktop | .xrdp and (.xserver | not) and (.screensaver | not) and .keyboardLayout == "tr")' \
     <<<"$out" >/dev/null || {
-    echo "The server record with a streamed desktop changed: $(jq -c .streamed <<<"$out")" >&2
-    return 1
-  }
+      echo "The server record with a streamed desktop changed: $(jq -c .streamed <<<"$out")" >&2
+      return 1
+    }
   jq -e '.accepted' <<<"$out" >/dev/null || {
     echo "The schema rejects the server record itself, so the rejection checks below prove nothing." >&2
     return 1
