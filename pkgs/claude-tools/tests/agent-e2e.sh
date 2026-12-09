@@ -247,7 +247,7 @@ if foreign_available; then
   wait_for 15 agent_gone "$foreign" || fail "the agent of another user is still listed after agent stop"
   [[ -z "$(foreign_pids)" ]] || fail "a claude process of sl-factory survived agent stop"
 else
-  echo "step 12: skipped, sl-factory has no account folder or omer cannot sudo to it on this host"
+  echo "step 12: skipped, sl-factory has no account folder with a factory token or omer cannot sudo to it on this host"
 fi
 
 refused() {

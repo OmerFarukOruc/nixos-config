@@ -913,7 +913,8 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
 - Packages: `devenv`, `git`, `jq`, `openssh`, Claude Code (`pkgs/claude-code.nix`),
   Codex (llm-agents' package) and the Grok Build CLI (`pkgs/grok-build-cli.nix`),
   the same packages omer's profile takes,
-  and the reviewer's four tools (Reviewer, below).
+  and the commands the `code-reviewer` agent calls (Claude Code configuration,
+  below).
 - Sudo: `omer` may run any command as `sl-factory` without a password. The rule
   gives no passwordless access as another user, and omer's wheel access still
   asks for his password. `sl-factory` cannot run `sudo` at all
@@ -929,48 +930,43 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
   scope and closes its workspace when a run ends (Statuslantern
   `docs/agents/factory.md`, Run user). The boot check asserts the sysctl and the
   sudoers line.
-- Reviewer: `machines/devbox/factory-agent-files.nix` links the `code-reviewer`
-  and `comment-sicko` agents and the `ub-mode` and
-  `thermo-nuclear-code-quality-review` skills into `~/.claude` and into each
-  account folder in its `accounts` list, and `core.md`,
-  `testing-discipline.md`, `flaky-load.md`, `engineering.md` and `reviews.md` into
-  `~/.claude/shared`, which are the files the reviewer reads. `agents`,
-  `skills` and `shared` are whole links to a read-only store path, so no run
-  plants an agent or a skill that stays, and
-  tmpfiles replaces a real folder put there at the next boot or switch. An
-  edit to these files reaches the user at devbox's next upgrade, unlike omer's
-  live links (`agents/README.md`). The user's profile holds `codex-ask`,
-  `wait-exit`, `sandbox-run`, `dryer`, `review-slices` and `removed-defs`, the
-  commands the reviewer's definition calls, Codex is logged in, so the second pass
-  runs, and `/tmp/agents` is mode 1733, owned by omer, with the default ACL
-  `other::---`, so `sl-factory` can make its scratch folder there but cannot
-  list the folder, and no folder that omer or `sl-factory` makes there is
-  readable by the other users whatever their umask. Statuslantern's
-  `factory-run` lands a fix only when the run's account folder holds
-  `agents/code-reviewer.md` (`docs/agents/factory.md`). The boot check asserts
-  the links, the commands, the scratch folder and that `sl-factory` cannot read
-  a folder omer makes there.
-- Usage: `claude-tools` finds an account only as a folder `~/.claude-<name>`
-  that holds a `.claude-profile` file, so `factory-agent-files.nix` links each
-  `~/.claude-accounts/<name>` as `~/.claude-<name>` and makes that file.
-  `claude-tools-usage-factory.timer` runs `claude-tools usage --quiet` as
-  `sl-factory` every 10 minutes. The unit passes the `claude-tools-accounts`
-  secret as a systemd credential (`LoadCredential`), and its `ExecStartPre`,
-  also running as `sl-factory`, writes `~/.config/claude-tools/accounts.json`
-  from it without `remote_hosts`, because `sl-factory` has no ssh key for the
-  other devices. Root writes nothing into that home, so a link planted there
-  cannot redirect a root write. The cache `~/.cache/claude-tools/usage.json` then holds the
-  logins of the accounts the factory's agents use, which `omer`'s own cache
-  does not. The timer shares `.credentials.json` with a running agent, and
-  `claude-tools` only reads it (`pkgs/claude-tools/src/claude_tools/usage.py`,
-  `oauth`): `api_usage` sends the access token to the usage endpoint while it
-  is valid for more than 300 s, and otherwise, or on a 401, `renew` runs
-  `claude -p /usage` with the account's `CLAUDE_CONFIG_DIR`, which sends no
-  model request, so Claude Code refreshes the token and writes the file
-  itself, as it does for the agent's own turn. `probe`, a one-turn `claude -p`
-  on haiku, runs only when the token is still not valid after that.
-  Statuslantern's `factory-run` reads the cache with
-  `sudo -u sl-factory claude-tools usage --order --cached`.
+- Claude Code configuration: `machines/devbox/factory-agent-files.nix` gives the
+  user omer's Claude Code setup from the same sources as omer's Home Manager
+  configuration. It links `settings.json`, `CLAUDE.md`, `rules`, `agents` and
+  `skills` into `~/.claude` and into each account folder in its `accounts`
+  list, and `shared`, `reference`, `hooks` and `infisical.md` into
+  `~/.claude`. `settings.json` is omer's merged
+  `programs.claude-code.settings` without `statusLine` and without the
+  `stop-sound.sh` and `rotate-on-limit` hooks, which belong to a desktop
+  session, with `theme` set so a new account folder starts without the theme
+  question, `CLAUDE_ENV_FILE` pointed at the user's own `hooks` link and
+  `CLAUDE_CODE_PLUGIN_DIRS` at a store copy of `agents/claude/mods`, because
+  the user cannot read omer's home. `skills` holds every skill omer's
+  profile links, the own ones from `agents/skills`. Every link points to a
+  read-only store path, so no run plants an agent, a skill or a hook that
+  stays, and tmpfiles replaces a real file or folder put there at the next boot
+  or switch. An edit to these files reaches the user at devbox's next upgrade,
+  unlike omer's live links (`agents/README.md`). The user's profile holds
+  `codex-ask`, `wait-exit`, `sandbox-run`, `dryer`, `review-slices` and
+  `removed-defs`, the commands the `code-reviewer` agent's definition calls,
+  Codex is logged in, so its second pass runs, and `/tmp/agents` is mode 1733,
+  owned by omer, with the default ACL `other::---`, so `sl-factory` can make
+  its scratch folder there but cannot list the folder, and no folder that omer
+  or `sl-factory` makes there is readable by the other users whatever their
+  umask. Statuslantern's `factory-run` lands a fix only when the run's account
+  folder holds `agents/code-reviewer.md` (`docs/agents/factory.md`). The boot
+  check asserts the links, the settings without the desktop hooks, the
+  commands, the scratch folder and that `sl-factory` cannot read a folder omer
+  makes there.
+- Logins: each account runs on a token from `claude setup-token`, stored in
+  `~/.config/claude-tokens/<account>` (mode 600, in a folder of mode 700 that
+  tmpfiles makes), which Statuslantern's `factory-pane` exports as
+  `CLAUDE_CODE_OAUTH_TOKEN`. Such a token lasts a year and needs no refresh,
+  while a browser login of `sl-factory` ended after 3 to 26 days. The token
+  cannot read the usage endpoint, so `factory-run` picks the account from
+  omer's own cache, `claude-tools usage --order --cached`, because usage limits
+  belong to the account, and skips an account that has no token
+  (Statuslantern `docs/agents/factory.md`, Run user).
 - Lingering: `linger = true` keeps the user manager of `sl-factory` running
   without a login, because Statuslantern's `agent-start` runs each agent in its
   own user scope, `factory-agent-<agent name>.scope`, and stopping one scope
@@ -1013,7 +1009,7 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
   desktop session puts another `XAUTHORITY` into the user manager's environment.
 - `factory-pane` is a stub that runs `<worktree>/nix/devenv/factory-pane.sh`
   from the statuslantern checkout, so that script changes with the repository.
-- The logins, the clone and the SigNoz key of `sl-factory` are state, not
+- The tokens, the clone and the SigNoz key of `sl-factory` are state, not
   configuration. Statuslantern's `docs/agents/factory.md`, Run user, lists them.
 
 ## CLIProxyAPI

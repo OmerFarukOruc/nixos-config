@@ -3,7 +3,7 @@ foreign_available() {
   sudo -n -u sl-factory true 2>/dev/null && [[ -n "$(foreign_account)" ]]
 }
 foreign_account() {
-  sudo -n -u sl-factory sh -c 'for d in "$HOME"/.claude-accounts/*/; do [ -f "$d.claude.json" ] && [ -s "$d.credentials.json" ] && basename "$d" && break; done' 2>/dev/null
+  sudo -n -u sl-factory sh -c 'for t in "$HOME"/.config/claude-tokens/*; do [ -s "$t" ] && [ -d "$HOME/.claude-accounts/${t##*/}" ] && basename "$t" && break; done' 2>/dev/null
 }
 foreign_sid=""
 foreign_pids() {
@@ -20,8 +20,11 @@ start_foreign_agent() {
 account=$1
 shift
 config=$HOME/.claude-accounts/$account/.claude.json
-jq '.projects[env.HOME].hasTrustDialogAccepted = true' "$config" >"$config.new" && mv "$config.new" "$config"
+[ -s "$config" ] || echo '{}' >"$config"
+jq '.hasCompletedOnboarding = true | .projects[env.HOME].hasTrustDialogAccepted = true' "$config" >"$config.new" && mv "$config.new" "$config"
 export CLAUDE_CONFIG_DIR=$HOME/.claude-accounts/$account
+CLAUDE_CODE_OAUTH_TOKEN=$(<"$HOME/.config/claude-tokens/$account")
+export CLAUDE_CODE_OAUTH_TOKEN
 exec claude "$@"
 RUN
   printf '%s\n' '#!/usr/bin/env bash' "exec sudo -n -u sl-factory -i bash $shim/as-sl-factory.sh $account \"\$@\"" >"$shim/claude"

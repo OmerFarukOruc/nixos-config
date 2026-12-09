@@ -512,7 +512,7 @@ if foreign_available; then
   [[ "$(foreign_pids)" == "$foreign_start_pids" ]] || fail "switch restarted the agent of another user: $out"
   echo "agent of another user: scan, resume and switch leave it running and unrecorded"
 else
-  echo "agent of another user: skipped, sl-factory has no account folder or omer cannot sudo to it on this host"
+  echo "agent of another user: skipped, sl-factory has no account folder with a factory token or omer cannot sudo to it on this host"
 fi
 ok=1
 echo PASS

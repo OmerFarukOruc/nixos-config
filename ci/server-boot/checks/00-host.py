@@ -62,14 +62,15 @@ machine.succeed(f"runuser -u {BOX_USER} -- bash -c 'umask 022 && mkdir /tmp/agen
 machine.succeed("test $(( $(stat -c %a /tmp/agents/box-probe) % 10 )) = 0")
 machine.fail("runuser -u sl-factory -- cat /tmp/agents/box-probe/note")
 machine.succeed(f"runuser -u {BOX_USER} -- ls /tmp/agents | grep -Fx box-probe")
-for name in FACTORY_ACCOUNTS:
-    machine.succeed(f"test -f /home/sl-factory/.claude-{name}/.claude-profile")
-machine.succeed("systemctl list-timers claude-tools-usage-factory.timer | grep -F claude-tools-usage-factory.timer")
-machine.succeed("systemctl start claude-tools-usage-factory.service")
-machine.succeed("test $(stat -c %U:%a /home/sl-factory/.config/claude-tools/accounts.json) = sl-factory:600")
-machine.fail("grep -F remote_hosts /home/sl-factory/.config/claude-tools/accounts.json")
-for name in FACTORY_ACCOUNTS:
-    machine.succeed(f"grep -F '\"{name}\"' /home/sl-factory/.cache/claude-tools/usage.json")
+for config_dir in ["/home/sl-factory/.claude", *(f"/home/sl-factory/.claude-accounts/{name}" for name in FACTORY_ACCOUNTS)]:
+    for config_file in ["settings.json", "CLAUDE.md", "rules/voice.md"]:
+        machine.succeed(f"runuser -u sl-factory -- test -s {config_dir}/{config_file}")
+    machine.succeed(f"runuser -u sl-factory -- grep -F bash-guard.py {config_dir}/settings.json")
+    for desktop_only in ["statusLine", "stop-sound.sh", "rotate-on-limit", "/home/omer"]:
+        machine.fail(f"grep -F {desktop_only} {config_dir}/settings.json")
+for home_file in ["hooks/bash-guard.py", "hooks/bash-env.sh", "infisical.md", "reference"]:
+    machine.succeed(f"runuser -u sl-factory -- test -e /home/sl-factory/.claude/{home_file}")
+machine.succeed("test $(stat -c %U:%a /home/sl-factory/.config/claude-tokens) = sl-factory:700")
 machine.succeed("test $(sysctl -n dev.tty.legacy_tiocsti) = 0")
 machine.succeed(f"sudo -l -U {BOX_USER} | grep -F -e 'Defaults>sl-factory' | grep -F -e '!use_pty'")
 machine.fail(f"sudo -l -U {BOX_USER} | sed -n '/^Matching Defaults/,/^$/p' | grep -F -e use_pty")

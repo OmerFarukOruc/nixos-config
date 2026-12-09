@@ -14,43 +14,81 @@ let
     "work2"
     "work2-team"
   ];
-  upstreamSkills = config.home-manager.users.${config.oruc.machine.user}.oruc.agents.upstreamSkills;
-  files = pkgs.linkFarm "sl-factory-claude-files" [
+  omer = config.home-manager.users.${config.oruc.machine.user};
+  ownSkills = builtins.readDir ../../agents/skills;
+  skillName = lib.removePrefix ".claude/skills/";
+  skillSource =
+    name: file: if ownSkills ? ${name} then ../../agents/skills + "/${name}" else file.source;
+  skills = pkgs.linkFarm "sl-factory-claude-skills" (
+    lib.mapAttrsToList (key: file: {
+      name = skillName key;
+      path = skillSource (skillName key) file;
+    }) (lib.filterAttrs (key: _: lib.hasPrefix ".claude/skills/" key) omer.home.file)
+  );
+  desktopHooks = [
+    "stop-sound.sh"
+    "rotate-on-limit"
+  ];
+  isFactoryHook = hook: !lib.any (name: lib.hasInfix name (hook.command or "")) desktopHooks;
+  factoryHooks = lib.filterAttrs (_: groups: groups != [ ]) (
+    lib.mapAttrs (
+      _: groups:
+      lib.filter (group: group.hooks != [ ]) (
+        map (group: group // { hooks = lib.filter isFactoryHook (group.hooks or [ ]); }) groups
+      )
+    ) omer.programs.claude-code.settings.hooks
+  );
+  omerSettings = omer.programs.claude-code.settings;
+  settings = (pkgs.formats.json { }).generate "sl-factory-claude-settings.json" (
+    removeAttrs omerSettings [ "statusLine" ]
+    // {
+      "$schema" = "https://json.schemastore.org/claude-code-settings.json";
+      theme = "dark";
+      hooks = factoryHooks;
+      env = omerSettings.env // {
+        CLAUDE_ENV_FILE = "${home}/.claude/hooks/bash-env.sh";
+        CLAUDE_CODE_PLUGIN_DIRS = "${../../agents/claude/mods}";
+      };
+    }
+  );
+  accountFiles = pkgs.linkFarm "sl-factory-claude-files" [
     {
-      name = "agents/code-reviewer.md";
-      path = ../../agents/claude/agents/code-reviewer.md;
+      name = "settings.json";
+      path = settings;
     }
     {
-      name = "agents/comment-sicko.md";
-      path = ../../agents/claude/agents/comment-sicko.md;
+      name = "CLAUDE.md";
+      path = ../../agents/claude/CLAUDE.md;
     }
     {
-      name = "skills/ub-mode";
-      path = "${upstreamSkills}/ub-mode";
+      name = "rules";
+      path = ../../agents/claude/rules;
     }
     {
-      name = "skills/thermo-nuclear-code-quality-review";
-      path = ../../agents/skills/thermo-nuclear-code-quality-review;
+      name = "agents";
+      path = ../../agents/claude/agents;
     }
     {
-      name = "shared/core.md";
-      path = ../../agents/shared/core.md;
+      name = "skills";
+      path = skills;
+    }
+  ];
+  homeFiles = pkgs.linkFarm "sl-factory-claude-home-files" [
+    {
+      name = "shared";
+      path = ../../agents/shared;
     }
     {
-      name = "shared/testing-discipline.md";
-      path = ../../agents/shared/testing-discipline.md;
+      name = "reference";
+      path = ../../agents/reference;
     }
     {
-      name = "shared/flaky-load.md";
-      path = ../../agents/shared/flaky-load.md;
+      name = "hooks";
+      path = ../../agents/claude/hooks;
     }
     {
-      name = "shared/engineering.md";
-      path = ../../agents/shared/engineering.md;
-    }
-    {
-      name = "shared/reviews.md";
-      path = ../../agents/shared/reviews.md;
+      name = "infisical.md";
+      path = ../../agents/infisical.md;
     }
   ];
   agentTools = pkgs.callPackage ../../pkgs/agent-tools.nix { };
@@ -70,16 +108,6 @@ let
       ]
   );
   link = path: target: "L+ ${path} - - - - ${target}";
-  claudeTools = pkgs.callPackage ../../pkgs/claude-tools.nix { };
-  toolsData = "${home}/.config/claude-tools";
-  accountsFile = config.sops.secrets.claude-tools-accounts.path;
-  writeAccounts = pkgs.writeShellScript "sl-factory-claude-tools-accounts" ''
-    set -euo pipefail
-    umask 077
-    mkdir -p ${toolsData}
-    ${pkgs.jq}/bin/jq 'del(.remote_hosts?)' "$CREDENTIALS_DIRECTORY/accounts.json" >${toolsData}/accounts.json.new
-    mv ${toolsData}/accounts.json.new ${toolsData}/accounts.json
-  '';
   configDirs = [ "${home}/.claude" ] ++ map (name: "${home}/.claude-accounts/${name}") accounts;
 in
 {
@@ -87,37 +115,21 @@ in
 
   systemd.tmpfiles.rules =
     map (dir: "d ${dir} 0755 ${user} ${user} -") ([ "${home}/.claude-accounts" ] ++ configDirs)
-    ++ lib.concatMap (dir: [
-      (link "${dir}/agents" "${files}/agents")
-      (link "${dir}/skills" "${files}/skills")
-    ]) configDirs
-    ++ [ (link "${home}/.claude/shared" "${files}/shared") ]
-    ++ lib.concatMap (name: [
-      (link "${home}/.claude-${name}" ".claude-accounts/${name}")
-      "f ${home}/.claude-accounts/${name}/.claude-profile 0644 ${user} ${user} -"
-    ]) accounts;
-
-  systemd.services.claude-tools-usage-factory = {
-    description = "Read the usage limits and login state of the Claude Code accounts of ${user}";
-    unitConfig.ConditionPathExists = accountsFile;
-    path = config.users.users.${user}.packages ++ [ pkgs.util-linux ];
-    serviceConfig = {
-      Type = "oneshot";
-      User = user;
-      LoadCredential = "accounts.json:${accountsFile}";
-      ExecStartPre = "${writeAccounts}";
-      ExecStart = "${claudeTools}/bin/claude-tools usage --quiet";
-      TimeoutStartSec = "15min";
-    };
-  };
-
-  systemd.timers.claude-tools-usage-factory = {
-    description = "Read Claude Code account usage of ${user} every 10 minutes";
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnCalendar = "*:0/10";
-      RandomizedDelaySec = "30s";
-      OnStartupSec = "1min";
-    };
-  };
+    ++ [ "d ${home}/.config/claude-tokens 0700 ${user} ${user} -" ]
+    ++ lib.concatMap (
+      dir:
+      map (name: link "${dir}/${name}" "${accountFiles}/${name}") [
+        "settings.json"
+        "CLAUDE.md"
+        "rules"
+        "agents"
+        "skills"
+      ]
+    ) configDirs
+    ++ map (name: link "${home}/.claude/${name}" "${homeFiles}/${name}") [
+      "shared"
+      "reference"
+      "hooks"
+      "infisical.md"
+    ];
 }
