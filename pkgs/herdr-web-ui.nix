@@ -9,12 +9,12 @@
   makeWrapper,
 }:
 let
-  version = "0.5.15";
+  version = "0.5.16";
   src = fetchFromGitHub {
     owner = "devswha";
     repo = "ovis";
     tag = "v${version}";
-    hash = "sha256-Adp867K5Oq8Oj9peNYTr+K2qwSTvEfdFiSxgFO5ozo8=";
+    hash = "sha256-CXz6TYx2MpXuIFHp59fdqCnbFFVQcr0CDTAoYY0EEsM=";
   };
   deps = stdenvNoCC.mkDerivation {
     pname = "herdr-web-ui-deps";
@@ -29,7 +29,7 @@ let
     dontFixup = true;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-ROYzwjzx7xV+f0r8QvLYOStTkl/qS2tFWKWkJuc6eu8=";
+    outputHash = "sha256-6mvNK9FHe9UnR49qeC8ThfpGcRTRRDSv9FEwOQiOYYs=";
   };
   crate =
     {
