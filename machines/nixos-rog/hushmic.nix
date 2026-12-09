@@ -108,6 +108,7 @@ in
     Unit = {
       Description = "Point HushMic at the AirPods microphone while a bud is in an ear";
       After = [
+        "graphical-session.target"
         "hushmic.service"
         "podsd.service"
       ];
