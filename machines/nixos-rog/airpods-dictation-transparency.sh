@@ -20,6 +20,7 @@ switch() {
     echo "recording: transparency (was ${names[now]})"
   else
     rm -f "$debt"
+    echo "recording: pods refused transparency, mode stays ${names[now]}"
   fi
 }
 
