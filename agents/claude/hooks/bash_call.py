@@ -4,8 +4,10 @@
 asks for a reading and holds the hook's `cwd`, `agent_id`, and `run_in_background`. A Call's `commands` are every
 command the call runs, nested ones included; its `top_level` commands are those the string itself runs, with their
 pipes and separators. A Command gives the words bash passes it, its program, its git options and the directory its git
-invocation works in, and its ssh parts. A Call also finds the files that a word names, with the variables and `cd`
-targets of its commands. `commands_of(text)` reads plain text, such as a here-doc body, as commands.
+invocation works in, its ssh parts, and where its standard output goes: the targets of its redirections, the next
+stage of the pipe it feeds, the groups around it, and the command that takes the substitution it runs in. A Call also
+finds the files that a word names, with the variables and `cd` targets of its commands. `commands_of(text)` reads
+plain text, such as a here-doc body, as commands.
 
 `deadline` is a time.monotonic() value that every check keeps to, because the hook must answer before Claude Code kills
 it at its timeout; a check that cannot finish by then gives up its look, and the dispatcher still prints the reasons it
@@ -23,6 +25,7 @@ import time
 from bash_segments import (
     BACKGROUND_AFTER,
     CLOSERS,
+    OPENERS,
     SHELLS,
     Operator,
     Position,
@@ -33,6 +36,7 @@ from bash_segments import (
     runners,
     segments,
     ssh_parts,
+    stdout_targets,
     top_level,
 )
 from checkouts import git
@@ -59,6 +63,13 @@ CREATORS = {"mkdir", "cp", "mv", "rsync", "install", "ln", "tar"}
 GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"}
 AND_GAP = re.compile(r"(?:\s|\\\n)*&&(?:\s|\\\n)*")
 PIPE_GAP = re.compile(r"(?:\s|\\\n)*\|(?:\s|\\\n)*")
+STAGE_GAP = re.compile(r"(?:[ \t\r]|\\\n)*\|(?![|&])(?:\s|\\\n|\()*")
+
+
+def _unquoted(text):
+    """text without quote characters and with each run of blanks as one space, to compare a command's words with the
+    text of a substitution that holds them."""
+    return " ".join(text.replace('"', "").replace("'", "").split())
 
 
 def _expand(word, env):
@@ -398,6 +409,57 @@ class Command:
                 and self._words[k + 1] is not None]
 
     @functools.cached_property
+    def stdout_redirects(self):
+        return stdout_targets(self._tokens, self._words)
+
+    @functools.cached_property
+    def next_stage(self):
+        """The command that the pipe right after this command feeds, or None when no pipe follows. A pipe into a group
+        or a `( ... )` feeds its first command."""
+        call = self._call
+        gap = STAGE_GAP.match(call.command, self._span[1])
+        return next(iter(call._starts.get(gap.end(), ())), None) if gap else None
+
+    @functools.cached_property
+    def sink(self):
+        """(targets, stage) where this command's standard output goes: the targets of the innermost redirection of the
+        command or of a group around it, or else the stage that the pipe after the command or after a group around it
+        feeds; ([], None) when it reaches neither."""
+        if self.stdout_redirects:
+            return self.stdout_redirects, None
+        if self.next_stage is not None:
+            return [], self.next_stage
+        for closer in self._call._group_closers(self._span):
+            if closer.stdout_redirects:
+                return closer.stdout_redirects, None
+            if closer.next_stage is not None:
+                return [], closer.next_stage
+        return [], None
+
+    @property
+    def taker(self):
+        """The command whose words hold the `$(...)`, backticks or `<(...)` this command runs in, or None for a command
+        the call itself runs."""
+        return self._call._takers.get(self._span)
+
+    def takes(self, child):
+        """How this command holds the substitution that child runs in: `here-string` for the target of a `<<<`,
+        `process` for a `<(...)` or `>(...)` word, `argument` for another word after the command word, and `prefix` for
+        a `NAME=value` word, the command word, or an assignment. Quotes do not count in the comparison, and a
+        substitution found in no word of a command that has a command word counts as an argument."""
+        needle = _unquoted(" ".join(child.invocation))
+        for k, token in enumerate(self._tokens[:-1]):
+            target = self._words[k + 1]
+            if token == "<<<" and self._words[k] is None and target and needle in _unquoted(target):
+                return "here-string"
+        for word in self.full[self._at + 1:]:
+            if needle in _unquoted(word):
+                return "process" if word[:2] in ("<(", ">(") else "argument"
+        if not self.word or any(needle in _unquoted(word) for word in self.full[:self._at + 1]):
+            return "prefix"
+        return "argument"
+
+    @functools.cached_property
     def reads(self):
         out = []
         for k, token in enumerate(self._tokens[:-1]):
@@ -448,6 +510,63 @@ class Call:
     @property
     def backgrounded(self):
         return any(command.backgrounded for command in self.top_level)
+
+    @functools.cached_property
+    def _starts(self):
+        """The commands the string itself or a script reads, by the offset their text starts at; a command that only
+        repeats the reading of another with the same span is left out."""
+        starts = {}
+        for command in self.commands:
+            if command.runner is command and not command.empty:
+                starts.setdefault(command.span[0], []).append(command)
+        return starts
+
+    @functools.cached_property
+    def _groups(self):
+        """For the commands `top_level` gives, by span: the opener span of the innermost `{ }`, `( )`, loop or `if`
+        around each (an opener is around itself), the opener span around each opener, and the command that closes
+        each opener."""
+        text, stack = self.command, []
+        around, outer, closing = {}, {}, {}
+        for command in self.top_level:
+            span, words = command.span, command.words
+            head = words[0] if words else ""
+            before = text[:span[0]].rstrip()
+            if head in CLOSERS or (not words and (text[span[0]:span[0] + 1] == ")" or before.endswith(")"))):
+                group = stack.pop() if stack else None
+                if group is not None:
+                    closing[group] = command
+                around[span] = stack[-1] if stack else None
+            elif head in OPENERS or (not words and text[span[0]:span[0] + 1] == "("):
+                outer[span] = stack[-1] if stack else None
+                stack.append(span)
+                around[span] = span
+            else:
+                around[span] = stack[-1] if stack else None
+        return around, outer, closing
+
+    def _group_closers(self, span):
+        """The commands that close the groups around the top-level command at span, innermost first."""
+        around, outer, closing = self._groups
+        group = around.get(span)
+        while group in closing:
+            yield closing[group]
+            group = outer[group]
+
+    @functools.cached_property
+    def _takers(self):
+        """The command that takes each command's span, by span, in one pass over the spans in text order."""
+        first = {}
+        for command in self.commands:
+            first.setdefault(command.span, command)
+        takers, stack = {}, []
+        for span in sorted(first, key=lambda s: (s[0], -s[1])):
+            while stack and not (stack[-1][0] <= span[0] and span[1] <= stack[-1][1]):
+                stack.pop()
+            if stack:
+                takers[span] = first[stack[-1]]
+            stack.append(span)
+        return takers
 
     @functools.cached_property
     def _fed(self):

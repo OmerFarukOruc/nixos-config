@@ -692,14 +692,24 @@ def _output_text(tokens, words, at=None):
 STDOUT_REDIRECTS = {">", ">>", ">|", ">&", "&>", "&>>"}
 
 
+def stdout_targets(tokens, words):
+    """The word after each operator that sends the command's standard output elsewhere, in the order written: a file, or
+    a file descriptor number. A target the command lacks, or one that is itself an operator, is an empty string. A file
+    descriptor written inside the operator, as `top_level` tokens have it (`1>`), counts like one written before it."""
+    out = []
+    for k, token in enumerate(tokens):
+        operator = token.lstrip("0123456789")
+        if words[k] is None and operator in STDOUT_REDIRECTS:
+            fd = token[:len(token) - len(operator)] or (
+                tokens[k - 1] if k and words[k - 1] is not None and isinstance(tokens[k - 1], _Fd) else "1")
+            if operator.startswith("&") or fd == "1":
+                out.append((words[k + 1] if k + 1 < len(words) else None) or "")
+    return out
+
+
 def _stdout_redirected(tokens, words):
     """Whether the command sends its standard output to a file or another descriptor, so no pipe gets it."""
-    for k, token in enumerate(tokens):
-        if words[k] is None and token in STDOUT_REDIRECTS:
-            fd = tokens[k - 1] if k and words[k - 1] is not None and isinstance(tokens[k - 1], _Fd) else "1"
-            if token.startswith("&") or fd == "1":
-                return True
-    return False
+    return bool(stdout_targets(tokens, words))
 
 
 def _stdin_redirected(tokens, words):

@@ -16,7 +16,39 @@ holds them too. The global and per-command flags that take a value (`infisical h
 
 A command that `bash -c` runs, or one inside a `{ ...; }` group, is checked without its pipe, so a safe listing there is
 refused too. A call that does not parse is let through.
+
+`secretspec get`, `secretspec export` and `secretspec serve` print values, `secretspec delete --all` removes every value of a
+profile, and `secretspec run` around a bare `env` or `printenv` prints every injected value. `secretspec run` masks
+nothing before 0.22, and `get`, `export` and `serve` mask nothing in any version; `export --format gha` prints the
+values in its `::add-mask::` lines. SecretSpec's flags that take a value (`secretspec <verb> --help`, 0.21 and 0.22; check
+the list at each release) are skipped with their value, so `secretspec --reason get run` is a `run`; words after `--`
+belong to the child.
+
+- A value-printing command is refused when its standard output reaches the transcript, and passes when it does not. A
+  redirection of its output, or of a group around it, to a file ends the flow safely, `/dev/null` included. A target
+  that is a descriptor number, `>(...)`, or a path under `/dev` or `/proc` after the path is made absolute and the
+  variables the call assigns are expanded, reaches the terminal; a variable with no known value passes. `2>file`
+  redirects only the error output.
+- With no redirection, the value flows into the stages of the pipe after the command or after a group around it. A
+  stage that redirects its output to a file ends the flow safely. A stage of PASS_THROUGH, the programs that print their
+  input, passes it on, and the last one that does not redirect refuses; a `tee` that writes to a terminal path or to
+  `>(...)` refuses wherever it stands. A stage of CONSUMERS ends the flow safely: `ssh` with a remote command, `gh`,
+  `secretspec`, a hash or count program, and a few more. Any other stage, such as a shell, an interpreter, a `while`
+  loop or an unknown program, refuses.
+- Inside `$(...)` or backticks the pipe does not decide, because what it prints becomes the substitution, and the
+  command that takes the substitution does. An assignment, an environment prefix and an argument of a program outside
+  PASS_THROUGH, `echo` and `printf` pass. An argument of a PASS_THROUGH program is refused, because its error text
+  quotes the value. An argument of `echo` or `printf`, a here-string, and a `<(...)` operand of such a program print
+  the value on, so they are judged by where that program's output goes. `for v in $(...)` and `eval echo $(...)` are not
+  read, and a value that a variable holds is not followed to the command that prints the variable.
+- A command that `bash -c`, `sh -c`, `ssh`, `eval` of plain text, `find -exec`, `env -S`, `flock -c`, `su -c` or a similar runner
+  starts is read as a script, which has no pipe to follow: it passes only with its own redirection of standard output to
+  a file, or with that of the runner.
+- `run` passes except around `env` or `printenv` with no variable name; an `env` option's operand, `--help` and
+  `--version` are not names. `delete` passes except with `--all`.
+- `-h`, `--help`, `-V` and `--version` pass.
 """
+import os
 import re
 
 GROUP = "sm"
@@ -30,6 +62,26 @@ OUTPUT_FILE = {"-o", "--output-file"}
 COMMAND = {"-c", "--command"}
 DEVICES = ("/dev/", "/proc/")
 ENVIRONMENT_DUMPS = {"env", "printenv"}
+ENV_OPTIONS_WITH_VALUE = {"-u", "--unset", "-C", "--chdir", "-a", "--argv0", "-P"}
+ENV_SPLIT_STRING = ("-S", "--split-string")
+ENV_INFORMATION = {"--help", "--version"}
+SECRETSPEC_FLAGS_WITH_VALUE = {
+    "-f", "--file", "-p", "--provider", "-P", "--profile", "--reason", "--caller", "--caller-version", "--caller-operation",
+    "--caller-resource", "-S", "--scope", "--format", "--from-file", "--config-env",
+}
+SECRETSPEC_HELP = {"-h", "--help", "-V", "--version"}
+VALUE_PRINTERS = {"get", "export", "serve"}
+PASS_THROUGH = {
+    "cat", "tee", "head", "tail", "less", "more", "tr", "sed", "awk", "grep", "cut", "sort", "uniq", "nl", "rev", "fold",
+    "base64", "xxd", "od", "hexdump", "strings", "jq", "yq", "tac", "column", "paste", "fmt", "pr", "dd", "bat", "sponge",
+    "xargs",
+}
+CONSUMERS = {
+    "gh", "secretspec", "wc", "sha256sum", "sha1sum", "md5sum", "cksum", "age", "age-keygen", "openssl", "curl", "sops",
+    "install", "cmp",
+}
+OUTPUT_WRITERS = {"echo", "printf"}
+NULL_DEVICE = "/dev/null"
 JQ_OPTIONS_WITH_TWO_VALUES = {"--arg", "--argjson", "--slurpfile", "--rawfile"}
 JQ_OPTIONS_WITH_ONE_VALUE = {"--indent", "-L", "--library-path"}
 JQ_FILTER_FROM_FILE = {"-f", "--from-file"}
@@ -109,10 +161,11 @@ def _steps(jq_filter):
     return [*steps, jq_filter[start:]]
 
 
-def _names_only(commands, k):
-    if commands[k].connector_after != "|" or k + 1 >= len(commands) or commands[k + 1].program != "jq":
+def _names_only(command):
+    stage = command.next_stage
+    if stage is None or stage.program != "jq":
         return False
-    jq_filter = _jq_filter(commands[k + 1].args_full)
+    jq_filter = _jq_filter(stage.args_full)
     if jq_filter is None or "secretKey" not in jq_filter or "secretValue" in jq_filter:
         return False
     steps = _steps(jq_filter)
@@ -128,17 +181,27 @@ def _writes_export(flags):
 
 def _dumps_environment(flags, program_args):
     """Whether the program `run` starts prints the whole environment: `printenv` with no name, or `env` that sets
-    variables and starts no program."""
+    variables and starts no program. The operand of an `env` option, `--help`, `--version` and `-S` are not names."""
     command = next((flags[name] for name in COMMAND if flags.get(name)), None)
     words = command.split() if command else program_args
     if not words or words[0].rsplit("/", 1)[-1] not in ENVIRONMENT_DUMPS:
         return False
-    return all(word.startswith("-") or "=" in word for word in words[1:])
+    k = 1
+    while k < len(words):
+        word = words[k]
+        if word in ENV_INFORMATION or word.startswith(ENV_SPLIT_STRING):
+            return False
+        if word in ENV_OPTIONS_WITH_VALUE:
+            k += 2
+        elif word.startswith("-") or "=" in word:
+            k += 1
+        else:
+            return False
+    return True
 
 
 def _infisical_reason(call):
-    commands = call.commands
-    for k, command in enumerate(commands):
+    for command in call.commands:
         if command.program != "infisical":
             continue
         positional, flags, program_args = _read(command.args_full)
@@ -147,7 +210,7 @@ def _infisical_reason(call):
         if positional[:1] == [GROUP]:
             positional = positional[1:]
         verb, subcommand = (positional + ["", ""])[:2]
-        if verb == "secrets" and subcommand not in SUBCOMMANDS and not _names_only(commands, k):
+        if verb == "secrets" and subcommand not in SUBCOMMANDS and not _names_only(command):
             return LISTING_REASON
         if verb == "export" and not _writes_export(flags):
             return EXPORT_REASON
@@ -156,4 +219,129 @@ def _infisical_reason(call):
     return None
 
 
-CHECKS = (_infisical_reason,)
+SECRETSPEC_VALUE_REASON = (
+    "`secretspec get`, `export` and `serve` print the value, and the transcript keeps it. Capture it, write it to a 0600 "
+    "file, or pipe it into the program that needs it: `value=$(secretspec get <NAME> --profile <profile> --reason \"<why>\")`, "
+    "`(umask 077; secretspec get <NAME> --profile <profile> > <file>)`, `secretspec get <NAME> --profile <profile> | "
+    "<consumer>` with `ssh <host> <command>`, `gh` or `secretspec set` as the consumer. A program that needs the value runs "
+    "under `secretspec run --profile <profile> -- <program>`. Inside `bash -c` or `ssh`, write the value to a file in the same "
+    "command."
+)
+SECRETSPEC_RUN_REASON = (
+    "`secretspec run` around `env` or `printenv` prints every injected value. Run the program that needs the values: "
+    "`secretspec run --profile <profile> -- <program>`."
+)
+SECRETSPEC_DELETE_REASON = (
+    "`secretspec delete --all` removes every stored value of the profile. Name each secret to delete: "
+    "`secretspec delete <NAME> --profile <profile> --reason \"<why>\"`."
+)
+
+
+def _secretspec_read(args):
+    """The positional words of a `secretspec` command up to `--`, its flag names, and the words after `--`."""
+    positional, flags, k = [], set(), 0
+    while k < len(args) and args[k] != "--":
+        arg = args[k]
+        k += 1
+        if not arg.startswith("-"):
+            positional.append(arg)
+            continue
+        name = arg.partition("=")[0]
+        flags.add(name)
+        if name == arg and name in SECRETSPEC_FLAGS_WITH_VALUE:
+            k += 1
+    return positional, flags, args[k + 1:]
+
+
+def _terminal(call, target):
+    """Whether a redirection target is the terminal: a descriptor number, `>(...)`, or a path under `/dev` or `/proc`
+    other than `/dev/null` after it is made absolute and the variables the call assigns are expanded."""
+    if target.isdigit() or target.startswith(">("):
+        return True
+    for name in call.expand(target):
+        path = "/" + os.path.normpath(os.path.join(call.cwd, os.path.expanduser(name))).lstrip("/")
+        if path.startswith(DEVICES) and path != NULL_DEVICE:
+            return True
+    return False
+
+
+def _duplicate(command):
+    """Whether command only repeats the reading of another command: the same words read again for their runner, or the
+    substitution of an `eval` whose other words hold no script."""
+    runner = command.runner
+    if runner is command:
+        return False
+    if runner.program == "eval":
+        return not any("$(" not in word and "`" not in word and "secretspec" in word for word in runner.args_full)
+    return runner.program == "secretspec"
+
+
+def _consumes(stage):
+    """Whether the stage ends the flow of its input: it keeps, counts or hashes it, or sends it on."""
+    parts = stage.ssh
+    if parts is not None:
+        return bool(parts[2])
+    if stage.program == "grep":
+        return any(arg in ("-q", "--quiet") or (arg[:1] == "-" and arg[1:2] != "-" and "q" in arg) for arg in stage.args_full)
+    return stage.program in CONSUMERS
+
+
+def _flows_to_terminal(call, stage):
+    """Whether the value that flows into the pipe stage reaches the terminal."""
+    while stage is not None:
+        if stage.program == "tee" and any(_terminal(call, arg) for arg in stage.args_full if arg[:1] != "-"):
+            return True
+        targets, following = stage.sink
+        if targets:
+            return _terminal(call, targets[-1])
+        if _consumes(stage):
+            return False
+        if stage.program not in PASS_THROUGH or following is None:
+            return True
+        stage = following
+    return False
+
+
+def _prints(call, command):
+    """Whether the standard output of command, which carries a value or holds what carries one, reaches the terminal."""
+    if command.stdout_redirects:
+        return _terminal(call, command.stdout_redirects[-1])
+    if command.runner is not command:
+        targets = command.runner.sink[0]
+        return _terminal(call, targets[-1]) if targets else True
+    taker = command.taker
+    if taker is None:
+        targets, stage = command.sink
+        if targets:
+            return _terminal(call, targets[-1])
+        return stage is None or _flows_to_terminal(call, stage)
+    kind = taker.takes(command)
+    if kind == "prefix":
+        return False
+    if kind == "argument" and taker.program in PASS_THROUGH:
+        return True
+    if taker.program in OUTPUT_WRITERS or (kind != "argument" and taker.program in PASS_THROUGH):
+        return _prints(call, taker)
+    return False
+
+
+def _secretspec_reason(call):
+    for command in call.commands:
+        if call.time_left() <= 0:
+            return None
+        if command.program != "secretspec" or _duplicate(command):
+            continue
+        positional, flags, after = _secretspec_read(command.args_full)
+        if SECRETSPEC_HELP & flags:
+            continue
+        verb = positional[0] if positional else ""
+        if verb in VALUE_PRINTERS and _prints(call, command):
+            return SECRETSPEC_VALUE_REASON
+        if verb == "run" and _dumps_environment({}, after or positional[1:]):
+            return SECRETSPEC_RUN_REASON
+        if verb == "delete" and "--all" in flags:
+            return SECRETSPEC_DELETE_REASON
+    return None
+
+
+CHECKS = (_infisical_reason, _secretspec_reason)
