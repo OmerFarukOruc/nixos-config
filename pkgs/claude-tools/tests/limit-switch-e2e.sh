@@ -11,6 +11,7 @@ SHELL=$(getent passwd "$(id -un)" | cut -d: -f7) && [[ -n $SHELL ]] || {
 }
 export SHELL
 dir=$(mktemp -d /tmp/cls-e2e.XXXXXX)
+dir_project=${dir//[\/.]/-}
 run="cls-e2e-$(basename "$dir" | cut -d. -f2 | tr '[:upper:]' '[:lower:]')"
 export CLAUDE_TOOLS_HERDR_SESSION="$run" CLAUDE_TOOLS_STATE="$dir/state"
 state="$dir/state/limit-switch"
@@ -41,7 +42,7 @@ cleanup() {
       done
   fi
   if ((ok)); then
-    rm -rf "$dir" "${HOME:?}/.claude/projects/$(tr '/.' '--' <<<"$dir")"
+    rm -rf "${dir:?}" "${HOME:?}/.claude/projects/${dir_project:?}"
   else
     echo "kept $dir"
   fi

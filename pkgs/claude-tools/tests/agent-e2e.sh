@@ -11,9 +11,11 @@ slow="$run-slow"
 oc="$run-oc"
 cx="$run-cx"
 work="$dir/work"
+work_project=${work//[\/.]/-}
 watch_pid=""
 cx_repo=""
 watch_deadline_s=3600
+ok=0
 mkdir -p "$work"
 h() { "$real_herdr" --session "$run" "$@"; }
 
@@ -36,6 +38,11 @@ cleanup() {
   [[ -z "$cx_repo" ]] || rm -rf "${cx_repo:?}"
   sleep 2
   "$real_herdr" session delete "$run" >/dev/null 2>&1 || true
+  if ((ok)); then
+    rm -rf "${dir:?}" "${HOME:?}/.claude/projects/${work_project:?}"
+  else
+    echo "kept $dir"
+  fi
 }
 source "$(dirname "$0")/background-jobs.sh"
 trap cleanup EXIT
@@ -377,4 +384,5 @@ for i in 1 2 3; do
 done
 for i in 1 2 3; do "$tools" agent stop "$run-p$i" >/dev/null || fail "agent stop $run-p$i exited $?"; done
 
+ok=1
 echo PASS
