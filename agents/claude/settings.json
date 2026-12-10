@@ -37,8 +37,31 @@
     "grill-for-unknowns": "user-invocable-only",
     "improve": "user-invocable-only",
     "stop-slop": "user-invocable-only",
-    "bug-hunter": "off"
+    "bug-hunter": "off",
+    "archify": "user-invocable-only",
+    "security-audit": "user-invocable-only",
+    "tidy": "user-invocable-only",
+    "make-video": "user-invocable-only",
+    "wt-switch-create": "user-invocable-only",
+    "domain-modeling": "user-invocable-only",
+    "rex": "user-invocable-only",
+    "merge-risk": "user-invocable-only",
+    "dataviz": "user-invocable-only",
+    "claude-api": "user-invocable-only",
+    "code-review": "user-invocable-only",
+    "update-config": "user-invocable-only",
+    "schedule": "user-invocable-only",
+    "run": "user-invocable-only",
+    "keybindings-help": "user-invocable-only",
+    "fewer-permission-prompts": "user-invocable-only",
+    "init": "user-invocable-only",
+    "security-review": "user-invocable-only"
   },
+  "deniedMcpServers": [
+    {
+      "serverName": "plugin:hm:nixos"
+    }
+  ],
   "hooks": {
     "Stop": [
       {
@@ -133,10 +156,10 @@
     "pyright-lsp@claude-plugins-official": false,
     "modern-web-guidance@googlechrome": true,
     "impeccable@impeccable": true,
-    "eli5@claude-community": true,
+    "eli5@claude-community": false,
     "avoid-ai-writing@conorbronsdon-skills": false,
     "grill-for-unknowns@grill-for-unknowns-marketplace": false,
-    "diagram-design@diagram-design": true
+    "diagram-design@diagram-design": false
   },
   "extraKnownMarketplaces": {
     "claude-plugins-official": {
