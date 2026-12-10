@@ -741,11 +741,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1796912521,
-        "narHash": "sha256-gW45gQMXn0+ELgYBcDW2y5LYdnGEJspwKODV2+dWc6s=",
+        "lastModified": 1796918561,
+        "narHash": "sha256-XFw+kwJ0In6nvz2But0kvvZp+svymoHIz76Bp8Cs2EI=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "aa60f283aebc6ed5bd9b9d45cc699f578def7397",
+        "rev": "7cb645732367a2b454d8edad8e145cdcbfddd71b",
         "type": "github"
       },
       "original": {
