@@ -93,6 +93,36 @@ ssh <host> systemctl --user start linear-local-coding-worker
 ssh <host> linear-local-coding-worker workspaces status
 ```
 
+The worker's folder on each host is `~/Desktop/workspace`, set with
+`linear-local-coding-worker settings set /locations/folders '["~/Desktop/workspace"]' --confirmed`
+and read back with `settings get /locations/folders`. The setting lives in
+`~/.linear/local-coding-worker/config.json`, outside this repository. Workbench
+then offers the folder under Code, the device, Destination, Directory, with the
+repositories it found in it.
+
+A chat runs the worker's own copy of Claude Code
+(`~/.linear/local-coding-worker/agent-packages/`), not the one on `PATH`, with
+`--permission-mode=auto`, in a worktree of the chosen folder under
+`~/.linear/local-coding-worker/worktrees/` on a branch `linear/session/<id>`.
+It loads the user's `~/.claude` settings. In a test chat on devbox (worker
+631.1, its Claude Code 2.1.337, a Directory destination, 2026-12-10), the
+transcript held `~/.claude/CLAUDE.md` as the user's instructions, and
+`bash-guard.py` refused a `sed` command with its own reason. Asked for a code
+change, the chat loaded the `worktrees` skill, made its worktree with `wt`
+under `~/Desktop/workspace/worktrees/<repo>/<branch>`, committed there and ran
+the `code-reviewer` agent. So a chat may change code under the same rules as a
+Claude Code session. Nothing in the worker makes a chat read-only; the user's
+rules and hooks hold it. The test started `claude` without
+`--setting-sources`. For a Repository destination the worker's code passes
+`--setting-sources user` instead, which also loads the user's settings; no test
+covered that destination.
+
+Archiving a chat in Workbench does not end it: in the test, the chat's `claude`
+process still ran about 2 minutes after the archive, and its worktree and
+`linear/session/<id>` branch stayed in the source repository. When a chat is
+over, stop that process by its PID and remove its worktree and branch with
+`git worktree remove` and `git branch -D`.
+
 ## Per-host credentials
 
 Keep these steps outside the repository:
