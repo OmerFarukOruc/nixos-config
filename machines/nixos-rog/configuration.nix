@@ -53,6 +53,8 @@
     Experimental = true;
   };
 
+  users.users.oruc.linger = true;
+
   security.tpm2.enable = true;
   users.users.oruc.extraGroups = [ "tss" ];
 

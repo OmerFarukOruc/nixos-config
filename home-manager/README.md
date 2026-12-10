@@ -77,12 +77,11 @@ Do not run `install.sh` or the worker's `installer` command on these hosts,
 because they write a second unit of the same name and an app copy in the home
 folder. The worker's `stop` and `uninstall` commands stop this unit too.
 
-nixos-desktop and devbox set `linger` for the user, so their worker runs
-without a login session. The worker holds a `systemd-inhibit` sleep lock while
-it runs. On devbox, where the user has no active session, polkit refuses that
-lock, so each start logs `sleep prevention stopped unexpectedly`; devbox's
-logind `IdleAction` is `ignore`, so nothing suspends it. nixos-rog does not set it, so its worker runs while a
-login session, or a linger set by hand, keeps the user manager running.
+nixos-desktop, nixos-rog and devbox set `linger` for the user, so the worker
+runs without a login session. The worker holds a `systemd-inhibit` sleep lock
+while it runs. On devbox, where the user has no active session, polkit refuses
+that lock, so each start logs `sleep prevention stopped unexpectedly`; devbox's
+logind `IdleAction` is `ignore`, so nothing suspends it.
 
 To connect a host, log in to Linear on it and start the unit. The login sends
 the browser back to `localhost:47653` on the host, so from another machine
