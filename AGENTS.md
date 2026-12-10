@@ -37,7 +37,7 @@ Agents run on nixos-desktop, nixos-rog or devbox; `hostname` tells which. These 
 
 # Lookups
 
-Look up a Nix name, hash or rebuild cause before you write it. The tools and the nixpkgs clone below are on nixos-desktop and nixos-rog, so run them directly. They read upstream nixpkgs, not `flake.lock`, so `scripts/eval.sh` stays the source for a value in this configuration. Claude Code also has a `nixos` MCP server that searches search.nixos.org.
+Look up a Nix name, hash or rebuild cause before you write it. The tools and the nixpkgs clone below are on nixos-desktop and nixos-rog, so run them directly. They read upstream nixpkgs, not `flake.lock`, so `scripts/eval.sh` stays the source for a value in this configuration.
 
 - Option, package or `lib` name: `nix-search-tv print --indexes <nixos|home-manager|nixpkgs|noogle> | grep <word>`, then `nix-search-tv preview --indexes <index> --json <name>` for its type, default and declaration. Exit 1 means the name does not exist. plasma-manager options are not indexed.
 - Source of a module at the locked revision: `scripts/eval.sh --json '.#nixosConfigurations.nixos-rog.pkgs.path'` prints nixpkgs' store path (without `--json` the script copies it to a new path). `scripts/eval.sh --json '.#nixosConfigurations.nixos-rog.options.<option path>.declarations'` prints the file that declares an option. `scripts/eval.sh '.#nixosConfigurations.nixos-rog._module.specialArgs.inputs.<input>.outPath'` prints another input's path, such as `home-manager`. The script evaluates on this host, so read the file directly.

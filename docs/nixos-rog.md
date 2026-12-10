@@ -196,10 +196,13 @@ the Codex agent files (`home-manager/modules/agents.nix`) and writes the oracle
 config (`home-manager/profiles/personal.nix`).
 
 Home Manager also adds `~/.claude/skills/claude-code-home-manager`, a plugin
-that gives Claude Code the `nixos` MCP server from
+that lists the `nixos` MCP server from
 `home-manager/modules/applications.nix` and, on nixos-desktop and nixos-rog,
 the `a11y` and `axe` MCP servers from `home-manager/profiles/personal.nix`.
-Both run accessibility audits in nixpkgs' Chromium and start through
+Claude Code does not start the `nixos` server, because `deniedMcpServers` in
+`agents/claude/settings.json` blocks `plugin:hm:nixos`; agents look Nix names
+up with `nix-search-tv` instead (`AGENTS.md`, Lookups). The `a11y` and `axe`
+servers run accessibility audits in nixpkgs' Chromium and start through
 `npx` at a pinned version: `a11y` is the npm package `a11y-mcp`, and `axe` is
 Deque's `axe-mcp-server`, which reads `AXE_API_KEY` from the folder `/axe-mcp`
 of the Infisical project `personal-secrets` through `infisical run`. The same
