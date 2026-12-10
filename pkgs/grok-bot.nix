@@ -3,10 +3,10 @@
   fetchurl,
 }:
 let
-  version = "1.10.1";
+  version = "1.10.2";
   src = fetchurl {
     url = "https://downloads.cursor.com/aptrepo/pool/grok-bot/g/gr/grok-bot_${version}_amd64.deb";
-    hash = "sha256-q6OhDAmLddA84Kmy9Xgl90RgFk1e+MeI1e+Vu6CarO4=";
+    hash = "sha256-3tXfRlpqFUMGlP1W2XS0L27Hf1tB5f8yhk5waAi6e9A=";
   };
 in
 callPackage ./electron-deb {
