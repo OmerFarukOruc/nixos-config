@@ -45,6 +45,52 @@ so an update does not restart the panel while you work. The next login starts
 the new version. Open apps keep their old version until you restart them, and a
 new kernel runs after the next boot.
 
+## Linear local coding worker
+
+`home-manager/modules/linear-coding-worker.nix`, which `nixosModules/agents.nix`
+gives the user on nixos-desktop, nixos-rog and devbox, installs Linear's local
+coding worker (`pkgs/linear-coding-worker.nix`) and runs it as the user unit
+`linear-local-coding-worker.service`, with the name, `ExecStart`, restart and
+`KillMode` settings of the unit that Linear's `install.sh` writes. The worker
+connects out to Linear and runs the coding chats that Linear's Workbench sends
+to this device. The unit starts only when
+`~/.linear/local-coding-worker/credentials` exists, which the Linear login
+writes, so on a host without a login it is skipped and not failed.
+
+It differs from an install through `install.sh` in four ways:
+
+- The worker runs from the store and does not update itself, because it
+  updates only as `install.sh`'s background service
+  (`LINEAR_LOCAL_CODING_WORKER_SERVICE=1`), which this unit does not set.
+  `update-app.sh` moves the package to the build of Linear's `prod` channel
+  ([Apps](../docs/updates.md#apps)), and the switch that installs a new build
+  restarts the worker. `KillMode=process` keeps the agents it started running
+  through that restart.
+- It runs with the user manager's `PATH`, which holds the user's and the
+  system's profiles but not `~/.local/bin`; the background service of
+  `install.sh` reads the login shell's `PATH` instead.
+- It logs to the journal: `journalctl --user -u linear-local-coding-worker`.
+- The executable is Linear's, unpatched, and loads its libraries through
+  nix-ld, so the module asserts `programs.nix-ld.enable`.
+
+Do not run `install.sh` or the worker's `installer` command on these hosts,
+because they write a second unit of the same name and an app copy in the home
+folder. The worker's `stop` and `uninstall` commands stop this unit too.
+
+nixos-desktop and devbox set `linger` for the user, so their worker runs
+without a login session. nixos-rog does not set it, so its worker runs while a
+login session, or a linger set by hand, keeps the user manager running.
+
+To connect a host, log in to Linear on it and start the unit. The login sends
+the browser back to `localhost:47653` on the host, so from another machine
+forward that port:
+
+```sh
+ssh -t -L 47653:localhost:47653 <host> linear-local-coding-worker login
+ssh <host> systemctl --user start linear-local-coding-worker
+ssh <host> linear-local-coding-worker workspaces status
+```
+
 ## Per-host credentials
 
 Keep these steps outside the repository:

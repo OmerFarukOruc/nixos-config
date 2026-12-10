@@ -32,6 +32,14 @@
 #                         .sha256 file. The script follows latest down as
 #                         well as up, because the vendor withdraws a release
 #                         by moving it back.
+#   passthru.releaseChannel  a signed channel envelope of Linear's release
+#                         bucket. The script checks its signature against
+#                         pkgs/NAME/release-key.pem with openssl, checks that
+#                         it is schema 1 and names the channel of the URL's
+#                         file name, then takes the build ID (VERSION-BUILDID)
+#                         and the sha256 of the artifact whose path is the
+#                         url's file name. It follows the channel down as well
+#                         as up, as Linear's install.sh does.
 # A package whose url also embeds a build ID names it in a buildId line, and
 # the script moves it to the build ID in the feed's URL for the new version.
 # Prints the new version, or nothing when the package is already current or
@@ -60,11 +68,12 @@ npm=$(attr passthru.npmPackage)
 github=$(attr passthru.githubRepo)
 pointer=$(attr passthru.releasePointer)
 prefix=$(attr passthru.releaseTagPrefix)
+channel=$(attr passthru.releaseChannel)
 wrapper=$(dirname "$file")/$name
 current=$(attr version)
 build=$(attr buildId)
 newbuild=
-[[ -n $index$feed$npm$github$pointer ]] || exit 0
+[[ -n $index$feed$npm$github$pointer$channel ]] || exit 0
 [[ -n $current ]] || {
   echo "$file names no version" >&2
   exit 1
@@ -113,6 +122,51 @@ elif [[ -n $pointer ]]; then
     sha=$(curl -fsSL --max-time 20 --retry 2 "$asset.sha256" | awk 'NR == 1 { print $1 }') || sha=
   fi
   [[ $sha =~ ^[0-9a-f]{64}$ ]] || sha=
+elif [[ -n $channel ]]; then
+  command -v openssl >/dev/null || {
+    echo "openssl is required to check $channel" >&2
+    exit 1
+  }
+  envelope=$(curl -fsSL --max-time 20 --retry 2 "$channel") || envelope=
+  latest=
+  sha=
+  if [[ -n $envelope ]]; then
+    payload=$(jq -r '.payload // empty' <<<"$envelope" 2>/dev/null) || payload=
+    signature=$(jq -r '.signature // empty' <<<"$envelope" 2>/dev/null) || signature=
+    if [[ -z $payload || -z $signature ]] || ! base64 -d <<<"$payload" >/dev/null 2>&1 ||
+      ! base64 -d <<<"$signature" >/dev/null 2>&1; then
+      echo "$channel is not a signed envelope" >&2
+      exit 1
+    fi
+    openssl dgst -sha256 -verify "$wrapper/release-key.pem" -signature <(base64 -d <<<"$signature") \
+      <(base64 -d <<<"$payload") >/dev/null || {
+        echo "$channel does not carry a valid signature of $wrapper/release-key.pem" >&2
+        exit 1
+      }
+    wanted=${channel##*/}
+    wanted=${wanted%.json}
+    asset=$(url_for "" "")
+    asset=${asset##*/}
+    fields=$(base64 -d <<<"$payload" | jq -r --arg path "$asset" \
+      '[(.schemaVersion | tostring), .channel // "", .release.buildId // "",
+        (first(.release.artifacts[]? | select(.path == $path) | .sha256) // "")] | join("|")' 2>/dev/null) || fields=
+    IFS='|' read -r schema signed id sha <<<"$fields"
+    if [[ $schema != 1 ]]; then
+      echo "$channel holds no manifest of schema 1" >&2
+      exit 1
+    elif [[ $signed != "$wanted" ]]; then
+      echo "$channel carries the manifest of the channel '$signed', not '$wanted'" >&2
+      exit 1
+    elif [[ ! $sha =~ ^[0-9a-f]{64}$ ]]; then
+      echo "$channel lists no sha256 for $asset" >&2
+      exit 1
+    elif [[ ! $id =~ ^([1-9][0-9]*\.[1-9][0-9]*)-([0-9a-f]{40})$ ]]; then
+      echo "$channel names the build ID '$id', not VERSION-SHA40" >&2
+      exit 1
+    fi
+    latest=${BASH_REMATCH[1]}
+    newbuild=${BASH_REMATCH[2]}
+  fi
 elif [[ -n $npm ]]; then
   meta=$(curl -fsSL --max-time 20 --retry 2 "https://registry.npmjs.org/$npm") || meta=
   latest=$(jq -r '."dist-tags".latest // empty' <<<"$meta" 2>/dev/null) || latest=
@@ -144,7 +198,7 @@ else
   fi
 fi
 [[ -n $latest && -n $sha ]] || {
-  echo "could not read $name from ${index:-${feed:-${github:-${pointer:-npm}}}}" >&2
+  echo "could not read $name from ${index:-${feed:-${github:-${pointer:-${channel:-npm}}}}}" >&2
   exit 1
 }
 depsbun=$(attr passthru.depsBun)
@@ -157,7 +211,7 @@ if [[ -n $depsbun ]]; then
 fi
 [[ $latest == "$current" && $newbuild == "$build" && ${depsbun:-} == "${bunv:-}" ]] && exit 0
 
-if [[ -n $index || -n $pointer ]]; then
+if [[ -n $index || -n $pointer || -n $channel ]]; then
   sri=$(nix hash convert --hash-algo sha256 --to sri "$sha")
 elif [[ -n $npm || -n $github ]]; then
   sri=$sha
