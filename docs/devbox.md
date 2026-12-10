@@ -1175,8 +1175,8 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
     applies it before the next rule.
   - A WAF custom rule blocks every request whose path starts with
     `/api/session`, `/api/setup`, `/api/login`, `/api/owner-key` or
-    `/api/password` (the reset path of images from before the owner key), so
-    the owner's sign-in is not reachable there. Its condition also covers a
+    `/api/password` (the password routes of images from before the owner key),
+    so the owner's sign-in is not reachable there. Its condition also covers a
     request with no such header, so the address stays closed to those if the
     redirect is ever removed.
   - A Transform rule removes the `Cookie` header, so an owner session never
@@ -1221,25 +1221,47 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
   `threadsift` on the host.
 - **Owner key.** The owner signs in with an owner key, which the Infisical
   record `/threadsift` `THREADSIFT_HOME_OWNER_KEY` holds. `compose.yml` passes no
-  `OWNER_RESET_CODE`, because the app refuses to start with an empty one. To
-  reset a lost key, start a second container of the running image on the same
-  data, as the user `threadsift`:
+  `OWNER_RESET_CODE`, so the running app has key reset off and its reset route
+  answers 503 `reset-missing`. To reset a lost key, run the app once more with a
+  reset code, in the `threadsift` shell:
 
-  ```
-  podman run -d --rm --name threadsift-reset --userns keep-id:uid=1000,gid=1000 \
-    --read-only --tmpfs /tmp --tmpfs /home/node -p 127.0.0.1:18090:8080 \
-    -v ~/.local/state/threadsift/data:/data --env-file <file> \
-    "$(podman inspect --format '{{.ImageName}}' threadsift)"
-  ```
+  1. Stop the update timer, the update and the app, and wait until `podman ps`
+     no longer lists `threadsift`, because the timer starts a stopped app and a
+     second app on the same database claims its running jobs again:
+     `systemctl --user stop threadsift-update.timer`, then
+     `systemctl --user stop threadsift-update.service threadsift.service`.
+  2. Write a reset code next to the two secrets the app needs and start the app
+     image on the usual port. A code shorter than 32 characters stops the
+     container at start.
 
-  The file, mode 600, holds `THREADSIFT_SECRET_KEY` and `SETUP_CODE` from
-  `threadsift.env` and a new `OWNER_RESET_CODE` of 32 characters or more;
-  delete it once the container runs. Send the two requests from omer's shell,
-  because the fence rejects the user's own connections to port 18090:
-  `POST http://127.0.0.1:18090/api/owner-key/reset` with `{"code": "<code>"}`
-  answers the key, and `POST /api/owner-key/activate` with `{"key": "<key>"}`
-  answers 204. Then run `podman stop threadsift-reset` and put the key into the
-  Infisical record. The reset ends every session of the owner.
+     ```
+     umask 077
+     grep -E '^(THREADSIFT_SECRET_KEY|SETUP_CODE)=' /run/secrets/rendered/threadsift.env > "$XDG_RUNTIME_DIR/reset.env"
+     printf 'OWNER_RESET_CODE=%s\n' "$(head -c 48 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 40)" >> "$XDG_RUNTIME_DIR/reset.env"
+     podman run -d --rm --name threadsift-reset --userns keep-id:uid=1000,gid=1000 \
+       --read-only --tmpfs /tmp --tmpfs /home/node --cap-drop ALL \
+       --security-opt no-new-privileges:true -p 127.0.0.1:8088:8080 \
+       -v ~/.local/state/threadsift/data:/data --env-file "$XDG_RUNTIME_DIR/reset.env" \
+       "$(cat ~/.local/state/threadsift/good-image)"
+     ```
+
+  3. Once `curl -s http://127.0.0.1:8088/api/session` answers, ask for a key
+     and activate it. The reset is done when the second command prints 204;
+     until then the old key and sessions still work and the code is unspent.
+     Activation ends every session of the owner; agent tokens keep working.
+
+     ```
+     jq -n --arg c "$(sed -n 's/^OWNER_RESET_CODE=//p' "$XDG_RUNTIME_DIR/reset.env")" '{code: $c}' \
+       | curl -sS -H 'content-type: application/json' --data @- http://127.0.0.1:8088/api/owner-key/reset \
+       | jq '{key: .ownerKey}' > "$XDG_RUNTIME_DIR/key.json"
+     curl -sS -o /dev/null -w '%{http_code}\n' -H 'content-type: application/json' \
+       --data @"$XDG_RUNTIME_DIR/key.json" http://127.0.0.1:8088/api/owner-key/activate
+     ```
+
+  4. Run `podman stop threadsift-reset`, delete `reset.env`, and run
+     `systemctl --user start threadsift.service threadsift-update.timer`, also
+     when a step failed. From omer's shell, put the `key` of
+     `/run/user/1100/key.json` into the Infisical record, then delete the file.
 - **Provider.** The Instance's Provider is "Claude Code on this server", signed in
   with `CLAUDE_CODE_OAUTH_TOKEN`, a `claude setup-token` token of the own-team
   Claude account. The Infisical record `/threadsift` `CLAUDE_CODE_OAUTH_TOKEN` is
