@@ -448,7 +448,7 @@ in
       Type = "oneshot";
       WorkingDirectory = "%h/Desktop/workspace/statuslantern";
       Environment = [
-        "PATH=/etc/profiles/per-user/omer/bin:/run/current-system/sw/bin"
+        "PATH=/run/wrappers/bin:/etc/profiles/per-user/${config.home.username}/bin:/run/current-system/sw/bin"
         "STATUSLANTERN_AUDIT_AGENT=claude"
       ];
       ExecStart = "${lib.getExe pkgs.devenv} shell -- audit-start";
