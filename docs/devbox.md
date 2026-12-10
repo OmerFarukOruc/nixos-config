@@ -1174,8 +1174,9 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
     opens the token address in a browser lands behind Access. Cloudflare
     applies it before the next rule.
   - A WAF custom rule blocks every request whose path starts with
-    `/api/session`, `/api/setup`, `/api/login` or `/api/password`, so the
-    owner's sign-in is not reachable there. Its condition also covers a
+    `/api/session`, `/api/setup`, `/api/login`, `/api/owner-key` or
+    `/api/password` (the reset path of images from before the owner key), so
+    the owner's sign-in is not reachable there. Its condition also covers a
     request with no such header, so the address stays closed to those if the
     redirect is ever removed.
   - A Transform rule removes the `Cookie` header, so an owner session never
@@ -1218,6 +1219,27 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
   `/data`: the SQLite database, the stored files and the CLI logins. The
   container runs as uid 1000 with `keep-id`, so the files belong to
   `threadsift` on the host.
+- **Owner key.** The owner signs in with an owner key, which the Infisical
+  record `/threadsift` `THREADSIFT_HOME_OWNER_KEY` holds. `compose.yml` passes no
+  `OWNER_RESET_CODE`, because the app refuses to start with an empty one. To
+  reset a lost key, start a second container of the running image on the same
+  data, as the user `threadsift`:
+
+  ```
+  podman run -d --rm --name threadsift-reset --userns keep-id:uid=1000,gid=1000 \
+    --read-only --tmpfs /tmp --tmpfs /home/node -p 127.0.0.1:18090:8080 \
+    -v ~/.local/state/threadsift/data:/data --env-file <file> \
+    "$(podman inspect --format '{{.ImageName}}' threadsift)"
+  ```
+
+  The file, mode 600, holds `THREADSIFT_SECRET_KEY` and `SETUP_CODE` from
+  `threadsift.env` and a new `OWNER_RESET_CODE` of 32 characters or more;
+  delete it once the container runs. Send the two requests from omer's shell,
+  because the fence rejects the user's own connections to port 18090:
+  `POST http://127.0.0.1:18090/api/owner-key/reset` with `{"code": "<code>"}`
+  answers the key, and `POST /api/owner-key/activate` with `{"key": "<key>"}`
+  answers 204. Then run `podman stop threadsift-reset` and put the key into the
+  Infisical record. The reset ends every session of the owner.
 - **Provider.** The Instance's Provider is "Claude Code on this server", signed in
   with `CLAUDE_CODE_OAUTH_TOKEN`, a `claude setup-token` token of the own-team
   Claude account. The Infisical record `/threadsift` `CLAUDE_CODE_OAUTH_TOKEN` is
