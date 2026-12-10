@@ -139,7 +139,10 @@ in
 
   programs.mcp = {
     enable = true;
-    servers.nixos.command = lib.getExe pkgs.mcp-nixos;
+    servers.nixos = {
+      command = lib.getExe pkgs.mcp-nixos;
+      enabled = false;
+    };
   };
   # With preferXdgDirectories and stateVersion 26.11, Home Manager moves the
   # config to ~/.config/claude and exports CLAUDE_CONFIG_DIR there, which hides

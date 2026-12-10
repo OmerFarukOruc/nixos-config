@@ -68,8 +68,11 @@ in
           "$schema" = "https://json.schemastore.org/claude-code-settings.json";
         }
         // lib.optionalAttrs (claudeDisabledMcpServers != [ ]) {
-          disabledMcpjsonServers = lib.unique (
-            (claude.settings.disabledMcpjsonServers or [ ]) ++ claudeDisabledMcpServers
+          # Home Manager puts every MCP server into its plugin "hm", disabled ones
+          # included, and Claude Code names them plugin:hm:<name>.
+          deniedMcpServers = lib.unique (
+            (claude.settings.deniedMcpServers or [ ])
+            ++ map (name: { serverName = "plugin:hm:${name}"; }) claudeDisabledMcpServers
           );
         };
       home.packages = [

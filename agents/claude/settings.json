@@ -57,11 +57,6 @@
     "init": "user-invocable-only",
     "security-review": "user-invocable-only"
   },
-  "deniedMcpServers": [
-    {
-      "serverName": "plugin:hm:nixos"
-    }
-  ],
   "hooks": {
     "Stop": [
       {

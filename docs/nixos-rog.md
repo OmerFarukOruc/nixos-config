@@ -199,14 +199,21 @@ Home Manager also adds `~/.claude/skills/claude-code-home-manager`, a plugin
 that lists the `nixos` MCP server from
 `home-manager/modules/applications.nix` and, on nixos-desktop and nixos-rog,
 the `a11y` and `axe` MCP servers from `home-manager/profiles/personal.nix`.
-Claude Code does not start the `nixos` server, because `deniedMcpServers` in
-`agents/claude/settings.json` blocks `plugin:hm:nixos`; agents look Nix names
-up with `nix-search-tv` instead (`AGENTS.md`, Lookups). The `a11y` and `axe`
-servers run accessibility audits in nixpkgs' Chromium and start through
+Claude Code names each one `plugin:hm:<name>`. Home Manager also puts a server
+with `enabled = false` or `disabled = true` into the plugin, so
+`home-manager/modules/agents.nix` adds `plugin:hm:<name>` to
+`deniedMcpServers` in `~/.claude/settings.json` for each such server, and
+Claude Code does not start it. Both modules read a server's flags from
+`programs.mcp.servers` merged with `programs.claude-code.mcpServers`, where
+an entry of the same name in `programs.claude-code.mcpServers` replaces the
+shared one, flags included. The `nixos` server is off this way; agents look
+Nix names up with `nix-search-tv` instead (`AGENTS.md`, Lookups). The `a11y`
+and `axe` servers run accessibility audits in nixpkgs' Chromium and start through
 `npx` at a pinned version: `a11y` is the npm package `a11y-mcp`, and `axe` is
 Deque's `axe-mcp-server`, which reads `AXE_API_KEY` from the folder `/axe-mcp`
 of the Infisical project `personal-secrets` through `infisical run`. The same
-server list is in `~/.config/mcp/mcp.json`. The plugin also starts the
+server list is in `~/.config/mcp/mcp.json`, where an off server carries
+`"enabled": false`. The plugin also starts the
 `typescript` language server from nixpkgs' `typescript-language-server` and the
 `python` one, `ty server`, through the wrapper `ty-server`
 (`home-manager/modules/agents.nix`), each by its store path. The wrapper runs
