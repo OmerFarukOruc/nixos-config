@@ -29,6 +29,8 @@ Each session drives its own **session**, pinned to its own tab, so sessions neve
 | a passkey-only site, with Omer at his PC | Omer's Brave Origin on the PC you run on | `box-browser --brave` |
 | a public page only | a throwaway headless browser | `agent-browser --session <name>` |
 
+Every session of a box browser, and of Omer's Brave, shares one cookie jar, so `cookies clear` signs Omer out of every site in it, Google and Cloudflare included: on 2026-12-10, `box-browser --session <name> cookies clear` before a test run signed nixos-rog's box browser out of both. To start a site's test signed out, call that site's own sign-out route from a page on its origin, or open the site in a throwaway browser.
+
 The throwaway browser stops at Cloudflare's `Just a moment...` check, which store.kde.org shows. Open such a page with the box browser, or use the site's API.
 
 A box browser comes first because it never waits for Omer, while each new Brave session waits for his Allow click (below), so a Brave call while he is away fails. Chromium offers only the on-or-off policy `RemoteDebuggingAllowed` (chromeenterprise.google/policies/remote-debugging-allowed), and the request to remember an approval, ChromeDevTools/chrome-devtools-mcp#825, was open with no fix on 2026-11-04 (`gh issue view 825 -R ChromeDevTools/chrome-devtools-mcp`).
