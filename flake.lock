@@ -661,11 +661,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1796830492,
-        "narHash": "sha256-yMAcz5dW5bHdCV0Oy9tqmfcK0GlcZ+sESOOd0TGDal8=",
+        "lastModified": 1796866536,
+        "narHash": "sha256-DcdmDcv19VJV7JYv7CsN8jCFPHIMMwy5YYNF/Ze9bIQ=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "ab5b2bc1db94ae3a49763f81b049f79a75f7298a",
+        "rev": "528adc47b50aae0bc4bf04fe1e6c1c3c465b6e45",
         "type": "github"
       },
       "original": {
@@ -741,11 +741,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1796864000,
-        "narHash": "sha256-PMEv+O3J1/YblW0bDeIL4rs5UVdZRwa7TPa/YP8MjNw=",
+        "lastModified": 1796866922,
+        "narHash": "sha256-MQpK2m2bi4Hdaqj4y3KdDQAHqKc4A+wkqpbwYLpWueE=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "5d917668820305347b8a86b6baaad97fd82321a2",
+        "rev": "1e951baf412f26c7acc8113fb9eff60fea491b48",
         "type": "github"
       },
       "original": {
@@ -822,11 +822,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1796863879,
-        "narHash": "sha256-Yt9GdxLHRhEO+x9wlpatV6TOc2+lP43JM39nEu150N0=",
+        "lastModified": 1796866111,
+        "narHash": "sha256-cq0HhGSN+7MEbXlRPOoUdyWc9i+IGsuAA3RcJd59Bb4=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "c0ae45fa57f093938c506571bb9de28b636353ca",
+        "rev": "6b31da1dc1b88259f599e00dd33099cf17b0dda2",
         "type": "github"
       },
       "original": {
