@@ -257,7 +257,12 @@ read attempt on a secret by `nobody` (denied, `exit=-13`) writes a `credstore`
 record and a read by root writes none, and that the journal gains no
 `NETFILTER_CFG`, `ANOM_PROMISCUOUS` or `BPF` record when root's test shell
 changes the firewall, sets promiscuous mode and starts a unit with an IP deny
-list. It does not prove the real endpoint or delivery to SigNoz.
+list. It reads only the lines that `audisp-syslog` itself wrote (`_COMM`),
+joins them, and splits them again where each record starts
+(`type=... msg=audit(`), because `audisp-syslog` can write one record as two
+journal lines, cut inside `msg=audit(...)`. Journald drops the space at the end
+of a line, so the check also finds a field that a cut after a space glued to the
+field before it. It does not prove the real endpoint or delivery to SigNoz.
 
 ## AWS certificate
 

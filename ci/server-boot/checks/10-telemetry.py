@@ -119,22 +119,32 @@ machine.fail(f"{tel_run} | {tel_failure_lines}")
 machine.succeed("systemctl show -p NRestarts --value opentelemetry-collector.service | grep -Fx 0")
 
 
-def tel_audit_lines():
-    return machine.succeed("journalctl -b -t audisp-syslog -o cat --no-pager").splitlines()
+def tel_audit_records():
+    journal = machine.succeed("journalctl -b -t audisp-syslog _COMM=audisp-syslog -o cat --no-pager")
+    return re.split(r"(?=type=[A-Z0-9_]+(?:\[\d+\])? ?msg=audit\()", journal.replace("\n", ""))
+
+
+def tel_audit_type(record):
+    header = re.match(r"type=([A-Z0-9_]+(?:\[\d+\])?)", record)
+    return header and header.group(1)
+
+
+def tel_audit_field(record, name, value):
+    return re.search(rf"(?<![A-Za-z_]){name}={value}(?![0-9])", record)
 
 
 def tel_audit_syscalls(key, comm):
     return [
-        line
-        for line in tel_audit_lines()
-        if line.startswith("type=SYSCALL ")
-        and re.search(rf'\bcomm="{re.escape(comm)}"', line)
-        and re.search(rf'\bkey="{re.escape(key)}"', line)
+        record
+        for record in tel_audit_records()
+        if tel_audit_type(record) == "SYSCALL"
+        and tel_audit_field(record, "comm", f'"{re.escape(comm)}"')
+        and tel_audit_field(record, "key", f'"{re.escape(key)}"')
     ]
 
 
 def tel_audit_count(record_type):
-    return sum(line.startswith(f"type={record_type} ") for line in tel_audit_lines())
+    return sum(tel_audit_type(record) == record_type for record in tel_audit_records())
 
 
 def tel_expect(message, condition):
@@ -154,7 +164,7 @@ tel_probes = [("sudo-exec", "sudo"), ("etc-change", "touch")]
 
 
 def tel_box_records(key, comm):
-    return [line for line in tel_audit_syscalls(key, comm) if re.search(rf"\bauid={tel_box_uid}\b", line)]
+    return [record for record in tel_audit_syscalls(key, comm) if tel_audit_field(record, "auid", tel_box_uid)]
 
 
 tel_probe_seen = {probe: len(tel_box_records(*probe)) for probe in tel_probes}
@@ -179,8 +189,8 @@ def tel_credstore_read_recorded(user):
     tel_expect(
         f"no credstore record of a read by {user} that the kernel refused with EACCES",
         lambda: any(
-            re.search(r"\bexit=-13\b", line) and re.search(rf"\buid={uid}\b", line)
-            for line in tel_audit_syscalls("credstore", "cat")[seen:]
+            tel_audit_field(record, "exit", "-13") and tel_audit_field(record, "uid", uid)
+            for record in tel_audit_syscalls("credstore", "cat")[seen:]
         ),
     )
 
@@ -188,8 +198,8 @@ def tel_credstore_read_recorded(user):
 machine.succeed("cat /run/secrets/network-dns-1 >/dev/null")
 tel_credstore_read_recorded("nobody")
 tel_credstore_reads = tel_audit_syscalls("credstore", "cat")
-assert any(re.search(r"\buid=65534\b", line) for line in tel_credstore_reads), "the credstore record is not of nobody"
-assert not any(re.search(r"\buid=0\b", line) for line in tel_credstore_reads), "a read by root wrote a credstore record"
+assert any(tel_audit_field(record, "uid", "65534") for record in tel_credstore_reads), "the credstore record is not of nobody"
+assert not any(tel_audit_field(record, "uid", "0") for record in tel_credstore_reads), "a read by root wrote a credstore record"
 
 tel_excluded = ["NETFILTER_CFG", "ANOM_PROMISCUOUS", "BPF"]
 tel_before = {record_type: tel_audit_count(record_type) for record_type in tel_excluded}
