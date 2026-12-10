@@ -24,6 +24,7 @@ show_watch() {
   fi
 }
 cleanup() {
+  stop_background_jobs
   show_watch
   "$tools" agent stop --force "$name" >/dev/null 2>&1 || true
   "$tools" agent stop --force "$foreign" >/dev/null 2>&1 || true
@@ -36,6 +37,7 @@ cleanup() {
   sleep 2
   "$real_herdr" session delete "$run" >/dev/null 2>&1 || true
 }
+source "$(dirname "$0")/background-jobs.sh"
 trap cleanup EXIT
 source "$(dirname "$0")/foreign-agent.sh"
 source "$(dirname "$0")/idle-account.sh"

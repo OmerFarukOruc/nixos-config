@@ -4,7 +4,8 @@ ct="$(readlink -f "${1:?usage: $0 BIN-DIR}")/claude-tools"
 lock="$(dirname "$(readlink -f "$ct")")/../libexec/claude-tools/config-lock.sh"
 s="$(mktemp -d /tmp/prefs-e2e.XXXXXX)"
 disk="$(mktemp -d "${PREFS_E2E_DISK_DIR:-/var/tmp}/prefs-e2e.XXXXXX")"
-trap 'rm -rf "$s" "$disk"' EXIT
+source "$(dirname "$0")/background-jobs.sh"
+trap 'stop_background_jobs; rm -rf "$s" "$disk"' EXIT
 mkdir -p "$s/data"
 echo '{"leftArrowOpensAgents": false}' >"$s/data/account-prefs.json"
 
