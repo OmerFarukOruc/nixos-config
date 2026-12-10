@@ -1,4 +1,13 @@
 #!/usr/bin/env bash
+# usage: ci/update.sh [move STATE | publish STATE]
+# move moves the apps and inputs, checks each move, and writes the commits that
+# pass and what the run found to STATE, a new folder outside the checkout. It
+# runs the code of the moved inputs, so it gets no token that can write and no
+# API key. publish runs in a checkout of the commit move started from, pushes
+# the commits of STATE to main and updates the issues; it runs no code of the
+# moved inputs. Without an argument, both run in turn in this checkout, which
+# is for a scratch clone only, because move then runs with the same git and gh
+# login as publish.
 set -euo pipefail
 if [[ -v ANTHROPIC_API_KEY ]]; then
   exec env -u ANTHROPIC_API_KEY UPDATE_TRIAGE_KEY_FD=3 "$0" "$@" 3<<<"$ANTHROPIC_API_KEY"
@@ -13,10 +22,24 @@ cd "$(dirname "$0")/.."
 # shellcheck source=/dev/null
 . scripts/lib/build-error.sh
 
-logs=$(mktemp -d)
+action=${1:-both}
+case $action in
+  move | publish) logs=${2:?usage: $0 [move STATE | publish STATE]} ;;
+  both) logs=$(mktemp -d)/state ;;
+  *)
+    echo "usage: $0 [move STATE | publish STATE]" >&2
+    exit 2
+    ;;
+esac
+[[ $action != move ]] || mkdir "$logs"
+if [[ $action == move && -n $triage_key ]]; then
+  echo "::error::move runs the code of the moved inputs, so it takes no ANTHROPIC_API_KEY."
+  exit 2
+fi
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 run_url=${GITHUB_RUN_ID:+${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/$GITHUB_RUN_ID}
 base=$(git rev-parse HEAD)
+head=$base
 failed=()
 reasons=()
 stalled=false
@@ -91,11 +114,109 @@ move() {
   cat "$changes" >>"$logs/moved"
 }
 
+save_state() {
+  local i
+  echo "$base" >"$logs/base"
+  touch "$logs/apps.warnings" "$logs/inputs.warnings"
+  if [[ $(git rev-parse HEAD) != "$base" ]]; then
+    git bundle create --quiet "$logs/moves.bundle" "$base..HEAD"
+  fi
+  for i in "${!failed[@]}"; do
+    printf '%s\t%s\n' "${failed[$i]}" "${reasons[$i]:-}"
+  done >"$logs/failed"
+}
+
+load_state() {
+  local step reason file
+  for file in base failed moved apps.warnings inputs.warnings; do
+    [[ -f $logs/$file && ! -L $logs/$file ]] || {
+      echo "::error::$logs lacks the file $file that move writes."
+      return 1
+    }
+  done
+  base=$(<"$logs/base")
+  [[ $base =~ ^[0-9a-f]{40}$ ]] || {
+    echo "::error::$logs/base holds no commit id."
+    return 1
+  }
+  head=$base
+  while IFS=$'\t' read -r step reason; do
+    [[ $step =~ ^(apps|inputs)(-checks)?$ ]] || {
+      echo "::error::$logs/failed names an unknown step."
+      return 1
+    }
+    failed+=("$step")
+    reasons+=("$reason")
+  done <"$logs/failed"
+  if awk -F '\t' '$1 == "stalled" { found = 1 } END { exit !found }' "$logs/apps.warnings" "$logs/inputs.warnings"; then
+    stalled=true
+  fi
+}
+
+check_moves() {
+  local commits commit parent rest previous=$base count=0 meta path old_mode new_mode status
+  commits=$(git rev-list --reverse --parents "$base..$head") || return 1
+  while read -r commit parent rest; do
+    count=$((count + 1))
+    if [[ -n $rest || $parent != "$previous" ]] || ((count > 2)); then
+      echo "::error::The bundle does not hold at most two commits in a line on top of $base."
+      return 1
+    fi
+    git diff-tree -r --no-renames --raw -z "$parent" "$commit" >"$logs/diff" || return 1
+    while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+      read -r old_mode new_mode _ _ status <<<"${meta#:}"
+      case $status:$old_mode:$new_mode in
+        M:100644:100644 | M:100755:100755 | D:100644:000000 | D:100755:000000) ;;
+        *)
+          echo "::error::The bundle changes $path ($status $old_mode $new_mode), which move does not change."
+          return 1
+          ;;
+      esac
+      [[ $path == pkgs/* || $path == flake.nix || $path == flake.lock || $path == devenv.lock ]] || {
+        echo "::error::The bundle changes $path, which move does not change."
+        return 1
+      }
+    done <"$logs/diff"
+    previous=$commit
+  done <<<"$commits"
+  [[ $previous == "$head" ]] || {
+    echo "::error::The bundle does not end at its own head."
+    return 1
+  }
+}
+
+git_auth() {
+  if [[ -z ${GH_TOKEN:-} ]]; then
+    "$@"
+    return
+  fi
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+    GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" "$@"
+}
+
 push_moves() {
-  if [[ $(git rev-parse HEAD) == "$base" ]]; then
+  git fetch --quiet origin main || exit
+  if [[ $(git rev-parse origin/main) != "$base" ]]; then
+    return 1
+  fi
+  [[ $(git rev-parse HEAD) == "$base" ]] || {
+    echo "::error::publish runs in a checkout of $base, the commit move started from."
+    exit 1
+  }
+  if [[ -e $logs/moves.bundle ]]; then
+    if [[ -L $logs/moves.bundle ]] || (($(stat -c %s "$logs/moves.bundle") > 50 * 1024 * 1024)) ||
+      ! git bundle verify --quiet "$logs/moves.bundle" >/dev/null ||
+      ! git fetch --quiet "$logs/moves.bundle" "+HEAD:refs/update/moves" ||
+      ! head=$(git rev-parse --verify --quiet "refs/update/moves^{commit}"); then
+      echo "::error::The bundle of the moves could not be read."
+      exit 1
+    fi
+    check_moves || exit 1
+  fi
+  if [[ $head == "$base" ]]; then
     echo "Nothing to push." | tee -a "$summary"
-  elif git push --quiet origin HEAD:main; then
-    git log -1 --format='Pushed %H.' | tee -a "$summary"
+  elif git_auth git push --quiet origin "$head:refs/heads/main"; then
+    echo "Pushed $head." | tee -a "$summary"
   else
     git fetch --quiet origin main || exit
     if [[ $(git rev-parse origin/main) == "$base" ]]; then
@@ -140,32 +261,44 @@ post_issue() {
   [[ $seen == "$mark" ]] || gh issue comment "$number" --body "$body" >/dev/null
 }
 
-# triage KIND ITEM: runs ci/triage.sh with the API key on file descriptor 3, at
-# most twice a run and only in the first 50 minutes, so the triages, each
-# bounded to about 15 minutes, end inside the job's 90 minutes.
 triage_runs=0
 triage() {
-  if ((triage_runs >= 2 || SECONDS > 50 * 60)); then
-    echo "::notice::The triage of $2 did not run: this run has used its triage time." >&2
+  if ((triage_runs >= 2)); then
+    echo "::notice::The triage of $2 did not run: this run has used its 2 triages." >&2
     return 1
   fi
   triage_runs=$((triage_runs + 1))
-  ci/triage.sh "$1" "$2" 3<<<"$triage_key"
+  env -u GH_TOKEN ci/triage.sh "$1" "$2" "$head" 3<<<"$triage_key"
 }
 
 # held_items: prints "ITEM<tab>KIND<tab>TEXT" for each app or input that this run
 # holds back, one TEXT line per warning, without an app that the inputs move
 # moved after the apps move held it.
+item_known() {
+  [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || return 1
+  [[ -e pkgs/$1.nix || $1 == devenv.lock ]] || jq -e --arg item "$1" '.nodes.root.inputs | has($item)' flake.lock >/dev/null
+}
+
 held_items() {
   local kind item text name
   local -A kinds=() texts=()
   while IFS=$'\t' read -r kind item text; do
     [[ $kind == held || $kind == patch || $kind == eval ]] || continue
+    if ! item_known "$item"; then
+      echo "::warning::A warning names an item that is no app or input; it gets no issue." >&2
+      continue
+    fi
+    if [[ -z ${kinds[$item]:-} ]] && ((${#kinds[@]} >= 20)); then
+      echo "::warning::The run holds more than 20 items; $item gets no issue." >&2
+      continue
+    fi
+    text=${text//$'\x1f'/ }
+    [[ $text != '<!--'* ]] || text=
     [[ ${kinds[$item]:-} == patch ]] || kinds[$item]=$kind
-    texts[$item]+="${texts[$item]:+$'\n'}$text"
-  done < <(cat "$logs/apps.warnings" "$logs/inputs.warnings" 2>/dev/null)
+    texts[$item]+="${texts[$item]:+$'\n'}${text:0:2000}"
+  done < <(cat "$logs/apps.warnings" "$logs/inputs.warnings")
   while read -r name; do
-    [[ -e pkgs/$name.nix ]] || continue
+    [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ && -e pkgs/$name.nix ]] || continue
     unset "kinds[$name]" "texts[$name]"
   done < <(sed -n 's/^- \([^: ]*\):.*/\1/p' "$logs/moved")
   for item in "${!kinds[@]}"; do
@@ -184,7 +317,7 @@ held_issues() {
     body=$(
       printf '%s\n%s\n\n' "$mark" "$text"
       [[ -z $run_url ]] || printf 'Run: %s\n\n' "$run_url"
-      cat "$logs/inputs.warnings.d/$item.md" 2>/dev/null || true
+      [[ -L $logs/inputs.warnings.d/$item.md ]] || grep -v '^<!--' "$logs/inputs.warnings.d/$item.md" 2>/dev/null | head -c 8000 || true
       printf "This issue closes when a run of the \`update\` workflow no longer holds \`%s\` back.\n" "$item"
     )
     addition=()
@@ -196,7 +329,7 @@ held_issues() {
     item=${item% stays where it is}
     [[ -z ${held[$item]:-} ]] || continue
     if awk -v item="$item" '$2 == item":" || $2 == item { found = 1 } END { exit !found }' "$logs/moved"; then
-      gh issue close "$number" --comment "\`$item\` moved in $(git rev-parse --short HEAD)." >/dev/null || return
+      gh issue close "$number" --comment "\`$item\` moved in $(git rev-parse --short "$head")." >/dev/null || return
     else
       gh issue close "$number" --comment "The \`update\` workflow no longer holds \`$item\` back${run_url:+ ($run_url)}." >/dev/null || return
     fi
@@ -212,9 +345,9 @@ stalled_issue() {
   fi
   lines=$(
     for i in "${!failed[@]}"; do
-      echo "- ${failed[$i]} failed: ${reasons[$i]:-no error line}"
+      echo "- ${failed[$i]} failed: ${reasons[$i]:0:2000}"
     done
-    cat "$logs/apps.warnings" "$logs/inputs.warnings" 2>/dev/null | awk -F '\t' '$1 == "stalled" { print "- " $3 }'
+    awk -F '\t' '$1 == "stalled" && n++ < 20 { print "- " substr($3, 1, 2000) }' "$logs/apps.warnings" "$logs/inputs.warnings"
   )
   mark=$(mark_of update-stalled "$lines")
   body=$(
@@ -231,7 +364,7 @@ stalled_issue() {
 # when the owner does not watch the repository. An issue closes once a run no
 # longer reports its item or failure. A run whose apps or inputs could not be
 # prepared leaves the update-held issues alone, and a run whose push lost to a
-# moving main twice leaves every issue alone.
+# moving main leaves every issue alone.
 report_issues() {
   local step prepared=true
   $pushed || return 0
@@ -245,30 +378,35 @@ report_issues() {
   stalled_issue
 }
 
-for attempt in 1 2; do
+move_all() {
   : >"$logs/moved"
   move apps 'chore(pkgs): update apps to their newest releases' pkgs
   move inputs 'chore(flake): update inputs to their newest releases' flake.nix flake.lock devenv.lock pkgs
+  save_state
+}
+
+publish() {
+  load_state || exit 1
   if push_moves; then
     pushed=true
-    break
+  else
+    echo "main moved during the run; the next run moves the apps and inputs again from there." | tee -a "$summary"
   fi
-  if ((attempt == 2)); then
-    echo "main moved again during the run; the next run tries again." | tee -a "$summary"
-    break
+  issues=true
+  if ! report_issues; then
+    echo "::error::The run could not update its issues on GitHub."
+    issues=false
   fi
-  base=$(git rev-parse origin/main)
-  echo "::notice::main moved to $base during the run, so the run moves the apps and inputs again from there; the annotations above belong to the attempt it replaced."
-  echo "main moved to $base during the run; the run moves the apps and inputs again from there." >>"$summary"
-  git reset --quiet --hard "$base"
-  git clean -fdq
-  failed=()
-  reasons=()
-  stalled=false
-done
-issues=true
-if ! report_issues; then
-  echo "::error::The run could not update its issues on GitHub."
-  issues=false
-fi
-((${#failed[@]} == 0)) && ! $stalled && $issues
+  ((${#failed[@]} == 0)) && ! $stalled && $issues
+}
+
+case $action in
+  move) move_all ;;
+  publish) publish ;;
+  both)
+    "$PWD/ci/update.sh" move "$logs" || exit
+    git reset --quiet --hard "$base"
+    git clean -fdq
+    exec env UPDATE_TRIAGE_KEY_FD=3 "$PWD/ci/update.sh" publish "$logs" 3<<<"$triage_key"
+    ;;
+esac

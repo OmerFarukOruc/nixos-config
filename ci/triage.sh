@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# usage: ci/triage.sh KIND INPUT <WARNING 3<KEY
+# usage: ci/triage.sh KIND INPUT COMMIT <WARNING 3<KEY
 # Prints a "## Triage" section for the update-held warning on stdin, whose KIND
 # is patch or eval and which holds back the flake input INPUT. A read-only Claude
 # Code run, with the Anthropic API key it reads from file descriptor 3, reads
-# the warning, a copy of this checkout and the input's upstream source, and
+# the warning, a copy of COMMIT and the input's upstream source, and
 # names the likely fix for the fixing agent on devbox, which checks it before it
 # acts on it. When the key is empty or the run fails, it prints nothing and a
 # notice or a warning on stderr, so the issue is posted without the section.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit
 
-kind=$1 input=$2
+kind=$1 input=$2 commit=${3:?usage: ci/triage.sh patch|eval INPUT COMMIT <WARNING 3<KEY}
 model='claude-opus-5-5'
 budget_usd=2
 claude_s=480
@@ -32,7 +32,7 @@ case $kind in
     allowed='change the Nix code of this repository that reads the input, without holding it back, pinning it or bringing back the old upstream'
     ;;
   *)
-    echo "usage: ci/triage.sh patch|eval INPUT <WARNING 3<KEY" >&2
+    echo "usage: ci/triage.sh patch|eval INPUT COMMIT <WARNING 3<KEY" >&2
     exit 2
     ;;
 esac
@@ -48,16 +48,16 @@ secret=$(mktemp -d)
 trap 'rm -rf -- "${work:?}" "${secret:?}"' EXIT
 mkdir "$work/repo" "$work/home" "$work/context"
 cat >"$work/context/warning.md"
-git archive HEAD | tar -x -C "$work/repo" || skip "the checkout could not be copied"
+git archive "$commit" | tar -x -C "$work/repo" || skip "$commit could not be copied"
 
 declare -A seen=()
 sources=()
 add_source() {
-  [[ -d $1 && -z ${seen[$1]:-} ]] || return 0
+  [[ -d $1 && -z ${seen[$1]:-} ]] && nix path-info -- "$1" >/dev/null 2>&1 || return 0
   seen[$1]=1
   sources+=("$1")
 }
-read -r owner_repo old new < <(sed -n -E 's|^Upstream change: https://github.com/([^/]+/[^/]+)/compare/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$|\1 \2 \3|p' "$work/context/warning.md" | head -n 1)
+read -r owner_repo old new < <(sed -n -E 's|^Upstream change: https://github.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/compare/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$|\1 \2 \3|p' "$work/context/warning.md" | head -n 1)
 for rev in ${old:-} ${new:-}; do
   add_source "$(timeout 60 nix flake prefetch --json "github:$owner_repo/$rev" 2>/dev/null | jq -r '.storePath // empty')"
 done

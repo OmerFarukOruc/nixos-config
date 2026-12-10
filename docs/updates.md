@@ -9,11 +9,25 @@
 - [Workflow actions](#workflow-actions)
 - [Canary](#canary)
 
-The `update` workflow (`.github/workflows/update.yml`) runs `ci/update.sh`
-on GitHub every 2 hours. It runs the two steps of
-[Update by hand](#update-by-hand), apps and then inputs, commits each move,
-runs `ci/gate.sh --no-private-scan` on it (the pre-push gate without the private-value scan, whose values the runner lacks), and pushes to `main` the
-moves that pass. A move that fails a step stays out and turns the run red, and
+The `update` workflow (`.github/workflows/update.yml`) runs on GitHub every
+2 hours in two jobs. The `move` job runs `ci/update.sh move`: the two steps of
+[Update by hand](#update-by-hand), apps and then inputs, a commit for each
+move, and `ci/gate.sh --no-private-scan` on it (the pre-push gate without the
+private-value scan, whose values the runner lacks). The moves run the code of
+the moved inputs, so this job's GitHub token can only read, its checkout keeps
+no credentials, and it gets no API key. It hands the commits that pass and its
+warnings to the `publish` job as an artifact. The `publish` job runs
+`ci/update.sh publish`, which runs no code of the moved inputs: it accepts
+at most two commits in a line on top of the `main` the move started from,
+each of which only edits or deletes files under `pkgs/`, `flake.nix`,
+`flake.lock` or `devenv.lock` and keeps their file modes, pushes them to
+`main` and updates the issues. The split keeps the write token and the API
+key away from the code of the moved inputs. It does not bound what a move
+writes into those files, because a real move rewrites lock files and
+`package-lock.json` files whole, so a compromised move still decides the
+content of `main` that the hosts install. `ci/update.sh` without an argument
+runs `move` and then `publish` in one checkout, which is for a scratch clone
+only. A move that fails a step stays out and turns the run red, and
 so does a warning that every input stays where it is (llm-agents still moves
 by its own check). The run then opens the
 issue `update: a move stays out of main` with the label `update-stalled`, or
@@ -30,30 +44,33 @@ an `eval` issue, and lands the fix
 ([Agent runtime](devbox.md#agent-runtime)). When the run opens a new
 `patch` or `eval` issue, `ci/triage.sh` first runs a read-only Claude Code
 session on Opus 5.5, with at most $2 and 8 minutes, on the warning, a copy of
-the checkout and the input's old and new upstream source, and the issue gets
-its verdict as a `## Triage` section, a hint the fixing agent checks before
-it acts on it. A later warning on the same issue gets no triage, and a run
-triages at most 2 issues and none after its first 50 minutes, so the triages
-end inside the job's 90 minutes and cost at most $4 a run. The session can
+the pushed commit and the input's old and new upstream source, and the issue
+gets its verdict as a `## Triage` section, a hint the fixing agent checks
+before it acts on it. A later warning on the same issue gets no triage, and a
+run triages at most 2 issues, so the triages, each bounded to 15 minutes, end
+inside the 40 minutes of `publish` and cost at most $4 a run. The session can
 only read those folders: it runs with the `Read`, `Grep` and `Glob` tools,
 without the runner's environment and its GitHub token, and its answer passes a
 JSON schema before it reaches the issue. It pays with the `ANTHROPIC_API_KEY`
 secret of the GitHub environment `update-triage`, which only `main` may use,
-so `gh workflow run update.yml` runs from `main`. The workflow step
-replaces itself with `ci/update.sh`, which starts itself again without the
-variable and keeps the key on a file descriptor, so no process that the moves
-start can read it from an environment or a file; `ci/triage.sh` writes it to
-a 0600 file only for the Claude session. Without the secret, the issue opens
+so `gh workflow run update.yml` runs from `main`. Only the `publish` job
+gets the key. Its step replaces itself with `ci/update.sh`, which starts itself
+again without the variable and keeps the key on a file descriptor;
+`ci/triage.sh` builds Claude Code from the checkout of the `main` the move
+started from, not from the pushed commit, without the GitHub token in its
+environment, and writes the key to a 0600 file only for the Claude session.
+The `publish` checkout keeps no credentials, and only the push gets the token,
+in its own environment. Without the secret, the issue opens
 without the section and the run leaves a notice; when the session fails, a
 warning, and the issue keeps no triage. The warning that llm-agents waits for
 cache.numtide.com opens none, because it clears by itself. The run assigns each
 issue to the repository's owner, because the owner does not watch the
 repository and GitHub notifies an assignee anyway; GitHub also emails each
-failed run. When `main` moves during the run, the run moves the
-apps and inputs again from the new `main`, checks them and pushes them. When
-`main` moves a second time, the run pushes nothing and the next one tries
-again. Its run summary lists the moves and the
-warnings. `gh workflow run update.yml` starts it now. It builds no host's
+failed run. When `main` moves during the run, the run pushes nothing and
+leaves the issues as they are, and the next run, 2 hours later, moves the apps
+and inputs again from the new `main`. The summary of `move` lists the moves
+and the warnings, and the summary of `publish` the push.
+`gh workflow run update.yml` starts it now. It builds no host's
 system. Besides each host's unit files and the theme checks, it builds the
 `patches` check (`ci/patches.nix`), which unpacks each package that this
 repository patches and applies its patches, and builds each package whose

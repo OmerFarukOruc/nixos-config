@@ -5,25 +5,23 @@ on:
     - cron: "17 */2 * * *"
   workflow_dispatch:
 
-permissions:
-  contents: write
-  issues: write
+permissions: {}
 
 concurrency:
   group: update
   cancel-in-progress: false
 
 jobs:
-  update:
+  move:
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    environment:
-      name: update-triage
-      deployment: false
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          persist-credentials: false
       - uses: wimpysworld/nothing-but-nix@687c797a730352432950c707ab493fcc951818d7 # v10
       - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
         with:
@@ -32,13 +30,58 @@ jobs:
             extra-substituters = https://cache.numtide.com https://cache.lantian.pub/lantian
             extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g= lantian:WVGO7vsRMSEN+h7Lp7kv6SAmrkEXgUGbbXm7jMDjBuQ=
             http2 = false
-      - name: Move the apps and inputs, check them and push them to main
+      - name: Move the apps and inputs and check each move
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           PARALLEL_EACH_JOBS: 3
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          exec ci/update.sh
+          exec ci/update.sh move "$RUNNER_TEMP/update-state"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-state
+          path: |
+            ${{ runner.temp }}/update-state/base
+            ${{ runner.temp }}/update-state/failed
+            ${{ runner.temp }}/update-state/moved
+            ${{ runner.temp }}/update-state/apps.warnings
+            ${{ runner.temp }}/update-state/inputs.warnings
+            ${{ runner.temp }}/update-state/inputs.warnings.d
+            ${{ runner.temp }}/update-state/moves.bundle
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: move
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+      issues: write
+    environment:
+      name: update-triage
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+        with:
+          github_access_token: ${{ github.token }}
+          extra_nix_config: |
+            extra-substituters = https://cache.numtide.com https://cache.lantian.pub/lantian
+            extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g= lantian:WVGO7vsRMSEN+h7Lp7kv6SAmrkEXgUGbbXm7jMDjBuQ=
+            http2 = false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: update-state
+          path: ${{ runner.temp }}/update-state
+      - name: Push the checked moves to main and update the issues
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: exec ci/update.sh publish "$RUNNER_TEMP/update-state"
