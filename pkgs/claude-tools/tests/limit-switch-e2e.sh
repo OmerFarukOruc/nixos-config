@@ -360,7 +360,7 @@ claude_in "$upane" | cut -f2 | grep -q -- --model && fail "the rotate agent has 
 echo "setup: unnamed rotate agent in $upane on $uaccount, session $usid, model from the pane shell's ANTHROPIC_MODEL, which the restarted server's shells lack"
 
 cpane=$(jq -r .result.root_pane.pane_id <<<"$(h workspace create --cwd "$dir" --label "$run-cx" --no-focus)")
-h agent start "$run-cx" --kind codex --pane "$cpane" --timeout 120000 -- -s read-only -a never \
+h agent start "$run-cx" --kind codex --pane "$cpane" --timeout 120000 -- --no-daemon -s read-only -a never \
   "Remember the code word OTTER. Reply only OK." >/dev/null 2>&1 || true
 h agent wait "$run-cx" --until "done" --until idle --timeout 120000 >/dev/null
 csid=$(sid_of "$run-cx")
@@ -425,7 +425,7 @@ h agent wait "$run-cx" --until idle --until "done" --timeout 180000 >/dev/null
 cpid=$(proc_in "$cpane" 'codex|\.codex-wrapped')
 [[ -n "$cpid" ]] || fail "restore started no codex in $cpane"
 ccmd=$(tr '\0' ' ' <"/proc/$cpid/cmdline")
-grep -q -- "resume $csid -s read-only -a never *$" <<<"$ccmd" ||
+grep -q -- "codex --no-daemon resume $csid -s read-only -a never *$" <<<"$ccmd" ||
   fail "restore did not start codex as resume $csid with its options and without its first prompt: $ccmd"
 prompt_to "$run-cx" "What was the code word I gave you? Reply with only the code word followed directly by the digit 7, no space."
 h agent wait "$run-cx" --until idle --until "done" --timeout 120000 >/dev/null

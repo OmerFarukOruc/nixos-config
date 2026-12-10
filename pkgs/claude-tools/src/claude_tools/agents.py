@@ -19,6 +19,8 @@ from claude_tools.store import append_event
 
 CLAUDE = ("claude", ".claude-wrapped")
 CODEX = ("codex", ".codex-wrapped")
+CODEX_NO_DAEMON = "--no-daemon"
+CODEX_REMOTE = "--remote"
 OPENCODE = ("opencode", ".opencode2-wrap")
 KINDS = {"claude": CLAUDE, "codex": CODEX, "opencode": OPENCODE}
 OPENCODE_AGENT_FIELDS = ("mode", "model", "permissions", "system")
@@ -192,6 +194,12 @@ def event_log(settings: Settings) -> Callable[[str], None]:
 
     return log
 
+
+def codex_without_daemon(args: list[str]) -> list[str]:
+    kept = [a for a in args if a != CODEX_NO_DAEMON]
+    if any(a == CODEX_REMOTE or a.startswith(f"{CODEX_REMOTE}=") for a in kept):
+        return kept
+    return [CODEX_NO_DAEMON, *kept]
 
 class Agents:
     def __init__(self, settings: Settings):
@@ -411,7 +419,7 @@ class Agents:
 
     def start_codex(self, pane: str, name: str, codex_home: str, args: list[str]) -> None:
         env = f"export CODEX_HOME={shlex.quote(codex_home)}" if codex_home else "unset CODEX_HOME"
-        self.start_in_pane(pane, name, "codex", env, args)
+        self.start_in_pane(pane, name, "codex", env, codex_without_daemon(args))
 
     def start_in_pane(self, pane: str, name: str, kind: str, env: str, args: list[str]) -> None:
         h = self.herdr

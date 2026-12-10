@@ -325,7 +325,7 @@ if [[ -n "$codex_ready" ]]; then
   [[ -n "$cx_pids" ]] || fail "no codex process runs in pane $cx_pane"
   for pid in $cx_pids; do
     cx_argv=$(tr '\0' ' ' <"/proc/$pid/cmdline")
-    [[ "$cx_argv" == *"codex -m $codex_model -c model_reasoning_effort=$codex_effort -s workspace-write -c sandbox_workspace_write.network_access=true -a never$cx_dirs " ]] ||
+    [[ "$cx_argv" == *"codex --no-daemon -m $codex_model -c model_reasoning_effort=$codex_effort -s workspace-write -c sandbox_workspace_write.network_access=true -a never$cx_dirs " ]] ||
       fail "codex started with other arguments: $cx_argv"
     tr '\0' '\n' <"/proc/$pid/environ" | grep -qxF "CODEX_HOME=$CODEX_HOME" || fail "codex runs without the caller's CODEX_HOME=$CODEX_HOME"
   done

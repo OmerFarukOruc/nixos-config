@@ -34,8 +34,10 @@ claude-tools agent start NAME --kind codex --cwd DIR [--model M] [--effort E] [-
 This opens a tab named NAME in the caller's workspace, waits until its shell runs typed input (a folder with direnv or devenv loads it first, and a command typed during the load is dropped), starts Codex, and sends one prompt that names FILE. A failed step stops the agent, closes the tab and exits 1, as for Claude. The tab gets the caller's `CODEX_HOME`. Without `--model` Codex uses its configured defaults. M must be a model that `$CODEX_HOME/models_cache.json` (default `~/.codex`) lists, and E one of the reasoning efforts that file lists for M in `supported_reasoning_levels`; `--effort` without `--model` is refused, and so are `--account`, `--permission-mode` and `--agent`. In a git repository that Codex has not trusted, Codex asks `Trust this folder?`; the tool presses Enter and Codex saves the trust. In a linked worktree Codex saves it under the repository's main checkout (Codex 0.172.0). The tool runs:
 
 ```bash
-herdr agent start NAME --kind codex --pane PANE -- -m <model> -c model_reasoning_effort=<effort> -s workspace-write -c sandbox_workspace_write.network_access=true -a never [--add-dir FOLDER]...
+herdr agent start NAME --kind codex --pane PANE -- --no-daemon -m <model> -c model_reasoning_effort=<effort> -s workspace-write -c sandbox_workspace_write.network_access=true -a never [--add-dir FOLDER]...
 ```
+
+`--no-daemon` keeps Codex off its shared background server (`codex app-server --managed-daemon`), which runs Codex's hooks with its own environment, so herdr's session hook would report to the pane and the herdr server of whichever Codex started that server, and herdr would show no session for the agent (Codex 0.175.0, herdr 0.9.5, 2026-12-10). A Codex started in a herdr pane without the flag has the same gap.
 
 Typing the `herdr tab create` and `herdr agent start` commands by hand fails in a folder with direnv or devenv: `agent start` ends with `timed out waiting for agent startup` because the new shell drops the typed command while it loads, and it can answer `agent_pane_busy` right after the shell is ready. `tab create` without `--workspace` also opens the tab in the workspace the user has focused, not the caller's.
 
