@@ -741,11 +741,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1796918561,
-        "narHash": "sha256-XFw+kwJ0In6nvz2But0kvvZp+svymoHIz76Bp8Cs2EI=",
+        "lastModified": 1796924610,
+        "narHash": "sha256-I5hzuAQ7hyJqD2es8cvoiCj5pvFP5FWeYcpgZLGgzo0=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "7cb645732367a2b454d8edad8e145cdcbfddd71b",
+        "rev": "61b7d9cb0f57953a3f5c69a63c3f27037008aa24",
         "type": "github"
       },
       "original": {
@@ -822,11 +822,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1796892588,
-        "narHash": "sha256-p7+MM8I7uiWNkiflvXA/6qRktjqpQ9YyCzTDxa7TsMk=",
+        "lastModified": 1796929687,
+        "narHash": "sha256-2kF2QM9CPUobXnccQtXXYHD22t7S+m2g4J5KBHfwLyA=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "ea6c368455ab63a77ae59aabe933fa560691c019",
+        "rev": "bdcf4f19e48b45810a6bb35629e4a38fb61783ec",
         "type": "github"
       },
       "original": {
