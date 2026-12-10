@@ -351,7 +351,10 @@ agents' Python (`agent-python.nix`). ChatGPT, Claude Desktop, Codex and herdr
 come from the llm-agents input and move with it. Claude Code
 (`pkgs/claude-code.nix`) is llm-agents' package, wrapper included, with the
 version and binary that Anthropic's release pointer names, so it moves even
-when llm-agents lags.
+when llm-agents lags. Codex (`pkgs/codex.nix`) is llm-agents' package behind a
+`codex` script that adds `--no-daemon` in a herdr pane, as
+`agents/reference/headless-clis/herdr.md` describes;
+`nixosModules/home-manager.nix` puts it in place of `codex` for every user.
 
 The Grok Build CLI (`pkgs/grok-build-cli.nix`) is llm-agents' `grok` package,
 wrapper included, with the binary of xAI's `unified` feed, which llm-agents

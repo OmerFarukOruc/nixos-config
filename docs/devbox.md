@@ -930,7 +930,7 @@ repository. The user can still install packages with `nix profile install`,
 because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
 
 - Packages: `devenv`, `git`, `jq`, `openssh`, Claude Code (`pkgs/claude-code.nix`),
-  Codex (llm-agents' package) and the Grok Build CLI (`pkgs/grok-build-cli.nix`),
+  Codex (`pkgs/codex.nix`) and the Grok Build CLI (`pkgs/grok-build-cli.nix`),
   the same packages omer's profile takes, and from `pkgs/agent-tools`
   `codex-ask`, `wait-exit`, `sandbox-run`, `dryer`, `review-slices` and
   `removed-defs`, the commands the `code-reviewer` agent's definition calls, and

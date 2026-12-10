@@ -361,7 +361,7 @@ claude_in "$upane" | cut -f2 | grep -q -- --model && fail "the rotate agent has 
 echo "setup: unnamed rotate agent in $upane on $uaccount, session $usid, model from the pane shell's ANTHROPIC_MODEL, which the restarted server's shells lack"
 
 cpane=$(jq -r .result.root_pane.pane_id <<<"$(h workspace create --cwd "$dir" --label "$run-cx" --no-focus)")
-h agent start "$run-cx" --kind codex --pane "$cpane" --timeout 120000 -- --no-daemon -s read-only -a never \
+h agent start "$run-cx" --kind codex --pane "$cpane" --timeout 120000 -- -s read-only -a never \
   "Remember the code word OTTER. Reply only OK." >/dev/null 2>&1 || true
 h agent wait "$run-cx" --until "done" --until idle --timeout 120000 >/dev/null
 csid=$(sid_of "$run-cx")

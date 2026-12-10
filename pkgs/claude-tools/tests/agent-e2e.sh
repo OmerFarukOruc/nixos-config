@@ -14,6 +14,8 @@ work="$dir/work"
 work_project=${work//[\/.]/-}
 watch_pid=""
 cx_repo=""
+cx_home=""
+cx_unwrapped=""
 watch_deadline_s=3600
 ok=0
 mkdir -p "$work"
@@ -35,6 +37,7 @@ cleanup() {
   "$tools" agent stop --force "$cx" >/dev/null 2>&1 || true
   for i in 1 2 3; do "$tools" agent stop --force "$run-p$i" >/dev/null 2>&1 || true; done
   h server stop >/dev/null 2>&1 || true
+  [[ -z "$cx_home" ]] || stop_cx_server
   [[ -z "$cx_repo" ]] || rm -rf "${cx_repo:?}"
   sleep 2
   "$real_herdr" session delete "$run" >/dev/null 2>&1 || true
@@ -78,6 +81,21 @@ watch_matches() { grep -qE -- "$1" "$dir/watch.log"; }
 lines_of() { grep -c -- "$1" "$dir/watch.log" || true; }
 brief_answered() { h agent read "$name" --source recent-unwrapped | grep -q "STATUS: brief 42"; }
 more_lines() { [[ "$(lines_of "$1")" -gt "$2" ]]; }
+pane_session() {
+  local sid
+  sid=$(h pane get "$1" | jq -r '.result.pane.agent_session.value // empty')
+  [[ -n "$sid" ]] && echo "$sid"
+}
+cx_server_pid() {
+  local pid
+  for pid in $(ps -u "$(id -u)" -o pid=); do
+    tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | grep -qxF -- --managed-daemon || continue
+    tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -qxF "CODEX_HOME=$cx_home" && echo "$pid" && return 0
+  done
+  return 1
+}
+cx_server_gone() { ! cx_server_pid >/dev/null; }
+stop_cx_server() { CODEX_HOME="$cx_home" "$cx_unwrapped" app-server daemon stop >/dev/null 2>&1 || true; }
 start_watch() {
   timeout "$watch_deadline_s" "$tools" agent watch "$name" >"$dir/watch.log" 2>&1 &
   watch_pid=$!
@@ -297,7 +315,37 @@ else
 fi
 
 if [[ -n "$codex_ready" ]]; then
-  step 14 "a Codex agent starts in a linked git worktree it has not trusted, outside /tmp, which its sandbox can write anyway, with the CODEX_HOME, model, effort and sandbox of the caller and the brief, commits there as the brief asks, answers and stops; a Claude-only flag, --agent, an unknown model, an unsupported effort and --effort without --model are refused before any tab opens"
+  step 14 "a Codex typed by hand into a pane reports its own session to herdr and leaves another pane's session alone, while a shared Codex server that a Codex without the host's wrapper started from that other pane runs"
+  cx_unwrapped="$(dirname "$(readlink "$(command -v codex)")")/../libexec/codex/bin/codex"
+  [[ -x "$cx_unwrapped" ]] || fail "llm-agents' codex binary is missing at $cx_unwrapped"
+  jq -e '.hooks.SessionStart[0].hooks[0].command | test("herdr-agent-state[.]sh")' "$codex_src/hooks.json" >/dev/null ||
+    fail "the first SessionStart hook of $codex_src/hooks.json is not herdr's"
+  hook_hash=$(grep -A1 -F "[hooks.state.\"$codex_src/hooks.json:session_start:0:0\"]" "$codex_src/config.toml" | sed -n 's/^trusted_hash = //p')
+  [[ -n "$hook_hash" ]] || fail "$codex_src/config.toml does not trust herdr's SessionStart hook"
+  cx_home="$dir/codex-hand"
+  mkdir -p "$cx_home"
+  ln -s "$codex_src/auth.json" "$codex_src/models_cache.json" "$cx_home/"
+  jq '{hooks: {SessionStart: [.hooks.SessionStart[0]]}}' "$codex_src/hooks.json" >"$cx_home/hooks.json"
+  printf '[features]\nhooks = true\n\n[hooks.state."%s/hooks.json:session_start:0:0"]\ntrusted_hash = %s\n' "$cx_home" "$hook_hash" >"$cx_home/config.toml"
+  cxa_pane=$(h workspace create --cwd "$dir" --label "$run-cxa" --env "CODEX_HOME=$cx_home" --no-focus | jq -r .result.root_pane.pane_id)
+  cxb_pane=$(h workspace create --cwd "$dir" --label "$run-cxb" --env "CODEX_HOME=$cx_home" --no-focus | jq -r .result.root_pane.pane_id)
+  h pane run "$cxa_pane" "$cx_unwrapped -s read-only -a never 'Reply only OK.'" >/dev/null
+  wait_for 60 cx_server_pid >/dev/null || fail "no shared Codex server for $cx_home started from pane $cxa_pane; its pane: $(h pane read "$cxa_pane" 2>&1 | tail -n 15)"
+  tr '\0' '\n' <"/proc/$(cx_server_pid)/environ" | grep -qxF "HERDR_PANE_ID=$cxa_pane" || fail "the shared Codex server does not carry pane $cxa_pane's HERDR_PANE_ID"
+  wait_for 90 pane_session "$cxa_pane" >/dev/null || fail "herdr shows no session for the Codex in pane $cxa_pane"
+  cxa_sid=$(pane_session "$cxa_pane")
+  h agent start "$run-cxb" --kind codex --pane "$cxb_pane" --timeout 120000 -- -s read-only -a never "Reply only OK." >/dev/null 2>&1 ||
+    fail "herdr agent start of the hand-typed Codex in pane $cxb_pane exited $?"
+  wait_for 90 pane_session "$cxb_pane" >/dev/null ||
+    fail "herdr shows no session for the Codex typed into pane $cxb_pane while the shared server runs; pane $cxa_pane now has $(pane_session "$cxa_pane")"
+  [[ "$(pane_session "$cxb_pane")" != "$cxa_sid" ]] || fail "pane $cxb_pane got pane $cxa_pane's session $cxa_sid"
+  [[ "$(pane_session "$cxa_pane")" == "$cxa_sid" ]] || fail "pane $cxa_pane's session changed from $cxa_sid to $(pane_session "$cxa_pane") when pane $cxb_pane started its Codex"
+  stop_cx_server
+  wait_for 30 cx_server_gone || fail "the shared Codex server for $cx_home still runs after daemon stop"
+fi
+
+if [[ -n "$codex_ready" ]]; then
+  step 15 "a Codex agent starts in a linked git worktree it has not trusted, outside /tmp, which its sandbox can write anyway, with the CODEX_HOME, model, effort and sandbox of the caller and the brief, commits there as the brief asks, answers and stops; a Claude-only flag, --agent, an unknown model, an unsupported effort and --effort without --model are refused before any tab opens"
   export CODEX_HOME="$dir/codex"
   cx_repo=$(mktemp -d "$HOME/.cache/agent-e2e-codex.XXXXXX")
   cx_work="$cx_repo/work"
@@ -346,16 +394,16 @@ if [[ -n "$codex_ready" ]]; then
   agent_listed "$cx" && fail "the codex agent is still listed after agent stop"
   tab_labelled "$cx" && fail "the codex agent's tab is still open after agent stop"
 else
-  echo "step 14: skipped, codex, its auth.json or its models_cache.json is missing on this host"
+  echo "steps 14 and 15: skipped, codex, its auth.json or its models_cache.json is missing on this host"
 fi
 
-step 15 "agent start without --account spreads new agents and starts an account that burns its week fast last"
+step 16 "agent start without --account spreads new agents and starts an account that burns its week fast last"
 h agent wait "$name" --until idle --until "done" --timeout 60000 >/dev/null || fail "$name, which holds $account open, did not settle"
 "$tools" agent stop "$name" || fail "agent stop of $name, which holds $account open, exited $?"
 "$tools" usage --json --max-age 600 >"$dir/real-usage.json"
 fast_acct=$(idle_profile)
 slow_acct=$(idle_profile "$fast_acct")
-[[ -n "$fast_acct" && -n "$slow_acct" ]] || fail "step 15 needs two signed-in profile accounts without a claude process"
+[[ -n "$fast_acct" && -n "$slow_acct" ]] || fail "step 16 needs two signed-in profile accounts without a claude process"
 mkdir -p "$dir/pick-cache" "$dir/pick-data" "$dir/pick-state"
 jq --arg f "$fast_acct" --arg s "$slow_acct" '.accounts |= with_entries(select(.key == $f or .key == $s))' \
   "${CLAUDE_TOOLS_DATA:-$HOME/.config/claude-tools}/accounts.json" >"$dir/pick-data/accounts.json"
