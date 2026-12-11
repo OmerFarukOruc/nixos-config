@@ -661,11 +661,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1796866536,
-        "narHash": "sha256-DcdmDcv19VJV7JYv7CsN8jCFPHIMMwy5YYNF/Ze9bIQ=",
+        "lastModified": 1797004646,
+        "narHash": "sha256-SoAtAcsSjn94cOKLTjeI7ZiNDkH3FKgDn5y0PGPspJs=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "528adc47b50aae0bc4bf04fe1e6c1c3c465b6e45",
+        "rev": "fed0c6a4145d57686add028ea8a6c495cec0cdc1",
         "type": "github"
       },
       "original": {
@@ -1028,11 +1028,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796840908,
-        "narHash": "sha256-HGn37UO9zlXBKvjxpHEMaaSWycLfvmYE7RGh38Vi0mA=",
+        "lastModified": 1797003552,
+        "narHash": "sha256-5j+S4QECPWvbrZSpGbI3e4PbJz4hLmlKb/qiimiqEf8=",
         "owner": "superultrainc",
         "repo": "superwhisper-linux-releases",
-        "rev": "f0c7f4f7764fc8ae238d4d5e1b6bb56043be93cf",
+        "rev": "dd177a97913e85195411342fbd26ee148d4fb654",
         "type": "github"
       },
       "original": {
