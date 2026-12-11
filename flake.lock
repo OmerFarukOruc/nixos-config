@@ -886,11 +886,11 @@
     "skills-oh-my-opencode-slim": {
       "flake": false,
       "locked": {
-        "lastModified": 1796978300,
-        "narHash": "sha256-KfjPCiY3a30bg9hKQ4sPjKwLWRF8u0yj4GJDFdjWJpc=",
+        "lastModified": 1797016993,
+        "narHash": "sha256-uIBXCY0EycJ/MSmBZbJM02pBpWsauNLP6UVYUS2CLG0=",
         "owner": "alvinunreal",
         "repo": "oh-my-opencode-slim",
-        "rev": "424a57b23597c2490ef4d63a70f13f17913b9b8c",
+        "rev": "970978c27990b43114f7350bb2165afb2ca8b7ab",
         "type": "github"
       },
       "original": {
