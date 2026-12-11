@@ -103,7 +103,7 @@ stdenv.mkDerivation {
   '';
 
   passthru.githubRepo = "devswha/ovis";
-  passthru.depsBun = "1.4.4";
+  passthru.depsBun = "1.4.5";
 
   meta = {
     description = "Web UI for herdr sessions";
