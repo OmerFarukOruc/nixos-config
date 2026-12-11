@@ -661,11 +661,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1797004646,
-        "narHash": "sha256-SoAtAcsSjn94cOKLTjeI7ZiNDkH3FKgDn5y0PGPspJs=",
+        "lastModified": 1797011422,
+        "narHash": "sha256-91zJ02p0MnBrulHovDxOIPYKf/ecn/RG3Lwa9LQgHEE=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "fed0c6a4145d57686add028ea8a6c495cec0cdc1",
+        "rev": "0533457447cf40c351ac2a1744ab642053b88a01",
         "type": "github"
       },
       "original": {
@@ -709,11 +709,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1796950816,
-        "narHash": "sha256-XNrVx4pb5hkuAZpltpHKU2H+J2s0MVcWyWSbyHxDh7o=",
+        "lastModified": 1797014204,
+        "narHash": "sha256-UA3x9MlUCBfpHwFvs8zPQXIlStlovEWL4x+l/xawZCU=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "6e78c80ad2dfeb225c4a22ddaa1eb77ee14840d2",
+        "rev": "1edbd516a642fe058fd6f8b70db9ce85d306f9e8",
         "type": "github"
       },
       "original": {
