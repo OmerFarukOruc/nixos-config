@@ -4,11 +4,11 @@
   stdenvNoCC,
 }:
 let
-  version = "641.1";
-  buildId = "93c51b7d26b0b61860d905c26c2e0275cd54f3b7";
+  version = "688.1";
+  buildId = "ef105095f1ce33b4054d9b809b2f35787cb1732d";
   src = fetchurl {
     url = "https://releases.linear.app/local-coding-worker/releases/${version}-${buildId}/linear-local-coding-worker-linux-x64.tar.gz";
-    hash = "sha256-ihYuNcO40//Cg5d9glyYawxb7YUzMc76FuQdSy2cU7g=";
+    hash = "sha256-9Zm0ZP9cGXHOytf+A3iiVGJvGHwyDNTFWXiFl4qTRV0=";
   };
   passthru.releaseChannel = "https://releases.linear.app/local-coding-worker/channels/prod.json";
 in
