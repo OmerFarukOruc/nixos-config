@@ -359,6 +359,17 @@ there. Choosing None under System Settings, Keyboard, Virtual Keyboard lasts
 only until the next Home Manager activation. Superwhisper then offers its
 insertion again; do not accept it, because Nix owns the addon file it writes.
 
+Superwhisper's hold key, F9, works only after Superwhisper opens a global
+shortcuts session with the desktop portal, `xdg-desktop-portal`. Its helper
+asks the portal once when the daemon starts, with a 2 s timeout, and turns the
+key off for the rest of the login when the portal does not answer in time. On
+2026-12-11 the portal on nixos-rog took 10.4 s to start at login, and F9 did
+nothing until Superwhisper was restarted. `personal.nix` therefore starts
+`superwhisper.service` after `xdg-desktop-portal.service`. In Plasma,
+`journalctl --user -b | grep -E 'superwhisper[0-9]+_1'` prints the portal's
+lines for the session once the key is bound; when it prints nothing,
+`systemctl --user restart superwhisper` binds the key.
+
 ## Gaming
 
 `features.gaming` turns this on for nixos-desktop and nixos-rog

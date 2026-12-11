@@ -51,6 +51,10 @@ in
   ];
 
   services.superwhisper.enable = true;
+  systemd.user.services.superwhisper.Unit = {
+    Wants = [ "xdg-desktop-portal.service" ];
+    After = [ "xdg-desktop-portal.service" ];
+  };
   xdg.dataFile."fcitx5/addon/superwhisper.conf".source =
     pkgs.replaceVars "${superwhisperApp}/assets/fcitx5/superwhisper.conf.in"
       {
