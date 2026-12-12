@@ -338,7 +338,12 @@ names working without leaving NextDNS:
 nixos-rog and nixos-desktop run Tailscale with `--accept-dns=true`
 (`nixosModules/connectivity.nix`), so they get Tailscale's route to NextDNS
 beside their own DoT route ([NixOS hosts](#nixos-hosts)). Both reach the same
-profile. Which one answers a lookup on those hosts was not measured.
+profile. On nixos-desktop on 2026-12-12, `resolvectl status tailscale0` showed
+`100.100.100.100`, the domains `<tailnet-name>.ts.net ~.` and
+`Default Route: yes`, so systemd-resolved may send a lookup down either route,
+yet one `test.nextdns.io` lookup came back as `"protocol": "DOT"`,
+`"clientName": "unknown-dot"`, `"deviceName": "nixos-desktop"`: the PC's own
+DoT route. One lookup does not show that every lookup takes it.
 
 ## NixOS hosts
 
