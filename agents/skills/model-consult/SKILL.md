@@ -9,19 +9,21 @@ description: "Choose, run and verify a second opinion through the Grok CLI, Anti
 
 1. Read `~/.claude/shared/asking-omer.md` for when a consultation is due. Honor the requested family, CLI, model, effort and number of independent reviews. A model family can appear in several CLIs with different accounts. Two CLIs running the same family count as one family.
 2. If Omer asks to choose first, check the available options without sending the brief, recommend one with its CLI and ask one question. Wait for his selection. Otherwise choose the reviewer yourself. Keep required pairs such as Claude Opus and Grok xhigh for a critical Codex review.
-3. For an unassigned Codex design review, use one other family. Prefer Gemini Neon for a long document, Grok for a focused consistency check, or Claude for a design trade-off or detailed code review. Choose the exact variant from the live options and explain the choice briefly. Use the effort the question warrants. Check `notes.md` for prior decisions. Recheck availability rather than carrying an old quota report forward.
+3. For an unassigned Codex design review, use one other family. Prefer Gemini for a long document, Grok for a focused consistency check, or Claude for a design trade-off or detailed code review. Choose the exact variant from the live options and explain the choice briefly. Use the effort the question warrants. Check `notes.md` for prior decisions. Recheck availability rather than carrying an old quota report forward.
 
 ## Select the CLI and model
 
-Before assembling a command, follow `~/.claude/reference/headless-clis/INDEX.md`, the matching section of `operational-notes.md` there and the installed CLI's help. Use the actual model ID in place of `$model`. The examples below are candidates to verify. Keep each choice local to the call.
+Before assembling a command, follow `~/.claude/reference/headless-clis/INDEX.md`, the matching section of `operational-notes.md` there and the installed CLI's help. Use the actual model ID in place of `$model`. Keep each choice local to the call.
+
+Only fill choices Omer left open, after any ask-first step. Filter the live catalog by the chosen CLI, family, task, quota and required capabilities. Prefer the newest top model among eligible entries. Check the provider’s current model guide for tier changes. Treat the names in the table as examples. Choose effort separately from the release. A starred default from a different family is ineligible.
 
 | Request | Selection | Single turn |
 | --- | --- | --- |
-| Gemini | Use Antigravity. Choose an exact `agy models` slug, for example `gemini-4-neon-high` or `gemini-4-carbon-medium`. Reserve Hydrogen for simple lookups. | `agy --model "$model" --output-format json -p "$brief"` |
+| Gemini | Use Antigravity. Check `agy models` for the latest generation of the selected line. For example, prefer Neon for a long design while it remains the leading line. Keep an effort suffix when present, as in `gemini-4-neon-high`. Reserve Hydrogen for simple lookups. | `agy --model "$model" --output-format json -p "$brief"` |
 | Claude Opus or Sonnet | For an ordinary opinion use an available Antigravity variant such as `claude-opus-5-5-high` or `claude-sonnet-5-5-medium`. Use Claude Code for a Claude Code request, its profiles or its tools. | Use the Antigravity command above or the Claude Code command below. |
-| Claude Code or Fable | Check the Claude model configuration reference in the operational notes. Pin an available ID or a requested alias. | `claude --model "$model" --output-format json -p "$brief"` |
-| Grok | Choose a Grok ID from `grok models`, for example `grok-4.7` or `grok-4.6`. The CLI default can point to Gemini. For a requested effort check `--reasoning-effort` against the chosen model. | `grok --model "$model" -p "$brief"` |
-| Codex | Match model and effort with `codex debug models`. Use the wrapper's help and its printed wait command. | `codex-ask --model "$model" --effort "$effort" advise "$checkout" "$brief_file" "$out_dir"` |
+| Claude Code or Fable | Check the Claude model configuration reference in the operational notes. Check `claude --help` for the latest-model alias of the selected tier, for example `fable`. For a named tier such as `opus` honor that tier. Use an exact version when requested. | `claude --model "$model" --output-format json -p "$brief"` |
+| Grok | Check the Grok entries in `grok models`. For example, when both are available prefer `grok-4.7` over `grok-4.6`. For a requested effort check `--reasoning-effort` against the chosen model. | `grok --model "$model" -p "$brief"` |
+| Codex | Check `codex debug models` for `visibility == "list"` and supported effort. Use catalog priority to break ties within a tier. Check `codex-ask --help` and use the printed wait command. | `codex-ask --model "$model" --effort "$effort" advise "$checkout" "$brief_file" "$out_dir"` |
 
 For Antigravity, check the catalog and the selected group's remaining windows with `agy usage --json` as described in the operational notes. Use the entire listed slug including any effort suffix. A Grok credit error on Gemini leaves Antigravity availability unknown. For example, repeating an unpinned `grok -p` can keep selecting the wrong family. For Gemini, check Antigravity and pin a listed Gemini slug. For Grok, pin a Grok ID in the Grok CLI.
 
