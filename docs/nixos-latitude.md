@@ -70,8 +70,10 @@ On Windows, Intel's Dynamic Tuning driver raises PL1 inside that range; on this
 host nothing does, so the CPU held 15 W under load in every profile.
 `machines/nixos-latitude/configuration.nix` sets PL1 to 25 W with a udev rule
 when the `intel-rapl-mmio:0` device appears, for the most throughput; 20 W
-gives 8.2 GB/s at 80 to 81 degrees C. A power profile switch leaves the
-value as it is (2026-12-12). It holds on battery too, where no load was
+gives 8.2 GB/s at 80 to 81 degrees C. A deploy installs the rule without
+running it, so the value changes at the next boot, or at once with
+`sudo udevadm trigger --action=add /sys/class/powercap/intel-rapl-mmio:0`. A
+power profile switch leaves the value as it is (2026-12-12). It holds on battery too, where no load was
 measured, and a change of power source was not tested.
 
 Each run below loaded all 12 threads with `sha256sum` on AC in
