@@ -34,7 +34,6 @@ SKIP_PERMISSIONS = "--dangerously-skip-permissions"
 UNNAMED = "pane-"
 READY_WAIT_S = 180
 FREED_WAIT_S = 30
-PROMPT_WAIT_S = 60
 TRUST_SCREENS = {
     "claude": (("Yes, I trust this folder",), ("down", "enter")),
     "codex": (("Trust this folder?", "› 1. Trust and continue"), ("enter",)),
@@ -331,19 +330,14 @@ class Agents:
         self.core.bind_agent(row, pid)
         try:
             result = self.core.send(address, text, pid)
-        except CoreError:
-            result = {}
-        if result.get("turn", baseline) != baseline:
-            raise Failed("Turn changed before delivery")
-        deadline = time.monotonic() + PROMPT_WAIT_S
-        while time.monotonic() < deadline:
-            current = self.core.checked(address, pid)
-            if status(current) in ("blocked", "error"):
-                raise Failed(f"{address} is {status(current)} after the send")
-            if current["turn"] == baseline + 1 or result.get("started") is True:
-                return
-            time.sleep(0.25)
-        raise Failed(f"Delivery to {address} is uncertain, inspect it before sending again")
+        except CoreError as exc:
+            raise Failed(f"Delivery to {address} is uncertain, inspect it before sending again") from exc
+        current = self.core.checked(address, pid)
+        if status(current) in ("blocked", "error"):
+            raise Failed(f"{address} is {status(current)} after the send")
+        # A later turn alone cannot identify the submitted text.
+        if result.get("turn") != baseline or result.get("started") is not True:
+            raise Failed(f"Delivery to {address} is uncertain, inspect it before sending again")
 
     def start_claude(self, pane: str, name: str, config_dir: str, args: list[str], api_key: bool = False) -> None:
         env = "export CLAUDE_TOOLS_PLAIN=1; " + (

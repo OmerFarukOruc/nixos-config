@@ -369,9 +369,9 @@ for discovery because it starts stopped sessions.
 
 An equal version number can hide a different package build. The managed
 client checks the service cgroup and executable when connecting. If a
-different build owns the socket, drain its work first. Use the matching
-old client from the previous generation to stop only the verified empty
-session. Then start the new one with its packaged client and confirm the
+different build of the same version owns the socket, activation replaces
+it only when the session is empty. Drain its work with the matching client
+from the previous generation, repeat activation and confirm the
 new server, holder and [terminal scopes](workstations.md#heavy-commands).
 A surviving holder from an older build can keep existing work alive but
 cannot accept a new terminal.

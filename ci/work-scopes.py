@@ -62,6 +62,12 @@ def value(path, key):
     return (path / key).read_text().strip()
 
 
+def unlimited_slice(path):
+    assert path.name.endswith(".slice")
+    for key in ("memory.high", "memory.max", "memory.swap.max", "pids.max"):
+        assert value(path, key) == "max", (path, key, value(path, key))
+
+
 def limits(path, job=False):
     memory, paging = (job_ram, job_swap) if job else (ram, swap)
     expected = [str(memory << 30), str(paging << 30), "4096", str(int(job)), "max"]
@@ -71,6 +77,8 @@ def limits(path, job=False):
     assert call("systemctl", "--user", "show", "--value", "-p", "CPUQuotaPerSecUSec", path.name) == "infinity"
     assert actual == expected, (path, actual, expected)
     assert path.parent.name == ("app-jobs.slice" if job else "session-terminals.slice")
+    unlimited_slice(path.parent)
+    unlimited_slice(path.parent.parent)
     assert path.name.endswith(".scope")
     if not job:
         assert call("systemctl", "--user", "show", "-p", "ManagedOOMPreference", "--value", path.name) == "avoid"
@@ -96,9 +104,10 @@ def controller():
     for role, process in [("serve", server), ("hold", holder)]:
         unit = group(process)
         assert unit.name.startswith(f"hc-{role}-") and unit.parent.name == "session.slice"
-        for boundary in (unit, unit.parent):
-            assert all(value(boundary, k) == "max" for k in ("memory.high", "memory.max", "memory.swap.max"))
-            assert value(boundary, "pids.max") != "4096"
+        unlimited_slice(unit.parent)
+        assert all(value(unit, k) == "max" for k in ("memory.high", "memory.max", "memory.swap.max"))
+        default = call("systemctl", "--user", "show", "--value", "-p", "DefaultTasksMax")
+        assert value(unit, "pids.max") == ("max" if default == "infinity" else default)
         assert call("systemctl", "--user", "show", "--value", "-p", "MainPID", unit.name) == str(process)
     return server, holder
 

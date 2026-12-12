@@ -77,10 +77,13 @@ def reconcile(folder, binary, target):
             return
         with conn.makefile("rb") as reader:
             hello = request(conn, reader, "hello")
-            if version(hello["version"]) >= target:
-                raise Deferred("different executable is not older")
+            running_version = version(hello["version"])
+            if running_version > target:
+                raise Deferred("newer Core version")
             rows = request(conn, reader, "terminal.list")["terminals"]
             before = programs(rows)
+            if running_version == target and before:
+                raise Deferred("drain terminals before changing builds")
             if any((r.get("status") or {}).get("state") in
                    ("working", "blocked") for r in rows):
                 raise Deferred("active work")
