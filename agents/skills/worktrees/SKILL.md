@@ -43,24 +43,24 @@ Land the change the way the repository's rules say. `pr-land <n>` removes the wo
 wt -C <main checkout> remove --reap --foreground <branch>
 ```
 
-Stop each server or watcher you started there before the removal. The pre-remove hook runs `devenv down` for a running `devenv up`, and `--reap` stops the processes still running in the folder. `--reap` finds them with `lsof` and gives it 5 seconds. On nixos-desktop `lsof` took 0.3 s to 24 s in 15 runs, because it stats every open file of every process, so `--reap` often reports `No processes to reap` and leaves them running. Without `-D`, `wt` deletes the branch only when its changes are in the default branch, so a branch it keeps is unlanded work: go back and land it. A fix branch you merged into a receiving branch (an integration branch or a PR's branch) is the exception, as `~/.claude/shared/git.md` (Several issues or findings in one run) says: remove it right after the `git merge` succeeds, before the receiving branch is rebased, squash-merged, or deleted, with `wt -C <main checkout> remove --reap --foreground -D <fix branch>` and no archive tag. When the cleanup comes after the receiving branch landed, `wt list --branches` shows `⊂` for a fix branch the default branch holds, and `wt remove` without `-D` deletes it.
+Stop each server or watcher you started there before the removal. The pre-remove hook runs `devenv down` for a running `devenv up`, and `--reap` stops the processes still running in the folder. `--reap` finds them with `lsof` and gives it 5 seconds. On nixos-desktop `lsof` took 0.3 s to 24 s in 15 runs, because it stats every open file of every process, so `--reap` often reports `No processes to reap` and leaves them running. Without `-D`, `wt` deletes the branch only when its changes are in the default branch, so a branch it keeps is unlanded work: go back and land it. A fix branch you merged into a receiving branch (an integration branch or a PR's branch) is the exception, as `~/.claude/shared/git.md` (Several issues or findings in one run) says: remove it right after the `git merge` succeeds, before the receiving branch is rebased, squash-merged, or deleted, with `wt -C <main checkout> remove --reap --foreground -D <fix branch>`. When the cleanup comes after the receiving branch landed, `wt list --branches` shows `⊂` for a fix branch the default branch holds, and `wt remove` without `-D` deletes it.
 
 Done when `git worktree list` no longer shows the path, the folder is gone, and `git branch --list <branch>` prints nothing.
 
 ## Stop without landing
 
-When the task ends with work that will not land now, because it was abandoned, superseded, or ran out of time:
+When a task ends before merge, including an open PR awaiting approval, preserve the work on a branch. Never create archive tags.
 
-1. Commit every uncommitted file on the branch. `git -C <path> status --short` lists them; stage the new ones by name and commit them all by name, because the guard hook refuses `git add -A` and a commit without a pathspec: `git -C <path> add -- <new path>... && git -C <path> commit -m "wip: <the state it is in>" -- <path>...`.
-2. Tag the commit locally: `git -C <path> tag archive/<branch>`. The tag stays on this host; never push it.
-3. Remove the worktree and the branch: `wt -C <main checkout> remove --reap --foreground -D <branch>`.
-4. Name the tag in the final message.
+1. Check the branch with `git -C <path> branch --show-current` and the changes with `git -C <path> status --short`. Commit the task's changes by path. If the commit fails or the worktree still has changes, follow Keep.
+2. Record `git -C <path> rev-parse HEAD`. Compare it with the SHA returned by `git -C <path> ls-remote --exit-code origin refs/heads/<branch>`. A local tracking ref can be stale.
+3. For a branch this task created, remove the clean worktree and local branch with `wt -C <main checkout> remove --reap --foreground -D <branch>` only on an exact match. Otherwise use `wt -C <main checkout> remove --reap --foreground --no-delete-branch <branch>`. Keep the local branch whenever the remote check fails, returns no branch or gives a different SHA.
+4. Check that `git worktree list` no longer shows the path and that the retained local or remote branch still has the recorded SHA. Report the branch, where it remains and why.
 
-To pick the work up again, run `wt switch --create <branch> --base archive/<branch> --no-cd`, then `git tag -d archive/<branch>`.
+To resume, run `git fetch origin` for a remote branch, then `wt switch <branch> --no-cd` for either kind.
 
 ## Keep
 
-Keep a worktree only while Omer must decide about it, while a conflict waits for its owner, or when the archive commit's hook fails. The final message names its path and the reason, and the run's `TASKS.md` gets an open line for it.
+Keep a worktree only while Omer must decide about it, while a conflict waits for its owner, or when a failed commit or remaining changes prevent clean removal. The final message names its path and the reason, and the run's `TASKS.md` gets an open line for it.
 
 ## Subagents
 
