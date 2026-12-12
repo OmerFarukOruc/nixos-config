@@ -44,6 +44,13 @@ let
     text = builtins.readFile ./amp-orb-dispatch.sh;
   };
   home = config.home.homeDirectory;
+  hold = name: "!%h/.local/state/herdr-maintenance/${name}";
+  dispatch = hold "dispatch";
+  control = pkgs.writeShellScript "factory-control-unless-held" ''
+    if [[ ! -e "$HOME/.local/state/herdr-maintenance/dispatch" ]]; then
+      exec factory-control
+    fi
+  '';
   failureMarker =
     name: hint:
     let
@@ -58,7 +65,15 @@ let
         StateDirectory = name;
         ExecStopPost = failure.rerun.execStopPost;
       };
-      inherit (failure) initContent rerun;
+      inherit (failure) initContent;
+      rerun = failure.rerun // {
+        service = lib.recursiveUpdate failure.rerun.service {
+          Unit.ConditionPathExists = [
+            failure.rerun.service.Unit.ConditionPathExists
+            dispatch
+          ];
+        };
+      };
     };
   auditMarker = failureMarker "statuslantern-audit" "journalctl --user -u statuslantern-audit -n 40";
   nightlyMarker = failureMarker "statuslantern-nightly" "journalctl --user -u statuslantern-nightly -n 40; the night's folder is in ~/.local/state/statuslantern-nightly/runs";
@@ -102,6 +117,42 @@ in
   imports = [
     ./adb-phone.nix
     ./update-fixer.nix
+    {
+      systemd.user =
+        let
+          guarded = marker: { Unit.ConditionPathExists = marker; };
+          scheduled =
+            lib.genAttrs [
+              "statuslantern-audit"
+              "statuslantern-nightly"
+              "statuslantern-check-runner-watch"
+              "statuslantern-check-pin-rollout"
+              "statuslantern-gate-nightly"
+              "statuslantern-gate-stale"
+              "statuslantern-check-relay-watch"
+              "statuslantern-factory-triage"
+              "statuslantern-factory-warning-intake"
+              "statuslantern-factory-fixed"
+              "statuslantern-tracker-digest"
+              "update-fixer"
+            ] (_: guarded dispatch)
+            // {
+              claude-tools-limit-switch = guarded (hold "scanner");
+            };
+        in
+        {
+          services = scheduled // {
+            herdr-web-ui = guarded (hold "ui");
+            statuslantern-factory-run = guarded dispatch;
+            statuslantern-nightly-pin-move = guarded dispatch;
+          };
+          timers = scheduled // {
+            statuslantern-audit-rerun = guarded dispatch;
+            statuslantern-nightly-rerun = guarded dispatch;
+          };
+          paths.statuslantern-factory-run = guarded dispatch;
+        };
+    }
     ../../home-manager/modules/agent-cli.nix
     ../../home-manager/modules/claude-tools.nix
     ../../home-manager/modules/openrouter-free-guardrail.nix
@@ -593,7 +644,7 @@ in
     factoryResident
     // {
       description = "Receive Lamplighter's agent session webhooks for the Status Lantern factory";
-      script = "factory-receive";
+      script = "factory-receive --on-receive ${control}";
     }
   );
   systemd.user.services.statuslantern-factory-tunnel = factoryService (

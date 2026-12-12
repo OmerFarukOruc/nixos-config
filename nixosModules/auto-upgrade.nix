@@ -9,6 +9,7 @@ let
   cfg = config.oruc.autoUpgrade;
   inherit (config.oruc.machine) deployUser;
   state = "/var/lib/nixos-upgrade";
+  maintenance = lib.mkIf (config.networking.hostName != "nixos-latitude") "!${state}/maintenance";
   rebootWindow = {
     lower = "03:00";
     upper = "07:00";
@@ -128,7 +129,9 @@ in
       rebootWindow = lib.mkIf cfg.reboot rebootWindow;
     };
 
+    systemd.timers.nixos-upgrade.unitConfig.ConditionPathExists = maintenance;
     systemd.services.nixos-upgrade = {
+      unitConfig.ConditionPathExists = maintenance;
       unitConfig.ConditionACPower = true;
       script = lib.mkForce ''
         ${lib.optionalString cfg.reboot ''
