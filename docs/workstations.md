@@ -63,7 +63,7 @@ The service skips a run, without a failure, when:
 - the host runs a `test` deploy, a deploy from a dirty tree, or a commit that
   `main` lacks, such as a branch deployed for a proof, so the hour does not
   undo it;
-- this revision has failed twice within six hours or awaits validation;
+- fewer than six hours have passed since the second failure, or the revision awaits validation;
 - MemAvailable is below 10 GiB, because an evaluation of `main` took 6.9 GiB
   (journal, 2026-10-23) and two at once filled swap on 2026-10-31.
 

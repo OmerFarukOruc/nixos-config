@@ -455,9 +455,9 @@ automatic reboots for up to two distinct nights, tracked in
 `/var/lib/nixos-upgrade/postponed-nights`. A manual run or the third night
 can proceed with known work. The installer checks the time again before
 scheduling shutdown one minute ahead. Work begun in that last minute may
-still be interrupted. See
-`journalctl -u nixos-upgrade -g reboot-check` and as `behind` in
-`scripts/affected-hosts.sh --running`. From 2026-11-25 to 2026-12-01, with a
+still be interrupted. Read `journalctl -u nixos-upgrade` for the work
+check and any incomplete probes. A host still running the previous system
+appears as `behind` in `scripts/affected-hosts.sh --running`. From 2026-11-25 to 2026-12-01, with a
 single probe and no 10 s second look, the first run in the window found work
 on 5 of 7 nights: a working herdr agent on 4 of them, and
 `threadsift-update.service` on the fifth. The postponement lives in the
