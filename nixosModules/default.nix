@@ -5,6 +5,7 @@
     ./box-browser.nix
     ./grok-bot-box.nix
     ./owner-loopback.nix
+    ./ovis-serve.nix
     ./kernel.nix
     ./bootloader.nix
     ./recovery.nix

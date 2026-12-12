@@ -347,14 +347,34 @@ devbox's OpenCode.
 The others are this repository's own code or follow a flake input or another
 package: claude-tools, the Claude accounts widget, the Mac Tahoe plasmoids, the
 glass Plasma style, stay-green, the cursor theme (from bibata-cursors) and the
-agents' Python (`agent-python.nix`). ChatGPT, Claude Desktop, Codex and herdr
+agents' Python (`agent-python.nix`). ChatGPT, Claude Desktop, Codex and Herdr Core
 come from the llm-agents input and move with it. Claude Code
 (`pkgs/claude-code.nix`) is llm-agents' package, wrapper included, with the
 version and binary that Anthropic's release pointer names, so it moves even
 when llm-agents lags. Codex (`pkgs/codex.nix`) is llm-agents' package behind a
-`codex` script that adds `--no-daemon` in a herdr pane, as
-`agents/reference/headless-clis/herdr.md` describes;
-`nixosModules/home-manager.nix` puts it in place of `codex` for every user.
+`codex` script that adds `--no-daemon` inside Core. Latitude retains its
+own wrapper until its switch.
+
+Check every existing Core session separately before declaring an update
+complete. Inventory `systemctl --user list-units 'hc-serve-*.service'` and
+the sockets under `$XDG_RUNTIME_DIR/herdr-core`. Resolve the selector from
+the unit's runtime environment. Leave custom or uncertain sockets alone.
+Home Manager checks the peer UID, executable, service and version on the
+running socket. It skips active work and asks an older server directly to
+restart, then reconnects with the packaged client and checks the version,
+executable and every live program's PID and start time. Review skips in the
+Home Manager journal. After work ends, repeat activation and verify the
+running executable. Leave the holders running. Avoid using `hc server restart`
+for discovery because it starts stopped sessions.
+
+An equal version number can hide a different package build. The managed
+client checks the service cgroup and executable when connecting. If a
+different build owns the socket, drain its work first. Use the matching
+old client from the previous generation to stop only the verified empty
+session. Then start the new one with its packaged client and confirm the
+new server, holder and [terminal scopes](workstations.md#heavy-commands).
+A surviving holder from an older build can keep existing work alive but
+cannot accept a new terminal.
 
 The Grok Build CLI (`pkgs/grok-build-cli.nix`) is llm-agents' `grok` package,
 wrapper included, with the binary of xAI's `unified` feed, which llm-agents
@@ -376,7 +396,7 @@ repository's package record names SpaceXAI as the vendor.
 | --- | --- |
 | Grok Bot, Grok Build desktop, Amp desktop | an APT index in `passthru.aptIndex`; `passthru.aptPackage` names the package when it differs from the file name, as `cursor` does for the Grok Build desktop app |
 | Antigravity, OpenChamber | its electron-builder feed (`latest-x64-linux.yml`, `latest-linux.yml`) in `passthru.releaseFeed`; for Antigravity, `update-app.sh` also moves the build ID in its URL |
-| herdr web UI, KVitals, linctl | the newest GitHub release tagged v and digits, in `passthru.githubRepo`; `update-app.sh` sets the source hash. For a package that names a dependency hash, it then builds once with a placeholder in each one to learn them: `vendorHash` for linctl, and for the herdr web UI the `outputHash` of its Bun dependencies and the `cargoHash` of each of its two Rust programs, `ovis-pty-sidecar` (the PTY host that runs each terminal the web UI opens) and `ovis-acp-keeper` (which holds an ACP agent, an agent the web UI drives over the Agent Client Protocol). `passthru.depsBun` holds the bun version that produced the herdr web UI's hash, so `update-app.sh` learns the hash again when nixpkgs' bun differs |
+| Ovis, KVitals, linctl | the newest GitHub release tagged v and digits, in `passthru.githubRepo`; `update-app.sh` sets the source hash. For a package that names a dependency hash, it then builds once with a placeholder in each one to learn them: `vendorHash` for linctl, and for the Ovis the `outputHash` of its Bun dependencies and the `cargoHash` of each of its two Rust programs, `ovis-pty-sidecar` (the PTY host that runs each terminal the web UI opens) and `ovis-acp-keeper` (which holds an ACP agent, an agent the web UI drives over the Agent Client Protocol). `passthru.depsBun` holds the bun version that produced the Ovis's hash, so `update-app.sh` learns the hash again when nixpkgs' bun differs |
 | Proton-CachyOS, Proton Wineland | the newest GitHub release in `passthru.githubRepo` whose tag is `passthru.releaseTagPrefix` and a dated Proton version (`cachyos-11.0-20261015-slr`, `wineland-11.0-20261103`); other tags of those repositories, such as `wineland-bleeding-edge-*` or `cachyos-wineland-*`, are skipped. `update-app.sh` takes the hash from the `.sha512sum` file beside the `x86_64_v3` tarball. GE-Proton comes from nixpkgs as `proton-ge-bin` |
 | Claude Code, Grok Build CLI | the `latest` file of the vendor's release bucket in `passthru.releasePointer`, and for Claude Code the `linux-x64` checksum in that version's `manifest.json`, for the Grok Build CLI the `.sha256` file beside the binary; `update-app.sh` follows `latest` down as well as up, because Anthropic withdraws a bad release by moving `latest` back |
 | Linear's local coding worker | the signed envelope of Linear's `prod` channel in `passthru.releaseChannel`, the file `install.sh` reads; `update-app.sh` checks its signature with `pkgs/linear-coding-worker/release-key.pem`, the key `install.sh` pins, and sets the version, the build ID and the `linux-x64` sha256 from it. It follows the channel down as well as up |

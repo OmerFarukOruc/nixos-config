@@ -7,6 +7,29 @@
 }:
 let
   cfg = config.oruc.agents;
+  instructions = pkgs.callPackage ./core-instructions.nix { };
+  pinned = path: {
+    source = "${instructions}/${path}";
+    force = true;
+  };
+  coreWatch = pkgs.runCommand "core-watch" { } ''
+    mkdir -p $out
+    cp ${../../agents/claude/hooks/transcript_commands.py} $out/transcript_commands.py
+    install -m755 ${./core-watch-lapsed.py} $out/core-watch-lapsed.py
+  '';
+  baseSettings = lib.importJSON ../../agents/claude/settings.json;
+  coreStop =
+    group:
+    group
+    // {
+      hooks = map (
+        hook:
+        if (hook.command or "") == "\${HOME}/.claude/hooks/herdr-watch-lapsed.py" then
+          hook // { command = "${pkgs.python3}/bin/python3 ${coreWatch}/core-watch-lapsed.py"; }
+        else
+          hook
+      ) group.hooks;
+    };
   live = path: {
     source = config.lib.file.mkOutOfStoreSymlink "${cfg.checkout}/agents/${path}";
     force = true;
@@ -87,24 +110,18 @@ in
           builtins.readDir ../../agents/codex/agents
         )
         // {
-          ".claude/CLAUDE.md" = live "claude/CLAUDE.md";
+          ".claude/CLAUDE.md" = pinned "CLAUDE.md";
           ".claude/rules" = live "claude/rules";
-          ".claude/shared" = live "shared";
-          ".claude/reference" = live "reference";
+          ".claude/shared" = pinned "shared";
+          ".claude/reference" = pinned "reference";
           ".claude/infisical.md" = live "infisical.md";
           ".claude/hooks" = live "claude/hooks";
           ".claude/statusline.sh" = live "claude/statusline.sh";
           ".claude/agents" = live "claude/agents";
           ".config/opencode/agents" = live "opencode/agents";
-          ".config/opencode/AGENTS.md" = live "shared/core.md";
-          ".grok/rules/core.md" = live "shared/core.md";
-          ".codex/AGENTS.md" = {
-            text =
-              builtins.readFile ../../agents/shared/core.md
-              + "\n"
-              + builtins.readFile ../../agents/codex/codex.md;
-            force = true;
-          };
+          ".config/opencode/AGENTS.md" = pinned "shared/core.md";
+          ".grok/rules/core.md" = pinned "shared/core.md";
+          ".codex/AGENTS.md" = pinned "AGENTS.md";
         };
       programs.claude-code = {
         mutableSettings = true;
@@ -131,7 +148,7 @@ in
           };
         };
         settings = lib.mkMerge [
-          (lib.importJSON ../../agents/claude/settings.json)
+          (lib.recursiveUpdate baseSettings { hooks.Stop = map coreStop baseSettings.hooks.Stop; })
           {
             env = {
               CLAUDE_ENV_FILE = "${config.home.homeDirectory}/.claude/hooks/bash-env.sh";

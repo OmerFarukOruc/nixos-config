@@ -109,7 +109,7 @@ sops-nix decrypts `secrets/devbox.yaml`, `secrets/devbox-acme.yaml`,
 `/etc/ssh/ssh_host_ed25519_key`. The first boot needs that key in place, because
 the network file and both password hashes come from the first file, the Cloudflare
 token for the certificates from the second, the OpenChamber and OpenCode server
-passwords, the herdr web UI's token, the Tailscale login that Rex admits and
+passwords, Ovis's token, the Tailscale login that Rex admits and
 the Infisical Agent's client id, client secret and project id from the third,
 CLIProxyAPI's keys, its Cloudflare DNS token, its Tailscale auth key and its
 share host from the fourth, and Threadsift's
@@ -332,7 +332,7 @@ no deploy checks that user's services.
 
 `nixosModules/tailnet-web.nix` serves the names of `oruc.tailnetWeb.sites` with
 Caddy, for the tailnet. The host lists two: OpenChamber on 127.0.0.1:3000
-and the herdr web UI on 127.0.0.1:7317. Each name has a public, DNS-only A
+and Ovis on 127.0.0.1:7317. Each name has a public, DNS-only A
 record to the tailnet address, kept outside this repository, so it resolves
 everywhere and connects from the tailnet only.
 
@@ -348,10 +348,8 @@ everywhere and connects from the tailnet only.
   public interface and trusts tailscale0 only, so the names answer from the
   tailnet alone; the boot test proves that a connection through the public
   interface is dropped.
-- Every site removes the `Tailscale-User-Login` header. The herdr web UI trusts
-  it on a request from loopback as the identity that `tailscale serve` sets,
-  and every request Caddy forwards comes from loopback, so a client could
-  forge it. The Debian Caddyfile stripped it on the herdr site only;
+- Every site removes the `Tailscale-User-Login` header. A proxied client
+  could supply that header on a request Caddy forwards over loopback. The Debian Caddyfile stripped it on the herdr site only;
   nothing behind the openchamber site reads it, so stripping it there changes
   no behaviour. Responses stream (`flush_interval -1`), and `grace_period 10s`
   (the Debian Caddyfile's value) keeps open event streams from holding a
@@ -575,15 +573,10 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   Claude account tools of `pkgs/claude-tools` with their usage timer, and
   `claude-tools-limit-switch.timer` (next bullet).
 - `claude-tools-limit-switch.timer` runs `claude-tools limit-switch scan` of
-  `pkgs/claude-tools` every minute. A run starts herdr's default session through
-  `herdr-default.service` when no server runs, starts the recorded Claude agents
-  again after a server restart, and moves each named agent whose session
-  transcript ends in a usage limit error to another account. A run fails when
-  an agent could not move, when a recorded agent could not start again, or
-  when herdr's server did not start. The log names the agent, or the step that
-  failed, and the reason:
-  `journalctl --user -u claude-tools-limit-switch.service` and
-  `~/.local/state/claude-tools/limit-switch/events.log`.
+  `pkgs/claude-tools` every minute. The scanner follows the
+  [managed recovery rules](../pkgs/claude-tools/README.md#limit-switch).
+  Read `journalctl --user -u claude-tools-limit-switch.service` and
+  `~/.local/state/claude-tools/limit-switch/default/events.log`.
 - `update-fixer.timer` runs `update-fixer` (`machines/devbox/update-fixer.nix`)
   every 15 minutes. It reads the open `update-held` issues of nixos-config
   ([Update inputs](updates.md)) and takes the last
@@ -594,7 +587,7 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   with the new input), and only when the input is a root input of
   `flake.lock` and the hash has 16 hex digits.
   For the first such warning without a run, it makes a worktree from
-  `origin/main`, opens the herdr workspace `fixer` in the default session
+  `origin/main`, opens the Core space `fixer` in the default session
   without focus when it is missing, and starts the agent
   `update-fix-<issue>-<hash>` there with `claude-tools agent start`, on
   Sonnet 5.5 (`claude-sonnet-5-5`) at `high` effort, with a brief made of
@@ -640,7 +633,7 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   code block, a question the agent waits at, an agent that ended without a
   report, a start that failed 3 times or found no account within 24 hours,
   or a run without a report after 120 minutes, which they stop. A run whose
-  agent herdr cannot report, or whose herdr server is down, still ends at
+  agent Core cannot report, or whose Core server is down, still ends at
   those 120 minutes. A finished run stops the agent. If uncommitted
   changes remain, it keeps the worktree and logs its path in the journal.
   Otherwise `wt remove --reap --foreground` removes the worktree and keeps
@@ -651,11 +644,11 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   which brings worktrunk and the daily `worktree-sweep.timer` of
   [Claude Code and Codex setup](nixos-rog.md#claude-code-and-codex-setup),
   and the box's own list) and runs Omer's agent services as user services of
-  omer: OpenChamber (`pkgs/openchamber-web.nix`, 127.0.0.1:3000), the herdr web
-  UI (`pkgs/herdr-web-ui.nix`, 127.0.0.1:7317), herdr's default session, the
+  omer: OpenChamber (`pkgs/openchamber-web.nix`, 127.0.0.1:3000), Ovis
+  (`pkgs/ovis.nix`, 127.0.0.1:7317), the default Core session, the
   Amp runner, the Amp orb provider and the Grok Build worker. An update by hand
   moves those packages like the others ([updates.md](updates.md#apps)). A
-  deploy leaves a running OpenChamber, herdr session, Amp runner, Amp orb
+  deploy leaves a running OpenChamber, Core session, Amp runner, Amp orb
   provider and Grok Build worker alone (`X-SwitchMethod = "keep-old"`), so the new
   version starts at their next restart; `openchamber-refresh.timer` below
   makes that restart for OpenChamber. Their secrets, except the orb
@@ -942,13 +935,13 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
   (`security.sudo.execWheelOnly`). `sudo -u sl-factory -i factory-pane
   <worktree> <account> <command> [args]` runs the command in a devenv
   shell in a factory worktree. `Defaults>sl-factory !use_pty` makes sudo share the
-  caller's terminal for that run user only, so herdr, which watches the
-  terminal's foreground process, detects an agent started that way; omer's other
-  sudo calls keep `use_pty`. A process of `sl-factory` that keeps the terminal
+  caller's terminal for that run user only. A shell owned by omer waits for
+  sudo so Core can identify its foreground process. Other sudo calls keep
+  `use_pty`. A process of `sl-factory` that keeps the terminal
   open after its agent exits could read what omer types next in that pane, so
   `boot.kernel.sysctl."dev.tty.legacy_tiocsti"` is 0 explicitly, which stops it
   pushing keystrokes into omer's shell, and `factory-run` stops the agent's
-  scope and closes its workspace when a run ends (Statuslantern
+  scope and closes its verified terminal when a run ends (Statuslantern
   `docs/agents/factory.md`, Run user). The boot check asserts the sysctl and the
   sudoers line.
 - Claude Code configuration: `machines/devbox/factory-agent-files.nix` gives the
@@ -1563,8 +1556,8 @@ off to a desktop's daemon stops as `inactive` and leaves both lists empty
   uid range, the sysctl, the sudoers line, the firewall rules, one loopback
   connection each way and a probe that `sl-factory` runs through three firewall
   reloads. No check covers the first reload over the fence of an older
-  configuration on a live host, the terminal sharing, herdr's detection of an
-  agent behind sudo, or the reach of `sl-factory` on the real tailnet. The
+  configuration on a live host, the terminal sharing, Core's foreground identity
+  behind sudo, or the reach of `sl-factory` on the real tailnet. The
   fence lets `sl-factory` ask the local resolver, which forwards tailnet names
   to Tailscale as root's own process, so `sl-factory` can resolve a peer's name
   and still cannot connect to it.
@@ -1587,13 +1580,13 @@ off to a desktop's daemon stops as `inactive` and leaves both lists empty
   own services, so a failed Home Manager unit of omer, such as cliproxy, or of
   `threadsift` rolls nothing back. As root,
   `systemctl --user -M threadsift@ --failed` lists the second user's.
-- **Units that keep their old version.** OpenChamber, herdr, the Amp runner,
+- **Units that keep their old version.** OpenChamber, the Amp runner,
   the Amp orb provider and the Grok Build worker set
   `X-SwitchMethod = "keep-old"` in `machines/devbox/home.nix`, so a deploy
   does not start their new version. `openchamber-refresh.timer` restarts
   OpenChamber later, the Amp runner and the orb provider restart into Amp's
-  own update, and herdr and the Grok Build worker run their old version until
-  they restart.
+  own update, and the Grok Build worker runs its old version until
+  it restarts.
 - **Amp's own build.** No check covers the first download of
   `~/.amp/bin/amp` or the self-update restart of the Amp runner and the orb
   provider; `journalctl --user -u amp-runner -u amp-orb-provider` shows both.

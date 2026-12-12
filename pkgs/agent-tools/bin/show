@@ -3,7 +3,7 @@
 #                              and print one https link that every device allowed to reach this host can open
 #        show --list           print the link of each publication
 #        show --stop [PORT...] end the publications on those link ports, or all of them
-# A publication ends by itself after 12 hours. A Markdown file also opens in a herdr tab through mdv.
+# A publication ends by itself after 12 hours. A Markdown file also opens in a Core tab through mdv.
 # A file named only with digits needs a path, such as ./5173, because bare digits are a port.
 set -euo pipefail
 
@@ -167,6 +167,6 @@ code=$(status "$url")
 answered=1
 echo "$url"
 
-if [[ -f $path && ${path,,} == *.md && ${HERDR_ENV:-} == 1 ]]; then
-  mdv "$path" >/dev/null || echo "show: mdv could not open $path in a herdr tab" >&2
+if [[ -f $path && ${path,,} == *.md && -n ${HC_TERMINAL_ID:-} ]]; then
+  mdv "$path" >/dev/null || echo "show: mdv could not open $path in a Core tab" >&2
 fi

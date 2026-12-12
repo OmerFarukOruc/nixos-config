@@ -35,7 +35,7 @@ let
     ];
     text = builtins.readFile ../scripts/upgrade-dashboard.sh;
   };
-  lifecycle = lib.getExe (import ./upgrade-program.nix { inherit pkgs; });
+  lifecycle = lib.getExe (import ./upgrade-program.nix { inherit pkgs; latitude = config.networking.hostName == "nixos-latitude"; });
   condition = pkgs.writeShellApplication {
     name = "nixos-upgrade-condition";
     runtimeInputs = with pkgs; [
@@ -51,6 +51,49 @@ let
       config.systemd.package
     ];
     text = builtins.readFile ../scripts/upgrade-condition.sh;
+  };
+  coreWork = pkgs.writers.writePython3 "core-work" { } (builtins.readFile ../scripts/core-work.py);
+  work = pkgs.writeShellApplication {
+    name = "reboot-work";
+    runtimeInputs = with pkgs; [
+      coreutils
+      gawk
+      procps
+      util-linux
+      jq
+      config.systemd.package
+    ];
+    runtimeEnv = {
+      AGENTS_USER = config.oruc.machine.user;
+      AGENTS_HOME = config.users.users.${config.oruc.machine.user}.home;
+      CORE_WORK = toString coreWork;
+    };
+    text = builtins.readFile ../scripts/reboot-work.sh;
+  };
+  decide = pkgs.writeShellApplication {
+    name = "reboot-decision";
+    runtimeInputs = with pkgs; [
+      coreutils
+      gnugrep
+      util-linux
+      config.systemd.package
+    ];
+    runtimeEnv = {
+      REBOOT_WORK = lib.getExe work;
+      REBOOT_NOTICE = lib.getExe notice;
+      REBOOT_WINDOW_LOWER = rebootWindow.lower;
+      REBOOT_WINDOW_UPPER = rebootWindow.upper;
+    };
+    text = builtins.readFile ../scripts/reboot-decision.sh;
+  };
+  notice = pkgs.writeShellApplication {
+    name = "reboot-notice";
+    runtimeInputs = with pkgs; [
+      gh
+      gh-token
+      coreutils
+    ];
+    text = builtins.readFile ../scripts/reboot-notice.sh;
   };
   report = pkgs.writeShellApplication {
     name = "install-report";
@@ -116,7 +159,10 @@ in
       nowFile = "${state}/now";
     };
 
-    systemd.tmpfiles.rules = [ "d ${state} 0755 root root -" ];
+    systemd.tmpfiles.rules = [
+      "d ${state} 0755 root root -"
+    ]
+    ++ lib.optional cfg.reboot "f /run/nixos-upgrade-start.lock 0644 root root -";
 
     system.autoUpgrade = {
       enable = true;
@@ -125,8 +171,7 @@ in
       dates = "hourly";
       randomizedDelaySec = "10min";
       persistent = true;
-      allowReboot = cfg.reboot;
-      rebootWindow = lib.mkIf cfg.reboot rebootWindow;
+      allowReboot = false;
     };
 
     systemd.timers.nixos-upgrade.unitConfig.ConditionPathExists = maintenance;
@@ -150,8 +195,7 @@ in
           RUNNING_REVISION_LIB = "${../scripts/lib/running-revision.sh}";
         }
         // lib.optionalAttrs cfg.reboot {
-          AGENTS_USER = config.oruc.machine.user;
-          AGENTS_HOME = config.users.users.${config.oruc.machine.user}.home;
+          REBOOT_WORK = lib.getExe work;
         }
         // lib.optionalAttrs cfg.issueReports reportEnvironment;
       serviceConfig = {
@@ -176,6 +220,7 @@ in
             fi
             ${pkgs.coreutils}/bin/rm -f ${state}/failed ${state}/retry ${state}/rejected
           ''
+          + lib.optionalString cfg.reboot "exec ${lib.getExe decide}"
         );
       };
     };
@@ -238,6 +283,8 @@ in
         ExecStart = "-${pkgs.coreutils}/bin/timeout -k 5 100 ${lib.getExe report} drain";
       };
     };
+
+    environment.systemPackages = lib.optional cfg.reboot work;
 
     systemd.services.nixos-upgrade-failed = {
       description = "Record a failed install of main and report it";

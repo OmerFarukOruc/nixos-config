@@ -278,8 +278,8 @@ loopback only, so who can drive a box browser is who runs on its host.
 - **Who can drive devbox's.** Every process of devbox's user and root can
   drive the browser. That includes every agent, any session
   that logs in as that user over SSH or Tailscale SSH, the Grok bots'
-  tailnet device among them ([devbox](devbox.md#access)), and the herdr web
-  UI on the tailnet. Other local users cannot: the `owner-loopback-out` chain
+  tailnet device among them ([devbox](devbox.md#access)), and Ovis on the
+  tailnet. Other local users cannot: the `owner-loopback-out` chain
   rejects their connections to ports 5920 and 9344, and the firewall rejects
   `sl-factory`'s loopback packets other than DNS
   ([Factory run user](devbox.md#factory-run-user)), and the X cookie keeps it

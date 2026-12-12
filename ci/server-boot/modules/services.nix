@@ -75,7 +75,8 @@ in
           "amp-runner"
           "cliproxy"
           "grok-worker"
-          "herdr-web-ui"
+          "herdr-core"
+          "ovis"
           "openchamber"
         ]
         (_: {

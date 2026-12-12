@@ -37,11 +37,29 @@ let
     else
       pkgs.brave-origin.override { commandLineArgs = lib.concatStringsSep " " braveArgs; };
   releaseAgeDays = 3;
-  opencode = pkgs.symlinkJoin {
-    name = "opencode-${agents.opencode2.version}";
-    paths = [ agents.opencode2 ];
-    postBuild = "ln -s opencode2 $out/bin/opencode";
+  sessionPlugin = pkgs.replaceVars ./opencode-core.js {
+    claudeTools = pkgs.callPackage ../../pkgs/claude-tools.nix { };
   };
+  opencode = pkgs.symlinkJoin (
+    {
+      name = "opencode-${agents.opencode2.version}";
+      paths = [ agents.opencode2 ];
+      postBuild = "ln -s opencode2 $out/bin/opencode";
+    }
+    // lib.optionalAttrs (osConfig.oruc.machine.name != "nixos-latitude") {
+      nativeBuildInputs = [ pkgs.makeWrapper ];
+      postBuild = ''
+        install -Dm444 ${sessionPlugin} "$out/share/core-session/tui.js"
+        wrapProgram "$out/bin/opencode2" \
+          --set OPENCODE_CORE_PLUGIN "$out/share/core-session" \
+          --run 'if [[ -n ''${HC_TERMINAL_ID:-} && -n ''${HC_TERMINAL_SOCKET:-} ]]; then
+            config=$(printf "%s" "''${OPENCODE_CLI_CONFIG_CONTENT:-}" | ${pkgs.jq}/bin/jq -cs "(.[0] // {}) | .plugins = ((.plugins // []) - [env.OPENCODE_CORE_PLUGIN] + [env.OPENCODE_CORE_PLUGIN])") || exit 1
+            export OPENCODE_CLI_CONFIG_CONTENT="$config"
+          fi'
+        ln -s opencode2 "$out/bin/opencode"
+      '';
+    }
+  );
   # grok copies through the Wayland clipboard and also through OSC 52. Ghostty's
   # OSC 52 claim loses that race, and GTK then shows Ghostty an empty clipboard,
   # so Ctrl+Shift+V types ESC[118;6u. Over SSH, OSC 52 is the only route home.
@@ -117,14 +135,12 @@ in
       zip
       # keep-sorted end
     ]
-    ++ (with agents; [
-      # keep-sorted start
-      agentsview
-      codex
-      herdr
-      herdr-core
-      # keep-sorted end
-    ])
+    ++ [
+      agents.agentsview
+      agents.codex
+    ]
+    ++ lib.optional (osConfig.oruc.machine.name == "nixos-latitude") agents.herdr
+    ++ [ agents.herdr-core ]
     ++ [
       brave
       pkgs.google-chrome

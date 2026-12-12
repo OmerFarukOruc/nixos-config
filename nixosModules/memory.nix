@@ -16,13 +16,13 @@ in
   # process in one leaf cgroup under it, such as an app's scope or one Ghostty
   # tab. oomd honors ManagedOOMPreference=avoid on a user's cgroup only when a
   # cgroup that user owns is the monitored one (systemd.resource-control(5)),
-  # so the root-owned user.slice stays unmonitored and herdr's avoid counts.
+  # so the root-owned user.slice stays unmonitored and the Core units' avoid counts.
   systemd.oomd.enableUserSlices = true;
   systemd.slices.user.sliceConfig.ManagedOOMMemoryPressure = lib.mkForce "auto";
 
   # With swap and memory both above 90%, oomd kills the leaf cgroup with the
-  # most swap under app.slice: a Ghostty tab, Brave or a build scope. herdr's
-  # agents run in session.slice (home-manager/modules/herdr.nix), out of reach.
+  # most swap under app.slice: a Ghostty tab, Brave or a build scope. Core
+  # servers and holders share session-hc.slice outside app.slice.
   systemd.user.units."app.slice" = lib.mkIf (sessions.hasAnyDesktop config.oruc.machine) {
     overrideStrategy = "asDropin";
     text = ''

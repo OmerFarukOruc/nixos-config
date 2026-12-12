@@ -13,7 +13,7 @@ in
     sessionIgnore = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
-      example = [ "herdr-*.service" ];
+      example = [ "example-worker.service" ];
       description = "Shell globs of the user services that deploy.sh's session check ignores, such as long-running agents that a switch may restart.";
     };
 

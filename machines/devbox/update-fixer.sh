@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # usage: update-fixer BRIEFS
-# Starts one fixing agent in herdr for the newest patch or eval warning of an
+# Starts one fixing agent in Core for the newest patch or eval warning of an
 # open update-held issue of nixos-config, from the templates KIND.md and
 # land.md in the folder BRIEFS, and posts its result, a block, a missed
 # deadline or a failed start on the issue.
@@ -27,11 +27,15 @@ comment_once() {
 }
 
 agent_state() {
-  local out
-  out=$(herdr agent get "$1" 2>/dev/null) || out=$(herdr agent get "$1" 2>&1 >/dev/null) || true
-  [[ -n $out ]] || return 1
-  jq -er 'if .result.agent.agent_status then .result.agent.agent_status
-    elif .error.code == "agent_not_found" then "gone" else empty end' <<<"$out"
+  local out rc
+  if out=$(hc get "$1" --json 2>&1); then
+    jq -er --arg name "$1" 'select(.name == $name) |
+      if .state == "finished" then "gone"
+      elif .state == "live" then .status.state // "unknown" else empty end' <<<"$out"
+  else
+    rc=$?
+    [[ $rc == 3 ]] && jq -er 'select(.error.kind == "not_found") | "gone"' <<<"$out"
+  fi
 }
 
 report_text() {
@@ -58,12 +62,17 @@ remove_worktree() {
 }
 
 finish() {
-  local run=$1 text=$2 name state
+  local run=$1 text=$2 name state task
   name=$(<"$run/name")
   [[ -s $run/final.md ]] || printf '%s\n' "$text" >"$run/final.md"
   echo finishing >"$run/phase"
-  if [[ -e $run/started ]] && state=$(agent_state "$name" || echo unknown) && [[ $state != gone ]]; then
-    claude-tools agent stop --force "$name" >/dev/null
+  if [[ -e $run/receipt.json || -e $run/started ]]; then
+    state=$(agent_state "$name") || return 0
+    if [[ $state != gone ]]; then
+      task=$(jq -er '.task | select(type=="string" and length>0)' "$run/receipt.json") || return 0
+      claude-tools agent stop --task "$task" "$name" >/dev/null || return 0
+      [[ $(agent_state "$name") == gone ]] || return 0
+    fi
   fi
   comment_once "$run" final "$(<"$run/final.md")"
   remove_worktree "$(<"$run/branch")"
@@ -83,19 +92,9 @@ $(report_text "$run/report.md")"
   if [[ $state == gone ]]; then
     finish "$run" "The fixing agent \`$name\` ended without a report. Its session transcript is on devbox under \`~/.claude*/projects/\`."
   elif (($(date +%s) - $(stat -c %Y "$run/started") > deadline)); then
-    finish "$run" "The fixing agent \`$name\` wrote no report within $((deadline / 60)) minutes, so it was stopped. Its session transcript is on devbox under \`~/.claude*/projects/\`."
+    finish "$run" "The fixing agent \`$name\` wrote no report within $((deadline / 60)) minutes. Cleanup waits for a confirmed stop. Its session transcript is on devbox under \`~/.claude*/projects/\`."
   elif [[ $state == blocked ]]; then
-    comment_once "$run" blocked "The fixing agent \`$name\` waits at a question or an approval. Read it on devbox with \`herdr agent read $name --source visible\`."
-  fi
-}
-
-fixer_pane() {
-  local workspace
-  workspace=$(herdr workspace list | jq -r '[.result.workspaces[] | select(.label == "fixer")][0].workspace_id // empty')
-  if [[ -z $workspace ]]; then
-    herdr workspace create --cwd "$HOME" --label fixer --no-focus | jq -er '.result.root_pane.pane_id'
-  else
-    herdr pane list --workspace "$workspace" | jq -er '.result.panes[0].pane_id'
+    comment_once "$run" blocked "The fixing agent \`$name\` waits at a question or an approval. Read it on devbox with \`hc read $name\`."
   fi
 }
 
@@ -115,8 +114,13 @@ api_key_settings() {
 }
 
 start_agent() {
-  local run=$1 name branch path pane attempts kind create=(--create) login=() on=
+  local run=$1 name branch path attempts kind create=(--create) login=() on=
   name=$(<"$run/name")
+  if [[ -e $run/receipt.json ]]; then
+    touch "$run/started"
+    echo started >"$run/phase"
+    return
+  fi
   if ! account_free; then
     if api_key_settings "$run"; then
       login=(--api-key-settings "$run/api-settings.json")
@@ -143,13 +147,16 @@ start_agent() {
       sed -e "s|@ISSUE@|$(<"$run/issue")|g" -e "s|@INPUT@|$(<"$run/item")|g" -e "s|@WORKTREE@|$path|g" \
         -e "s|@BRANCH@|$branch|g" -e "s|@REPORT@|$run/report.md|g" -e "s|@ISSUE_TEXT@|$run/issue.md|g" \
         >"$run/brief.md" &&
-      pane=$(fixer_pane) &&
-      HERDR_PANE_ID=$pane claude-tools agent start "$name" --cwd "$path" \
+      claude-tools agent start "$name" --role maintenance --space fixer --receipt "$run/receipt.json" --background --cwd "$path" \
         --model "$model" --effort high "${login[@]}" --brief "$run/brief.md"
   } 2>>"$run/start.log"; then
     touch "$run/started"
     echo started >"$run/phase"
-    comment_once "$run" started "A fixing agent started on devbox: the herdr agent \`$name\` in the \`fixer\` workspace, on the branch \`$branch\`$on. Its result follows here."
+    comment_once "$run" started "A fixing agent started on devbox: the Core agent \`$name\` in the \`fixer\` workspace, on the branch \`$branch\`$on. Its result follows here."
+  elif [[ -e $run/receipt.json ]]; then
+    touch "$run/started"
+    echo started >"$run/phase"
+    comment_once "$run" uncertain "The fixing agent launch is unconfirmed. No second brief will be sent."
   elif ((attempts >= attempts_max)); then
     finish "$run" "The fixing agent \`$name\` could not start on devbox after $attempts attempts. The log is on devbox in \`~/.local/state/update-fixer/runs/$(basename "$run")/start.log\`."
   fi
@@ -175,8 +182,8 @@ unfixed_lately() {
   return 1
 }
 
-herdr workspace list >/dev/null 2>&1 || systemctl --user start herdr-default.service ||
-  echo "update-fixer: herdr's server is unreachable; open runs still reach their deadline" >&2
+hc ls --json >/dev/null 2>&1 ||
+  echo "update-fixer: Core is unreachable, open runs still reach their deadline" >&2
 
 active=false
 for run in "$runs"/*/; do

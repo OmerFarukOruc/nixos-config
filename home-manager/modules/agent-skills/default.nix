@@ -1,4 +1,5 @@
 {
+  agents,
   config,
   inputs,
   lib,
@@ -126,6 +127,24 @@ let
       '';
     };
   built = lib.mapAttrs build upstream;
+  coreSkill = pkgs.runCommand "herdr-core-skill" { } ''
+    mkdir -p $out
+    cat > $out/SKILL.md <<'MANUAL'
+    ---
+    name: herdr
+    description: Control Herdr Core terminals when the user explicitly asks for Herdr or asks to inspect or control a terminal through it.
+    disable-model-invocation: true
+    ---
+
+    Use `claude-tools agent start NAME --cwd DIR` for managed personal agents.
+    Give automated launches `--background`. Follow them with `claude-tools agent watch`.
+    Use `claude-tools agent stop NAME` to check the foreground and end an owned agent.
+    Select a named Core with `HC_SESSION`. Never send a prompt twice when delivery is uncertain.
+
+    MANUAL
+    ${agents.herdr-core}/bin/hc --skill >> $out/SKILL.md
+  '';
+  installedSkill = name: if name == "herdr" then coreSkill else "${cfg.upstreamSkills}/${name}";
   dirsFor = skill: if skill.plugin or false then lib.remove ".claude/skills" skillDirs else skillDirs;
   links =
     dirs: source: name:
@@ -176,7 +195,7 @@ in
       }) own
       ++ lib.mapAttrsToList (name: _: {
         inherit name;
-        path = "${cfg.upstreamSkills}/${name}";
+        path = installedSkill name;
       }) (lib.filterAttrs (_: skill: lib.elem ".claude/skills" (dirsFor skill)) upstream)
     );
     home.sessionVariables.ARCHIFY_UPDATE_CHECK_DISABLED = "1";
@@ -187,9 +206,7 @@ in
         links skillDirs (config.lib.file.mkOutOfStoreSymlink "${cfg.checkout}/agents/skills/${name}") name
       ) own
       ++ lib.concatLists (
-        lib.mapAttrsToList (
-          name: skill: links (dirsFor skill) "${cfg.upstreamSkills}/${name}" name
-        ) upstream
+        lib.mapAttrsToList (name: skill: links (dirsFor skill) (installedSkill name) name) upstream
       )
       ++ map codexAgent (
         lib.filter (lib.hasSuffix ".toml") (lib.attrNames (builtins.readDir impeccableAgents))

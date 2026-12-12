@@ -8,8 +8,6 @@
   ...
 }:
 let
-  claudeTools = pkgs.callPackage ../../pkgs/claude-tools.nix { };
-  herdrWebUi = pkgs.callPackage ../../pkgs/herdr-web-ui.nix { };
   openchamberWeb = pkgs.callPackage ../../pkgs/openchamber-web.nix { };
   openchamberPort = 3000;
   openchamberHarnessEnv = "%t/infisical-agent/openchamber.env";
@@ -52,7 +50,9 @@ let
     ${pkgs.coreutils}/bin/mkdir -p -m700 "$dir"
     exec 8>>"$dir/callback.lock"
     ${pkgs.util-linux}/bin/flock --shared 8
-    if [[ ! -e "$dir/dispatch" ]]; then
+    exec 9</run/nixos-upgrade-start.lock
+    ${pkgs.util-linux}/bin/flock --shared --nonblock 9 || exit 0
+    if [[ ! -e "$dir/dispatch" && ! -e /run/nixos-upgrade-reboot ]]; then
       factory-control
     fi
   '';
@@ -76,6 +76,7 @@ let
           Unit.ConditionPathExists = [
             failure.rerun.service.Unit.ConditionPathExists
             dispatch
+            "!/run/nixos-upgrade-reboot"
           ];
         };
       };
@@ -125,29 +126,29 @@ in
     {
       systemd.user =
         let
-          guarded = marker: { Unit.ConditionPathExists = marker; };
-          scheduled =
-            lib.genAttrs [
-              "statuslantern-audit"
-              "statuslantern-nightly"
-              "statuslantern-check-runner-watch"
-              "statuslantern-check-pin-rollout"
-              "statuslantern-gate-nightly"
-              "statuslantern-gate-stale"
-              "statuslantern-check-relay-watch"
-              "statuslantern-factory-triage"
-              "statuslantern-factory-warning-intake"
-              "statuslantern-factory-fixed"
-              "statuslantern-tracker-digest"
-              "update-fixer"
-            ] (_: guarded dispatch)
-            // {
-              claude-tools-limit-switch = guarded (hold "scanner");
-            };
+          guarded = marker: {
+            Unit.ConditionPathExists = [
+              marker
+              "!/run/nixos-upgrade-reboot"
+            ];
+          };
+          scheduled = lib.genAttrs [
+            "statuslantern-audit"
+            "statuslantern-nightly"
+            "statuslantern-check-runner-watch"
+            "statuslantern-check-pin-rollout"
+            "statuslantern-gate-nightly"
+            "statuslantern-gate-stale"
+            "statuslantern-check-relay-watch"
+            "statuslantern-factory-triage"
+            "statuslantern-factory-warning-intake"
+            "statuslantern-factory-fixed"
+            "statuslantern-tracker-digest"
+            "update-fixer"
+          ] (_: guarded dispatch);
         in
         {
           services = scheduled // {
-            herdr-web-ui = guarded (hold "ui");
             statuslantern-factory-run = guarded dispatch;
             statuslantern-nightly-pin-move = guarded dispatch;
           };
@@ -284,37 +285,6 @@ in
     Service.EnvironmentFile = "-%t/infisical-agent/openrouter-guardrail.env";
   };
 
-  systemd.user.services.herdr-web-ui = {
-    Unit = {
-      Description = "herdr web UI for the default session (loopback only)";
-      After = [ "network-online.target" ];
-      Wants = [ "network-online.target" ];
-    };
-    Service = {
-      ExecStart = toString (
-        pkgs.writeShellScript "herdr-web-ui-start" ''
-          HERDR_WEB_TOKEN=$(<${osConfig.sops.secrets.herdr-web-token.path})
-          [[ -n $HERDR_WEB_TOKEN ]] || { echo "the herdr web token is empty" >&2; exit 1; }
-          export HERDR_WEB_TOKEN
-          exec ${lib.getExe herdrWebUi}
-        ''
-      );
-      Environment = [
-        "HOST=127.0.0.1"
-        "PORT=7317"
-        "HERDR_SOCKET=${home}/.config/herdr/herdr.sock"
-        "HERDR_WEB_TELEMETRY=0"
-        "HERDR_WEB_AUTO_UPDATE=0"
-        "HERDR_WEB_APP_NAME=devbox"
-        "HERDR_WEB_STATE_DIR=${home}/.local/state/herdr-web-ui"
-        "HERDR_WEB_PASTE_DIR=${home}/.local/state/herdr-web-ui/paste"
-      ];
-      Restart = "always";
-      RestartSec = 3;
-    };
-    Install.WantedBy = [ "default.target" ];
-  };
-
   services.gnome-keyring = {
     enable = true;
     components = [ "secrets" ];
@@ -449,23 +419,6 @@ in
       OnCalendar = "*-*-* 04:30 Europe/Istanbul";
       Persistent = true;
       RandomizedDelaySec = "15m";
-    };
-    Install.WantedBy = [ "timers.target" ];
-  };
-
-  systemd.user.services.claude-tools-limit-switch = {
-    Unit.Description = "Move herdr Claude agents off accounts that hit a usage limit";
-    Service = {
-      Type = "oneshot";
-      ExecStart = "${claudeTools}/bin/claude-tools limit-switch scan";
-    };
-  };
-  systemd.user.timers.claude-tools-limit-switch = {
-    Unit.Description = "Move herdr Claude agents off accounts that hit a usage limit, every minute";
-    Timer = {
-      OnCalendar = "*:*:00";
-      AccuracySec = "10s";
-      Persistent = false;
     };
     Install.WantedBy = [ "timers.target" ];
   };

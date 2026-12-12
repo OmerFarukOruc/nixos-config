@@ -86,9 +86,8 @@ old version. `home-manager/README.md` lists them.
 During Core migration, record each trigger's initial state. Stop
 `nixos-upgrade.timer` and wait for the service to finish before creating
 the root-owned `/var/lib/nixos-upgrade/maintenance` marker on the three
-migration hosts. Both units check it, including after boot. Confirm that
-`systemctl show nixos-upgrade.service -p ConditionResult` reports a
-skipped start and that `upgrade` exits 1 under the hold.
+migration hosts. Both units check it, including after boot. Confirm the skipped start for the maintenance condition in
+`journalctl -u nixos-upgrade.service` and check that `upgrade` exits 1.
 
 On devbox, stop dispatch timers, the factory path, the fixer and the
 scanner timer. Leave the receiver and tunnel running. Under the deployment
@@ -249,20 +248,22 @@ and each run rewrites that list with the old versions still running.
 
 ## Heavy commands
 
-On nixos-desktop, nixos-rog and devbox, the managed Herdr server uses
-`$SHELL` to launch each terminal in a separate systemd scope. The server
-stays in `session.slice`. Its terminals run under `session-terminals.slice`
-and each build or test launched with `heavy` runs under `app-jobs.slice`.
-Both the server and the terminals ask systemd-oomd to prefer other
-candidates under memory pressure.
-The server and other terminals stay outside that job's limits.
+On nixos-desktop, nixos-rog and devbox, Core's server and holders run as
+systemd user services under `session.slice`. They have no shared Herdr
+ceiling. The holder starts each terminal through `systemd-run --scope`
+before the program executes. Shells, explicit programs, templates and
+restored commands all enter `session-terminals.slice` in their own scopes.
+The launcher replaces itself, preserving the terminal leader and process
+group. Core's nonterminal `hc exec` and jobs launched with `heavy` use
+independent scopes in `app-jobs.slice`. Core services and terminal scopes
+ask systemd-oomd to prefer other candidates under pressure.
 
 | Work | RAM | Swap | Tasks |
 | --- | ---: | ---: | ---: |
 | One desktop or laptop terminal | 20 GiB | 6 GiB | 4096 |
 | One desktop or laptop job | 18 GiB | 4 GiB | 4096 |
 | One devbox terminal or job | 32 GiB | 8 GiB | 4096 |
-| One devbox `factory-agent-*.scope` | 32 GiB | 8 GiB | 4096 |
+| One devbox factory agent or warmup scope | 32 GiB | 8 GiB | 4096 |
 | All work in the devbox factory user slice | 48 GiB | 10 GiB | 16384 |
 
 These are ceilings. No RAM is reserved. The launchers keep the caller's
@@ -273,7 +274,7 @@ child does not trigger a stop of the entire terminal. The kernel can still
 select the shell itself. Concurrent jobs can still exhaust the machine.
 
 The factory has a separate user manager. Its launchers already create
-named scopes. `machines/devbox/factory-resources.nix` matches that prefix
+named scopes. `machines/devbox/factory-resources.nix` matches both prefixes
 and limits the account's system slice by its existing UID. Each named
 factory scope uses `OOMPolicy=kill`. If the account hits its ceiling,
 the kernel can select a different factory job from the one that grew.
@@ -295,18 +296,27 @@ over SSH filled nixos-rog's memory on 2026-10-27. The scope covers the
 Nix client and evaluation. Builds in `nix-daemon.service`, containers
 and `nixos-upgrade.service` have their own resource policies.
 
-On these three hosts, `herdr-default.service` has no shared memory, swap
-or task cap. Only terminals that enter their own scope get a terminal
-budget. Home Manager leaves a running server alone, so let its work finish
-before switching. An old server can still open shells inside the service
-until it next starts. An explicit Herdr `terminal.default_shell` overrides
-`$SHELL`. Check for that override and start the managed server with the
-new configuration before opening more sessions.
+Before switching, inventory every server, holder, terminal and background
+job from outside the session. Wait for the owner to finish any work.
+Check `herdr status server` against `systemctl --user show herdr-default.service
+-p MainPID -p ConditionResult`. A skipped service can leave a manually
+started server in a login session. Drain that server too. Never assume
+a stopped unit means the session is empty.
+
+Start `herdr-core.service` on an empty host. This unit initializes the
+default session. The long-lived owner is a transient `hc-serve-*.service`.
+Compare `hc server status --json` with `systemctl --user show 'hc-serve-*.service'
+'hc-hold-*.service' -p MainPID -p Slice`. A different executable or an
+unmanaged listener needs investigation before reopening launches.
+The packaged client refuses to start a standalone server when the user
+manager is unavailable. Retained holders keep their running processes.
+Only holders with the current build accept new terminals.
 
 In a new terminal, `cat /proc/$$/cgroup` should show
 `session-terminals.slice`. Compare it with `heavy cat /proc/self/cgroup`,
-which should show `app-jobs.slice`. If the terminal shows
-`herdr-default.service`, it has no per-terminal protection.
+which should show `app-jobs.slice`. Check again after restoring a terminal.
+A missing scope blocks cutover. Revert the generation only after draining
+new work. Changing generations cannot move an existing process.
 
 Run `scripts/build.sh .#checks.x86_64-linux.work-scopes` to check both
 budgets, nesting and factory isolation in a disposable VM.

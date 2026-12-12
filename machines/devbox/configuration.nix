@@ -9,6 +9,7 @@ let
   secret = name: config.sops.placeholder.${name};
 in
 {
+  oruc.ovis.enable = true;
   imports = [
     inputs.disko.nixosModules.disko
     inputs.sops-nix.nixosModules.sops
@@ -43,7 +44,9 @@ in
       "cliproxy*.service"
       "docker.service"
       "grok-worker.service"
-      "herdr-*.service"
+      "hc-hold-*.service"
+      "hc-serve-*.service"
+      "hc-shutdown-*.service"
       "openchamber.service"
     ];
   };

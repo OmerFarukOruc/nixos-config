@@ -18,10 +18,10 @@ class Settings:
     config: Path
     runtime: Path
     xdg_runtime: Path | None
-    herdr: str
-    herdr_session: str
-    herdr_socket: str
-    herdr_pane: str
+    hc: str
+    core_session: str
+    core_socket: str
+    terminal: str
     config_dir: str
     codex_home: str
     pick: bool
@@ -42,10 +42,10 @@ class Settings:
             config=config,
             runtime=Path(env.get("XDG_RUNTIME_DIR") or f"/tmp/claude-tools-{os.getuid()}") / "claude-tools",
             xdg_runtime=Path(xdg) if (xdg := env.get("XDG_RUNTIME_DIR")) else None,
-            herdr=shutil.which("herdr") or "/usr/local/bin/herdr",
-            herdr_session=env.get("CLAUDE_TOOLS_HERDR_SESSION", ""),
-            herdr_socket=env.get("HERDR_SOCKET_PATH", ""),
-            herdr_pane=env.get("HERDR_PANE_ID", ""),
+            hc=shutil.which("hc") or "hc",
+            core_session=env.get("HC_SESSION", ""),
+            core_socket=env.get("HC_SOCKET", ""),
+            terminal=env.get("HC_TERMINAL_ID", ""),
             config_dir=env.get("CLAUDE_CONFIG_DIR", ""),
             codex_home=env.get("CODEX_HOME", ""),
             pick=env.get("CLAUDE_TOOLS_PICK") != "0",

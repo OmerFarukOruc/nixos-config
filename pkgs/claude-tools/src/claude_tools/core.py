@@ -1,0 +1,367 @@
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+import socket
+import struct
+import subprocess
+import time
+import tomllib
+import uuid
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+
+from claude_tools.errors import CoreError, Failed
+from claude_tools.settings import Settings
+from claude_tools.store import locked, read_json, write_json
+
+REQUEST_TIMEOUT_S = 30
+SETTLED = ("idle", "done")
+ADDRESS = re.compile(r"t[1-9][0-9bcdfghjkmnpqrstvwxyz]*")
+
+
+@contextmanager
+def managed_start():
+    with ExitStack() as stack:
+        try:
+            lock = stack.enter_context(Path("/run/nixos-upgrade-start.lock").open("rb"))
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except FileNotFoundError:
+            pass
+        except BlockingIOError as e:
+            raise Failed("Reboot handoff in progress") from e
+        if Path("/run/nixos-upgrade-reboot").exists():
+            raise Failed("Reboot handoff in progress")
+        yield
+
+
+def status(row: dict) -> str:
+    return (row.get("status") or {}).get("state") or "unknown"
+
+
+def session_of(row: dict) -> str | None:
+    labels = row.get("labels", {})
+    pid = (row.get("foreground") or {}).get("pid")
+    tag = labels.get("claude-tools.process", "")
+    if pid and tag:
+        try:
+            child = int(tag.split(":")[1])
+            if os.getpgid(child) == pid and tag == process_id(child):
+                return labels.get("claude-tools.session")
+        except (OSError, IndexError, ValueError, CoreError):
+            return None
+    return None
+
+
+def process_id(pid: int) -> str:
+    try:
+        ticks = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except (OSError, IndexError) as e:
+        raise CoreError(f"Cannot verify process {pid}") from e
+    return f"{boot}:{pid}:{ticks}"
+
+
+def identity(row: dict) -> tuple:
+    return row["address"], row["created_ms"], row["pid"], row["labels"].get("claude-tools.owner")
+
+
+class Stream:
+    def __init__(self, path: Path):
+        self.conn = socket.socket(socket.AF_UNIX)
+        self.buffer = b""
+        try:
+            self.conn.settimeout(REQUEST_TIMEOUT_S)
+            self.conn.connect(str(path))
+            self.conn.sendall(b'{"jsonrpc":"2.0","id":1,"method":"events.subscribe","params":{}}\n')
+            self.snapshot = self.receive(REQUEST_TIMEOUT_S)["result"]
+        except (OSError, KeyError, CoreError) as e:
+            self.close()
+            raise CoreError("Core event subscription failed") from e
+
+    def receive(self, timeout: float) -> dict:
+        deadline = time.monotonic() + timeout
+        while b"\n" not in self.buffer:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return {}
+            self.conn.settimeout(left)
+            try:
+                part = self.conn.recv(65536)
+            except TimeoutError:
+                return {}
+            if not part:
+                raise CoreError("Core event stream ended", "closed")
+            self.buffer += part
+        line, self.buffer = self.buffer.split(b"\n", 1)
+        try:
+            msg = json.loads(line)
+        except ValueError as e:
+            raise CoreError("Invalid event JSON") from e
+        if not isinstance(msg, dict) or "error" in msg:
+            raise CoreError("Invalid Core event response")
+        return msg
+
+    def close(self) -> None:
+        self.conn.close()
+
+
+class Core:
+    def __init__(self, settings: Settings):
+        self.session = settings.core_session.strip() or "default"
+        if not re.fullmatch(r"[\w.-]+", self.session) or self.session in (".", ".."):
+            raise Failed("Invalid HC_SESSION")
+        runtime = settings.xdg_runtime or Path(f"/run/user/{os.getuid()}")
+        self.socket = runtime / "herdr-core" / f"{self.session}.sock"
+        config = Path(os.getenv("XDG_CONFIG_HOME") or settings.home / ".config") / "herdr-core/config.toml"
+        try:
+            override = tomllib.loads(config.read_text()).get("socket")
+        except FileNotFoundError:
+            override = None
+        except (OSError, ValueError) as e:
+            raise Failed("Cannot verify the Core configuration") from e
+        if override is not None or settings.core_socket or os.getenv("HC_TERMINAL_SOCKET", str(self.socket)) != str(self.socket):
+            raise Failed("Ambiguous Core endpoint. Clear socket overrides and select HC_SESSION.")
+        self.env = dict(os.environ, HC_SESSION=self.session)
+        for key in ("HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "HC_SOCKET"):
+            self.env.pop(key, None)
+        self.hc = settings.hc
+        self.state = settings.state / "limit-switch" / self.session
+        self.caller = settings.terminal
+        self.targets: dict[str, tuple] = {}
+        self.pinned: dict[str, tuple] = {}
+
+    def records(self) -> list[dict]:
+        self.server_id()
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(REQUEST_TIMEOUT_S)
+            sock.connect(str(self.socket))
+            sock.sendall(b'{"jsonrpc":"2.0","id":1,"method":"terminal.list","params":{}}\n')
+            with sock.makefile("rb") as f:
+                response = json.loads(f.readline())
+        return [r for r in response["result"]["terminals"] if "/" not in r["address"] and r["state"] == "live"]
+
+    def server_id(self) -> str:
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.settimeout(REQUEST_TIMEOUT_S)
+            try:
+                conn.connect(str(self.socket))
+                pid, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            except OSError as e:
+                raise CoreError(f"Cannot reach Core session {self.session}") from e
+            if uid != os.getuid() or Path(f"/proc/{pid}/exe").resolve().name != "herdr-core":
+                raise CoreError("Unexpected Core owner")
+            return process_id(pid)
+
+    def execute(self, *args: str, timeout: float = REQUEST_TIMEOUT_S, raw: bool = False):
+        try:
+            p = subprocess.run([self.hc, *args], env=self.env, capture_output=True, text=True, timeout=timeout, check=False)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise CoreError(f"hc {args[0]} did not complete") from e
+        if raw and p.returncode == 0:
+            return p.stdout
+        try:
+            data = json.loads(p.stderr if p.returncode else p.stdout)
+        except ValueError as e:
+            raise CoreError(f"hc {args[0]} returned invalid JSON") from e
+        if not isinstance(data, dict):
+            raise CoreError(f"Unexpected hc {args[0]} response")
+        if p.returncode:
+            kind = (data.get("error") or {}).get("kind")
+            if p.returncode == 3 and kind == "not_found" and args[0] == "get":
+                return None
+            raise CoreError(f"hc {args[0]} failed ({kind or p.returncode})", kind)
+        return data
+
+    def get(self, target: str) -> dict | None:
+        if not target or "/" in target:
+            raise CoreError("Expected a local Core terminal")
+        row = self.execute("get", target, "--json")
+        if row is not None and (not ADDRESS.fullmatch(row["address"]) or target not in (row["address"], row["name"])):
+            raise CoreError("Core returned another terminal")
+        return row
+
+    def live(self, target: str) -> dict:
+        row = self.get(target)
+        if not row or row["state"] != "live" or not row["pid"]:
+            raise CoreError(f"{target} has no live program")
+        return row
+
+    def ensure_server(self, log) -> str:
+        self.execute("ls", "--json")
+        return self.server_id()
+
+    def agents(self) -> list[dict]:
+        rows = self.execute("ls", "--json")["terminals"]
+        return [row for item in rows if "/" not in item["address"] and item["state"] == "live"
+                if (row := self.get(item["address"])) and row["state"] == "live"]
+
+    def pin(self, row: dict) -> None:
+        if not row["pid"] or row["state"] != "live":
+            raise CoreError("Cannot own a terminal without a live shell")
+        self.pinned[row["address"]] = (self.server_id(), identity(row), process_id(row["pid"]))
+
+    def bind_agent(self, row: dict, pid: int) -> str:
+        address = row["address"]
+        session = session_of(row)
+        if not session or row["labels"].get("claude-tools.process") != process_id(pid):
+            raise CoreError("No verified conversation for the foreground process")
+        self.targets[address] = (process_id(pid), session, row["labels"]["claude-tools.kind"])
+        self.checked(address, pid)
+        return session
+
+    def checked(self, address: str, foreground: int | None = None) -> dict:
+        row = self.live(address)
+        if self.pinned.get(address) != (self.server_id(), identity(row), process_id(row["pid"])):
+            raise CoreError(f"Core or shell changed for {address}")
+        if foreground is not None:
+            target = self.targets.get(address)
+            if target and target != (process_id(foreground), session_of(row), row["labels"].get("claude-tools.kind")):
+                raise CoreError("The foreground conversation changed")
+            try:
+                group = os.getpgid(foreground)
+                tpgid = int(Path(f"/proc/{row['pid']}/stat").read_text().rsplit(")", 1)[1].split()[5])
+            except (OSError, ValueError, IndexError) as e:
+                raise CoreError(f"Cannot confirm foreground for {address}") from e
+            if group != tpgid or group != (row.get("foreground") or {}).get("pid") or group == row["pid"]:
+                raise CoreError(f"Foreground changed for {address}")
+        return row
+
+    def screen(self, target: str, lines: int = 0) -> str:
+        return self.execute("read", target, "--lines", str(lines), raw=True)
+
+    def keys(self, address: str, pid: int, *keys: str) -> None:
+        self.checked(address, pid)
+        self.execute("keys", "--json", address, *keys)
+
+    def send(self, address: str, text: str, pid: int | None = None, *, shell_wait: float = 0) -> dict:
+        deadline = time.monotonic() + shell_wait
+        while True:
+            row = self.checked(address, pid)
+            if pid is not None or shell_ready(row):
+                break
+            if time.monotonic() >= deadline:
+                raise CoreError("Cannot type into a busy terminal")
+            time.sleep(0.25)
+        return self.execute("send", "--json", address, "--", text, timeout=90)
+
+    def launch_path(self, name: str) -> Path:
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", name):
+            raise Failed("Invalid launch name")
+        return self.state / "launches" / f"{name}.json"
+
+    def launch(self, row: dict) -> dict:
+        launch = read_json(self.launch_path(row["name"]))
+        if (launch.get("address") != row["address"] or launch.get("created_ms") != row["created_ms"]
+                or not launch.get("task") or launch["task"] != row["labels"].get("claude-tools.owner")):
+            raise Failed("The launch record does not match this terminal")
+        return launch
+
+    def report(self, row: dict, action: str, **fields) -> dict:
+        launch = self.launch(row)
+        if launch["action"] in ("finished", "stopped") and action not in ("stopped", "finished"):
+            raise Failed("A finished task cannot receive new work")
+        history = launch.setdefault("events", [])
+        history.append({k: launch[k] for k in ("action", "run", "event", "changed", "notification", "episode", "turn")
+                        if k in launch})
+        launch.update(fields, action=action, event=uuid.uuid4().hex, changed=time.time())
+        write_json(self.launch_path(row["name"]), launch)
+        return launch
+
+    @managed_start()
+    def create(self, name: str, cwd: Path, kind: str, space: str | None = None,
+               role: str = "worker", parent: str = "", background: bool = True) -> dict:
+        project = "maintenance" if role == "maintenance" else project_key(cwd)
+        with locked(self.state / "placement.lock"):
+            existing = self.agents()
+            if any(r["name"] == name for r in existing):
+                raise Failed(f"{name} is already live")
+            spaces = {r["labels"].get("herdr.space") for r in existing
+                      if r["labels"].get("claude-tools.project") == project}
+            saved = self.state / "spaces" / f"{project}.json"
+            if saved.exists():
+                spaces.add(read_json(saved).get("space"))
+            if len(spaces) > 1 or None in spaces or (spaces and space and space not in spaces):
+                raise Failed("Ambiguous project spaces")
+            space = space or next(iter(spaces), f"project-{project}")
+            if not re.fullmatch(r"[\w.-]+", space):
+                raise Failed("Invalid space label")
+            write_json(saved, {"space": space})
+            parent_id = ""
+            if parent:
+                parent_task = self.launch(self.live(parent))
+                if parent_task["action"] in ("finished", "stopped"):
+                    raise Failed("Parent task has ended")
+                parent_id = parent_task["task"]
+            if role == "reviewer" and not parent_id:
+                raise Failed("A managed reviewer needs --parent")
+            labels = {"herdr.space": space, "herdr.tab": uuid.uuid4().hex,
+                      "ovis.workspace": cwd.name if space.startswith("project-") else space,
+                      "ovis.tab": f"{'OpenCode' if kind == 'opencode' else kind.capitalize()} · {name}", "claude-tools.owner": uuid.uuid4().hex,
+                      "claude-tools.project": project, "claude-tools.kind": kind, "claude-tools.role": role}
+            if parent:
+                labels["claude-tools.parent"] = parent
+                labels["claude-tools.parent-id"] = parent_id
+            flags = [arg for k, v in labels.items() for arg in ("--label", f"{k}={v}")]
+            created = self.execute("run", "--bg", "--keep", "--no-parent", "--name", name,
+                                   "--cwd", str(cwd), *flags, "--json")
+            row = self.live(created["address"])
+            if row["name"] != name or not labels.items() <= row["labels"].items():
+                raise CoreError("Created terminal did not retain ownership")
+            self.pin(row)
+            write_json(self.launch_path(name),
+                       {"address": row["address"], "created_ms": row["created_ms"], "labels": labels,
+                        "shell": process_id(row["pid"]), "cwd": str(cwd), "role": role,
+                        "task": labels["claude-tools.owner"], "parent": parent_id, "project": project,
+                        "run": uuid.uuid4().hex, "event": uuid.uuid4().hex, "action": "starting",
+                        "background": background, "changed": time.time()})
+            return row
+
+    def attach(self, original: dict) -> None:
+        address = original["address"]
+        if identity(self.checked(address)) != identity(original):
+            raise Failed("Terminal changed before attach")
+        try:
+            subprocess.run([self.hc, "attach", address], env=self.env, check=True)
+        except (OSError, subprocess.CalledProcessError) as e:
+            raise Failed(f"Agent started. Attach separately with hc attach {address}") from e
+
+    def close(self, original: dict) -> None:
+        address = original["address"]
+        row = self.get(address)
+        if not row or identity(row) != identity(original) or not row["labels"].get("claude-tools.owner"):
+            raise CoreError("Refusing to remove another terminal")
+        if row["state"] == "live":
+            if not shell_ready(self.checked(address)):
+                raise CoreError("Another process occupies the terminal")
+            self.execute("kill", address, "--json")
+            row = self.get(address)
+        if not row or row["state"] != "finished" or identity(row) != identity(original):
+            raise CoreError("Terminal exit not confirmed")
+        self.execute("rm", address, "--json")
+
+
+def shell_ready(row: dict) -> bool:
+    pid = row["pid"]
+    if not isinstance(pid, int) or pid < 1:
+        return False
+    proc = Path(f"/proc/{pid}")
+    try:
+        stat = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+        shell = (proc / "exe").resolve(strict=True).name
+        return (proc.stat().st_uid == os.getuid() and shell in ("sh", "bash", "zsh", "fish", "dash")
+                and int(stat[5]) == pid and (row.get("foreground") or {}).get("pid", pid) == pid
+                and not (proc / "task" / str(pid) / "children").read_text().strip())
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+def project_key(cwd: Path) -> str:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    p = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=cwd,
+                       env=env, capture_output=True, text=True, check=False)
+    root = Path(p.stdout.strip()) if p.returncode == 0 else cwd
+    return hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:24]

@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import time
@@ -12,8 +12,8 @@ from pathlib import Path
 
 from claude_tools.accounts import account_of, accounts, config_dir_of
 from claude_tools.agents import SKIP_PERMISSIONS, UNNAMED, Agents, check_codex_choice, check_opencode_agent
-from claude_tools.errors import Failed, HerdrError, NoProcess
-from claude_tools.herdr import SETTLED, Herdr, session_of
+from claude_tools.core import ADDRESS, SETTLED, Core, session_of, shell_ready, status
+from claude_tools.errors import Failed
 from claude_tools.selection import (
     START_MAX_AGE,
     configured_model,
@@ -23,7 +23,7 @@ from claude_tools.selection import (
     start_account,
 )
 from claude_tools.settings import Settings
-from claude_tools.store import now
+from claude_tools.store import locked, now
 from claude_tools.usage import load_cache
 from claude_tools.watch import watch
 
@@ -43,6 +43,8 @@ LAST_LINES = 20
 def agent_name(text: str) -> str:
     if not NAME.fullmatch(text):
         raise argparse.ArgumentTypeError(f"NAME {text!r} must match {NAME.pattern}")
+    if ADDRESS.fullmatch(text):
+        raise argparse.ArgumentTypeError("NAME is a reserved Core address")
     if text.startswith(UNNAMED):
         raise argparse.ArgumentTypeError(f"NAME {text!r} starts with {UNNAMED}, which limit-switch keeps for "
                                          "agents without a name")
@@ -83,37 +85,13 @@ def wait_for_mode(ag: Agents, name: str, mode: str) -> None:
         return
     deadline = time.time() + MODE_WAIT_S
     while True:
-        screen = ag.herdr.screen(name)
+        screen = ag.core.screen(name)
         if footer in screen:
             return
         if time.time() >= deadline:
             raise Failed(f"{name} started, but its footer never showed {footer!r}")
         ag.answer_trust("claude", name, screen)
         time.sleep(1)
-
-
-def caller_workspace(settings: Settings, ag: Agents) -> list[str]:
-    if not settings.herdr_pane or settings.herdr_session:
-        return []
-    data = ag.herdr("pane", "get", settings.herdr_pane, check=False)
-    workspace = data.get("result", {}).get("pane", {}).get("workspace_id")
-    if not workspace:
-        code = (data.get("error") or {}).get("code", "no answer")
-        raise Failed(f"herdr pane get {settings.herdr_pane}: {code}, so the tab cannot open in the caller's "
-                     "workspace and would open in the one someone has focused")
-    return ["--workspace", workspace]
-
-
-def clean_up(ag: Agents, name: str, pane: str, tab: str) -> None:
-    try:
-        if "result" in ag.herdr("agent", "get", name, check=False):
-            ag.end(name, pane)
-    except Failed as e:
-        print(f"claude-tools agent start: could not stop {name} after the failed start: {e}", file=sys.stderr)
-    try:
-        ag.herdr("tab", "close", tab, check=False)
-    except Failed as e:
-        print(f"claude-tools agent start: could not close tab {tab} after the failed start: {e}", file=sys.stderr)
 
 
 def refuse(*flags: tuple[str, str | None, str]) -> None:
@@ -271,54 +249,30 @@ def start(settings: Settings, a: argparse.Namespace) -> None:
         raise Failed(f"{a.name} is already running; `claude-tools agent stop {a.name}` ends it once it is idle")
     begin = PREPARE[a.kind](settings, a)
     brief = f"Your brief is in {a.brief.resolve()}. Read it and carry it out." if a.brief else None
-    created = ag.herdr("tab", "create", "--label", a.name, "--cwd", str(a.cwd), "--no-focus",
-                       *caller_workspace(settings, ag))["result"]
-    tab, pane = created["tab"]["tab_id"], created["root_pane"]["pane_id"]
+    background = (a.background or a.role in ("maintenance", "reviewer")
+                  or not (sys.stdin.isatty() and sys.stdout.isatty()))
+    with locked(ag.core.state / "lock"):
+        row = ag.core.create(a.name, a.cwd, a.kind, a.space, a.role, a.parent or "", background)
     try:
-        begin(ag, pane, brief)
+        if a.receipt:
+            with a.receipt.open("x") as receipt:
+                json.dump({"task": row["labels"]["claude-tools.owner"], "address": row["address"],
+                           "created": row["created_ms"]}, receipt)
+                receipt.flush()
+                os.fsync(receipt.fileno())
+        begin(ag, row["address"], brief)
+        with locked(ag.core.state / "lock"):
+            live = ag.core.checked(row["address"])
+            if ag.core.launch(live)["action"] == "starting":
+                ag.core.report(live, "active", verified=status(live), session=session_of(live))
     except BaseException:
-        clean_up(ag, a.name, pane, tab)
-        raise
-
-
-def is_own_tab(name: str, tab: dict) -> bool:
-    return tab.get("label") == name and tab.get("pane_count") == 1
-
-
-def close_unlisted(ag: Agents, name: str, data: dict) -> None:
-    code = (data.get("error") or {}).get("code", "no answer")
-    tabs = ag.herdr("tab", "list", check=False).get("result", {}).get("tabs", []) if code == "agent_not_found" else []
-    own = [t["tab_id"] for t in tabs if is_own_tab(name, t)]
-    if not own:
-        raise Failed(f"herdr agent get: {code}")
-    for tab_id in own:
-        ag.herdr("tab", "close", tab_id)
-    print(f"claude-tools agent stop: herdr no longer lists {name}; closed its tab {', '.join(own)}")
-
-
-def same_agent(first: dict, seen: dict) -> bool:
-    sessions = (session_of(first), session_of(seen))
-    return first["pane_id"] == seen["pane_id"] and (None in sessions or sessions[0] == sessions[1])
-
-
-def after_turn(ag: Agents, name: str, agent: dict, seconds: int) -> dict | None:
-    deadline = time.monotonic() + seconds
-    while agent.get("agent_status") == "working" and (left := deadline - time.monotonic()) > 0:
-        time.sleep(min(TURN_POLL_S, left))
         try:
-            data = ag.herdr("agent", "get", name, check=False, deadline=deadline)
-        except HerdrError as e:
-            if e.code == "timeout":
-                break
-            raise Failed(f"{e}; {name} was not stopped") from e
-        if "result" not in data:
-            close_unlisted(ag, name, data)
-            return None
-        seen = data["result"]["agent"]
-        if not same_agent(agent, seen):
-            raise Failed(f"another agent took the name {name} during the wait; it was not stopped")
-        agent = seen
-    return agent
+            ag.core.close(row)
+        except Failed as e:
+            print(f"Inspect {row['address']} before another start: {e}", file=sys.stderr)
+        raise
+    if not background:
+        ag.core.attach(row)
 
 
 def wait_seconds(text: str) -> int:
@@ -330,37 +284,57 @@ def wait_seconds(text: str) -> int:
 
 def stop(settings: Settings, a: argparse.Namespace) -> None:
     ag = Agents(settings)
-    data = ag.herdr("agent", "get", a.name, check=False)
-    if "result" not in data:
-        close_unlisted(ag, a.name, data)
-        return
-    agent = data["result"]["agent"]
-    if not a.force:
-        waited = f" after {a.wait} s" if agent.get("agent_status") == "working" and a.wait else ""
-        agent = after_turn(ag, a.name, agent, a.wait)
-        if agent is None:
-            return
-        status = agent.get("agent_status") or "unknown"
-        if status not in SETTLED:
-            herdr = shlex.join(ag.herdr.cmd)
-            raise Failed(f"{a.name} is {status}{waited if status == 'working' else ''}. "
-                         f"Read its pane with `{herdr} agent read {a.name} --source visible`, "
-                         f"then wait with `{herdr} agent wait {a.name} --until idle --until done` or answer its question. "
-                         "Pass --force only to cut it off on purpose.")
-    last_lines = ag.herdr.screen(a.name, "recent-unwrapped", LAST_LINES).rstrip()
-    print(f"claude-tools agent stop: the last lines of {a.name} before it ends:\n{last_lines or '(the pane could not be read)'}",
-          flush=True)
-    try:
-        ag.end(a.name, agent["pane_id"])
-    except NoProcess as e:
-        raise Failed(f"{e}, but herdr still lists {a.name}; the tab stays") from e
-    tab = ag.herdr("tab", "get", agent["tab_id"], check=False).get("result", {}).get("tab", {})
-    if is_own_tab(a.name, tab):
-        ag.herdr("tab", "close", agent["tab_id"])
+    row = ag.core.get(a.name)
+    if not row or not row["labels"].get("claude-tools.owner"):
+        raise Failed(f"No owned terminal named {a.name}")
+    address = row["address"]
+    launch = ag.core.launch(row)
+    if a.task and launch["task"] != a.task:
+        raise Failed("Stop receipt belongs to another task")
+    if row["state"] == "live":
+        ag.core.pin(row)
+        if not shell_ready(row):
+            kind, pid = ag.agent_process(address)
+            session = ag.core.bind_agent(row, pid)
+            deadline = time.monotonic() + a.wait
+            while not a.force and status(row) == "working" and time.monotonic() < deadline:
+                time.sleep(min(TURN_POLL_S, max(0, deadline - time.monotonic())))
+                row = ag.core.checked(address, pid)
+                if row["name"] != a.name or session_of(row) != session:
+                    raise Failed("The agent changed during the stop wait")
+            if not a.force and status(row) not in SETTLED:
+                raise Failed(f"{a.name} is {status(row)}. Inspect with hc read {address} or hc wait {address}.")
+            print(f"claude-tools agent stop: the last lines of {a.name} before it ends:")
+            print(ag.core.screen(address, LAST_LINES), flush=True)
+            with locked(ag.core.state / "lock"):
+                current = ag.core.checked(address, pid)
+                if session_of(current) != session or (not a.force and status(current) not in SETTLED):
+                    raise Failed("The agent changed before stop")
+                ag.core.report(current, "stopped")
+                ag.core.execute("label", address, "claude-tools.intent=stopped", "--json")
+            ag.end(a.name, address, kind, pid)
+    ag.core.close(row)
+
+
+def report_task(settings: Settings, a: argparse.Namespace) -> None:
+    core = Core(settings)
+    with locked(core.state / "lock"):
+        row = core.live(a.name)
+        launch = core.launch(row)
+        if a.task != launch["task"]:
+            raise Failed("Task changed, inspect the launch before reporting")
+        if core.caller and core.caller != row["address"]:
+            parent = core.launch(core.live(core.caller))
+            if parent["task"] != launch["parent"] or parent["role"] != "coordinator":
+                raise Failed("This terminal is not the task coordinator")
+        if a.state == "retry" and (not session_of(row) or status(row) not in SETTLED):
+            raise Failed("Retry requires a verified settled conversation")
+        core.report(row, a.state, verified=status(row), session=session_of(row), turn=row["turn"],
+                    notification="none", episode=None)
 
 
 def follow(settings: Settings, a: argparse.Namespace) -> None:
-    watch(Herdr(settings), a.names, a.host, settings.codex_dir)
+    watch(Core(settings), a.names, a.host, settings.codex_dir)
 
 
 def run(settings: Settings, a: argparse.Namespace) -> int:
@@ -373,11 +347,16 @@ def run(settings: Settings, a: argparse.Namespace) -> int:
 
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
-    ap = sub.add_parser("agent", help="start, stop or watch named Claude, Codex or opencode agents in herdr")
+    ap = sub.add_parser("agent", help="start, stop or watch named Claude, Codex or opencode agents in Core")
     cmds = ap.add_subparsers(dest="cmd", required=True)
-    st = cmds.add_parser("start", help="start a named Claude, Codex or opencode agent in its own herdr tab",
-                         description="Start a named agent in its own herdr tab, in the caller's workspace, "
-                                     "without moving anyone's focus, and send it one prompt that names the brief "
+    report = cmds.add_parser("report", help="record an outstanding action or final task completion")
+    report.add_argument("name", type=agent_name)
+    report.add_argument("task", help="the claude-tools.owner label")
+    report.add_argument("state", choices=("active", "question", "permission", "human", "retry", "failed", "finished"))
+    report.set_defaults(action=report_task)
+    st = cmds.add_parser("start", help="start a named Claude, Codex or opencode agent in its own Core tab",
+                         description="Start a named agent in its own Core tab, in the project's space, "
+                                     "attach in an interactive terminal unless --background is set, and send the brief "
                                      "file. Claude runs with --dangerously-skip-permissions. Codex runs with "
                                      "-s workspace-write, network access and -a never, on --model and --effort "
                                      "when given, else on its configured defaults; in a linked git worktree its "
@@ -390,6 +369,10 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                                      "model and permissions. On a failure after the tab exists, the agent stops and "
                                      "the tab closes, so the command can run again.")
     st.add_argument("name", type=agent_name)
+    st.add_argument("--space", type=nonempty)
+    st.add_argument("--background", action="store_true", help="leave the invoking terminal in place")
+    st.add_argument("--role", choices=("worker", "reviewer", "coordinator", "maintenance"), default="worker")
+    st.add_argument("--parent", type=agent_name)
     st.add_argument("--cwd", required=True, type=folder)
     st.add_argument("--kind", choices=tuple(PREPARE), default="claude")
     st.add_argument("--agent", type=nonempty, help="with --kind opencode: the opencode agent the session starts in, such as "
@@ -409,22 +392,24 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                     help="start in this mode, keep bypass reachable with shift+tab, and send the brief once the "
                          "footer shows the mode")
     st.add_argument("--brief", type=brief_file, help="a file the agent reads as its brief")
+    st.add_argument("--receipt", type=Path, help="create the terminal ownership receipt before starting")
     st.set_defaults(action=start)
     sp = cmds.add_parser("stop", help="end an agent and close its tab",
-                         description="Wait up to --wait seconds for a working agent to finish its turn, then refuse unless herdr "
+                         description="Wait up to --wait seconds for a working agent to finish its turn, then refuse unless Core "
                                      "shows it idle or done, such as while it still works or waits at a question or "
                                      "approval. --force skips the wait and the refusal. Print the last lines of its pane. "
                                      "Type /exit in a claude agent's pane, or press ctrl+c in a codex or opencode "
-                                     "agent's pane until it quits, wait until herdr frees the name, and close the "
+                                     "agent's pane until it quits, wait until Core frees the name, and close the "
                                      "tab when it is named NAME and has one pane.")
     sp.add_argument("name")
     sp.add_argument("--force", action="store_true",
-                    help="stop the agent at once, whatever state herdr shows for it")
+                    help="stop the agent at once, whatever state Core shows for it")
     sp.add_argument("--wait", type=wait_seconds, default=60, metavar="SECONDS",
                     help="give a working agent this long to finish its turn before refusing (default 60; 0 refuses at once)")
+    sp.add_argument("--task", help="require this launch owner before stopping")
     sp.set_defaults(action=stop)
     wt = cmds.add_parser("watch", help="print one line when a named agent finishes a turn, blocks or leaves",
-                         description="Follow herdr's agent events and print one line when an agent whose name "
+                         description="Follow Core's agent events and print one line when an agent whose name "
                                      "NAME-REGEX matches finishes a turn, waits at a question or approval, turns "
                                      "unknown, appears, is replaced by an agent with another session, or leaves, so "
                                      "a Monitor on it wakes the orchestrator. It prints each matching agent's state "

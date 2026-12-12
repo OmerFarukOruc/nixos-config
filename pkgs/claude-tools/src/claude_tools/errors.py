@@ -2,7 +2,7 @@ class Failed(Exception):
     pass
 
 
-class HerdrError(Failed):
+class CoreError(Failed):
     def __init__(self, message: str, code: str | None = None):
         super().__init__(message)
         self.code = code

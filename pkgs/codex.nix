@@ -6,8 +6,8 @@
 let
   inherit (llm-agents) codex;
   # Codex's shared app-server runs every thread's hooks with the environment of
-  # the client that started it, so herdr's session hook reports to that
-  # client's pane: https://github.com/openai/codex/issues/64518 and
+  # the client that started it, so the session hook reports to that
+  # client's terminal: https://github.com/openai/codex/issues/64518 and
   # https://github.com/herdrdev/herdr/issues/4649
   wrapper = writeShellApplication {
     name = "codex";
@@ -40,12 +40,12 @@ let
       done
       case $command in
         app-server | remote-control)
-          unset HERDR_ENV HERDR_PANE_ID HERDR_SOCKET_PATH
+          unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SESSION HC_SOCKET OSC7577_TOKEN
           exec "$real" "$@"
           ;;
         queue) exec "$real" "$@" ;;
       esac
-      if [[ -z ''${HERDR_PANE_ID-} ]] || ((remote)); then
+      if [[ -z ''${HC_TERMINAL_ID-} ]] || ((remote)); then
         exec "$real" "$@"
       fi
       exec "$real" --no-daemon "''${args[@]}"

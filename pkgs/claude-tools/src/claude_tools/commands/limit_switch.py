@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import socket
 import subprocess
 import time
+import uuid
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime
 from pathlib import Path
 
 from claude_tools.accounts import API_KEY_VAR, ROTATE_ID, account_of, read_accounts
-from claude_tools.agents import KINDS, SKIP_PERMISSIONS, UNNAMED, Agents, opencode_agent_of, opencode_config
+from claude_tools.agents import SKIP_PERMISSIONS, UNNAMED, Agents, opencode_agent_of, opencode_config
 from claude_tools.commands.rotate import (
     carried_args,
     claude_help,
@@ -19,10 +21,10 @@ from claude_tools.commands.rotate import (
     parsed_flags,
     with_model,
 )
+from claude_tools.core import managed_start, process_id, session_of, shell_ready, status
 from claude_tools.errors import Failed
-from claude_tools.herdr import session_of
 from claude_tools.limits import last_model, recorded_limit
-from claude_tools.selection import hold_limit, next_account, record_pick
+from claude_tools.selection import blocker, current_holds, entries, hold_limit, next_account, record_pick
 from claude_tools.settings import Settings
 from claude_tools.store import locked, read_json, write_json
 
@@ -35,7 +37,6 @@ OPENCODE_SELECTORS = ("--session", "-s", "--prompt")
 OPENCODE_CONTINUE = ("--continue", "-c")
 
 
-OWN_PERMISSIONS = {"--settings", "--permission-mode"}
 ALLOWS_BYPASS = "--allow-dangerously-skip-permissions"
 
 
@@ -55,6 +56,18 @@ class Record:
     opencode_config: dict[str, str] = field(default_factory=dict)
     codex_home: str = ""
     ended_at: float | None = None
+    owner: str = ""
+    shell: str = ""
+    created_ms: int = 0
+    role: str = "manual"
+    parent: str = ""
+    last_state: str = "unknown"
+    turn: int = 0
+    parent_id: str = ""
+    action: str = "manual"
+    run_id: str = ""
+    lifetime: str = ""
+    agent_identity: str = ""
 
     @classmethod
     def parse(cls, name: str, data: dict) -> Record:
@@ -82,7 +95,7 @@ class State:
                    {n: Record.parse(n, r) for n, r in data.get("ended", {}).items()})
 
     def json(self) -> dict:
-        return {"server": self.server, "boot": self.boot, "agents": {n: r.json() for n, r in self.agents.items()},
+        return {"version": 1, "legacy_imported": True, "server": self.server, "boot": self.boot, "agents": {n: r.json() for n, r in self.agents.items()},
                 "ended": {n: r.json() for n, r in self.ended.items()}}
 
 
@@ -94,11 +107,6 @@ class Try:
 
 class PromptFailed(Failed):
     pass
-
-
-def own_permissions(argv: list[str], opts: dict[str, str]) -> bool:
-    names = {name for name, _ in parsed_flags(argv, opts)}
-    return bool(names & OWN_PERMISSIONS) and ALLOWS_BYPASS not in names
 
 
 def drop_flags(argv: list[str], valued: tuple[str, ...], bare: tuple[str, ...]) -> list[str]:
@@ -113,12 +121,10 @@ def drop_flags(argv: list[str], valued: tuple[str, ...], bare: tuple[str, ...]) 
     return out
 
 
-def resume_args(argv: list[str], session: str, opts: dict[str, str], model: str | None = None,
-                bypass: bool = True) -> list[str]:
+def resume_args(argv: list[str], session: str, opts: dict[str, str], model: str | None = None) -> list[str]:
     out = carried_args(argv, opts) if opts else drop_flags(argv, ("--resume", "-r"), ("--continue", "-c"))
     out = with_model(out, model, opts) if opts else out
-    add = bypass and SKIP_PERMISSIONS not in out and not own_permissions(out, opts)
-    return [*([SKIP_PERMISSIONS] if add else []), *out, "--resume", session]
+    return [*out, "--resume", session]
 
 
 def codex_args(argv: list[str], session: str, opts: dict[str, str]) -> list[str]:
@@ -130,20 +136,49 @@ def opencode_args(argv: list[str], session: str) -> list[str]:
     return [*drop_flags(argv, OPENCODE_SELECTORS, OPENCODE_CONTINUE), "--session", session]
 
 
+def recovery_options(kind: str, argv: list[str]) -> list[str]:
+    switches = {
+        "claude": {SKIP_PERMISSIONS, ALLOWS_BYPASS},
+        "codex": {"--no-daemon", "--full-auto"},
+        "opencode": {"--standalone"},
+    }
+    values = {
+        "claude": {"--model", "--effort", "--permission-mode", "--settings", "--add-dir"},
+        "codex": {"-m", "--model", "-s", "--sandbox", "-a", "--ask-for-approval", "--add-dir", "-c", "--config"},
+        "opencode": {"--model", "-m", "--agent"},
+    }
+    kept = []
+    it = iter(argv)
+    for token in it:
+        if token == "--":
+            break
+        if token in switches[kind]:
+            kept.append(token)
+            continue
+        key, sep, value = token.partition("=")
+        if key not in values[kind]:
+            continue
+        if not sep:
+            value = next(it, "")
+        if key in ("--settings", "--add-dir"):
+            if not Path(value).is_absolute():
+                continue
+        elif key in ("-c", "--config"):
+            if not re.fullmatch(r"model_reasoning_effort=[a-z]+|sandbox_workspace_write.network_access=(true|false)", value):
+                continue
+        elif not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9./:_-]*", value):
+            continue
+        kept.extend([key, value])
+    return kept
+
+
+def factory(labels: dict) -> bool:
+    return bool(labels.get("statuslantern.launch")) or labels.get("claude-tools.role") == "factory"
+
+
 def key_of(agent: dict) -> str | None:
-    pane = agent.get("pane_id")
+    pane = agent.get("address")
     return agent.get("name") or (UNNAMED + pane.replace(":", "-").lower() if pane else None)
-
-
-def running_as(name: str, r: Record, live: list[dict]) -> dict | None:
-    return next((a for a in live if session_of(a) == r.session or (r.named and a.get("name") == name)), None)
-
-
-def free_name(name: str, live: list[dict]) -> str:
-    taken = {a.get("name") for a in live}
-    while name in taken:
-        name += "-r"
-    return name
 
 
 def boot_id() -> str:
@@ -155,7 +190,7 @@ def boot_id() -> str:
 
 def restart_reason(state: State) -> str:
     booted = state.boot and state.boot != boot_id()
-    return f"{socket.gethostname()} rebooted" if booted else "The herdr server restarted"
+    return f"{socket.gethostname()} rebooted" if booted else "Core restored the terminal"
 
 
 def resume_message(r: Record, why: str, moved: bool) -> str:
@@ -197,9 +232,9 @@ def at(t: float | None) -> str:
 class Switcher:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.state = settings.state / "limit-switch"
         self.agents = Agents(settings)
-        self.herdr = self.agents.herdr
+        self.core = self.agents.core
+        self.state = self.core.state
         self.log = self.agents.log
 
     def load(self, name: str) -> dict:
@@ -210,7 +245,22 @@ class Switcher:
             write_json(self.state / name, data)
 
     def load_state(self) -> State:
-        return State.parse(self.load("agents.json"))
+        path = self.state / "hc-agents.json"
+        if path.exists():
+            data = json.loads(path.read_text())
+            if data.get("version") != 1 or data.get("legacy_imported") is not True:
+                raise Failed("Unknown Core history format")
+            return State.parse(data)
+        legacy = self.state.parent / "agents.json"
+        prior = State()
+        if self.core.session == "default" and legacy.exists():
+            prior = State.parse(json.loads(legacy.read_text()))
+        ended = dict(prior.ended)
+        for key, record in prior.agents.items():
+            ended[key] = replace(record, ended_at=time.time(), owner="", shell="")
+        state = State(ended=ended)
+        self.save("hc-agents.json", state.json())
+        return state
 
     def load_tries(self) -> dict[str, Try]:
         return {n: Try(**t) for n, t in self.load("restore-failed.json").items() if isinstance(t, dict)}
@@ -222,12 +272,12 @@ class Switcher:
         msg_file = self.settings.config / "resume" / name
         return msg_file.read_text().strip() if msg_file.is_file() else default
 
-    def resume_args(self, argv: list[str], session: str, model: str | None = None, bypass: bool = True) -> list[str]:
+    def resume_args(self, argv: list[str], session: str, model: str | None = None) -> list[str]:
         try:
             opts, _ = parse_help(claude_help(self.settings.cache / "rotate"))
         except OSError:
             opts = {}
-        return resume_args(argv, session, opts, model, bypass)
+        return resume_args(argv, session, opts, model)
 
     def codex_args(self, argv: list[str], session: str) -> list[str]:
         try:
@@ -237,16 +287,61 @@ class Switcher:
                 from e
         return codex_args(argv, session, parse_help(text, CODEX_OPTION_LINE)[0])
 
+    def wait_for_account(self, row: dict, dirs: dict, model: str | None) -> None:
+        launch = self.core.launch(row)
+        readings, holds = entries(self.settings), current_holds(self.settings)
+        reasons = [blocker(readings.get(n) or {}, [h for h in holds if h.account == n], int(time.time()), model)
+                   for n in dirs]
+        confirmed = bool(reasons) and all(reason and reason[1] is not None for reason in reasons)
+        action = "limited" if confirmed else "availability-unknown"
+        if launch["action"] != action:
+            self.core.report(row, action, episode=launch.get("episode") or uuid.uuid4().hex,
+                             model=model, session=session_of(row), turn=row["turn"])
+            self.log(f"{row['name']}: {action}, checking again on scan")
+
+    def require_parent(self, row: dict) -> None:
+        labels = row["labels"]
+        if labels.get("claude-tools.role") != "reviewer":
+            return
+        parent = self.core.live(labels["claude-tools.parent"])
+        launch = self.core.launch(parent)
+        if (launch["task"] != labels.get("claude-tools.parent-id") or launch["action"] != "active"
+                or parent["labels"].get("claude-tools.intent") == "stopped" or not session_of(parent)):
+            raise Failed("Review parent no longer active")
+
+    def claim_move(self, row: dict, pid: int, session: str) -> None:
+        self.require_parent(row)
+        live = self.core.checked(row["address"], pid)
+        if (session_of(live) != session or live["turn"] != row["turn"] or status(live) != status(row)
+                or live["labels"].get("claude-tools.intent") == "stopped"):
+            raise Failed("Session changed during account selection")
+        if row["labels"].get("claude-tools.owner"):
+            launch = self.core.launch(live)
+            if launch["action"] not in ("active", "limited", "availability-unknown"):
+                raise Failed("Agent has another outstanding action")
+            self.core.report(live, "move-pending", session=session, turn=row["turn"])
+
+    def move_done(self, row: dict) -> None:
+        if row["labels"].get("claude-tools.owner"):
+            self.core.report(self.core.checked(row["address"]), "active", episode=None)
+
+    @managed_start()
     def switch(self, name: str, to: str | None, after_limit: bool = False, model: str | None = None) -> bool:
-        agent = self.herdr("agent", "get", name)["result"]["agent"]
-        if agent.get("agent") != "claude" or agent.get("agent_status") == "working":
-            what = f"{agent['agent']} and {agent.get('agent_status')}" if agent.get("agent") else "no running agent"
-            raise Failed(f"{name} is {what}; only an idle Claude agent can move")
+        agent = self.core.live(name)
+        if status(agent) not in ("idle", "done", "error"):
+            raise Failed(f"{name} is not an idle Claude agent")
+        if factory(agent["labels"]):
+            raise Failed("Factory-owned agent")
         session = session_of(agent)
         if not session:
-            raise Failed(f"herdr knows no session id for {name}; is the claude integration installed?")
-        pane = agent["pane_id"]
+            raise Failed(f"No verified Claude session for {name}")
+        pane = agent["address"]
+        self.core.pin(agent)
         pid, argv, config_dir = self.agents.claude_process(pane)
+        if self.core.bind_agent(agent, pid) != session:
+            raise Failed("Claude identity changed")
+        if API_KEY_VAR in self.agents.process("claude", pane)[2]:
+            raise Failed("API-key sessions cannot rotate")
         found = read_accounts(self.settings.accounts_file)
         dirs = found.usable
         current = account_of(config_dir, found.local, self.settings.home)
@@ -257,28 +352,34 @@ class Switcher:
             except (OSError, subprocess.SubprocessError, ValueError) as e:
                 raise Failed(f"could not pick the next account: {e!r}") from e
             if to is None:
-                self.log(f"{name}: every other account is limited or unreadable; {name} stays on {current}")
+                if after_limit:
+                    self.wait_for_account(agent, dirs, running or model)
+                else:
+                    self.log(f"{name}: no other verified account is available")
                 return False
             if to == current:
-                self.herdr("agent", "prompt", name, self.resume_message(name, (
+                self.claim_move(agent, pid, session)
+                self.agents.prompt_when_ready(name, self.resume_message(name, (
                     f"The usage limit of your Claude account {current} has reset. Continue where you stopped.")))
+                self.move_done(agent)
                 self.log(f"{name}: the limit of {current} has reset; told it to continue, session {session}")
                 return True
         elif to not in dirs:
             raise Failed(f"unknown account {to}")
         else:
             record_pick(self.settings, to, dirs)
-        self.agents.exit_claude(name, pid)
+        current_row = self.core.checked(pane, pid)
+        if session_of(current_row) != session or status(current_row) != status(agent):
+            raise Failed("Claude changed while choosing an account")
         args = self.resume_args(argv[1:], session, running)
-        try:
-            self.agents.start_claude(pane, name, dirs[to], args)
-        except Failed as e:
-            self.log(f"{name}: start on {to} failed ({e}); starting it on {current} again")
-            self.agents.start_claude(pane, name, found.local[current], args)
-            raise
+        self.claim_move(agent, pid, session)
+        self.agents.exit_claude(name, pid)
+        self.agents.start_claude(pane, name, dirs[to], args)
+        self.verify_session(pane, session)
         self.agents.prompt_when_ready(name, self.resume_message(name, (
             f"Your Claude account {current} hit its usage limit, so this session now runs on the {to} account. "
             "Continue where you stopped.")))
+        self.move_done(agent)
         self.log(f"{name}: moved from {current} to {to}, session {session}")
         return True
 
@@ -291,105 +392,194 @@ class Switcher:
         elif r.rotate:
             found = read_accounts(self.settings.accounts_file)
             account = account_of(r.config_dir, found.local, self.settings.home)
-            self.agents.start_rotated(pane, name, account, self.resume_args(r.args, r.session, r.model, r.named))
+            self.agents.start_rotated(pane, name, account, self.resume_args(r.args, r.session, r.model))
         else:
-            self.agents.start_claude(pane, name, r.config_dir, self.resume_args(r.args, r.session, r.model, r.named),
+            self.agents.start_claude(pane, name, r.config_dir, self.resume_args(r.args, r.session, r.model),
                                      r.api_key)
 
-    def finish_restore(self, name: str, r: Record, pane: str, temporary: str | None, why: str, moved: bool) -> None:
-        text = self.resume_message(name, resume_message(r, why, moved))
-        try:
-            if temporary:
-                self.herdr("agent", "rename", temporary, "--clear")
-            if r.kind == "claude":
-                self.agents.prompt_when_ready(pane, text)
-            else:
-                self.agents.prompt_until_turn(pane, text)
-        except Failed as e:
-            raise PromptFailed(f"started, but the resume message did not arrive: {e}") from e
+    def verify_session(self, pane: str, session: str) -> None:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            current = session_of(self.core.checked(pane))
+            if current == session:
+                return
+            if current:
+                raise Failed("Another conversation started")
+            time.sleep(0.25)
+        raise Failed("Session hook did not confirm the original conversation")
 
-    def start_recorded(self, name: str, r: Record, why: str, live: list[dict]) -> str:
-        panes = {x["pane_id"]: x for x in self.herdr("pane", "list")["result"]["panes"]}
-        pane, workspace = r.pane, None
-        if pane not in panes or panes[pane].get("agent"):
-            ws = self.herdr("workspace", "create", "--cwd", r.cwd, "--label", r.workspace or name, "--no-focus")
-            pane, workspace = ws["result"]["root_pane"]["pane_id"], ws["result"]["workspace"]["workspace_id"]
-        start_as = name if r.named else free_name(name, live)
-        try:
-            self.start_kind(pane, start_as, r)
-        except Failed:
-            if "result" in self.herdr("agent", "get", start_as, check=False):
-                try:
-                    self.agents.end(start_as, pane)
-                except Failed as e:
-                    self.log(f"{name}: could not stop {start_as} after the failed start: {e}")
-            if workspace:
-                try:
-                    self.herdr("workspace", "close", workspace)
-                except Failed as e:
-                    self.log(f"{name}: could not close workspace {workspace} after the failed start: {e}")
-            raise
-        self.finish_restore(name, r, pane, None if r.named else start_as, why, workspace is not None)
+    @managed_start()
+    def start_recorded(self, name: str, r: Record, why: str, live: list[dict], manual: bool = False) -> str:
+        if any(session_of(row) == r.session for row in live):
+            raise Failed("Conversation already has a foreground process")
+        row = next((x for x in live if x["address"] == r.pane and x["created_ms"] == r.created_ms
+                    and (r.owner or manual) and x["labels"].get("claude-tools.owner", "") == r.owner
+                    and (x.get("name") == name if r.named else x.get("name") is None)), None)
+        if row is None:
+            if not manual:
+                raise Failed("Original managed terminal unavailable")
+            if not r.named:
+                raise Failed("Select a new name before recovering an absent unnamed terminal")
+            row = self.core.create(name, Path(r.cwd), r.kind, role=r.role, parent=r.parent)
+        else:
+            self.core.pin(row)
+        pane = row["address"]
+        if not shell_ready(self.core.checked(pane)):
+            raise Failed("Terminal has another foreground process")
+        waiting = r.action in ("limited", "availability-unknown")
+        if not manual:
+            self.require_parent(row)
+            labels = self.core.checked(pane)["labels"]
+            if (process_id(row["pid"]) == r.shell or not r.agent_identity
+                    or labels.get("claude-tools.process") != r.agent_identity
+                    or labels.get("claude-tools.session") != r.session or factory(labels)
+                    or not re.fullmatch("[0-9a-f]{32}", r.lifetime)
+                    or labels.get("claude-tools.lifetime") != r.lifetime
+                    or labels.get("claude-tools.intent") == "stopped"):
+                raise Failed("Cannot confirm the interrupted conversation")
+            try:
+                if (self.state / "lifetimes" / r.lifetime).read_text() != "running":
+                    raise Failed("Agent returned before loss, use manual resume")
+            except OSError as e:
+                raise Failed("No durable interruption evidence") from e
+            if waiting:
+                account = next_account(self.settings, None, r.model, None)
+                if not account:
+                    raise Failed("Waiting for verified account availability")
+                r = replace(r, config_dir=read_accounts(self.settings.accounts_file).usable[account])
+        if any(session_of(x) == r.session for x in self.core.agents()):
+            raise Failed("Another terminal already has this conversation")
+        if not manual:
+            tries = self.load_tries()
+            tries[r.owner] = Try(time.time(), True)
+            self.save_tries(tries)
+        self.start_kind(pane, name, r)
+        self.verify_session(pane, r.session)
+        if row.get("name") and row["labels"].get("claude-tools.owner"):
+            self.core.report(row, "question" if r.action == "question" else "active", run=uuid.uuid4().hex,
+                             session=r.session, shell=process_id(row["pid"]), notification="none")
+        if not manual and (waiting or r.action == "retry" or (r.last_state == "working" and r.action == "active")):
+            self.require_parent(row)
+            current = self.core.checked(pane)
+            self.core.report(current, "active", notification="pending", turn=current["turn"])
+            self.agents.prompt_until_turn(pane, self.resume_message(name, resume_message(r, why, pane != r.pane)))
+            self.core.report(row, "active", notification="acknowledged")
         return pane
 
-    def restore(self, state: State, server: str, wait: bool = True) -> list[str]:
-        if not server or not state.agents or state.server == server:
-            return []
-        failed, tries, live = [], self.load_tries(), self.herdr.agents()
-        why = restart_reason(state)
-        for n, r in state.agents.items():
-            agent, last = running_as(n, r, live), tries.get(n)
-            if agent and not (last and last.started):
-                tries.pop(n, None)
+    def check_recovery_owner(self, live: list[dict]) -> None:
+        for row in live:
+            labels = row["labels"]
+            if not labels.get("claude-tools.owner") or factory(labels):
                 continue
-            if wait and last and last.at > time.time() - COOLDOWN:
-                failed.append(n)
+            launch = self.core.launch(row)
+            if launch["action"] in ("stopped", "finished"):
+                continue
+            if launch.get("native_conflict"):
+                raise Failed(f"{row['address']}: recovery held pending review of conflicting resume ownership")
+            if not row["pid"] or process_id(row["pid"]) == launch["shell"] or shell_ready(row):
+                continue
+            if session_of(row) or status(row) in ("working", "blocked", "idle", "done"):
+                self.core.report(row, launch["action"], native_conflict=True)
+                raise Failed(f"{row['address']}: unexpected agent after shell replacement, hold scanner and inspect")
+            raise Failed(f"{row['address']}: cannot verify replacement shell, no recovery input sent")
+
+    def restore(self, state: State, server: str, wait: bool = True) -> list[str]:
+        failed, tries, live = [], self.load_tries(), self.core.agents()
+        for name, r in state.agents.items():
+            waiting = r.kind == "claude" and r.action in ("limited", "availability-unknown")
+            if (not r.owner or r.api_key or r.kind == "opencode" or
+                    not (waiting or r.action in ("retry", "question") or (r.action == "active" and r.last_state == "working"))):
+                continue
+            if r.role == "reviewer":
+                parent = state.agents.get(r.parent)
+                if (not parent or parent.owner != r.parent_id or parent.action != "active"
+                        or parent.last_state != "working"):
+                    continue
+            row = next((x for x in live if x["address"] == r.pane and x["created_ms"] == r.created_ms), None)
+            if not row or row["labels"].get("claude-tools.intent") == "stopped":
+                continue
+            if not row["pid"] or row["labels"].get("claude-tools.owner") != r.owner:
+                failed.append(name)
                 continue
             try:
-                if agent:
-                    temporary = None if r.named else agent.get("name")
-                    self.finish_restore(n, r, agent["pane_id"], temporary, why, agent["pane_id"] != r.pane)
-                    self.log(f"{n}: sent the resume message again in pane {agent['pane_id']}, session {r.session}")
-                else:
-                    pane = self.start_recorded(n, r, why, live)
-                    self.log(f"{n}: restored in pane {pane} after a herdr server restart, session {r.session}")
-                tries.pop(n, None)
+                launch = self.core.launch(row)
+                if launch.get("notification") == "pending" or launch.get("native_conflict"):
+                    failed.append(name)
+                    continue
+                if launch["action"] != r.action or launch["run"] != r.run_id:
+                    continue
+                if r.parent_id:
+                    parent_launch = self.core.launch(self.core.live(r.parent))
+                    if parent_launch["action"] != "active" or parent_launch["task"] != r.parent_id:
+                        continue
+            except Failed:
+                failed.append(name)
+                continue
+            if process_id(row["pid"]) == r.shell:
+                continue
+            if not shell_ready(row) or any(session_of(x) == r.session for x in live):
+                failed.append(name)
+                continue
+            last = tries.get(r.owner)
+            if last and (last.started or (wait and last.at > time.time() - COOLDOWN)):
+                failed.append(name)
+                continue
+            try:
+                pane = self.start_recorded(name, r, restart_reason(state), self.core.agents())
+                self.log(f"{name}: restored in {pane}")
+                tries.pop(r.owner, None)
+                self.save_tries(tries)
             except Failed as e:
-                failed.append(n)
-                tries[n] = Try(time.time(), isinstance(e, PromptFailed))
-                self.log(f"{n}: restore failed, next try in {COOLDOWN // 60} min: {e}")
+                tries = self.load_tries()
+                failed.append(name)
+                self.log(f"{name}: recovery pending, inspect before retrying: {e}")
         self.save_tries(tries)
         return failed
 
     def resume(self, state: State, name: str) -> None:
-        r, live = state.agents.get(name) or state.ended.get(name), self.herdr.agents()
-        agent = running_as(name, r, live) if r else next((a for a in live if a.get("name") == name), None)
-        if agent and self.agents.running(agent.get("name") or agent["pane_id"]):
-            self.log(f"{name} is running already in pane {agent['pane_id']}")
-            return
         r = recorded(state, name)
-        pane = self.start_recorded(name, r, "This agent had exited", live)
-        self.log(f"{name}: resumed in pane {pane} by hand, session {r.session}")
+        live = self.core.agents()
+        matches = [x for x in live if session_of(x) == r.session]
+        if len(matches) == 1:
+            self.log(f"{name} is running already in pane {matches[0]['address']}")
+            return
+        pane = self.start_recorded(name, r, "Manual resume", live, manual=True)
+        self.log(f"{name}: resumed in {pane} by hand")
 
-    def recorded_agent(self, a: dict, labels: dict) -> Record | None:
-        kind, sid = a.get("agent") or "claude", session_of(a)
-        if kind not in KINDS or not sid:
+    def recorded_agent(self, a: dict) -> Record | None:
+        labels = a["labels"]
+        sid = session_of(a)
+        if not sid or not a.get("pid") or factory(labels):
             return None
-        _, argv, env = self.agents.process(kind, a["pane_id"])
-        r = Record(kind=kind, named=a.get("name") is not None, pane=a["pane_id"],
-                   workspace=labels.get(a["workspace_id"]), cwd=a["cwd"], session=sid, args=argv[1:])
+        kind, _ = self.agents.agent_process(a["address"])
+        _, argv, env = self.agents.process(kind, a["address"])
+        if env.get("HC_TERMINAL_ID") != a["address"] or env.get("HC_TERMINAL_SOCKET") != str(self.core.socket):
+            raise Failed("Process belongs to a different Core terminal")
+        if labels.get("claude-tools.owner") and "OSC7577_TOKEN" in env:
+            raise Failed("Managed process still has native recovery enabled")
+        r = Record(kind=kind, named=a.get("name") is not None, pane=a["address"],
+                   workspace=labels.get("herdr.space"), cwd=a["cwd"], session=sid, args=recovery_options(kind, argv[1:]),
+                   lifetime=labels.get("claude-tools.lifetime", ""), agent_identity=labels.get("claude-tools.process", ""),
+                   shell=process_id(a["pid"]), owner=labels.get("claude-tools.owner", ""),
+                   created_ms=a["created_ms"], role=labels.get("claude-tools.role", "manual"),
+                   parent=labels.get("claude-tools.parent", ""), last_state=status(a), turn=a["turn"])
+        if r.owner and r.named:
+            launch = self.core.launch(a)
+            r = replace(r, parent_id=launch["parent"], action=launch["action"], run_id=launch["run"])
         if kind == "claude":
             return replace(r, config_dir=env.get("CLAUDE_CONFIG_DIR", ""), rotate=ROTATE_ID in env,
                            api_key=API_KEY_VAR in env,
                            model=last_model(self.settings.home / ".claude/projects", sid))
         if kind == "opencode":
-            return replace(r, opencode_config=opencode_config(env))
+            config = {k: v for k, v in opencode_config(env).items() if not k.endswith("_CONTENT")}
+            if agent := opencode_agent_of(env):
+                config["OPENCODE_CONFIG_CONTENT"] = json.dumps({"default_agent": agent})
+            return replace(r, opencode_config=config)
         return replace(r, codex_home=env.get("CODEX_HOME", ""))
 
     def snapshot(self, server: str, state: State, failed: list[str]) -> None:
-        labels = {w["workspace_id"]: w.get("label") for w in self.herdr("workspace", "list")["result"]["workspaces"]}
         agents: dict[str, Record] = {}
-        for a in self.herdr.agents():
+        for a in self.core.agents():
             key = key_of(a)
             if not key:
                 continue
@@ -399,7 +589,12 @@ class Switcher:
                 continue
             old = state.agents.get(key)
             try:
-                r = self.recorded_agent(a, labels)
+                if factory(a["labels"]) or a["labels"].get("claude-tools.intent") == "stopped":
+                    continue
+                r = self.recorded_agent(a)
+                if not r and old and a["created_ms"] == old.created_ms and (
+                        not a["pid"] or old.shell != process_id(a["pid"]) or not shell_ready(a)):
+                    agents[key] = old
             except Failed as e:
                 if old and old.session == session_of(a):
                     agents[key] = old
@@ -409,11 +604,11 @@ class Switcher:
                 r = replace(r, model=old.model)
             if r:
                 agents[key] = r
-        self.save("agents.json", next_state(state, agents, server, failed, time.time()).json())
+        self.save("hc-agents.json", next_state(state, agents, server, failed, time.time()).json())
 
     def move_limited(self, a: dict, hit: tuple[str, int], local: dict[str, str]) -> None:
         name, (text, said) = a["name"], hit
-        _, _, env = self.agents.process("claude", a["pane_id"])
+        _, _, env = self.agents.process("claude", a["address"])
         if API_KEY_VAR in env:
             self.log(f"{name}: runs on an API key, so its limit {text!r} holds no account and it stays")
             return
@@ -427,14 +622,34 @@ class Switcher:
         self.switch(name, None, after_limit=True, model=held.model if held else None)
 
     def scan(self) -> int:
-        server = self.herdr.ensure_server(self.log)
+        server = self.core.ensure_server(self.log)
         state = self.load_state()
         lost = self.restore(state, server)
         switched = self.load("switched.json")
         local, failed = None, len(lost)
-        for a in self.herdr.agents():
+        for a in self.core.agents():
             name = a.get("name")
-            if a.get("agent") != "claude" or a.get("agent_status") == "working" or name is None:
+            if (not name or not a["labels"].get("claude-tools.owner")
+                    or a["labels"].get("claude-tools.kind") != "claude"
+                    or factory(a["labels"])
+                    or status(a) not in ("idle", "done", "error")):
+                continue
+            try:
+                launch = self.core.launch(a)
+            except Failed:
+                continue
+            if launch.get("notification") == "pending" or launch["action"] == "move-pending":
+                if (session_of(a) and launch.get("session") == session_of(a)
+                        and a["turn"] == launch.get("turn", -2) + 1 and status(a) in ("idle", "done")):
+                    self.core.report(a, "active", notification="acknowledged", episode=None)
+                else:
+                    self.log(f"{name}: delivery uncertain, inspect the session before continuing")
+                    failed += 1
+                continue
+            if launch["action"] not in ("active", "limited", "availability-unknown"):
+                continue
+            if launch.get("episode") and (launch.get("session") != session_of(a) or launch.get("turn") != a["turn"]):
+                self.core.report(a, "active", episode=None)
                 continue
             if switched.get(name, 0) > time.time() - COOLDOWN:
                 continue
@@ -454,9 +669,9 @@ class Switcher:
         return 1 if failed else 0
 
     def restore_or_resume(self, name: str | None) -> int:
-        server = self.herdr.ensure_server(self.log)
+        server = self.core.ensure_server(self.log)
         state = self.load_state()
-        lost = self.restore(state, server, wait=False)
+        lost = self.restore(state, server, wait=False) if name is None else []
         try:
             if name is not None and name not in lost:
                 self.resume(state, name)
@@ -477,6 +692,7 @@ def run(settings: Settings, a: argparse.Namespace) -> int:
     s = Switcher(settings)
     with locked(s.state / "lock"):
         try:
+            s.check_recovery_owner(s.core.agents())
             if a.cmd == "scan":
                 return s.scan()
             if a.cmd == "restore":
@@ -490,10 +706,7 @@ def run(settings: Settings, a: argparse.Namespace) -> int:
 
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
-    ap = sub.add_parser("limit-switch", help="keep herdr agents running across usage limits and server restarts",
-                        description="Move named herdr Claude agents off accounts that hit a usage limit, and start "
-                                    "every recorded Claude, Codex and opencode agent again after the herdr server "
-                                    "restarted.")
+    ap = sub.add_parser("limit-switch", help="move Claude accounts and recover verified Core sessions")
     cmds = ap.add_subparsers(dest="cmd", required=True)
     cmds.add_parser("scan", help="restore, then switch each named idle Claude agent whose transcript ends in a usage limit error")
     cmds.add_parser("restore", help="only the restore step of scan")

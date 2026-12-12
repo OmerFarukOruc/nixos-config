@@ -10,15 +10,6 @@
 let
   herdr = lib.getExe agents.herdr;
   hasDesktop = sessions.hasAnyDesktop osConfig.oruc.machine;
-  isolate = builtins.elem osConfig.oruc.machine.name [
-    "nixos-desktop"
-    "nixos-rog"
-    "devbox"
-  ];
-  scopes = pkgs.callPackage ../../pkgs/work-scopes.nix {
-    server = osConfig.oruc.machine.kind == "server";
-  };
-  shell = if isolate then "${scopes}/libexec/zsh" else lib.getExe pkgs.zsh;
   sessionTarget = if hasDesktop then "graphical-session.target" else "default.target";
   configFile = "${config.xdg.configHome}/herdr/config.toml";
   settings = {
@@ -52,14 +43,13 @@ in
       Slice = "session.slice";
       ManagedOOMPreference = "avoid";
       UMask = "0022";
-      Environment = [ "SHELL=${shell}" ];
+      Environment = [ "SHELL=${lib.getExe pkgs.zsh}" ];
       WorkingDirectory = config.home.homeDirectory;
       ExecCondition = "${pkgs.bash}/bin/bash -c '! ${herdr} status server 2>/dev/null | ${pkgs.gnugrep}/bin/grep -qx \"status: running\"'";
       ExecStart = "${lib.getExe pkgs.zsh} -c 'exec herdr server'";
       Restart = "always";
       RestartSec = 5;
-    }
-    // lib.optionalAttrs isolate { OOMPolicy = "continue"; };
+    };
     Install.WantedBy = [ sessionTarget ];
   };
 

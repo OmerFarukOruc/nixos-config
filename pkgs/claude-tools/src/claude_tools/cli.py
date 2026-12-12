@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
 
+from claude_tools.agents import report_session
 from claude_tools.commands import agent, limit_switch, rotate, usage
 from claude_tools.errors import Failed
 from claude_tools.settings import ACCOUNTS_TOOL, Settings
 
 
 def parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="claude-tools", description="Claude Code accounts, usage and herdr agents.")
+    ap = argparse.ArgumentParser(prog="claude-tools", description="Claude Code accounts, usage and Core agents.")
     sub = ap.add_subparsers(dest="command", required=True, metavar="COMMAND")
     sub.add_parser("accounts", add_help=False,
                    help="account folders and logins; `claude-tools accounts help` lists its commands")
@@ -55,6 +57,13 @@ def main(argv: list[str] | None = None) -> int:
         print(" ".join(complete_words(argv[1:])))
         return 0
     settings = Settings.from_env(os.environ)
+    if len(argv) == 2 and argv[0] == "core-session" and argv[1] in ("claude", "codex", "opencode"):
+        try:
+            registered = report_session(settings, argv[1], json.load(sys.stdin))
+            return int(argv[1] == "opencode" and not registered)
+        except (Failed, OSError, ValueError, KeyError, TypeError):
+            print("Unable to verify the Core session", file=sys.stderr)
+            return int(argv[1] == "opencode")
     if argv[:1] == ["rotate"]:
         return rotate.run(settings, argv[1:])
     a = parser().parse_args(argv)

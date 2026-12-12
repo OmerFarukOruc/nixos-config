@@ -53,7 +53,9 @@ def opencode_frame(screen: str) -> OpencodeFrame | None:
     frame = re.split(r"^( *╹▀+) *$", screen, flags=re.MULTILINE)
     if len(frame) < 3 or "┃" in frame[-1]:
         return None
-    box = frame[-3].rsplit("\n\n", 1)[-1].splitlines()
+    width = len(frame[-2])
+    panel = "\n".join(line[:width].rstrip() for line in frame[-3].splitlines())
+    box = panel.rsplit("\n\n", 1)[-1].splitlines()
     if len(box) < 4 or box[0].lstrip() != "┃" or box[-2] != box[0]:
         return None
     footer = re.fullmatch(re.escape(box[0]) + r"( {1,2})\S.*", box[-1])

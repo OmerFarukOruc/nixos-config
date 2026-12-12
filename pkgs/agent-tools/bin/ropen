@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Open a path on devbox from nixos-desktop or nixos-rog: in VS Code over Remote-SSH, or with -f in Dolphin
-# through the mount of sshfs-devbox.service (home-manager/modules/sshfs-devbox.nix in nixos-config). Without PATH it takes the path from the clipboard, so a path copied from a herdr pane
+# through the mount of sshfs-devbox.service (home-manager/modules/sshfs-devbox.nix in nixos-config). Without PATH it takes the path from the clipboard, so a path copied from a Core terminal
 # needs no typing. A PATH:LINE[:COL] suffix opens VS Code at that line.
 set -euo pipefail
 usage="usage: ropen [-f] [PATH[:LINE[:COL]]]"

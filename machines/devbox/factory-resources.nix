@@ -16,15 +16,25 @@ in
     };
   };
 
-  # Both factory launchers already create a transient scope with this prefix.
-  systemd.user.units."factory-agent-.scope" = {
-    overrideStrategy = "asDropin";
-    text = ''
-      [Scope]
-      MemoryMax=32G
-      MemorySwapMax=8G
-      TasksMax=4096
-      OOMPolicy=kill
-    '';
-  };
+  # The warmup and the agent run in separate transient scopes.
+  systemd.user.units = builtins.listToAttrs (
+    map
+      (prefix: {
+        name = "factory-${prefix}-.scope";
+        value = {
+          overrideStrategy = "asDropin";
+          text = ''
+            [Scope]
+            MemoryMax=32G
+            MemorySwapMax=8G
+            TasksMax=4096
+            OOMPolicy=kill
+          '';
+        };
+      })
+      [
+        "agent"
+        "warm"
+      ]
+  );
 }

@@ -10,6 +10,33 @@ let
   accounts = osConfig.sops.secrets.claude-tools-accounts.path;
 in
 {
+  systemd.user.services.claude-tools-limit-switch = {
+    Unit.ConditionPathExists = [
+      "!%h/.local/state/herdr-maintenance/scanner"
+      "!/run/nixos-upgrade-reboot"
+    ];
+    Unit.Description = "Reconcile managed Core sessions";
+    Unit.Requires = [ "herdr-core.service" ];
+    Unit.After = [ "herdr-core.service" ];
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${claudeTools}/bin/claude-tools limit-switch scan";
+    };
+  };
+  systemd.user.timers.claude-tools-limit-switch = {
+    Unit.ConditionPathExists = [
+      "!%h/.local/state/herdr-maintenance/scanner"
+      "!/run/nixos-upgrade-reboot"
+    ];
+    Unit.Description = "Reconcile managed Core sessions, every minute";
+    Timer = {
+      OnCalendar = "*:*:00";
+      AccuracySec = "10s";
+      Persistent = false;
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
+
   xdg.configFile = {
     "claude-tools/accounts.json".source = config.lib.file.mkOutOfStoreSymlink accounts;
     "claude-tools/account-prefs.json".text = builtins.toJSON {
@@ -43,6 +70,18 @@ in
   '';
 
   oruc.plasma.claudeAccountsWidget = true;
+
+  programs.claude-code.settings.hooks.SessionStart = [
+    {
+      hooks = [
+        {
+          type = "command";
+          command = "${claudeTools}/bin/claude-tools core-session claude";
+          timeout = 10;
+        }
+      ];
+    }
+  ];
 
   programs.claude-code.settings.hooks.StopFailure = [
     {

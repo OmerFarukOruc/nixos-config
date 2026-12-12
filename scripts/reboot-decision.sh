@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+state=/var/lib/nixos-upgrade
+interlock=/run/nixos-upgrade-reboot
+boot=$(</proc/sys/kernel/random/boot_id)
+lower=${REBOOT_WINDOW_LOWER:?}
+upper=${REBOOT_WINDOW_UPPER:?}
+exec 9>"$state/decision.lock"
+flock -n -E 75 9 || {
+  rc=$?
+  ((rc == 75)) && exit 0; exit "$rc"
+}
+
+in_window() {
+  local clock
+  clock=$(date +%H:%M) || return 1
+  [[ ! $clock < $lower && $clock < $upper ]]
+}
+
+pending() {
+  local booted intended
+  booted=$(readlink -e /run/booted-system/{kernel,initrd,kernel-modules}) || return 2
+  intended=$(readlink -e /nix/var/nix/profiles/system/{kernel,initrd,kernel-modules}) || return 2
+  [[ $booted != "$intended" ]]
+}
+
+reset_nights() {
+  rm -f -- "$state/reboot-episode" "$state/postponed-nights" "$state/reboot-notified" "$state/reboot-notice-failed" "$state/reboot-issue"
+}
+
+postpone() {
+  local night count
+  night=$(date +%F)
+  [[ -f $state/reboot-episode ]] || cat /proc/sys/kernel/random/uuid >"$state/reboot-episode"
+  echo "reboot-check: postponed $night ($1)"
+  grep -qsx "$night" "$state/postponed-nights" || echo "$night" >>"$state/postponed-nights"
+  count=$(sort -u "$state/postponed-nights" | wc -l)
+  if ((count >= 2)) && [[ ! -e $state/reboot-notified ]]; then
+    if "${REBOOT_NOTICE:?}"; then
+      touch "$state/reboot-notified"
+      rm -f -- "$state/reboot-notice-failed"
+    else
+      touch "$state/reboot-notice-failed"
+      echo "reboot-check: notification failed, reconcile before retry" >&2
+    fi
+  fi
+}
+
+# A shutdown job can disappear before the system finishes stopping.
+release_if_canceled() {
+  local jobs manager
+  while true; do
+    jobs=$(systemctl list-jobs --no-legend --plain) || return 1
+    if ! grep -Eq ' (reboot|shutdown|poweroff|halt)\.target ' <<<"$jobs"; then
+      break
+    fi
+    sleep 1
+  done
+  manager=$(systemctl is-system-running) || true
+  [[ $manager == running || $manager == degraded ]] || return 1
+  rm -f -- "$interlock"
+}
+
+if [[ -e $interlock ]]; then
+  if [[ $(<"$interlock") == "$boot" ]]; then
+    release_if_canceled || exit 0
+  else
+    rm -f -- "$interlock"
+  fi
+fi
+if [[ ! -f $state/boot-id || $(<"$state/boot-id") != "$boot" ]]; then
+  reset_nights
+  echo "$boot" >"$state/boot-id"
+fi
+if pending; then
+  readlink -e /nix/var/nix/profiles/system >"$state/pending-system"
+else
+  rc=$?
+  if ((rc != 1)); then
+    echo "unchecked: cannot compare boot files" >&2
+    exit 1
+  fi
+  reset_nights
+  rm -f -- "$state/pending-system"
+  exit 0
+fi
+in_window || exit 0
+[[ ! -e $state/maintenance ]] || exit 0
+if ! work=$("${REBOOT_WORK:?}"); then
+  postpone "unchecked probe"
+  exit 0
+fi
+if [[ -n $work ]]; then
+  postpone "$work"
+  exit 0
+fi
+if ! exec 8</run/nixos-upgrade-start.lock || ! flock -n -x 8; then
+  postpone "managed start or unavailable interlock"
+  exit 0
+fi
+trap 'rm -f -- "$interlock"' EXIT
+echo "$boot" >"$interlock"
+if ! work=$("$REBOOT_WORK"); then
+  postpone "unchecked final probe"
+  exit 0
+fi
+if [[ -n $work ]]; then
+  postpone "$work"
+  exit 0
+fi
+[[ ! -e $state/maintenance && $(readlink -e /nix/var/nix/profiles/system) == "$(<"$state/pending-system")" ]] || exit 0
+in_window && pending || exit 0
+trap - EXIT
+rc=0
+systemctl reboot --no-block || rc=$?
+release_if_canceled || echo "reboot-check: retaining start guard through shutdown" >&2
+exit "$rc"

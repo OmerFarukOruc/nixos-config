@@ -573,7 +573,7 @@ writes the same settings in its own layout leaves nothing to change. It reports
 a file it cannot parse and still writes the others. `oruc-app-settings --check`
 exits 1 when a file's values differ from what the stored scheme sets.
 `settings_file.py` holds the TOML merge and the write through a temporary file
-that keeps the file's mode, for this tool and herdr's.
+that keeps the file's mode, for this tool and Core settings.
 
 `home-manager/modules/app-themes.nix`, which the personal profile imports,
 themes the desktop apps through the same tool. Konsole's default profile

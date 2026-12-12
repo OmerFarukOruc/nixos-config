@@ -5,6 +5,10 @@
 }:
 
 {
+  oruc.ovis = {
+    enable = true;
+    serve = true;
+  };
   imports = [
     inputs.sops-nix.nixosModules.sops
     ./apps.nix

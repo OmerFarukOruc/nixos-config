@@ -2,27 +2,33 @@
 let
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
   inherit (pkgs) lib;
-  scopes =
+  policy =
     host:
     let
       c = host.config;
       home = c.home-manager.users.${c.oruc.machine.user};
-      server = home.systemd.user.services.herdr-default.Service;
-      package = lib.findSingle (p: p.name or "" == "work-scopes") null null home.home.packages;
+      service = home.systemd.user.services.herdr-core.Service;
+      package = name: lib.findSingle (p: p.pname or p.name or "" == name) null null home.home.packages;
+      core = package "herdr-core";
+      scopes = package "work-scopes";
     in
-    assert server.Slice == "session.slice" && server.OOMPolicy == "continue";
-    assert server.ManagedOOMPreference == "avoid";
-    assert !(server ? MemoryHigh || server ? MemoryMax || server ? MemorySwapMax || server ? TasksMax);
-    assert lib.elem "SHELL=${package}/libexec/zsh" server.Environment;
-    package;
-  desktop = scopes nixosConfigurations.nixos-desktop;
-  laptop = scopes nixosConfigurations.nixos-rog;
-  box = scopes nixosConfigurations.devbox;
+    assert !(home.systemd.user.slices ? session-hc);
+    assert
+      !(service ? MemoryHigh || service ? MemoryMax || service ? MemorySwapMax || service ? TasksMax);
+    assert lib.hasPrefix "${core}/bin/hc " (lib.head service.ExecStart);
+    {
+      inherit core scopes;
+    };
+  desktop = policy nixosConfigurations.nixos-desktop;
+  laptop = policy nixosConfigurations.nixos-rog;
+  box = policy nixosConfigurations.devbox;
   devbox = nixosConfigurations.devbox.config;
 in
 {
   work-scopes =
     assert desktop == laptop;
+    assert desktop.core != box.core;
+    assert devbox.systemd.user.units ? "factory-warm-.scope";
     assert devbox.users.users.sl-factory.uid == 1000;
     assert devbox.systemd.slices ? user-1000;
     assert devbox.systemd.user.units ? "factory-agent-.scope";
@@ -30,6 +36,12 @@ in
       name = "work-scopes";
       nodes.machine = {
         imports = [ ../machines/devbox/factory-resources.nix ];
+        boot.kernel.sysctl."vm.panic_on_oom" = 0;
+        environment.systemPackages = [
+          pkgs.python3
+          pkgs.jq
+          pkgs.zsh
+        ];
         users.users = {
           sl-factory = {
             isNormalUser = true;
@@ -44,52 +56,31 @@ in
       };
       testScript = ''
         import shlex
-
+        machine.wait_for_unit("multi-user.target")
         machine.wait_for_unit("user@1000.service")
         machine.wait_for_unit("user@1003.service")
 
-        def run(user: str, uid: int, command: str) -> str:
-            return machine.succeed(
-                f"sudo -u {user} env XDG_RUNTIME_DIR=/run/user/{uid} "
-                f"bash -ec {shlex.quote(command)}"
-            ).strip()
-
-        def limits(actual: str, ram: int, swap: int, oom: int, tasks: int = 4096) -> None:
-            expected = [str(ram << 30), str(swap << 30), str(tasks), str(oom), "max"]
-            assert actual.split() == expected, (actual, expected)
+        def run(user: str, command: str) -> str:
+            return machine.succeed("su - " + user + " -c " + shlex.quote(
+                "set -eu; export XDG_RUNTIME_DIR=/run/user/$(id -u); " + command
+            )).strip()
 
         read = "cat memory.max memory.swap.max pids.max memory.oom.group memory.high"
-        limits(machine.succeed(f"cd /sys/fs/cgroup/user.slice/user-1000.slice && {read}"), 48, 10, 0, 16384)
+        account = machine.succeed(f"cd /sys/fs/cgroup/user.slice/user-1000.slice && {read}")
+        assert account.split() == [str(48 << 30), str(10 << 30), "16384", "0", "max"], account
         machine.succeed("grep -qx max /sys/fs/cgroup/user.slice/user-1003.slice/memory.max")
-
-        # Read limits from inside the scope before systemd collects it.
         probe = shlex.quote(f'cd /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup) && {read}')
-        factory = ("systemd-run --user --scope --quiet --collect --expand-environment=no "
-                   f"--unit=factory-agent-test-one.scope bash -ec {probe}")
-        limits(run("sl-factory", 1000, factory), 32, 8, 1)
+        for prefix in ["factory-agent", "factory-warm"]:
+            actual = run("sl-factory", "systemd-run --user --scope --quiet --collect --expand-environment=no "
+                         f"--unit={prefix}-test-one.scope bash -ec {probe}")
+            assert actual.split() == [str(32 << 30), str(8 << 30), "4096", "1", "max"], actual
 
-        for package, ram, swap, job_ram, job_swap in [
-            ("${desktop}", 20, 6, 18, 4),
-            ("${box}", 32, 8, 32, 8),
+        for core, scopes, ram, swap, job_ram, job_swap in [
+            ("${desktop.core}", "${desktop.scopes}", 20, 6, 18, 4),
+            ("${box.core}", "${box.scopes}", 32, 8, 32, 8),
         ]:
-            # A real terminal, a job and a nested invocation report their own groups.
-            report = "cut -d: -f3 /proc/self/cgroup"
-            heavy = f"{package}/bin/heavy"
-            nested = (f'test "$HEAVY_ACTIVE" = 1; {report}; '
-                      f'env -u HEAVY_ACTIVE {heavy} {report}; ps -o ni= -p $$')
-            launch = (
-                'test -z "$HEAVY_ACTIVE" || exit 1; '
-                f'"$SHELL" -c "{report}"; '
-                f'systemctl --user show --value -p ManagedOOMPreference "$(basename $({report}))"; '
-                f'HEAVY_ACTIVE=1 {heavy} bash -ec {shlex.quote(nested)}; {report}'
-            )
-            output = run("operator", 1003, f"HEAVY_ACTIVE=1 {package}/libexec/zsh -c {shlex.quote(launch)}")
-            shell, preference, job, worker, nice, after = output.split()
-            assert shell == after and "/session.slice/session-terminals.slice/" in shell, output
-            assert preference == "avoid", output
-            assert job == worker and "/app.slice/app-jobs.slice/" in job and nice == "0", output
-            limits(run("operator", 1003, f"{package}/libexec/zsh -c {probe}"), ram, swap, 0)
-            limits(run("operator", 1003, f"{heavy} bash -ec {probe}"), job_ram, job_swap, 1)
+            print(run("operator", f"export PATH={core}/bin:{scopes}/bin:$PATH; "
+                      f"python3 ${./work-scopes.py} {ram} {swap} {job_ram} {job_swap}"))
       '';
     };
 }

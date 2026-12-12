@@ -7,13 +7,14 @@ import signal
 import subprocess
 import tempfile
 import time
+import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from claude_tools.accounts import API_KEY_VAR, normalize
-from claude_tools.composer import composer_holds, opencode_footer_agent
-from claude_tools.errors import Failed, HerdrError, NoProcess
-from claude_tools.herdr import SETTLED, Herdr, remaining_seconds, until
+from claude_tools.composer import opencode_footer_agent
+from claude_tools.core import SETTLED, Core, managed_start, process_id, session_of, shell_ready, status
+from claude_tools.errors import CoreError, Failed, NoProcess
 from claude_tools.settings import Settings
 from claude_tools.store import append_event
 
@@ -32,12 +33,8 @@ OPENCODE_CONFIG_VARS = (
 SKIP_PERMISSIONS = "--dangerously-skip-permissions"
 UNNAMED = "pane-"
 READY_WAIT_S = 180
-PROBE_FIRST_WAIT_MS = 3000
-PROBE_LONGEST_WAIT_MS = 30000
 FREED_WAIT_S = 30
 PROMPT_WAIT_S = 60
-SUBMIT_WAIT_MS = 5000
-SUBMIT_UNTIL = until("working", "blocked")
 TRUST_SCREENS = {
     "claude": (("Yes, I trust this folder",), ("down", "enter")),
     "codex": (("Trust this folder?", "› 1. Trust and continue"), ("enter",)),
@@ -185,7 +182,7 @@ def check_codex_choice(cache: Path, model: str | None, effort: str | None) -> No
 
 
 def event_log(settings: Settings) -> Callable[[str], None]:
-    events = settings.state / "limit-switch" / "events.log"
+    events = Core(settings).state / "events.log"
 
     def log(msg: str) -> None:
         print(append_event(events, msg), flush=True)
@@ -195,12 +192,25 @@ def event_log(settings: Settings) -> Callable[[str], None]:
 
 class Agents:
     def __init__(self, settings: Settings):
-        self.herdr = Herdr(settings)
+        self.core = Core(settings)
         self.log = event_log(settings)
 
     def foreground(self, pane: str) -> list[dict]:
-        info = self.herdr("pane", "process-info", "--pane", pane)["result"]["process_info"]
-        return info.get("foreground_processes") or []
+        row = self.core.live(pane)
+        leader = row.get("foreground")
+        if not leader:
+            return []
+        group = leader["pid"]
+        out = [leader]
+        for proc in Path("/proc").iterdir():
+            if not proc.name.isdecimal() or int(proc.name) == group:
+                continue
+            try:
+                if os.getpgid(int(proc.name)) == group:
+                    out.append({"pid": int(proc.name), "name": (proc / "comm").read_text().strip()})
+            except OSError:
+                continue
+        return out
 
     def in_pane(self, comms: tuple[str, ...], pane: str) -> Iterator[Path]:
         for proc in self.foreground(pane):
@@ -229,148 +239,111 @@ class Agents:
                     return kind, int(proc["pid"])
         raise NoProcess(f"no {', '.join(KINDS)} process in pane {pane}")
 
-    def end(self, name: str, pane: str) -> None:
-        kind, pid = self.agent_process(pane)
+    def end(self, name: str, pane: str, kind: str, pid: int) -> None:
+        row = self.core.checked(pane, pid)
+        if row["name"] != name or kind != row["labels"].get("claude-tools.kind"):
+            raise Failed("Refusing to stop a different program")
         if kind == "claude":
             self.exit_claude(name, pid)
         else:
-            self.exit_by_ctrl_c(name, kind, pid)
+            self.interrupt(pane, pid)
+
+    def interrupt(self, pane: str, pid: int) -> None:
+        for _ in range(3):
+            if gone(pid, 0.1):
+                break
+            self.core.keys(pane, pid, "ctrl+c")
+            if gone(pid, 3):
+                break
+        self.wait_shell(pane)
 
     def exit_claude(self, name: str, pid: int) -> None:
-        h = self.herdr
-        h("agent", "send-keys", name, "esc", check=False)
-        time.sleep(1)
-        h("agent", "send-keys", name, "ctrl+c", check=False)
-        time.sleep(0.5)
-        h("agent", "prompt", name, "/exit", check=False)
-        deadline = time.time() + 10
-        while not gone(pid, 1) and time.time() < deadline:
-            if EXIT_DIALOG in h.screen(name):
-                self.leave_exit_dialog(name, pid)
+        address = self.core.live(name)["address"]
+        self.core.keys(address, pid, "esc")
+        self.core.keys(address, pid, "ctrl+c")
+        if not gone(pid, 0.5):
+            self.core.send(address, "/exit", pid)
+        deadline = time.monotonic() + 10
+        while not gone(pid, 1) and time.monotonic() < deadline:
+            if EXIT_DIALOG in self.core.screen(address):
+                self.core.checked(address, pid)
+                try:
+                    fd = os.pidfd_open(pid)
+                    try:
+                        self.core.checked(address, pid)
+                        signal.pidfd_send_signal(fd, signal.SIGHUP)
+                    finally:
+                        os.close(fd)
+                    self.log(f"answered the background-work dialog of {name}")
+                except PermissionError:
+                    self.core.keys(address, pid, "enter")
                 break
         if not gone(pid, 30):
-            h("agent", "send-keys", name, "ctrl+c", check=False)
-            time.sleep(0.5)
-            h("agent", "send-keys", name, "ctrl+c", check=False)
-            if not gone(pid, 15):
-                raise Failed(f"claude pid {pid} of {name} did not exit")
-        self.wait_freed(name)
+            self.interrupt(address, pid)
+        self.wait_shell(address)
 
-    def leave_exit_dialog(self, name: str, pid: int) -> None:
-        try:
-            os.kill(pid, signal.SIGHUP)
-        except ProcessLookupError:
-            return
-        except PermissionError:
-            self.herdr("agent", "send-keys", name, "enter", check=False)
-            self.log(f"answered the background-work dialog of {name} with Enter on Exit and stop tasks, because "
-                     f"claude pid {pid} belongs to another user; its session loops end with it")
-            return
-        self.log(f"answered the background-work dialog of {name} with SIGHUP, which keeps its scheduled tasks "
-                 "for --resume")
-
-    def exit_by_ctrl_c(self, name: str, kind: str, pid: int) -> None:
-        for _ in range(3):
-            self.herdr("agent", "send-keys", name, "ctrl+c", check=False)
-            if gone(pid, 3):
-                self.wait_freed(name)
+    def wait_shell(self, address: str) -> None:
+        deadline = time.monotonic() + FREED_WAIT_S
+        while time.monotonic() < deadline:
+            if shell_ready(self.core.checked(address)):
                 return
-        raise Failed(f"{kind} pid {pid} of {name} did not exit")
-
-    def wait_freed(self, name: str) -> None:
-        deadline = time.time() + FREED_WAIT_S
-        while time.time() < deadline:
-            if self.herdr("agent", "get", name, check=False).get("error", {}).get("code") == "agent_not_found":
-                return
-            time.sleep(0.5)
-        raise Failed(f"herdr still lists {name} {FREED_WAIT_S} s after its process exited")
+            time.sleep(0.25)
+        raise Failed(f"Shell in {address} did not return to the foreground")
 
     def running(self, name: str) -> bool:
-        data = self.herdr("agent", "get", name, check=False)
-        if "result" not in data:
-            return False
-        try:
-            self.agent_process(data["result"]["agent"]["pane_id"])
-        except Failed:
-            self.wait_freed(name)
-            return False
-        return True
+        row = self.core.get(name)
+        return bool(row and row["state"] == "live" and not shell_ready(row))
 
     def wait_shell_ready(self, pane: str) -> None:
         seed = int.from_bytes(os.urandom(4), "big")
         answer = f"shell-ready-{seed + 1}"
-        probe = f"echo shell-ready-$(({seed}+1))"
-        deadline = time.time() + READY_WAIT_S
-        wait_ms = PROBE_FIRST_WAIT_MS
-        while (left_ms := int((deadline - time.time()) * 1000)) > 0:
-            if next(self.in_pane(CLAUDE + CODEX + OPENCODE, pane), None):
-                raise Failed(f"an agent already runs in pane {pane}")
-            self.herdr("pane", "run", pane, probe)
-            try:
-                self.herdr("pane", "wait-output", pane, "--match", answer, "--timeout", str(min(wait_ms, left_ms)))
+        self.core.send(pane, f"echo shell-ready-$(({seed}+1))", shell_wait=FREED_WAIT_S)
+        deadline = time.monotonic() + READY_WAIT_S
+        while time.monotonic() < deadline:
+            if answer in self.core.screen(pane) and shell_ready(self.core.checked(pane)):
                 return
-            except HerdrError as e:
-                if e.code != "timeout":
-                    raise
-            wait_ms = min(wait_ms * 2, PROBE_LONGEST_WAIT_MS)
-        raise Failed(f"the shell in pane {pane} ran no typed command in {READY_WAIT_S} s")
+            time.sleep(0.25)
+        raise Failed(f"No shell response in {pane}")
 
-    def answer_trust(self, kind: str, name: str, screen: str, deadline: float | None = None) -> bool:
+    def answer_trust(self, kind: str, name: str, screen: str) -> bool:
         marks, keys = TRUST_SCREENS.get(kind, ((), ()))
         if not marks or not all(m in screen for m in marks):
             return False
-        self.herdr("agent", "send-keys", name, *keys, deadline=deadline)
+        row = self.core.live(name)
+        address = row["address"]
+        pid, _, _ = self.process(kind, address)
+        if not all(m in self.core.screen(address) for m in marks):
+            return False
+        self.core.keys(address, pid, *keys)
         return True
 
-    def blocked_at_startup(self, name: str, screen: str, code: str) -> Failed:
-        return Failed(f"{name} is blocked at startup ({code}) by something other than a folder trust question; "
-                      f"its screen ended: {screen[-400:]}")
-
     def prompt_when_ready(self, name: str, text: str) -> None:
-        self.prompt_until_turn(name, text, claude_startup=True)
+        self.prompt_until_turn(name, text)
 
-    def prompt_until_turn(self, name: str, text: str, *, claude_startup: bool = False) -> None:
-        deadline = time.monotonic() + PROMPT_WAIT_S
-        screen = ""
+    @managed_start()
+    def prompt_until_turn(self, name: str, text: str) -> None:
+        row = self.core.live(name)
+        address = row["address"]
+        _, pid = self.agent_process(address)
+        if status(row) not in SETTLED:
+            raise Failed(f"{address} is not ready for a prompt")
+        baseline = row["turn"]
+        self.core.bind_agent(row, pid)
         try:
-            while True:
-                wait_ms = min(int(remaining_seconds(deadline) * 1000), SUBMIT_WAIT_MS)
-                try:
-                    self.herdr("agent", "prompt", name, text, "--wait", *SUBMIT_UNTIL,
-                               "--timeout", str(max(1, wait_ms)), deadline=deadline)
-                    return
-                except HerdrError as e:
-                    if e.code in ("agent_prompt_stalled", "timeout"):
-                        break
-                    if not claude_startup or e.code not in ("agent_not_ready", "agent_blocked"):
-                        raise
-                    code = e.code
-                screen = self.herdr.screen(name, deadline=deadline)
-                if not self.answer_trust("claude", name, screen, deadline) and code == "agent_blocked":
-                    raise self.blocked_at_startup(name, screen, code)
-                time.sleep(min(1, remaining_seconds(deadline)))
-
-            agent = self.herdr("agent", "get", name, deadline=deadline)["result"]["agent"]
-            if agent["agent_status"] in ("working", "blocked"):
+            result = self.core.send(address, text, pid)
+        except CoreError:
+            result = {}
+        if result.get("turn", baseline) != baseline:
+            raise Failed("Turn changed before delivery")
+        deadline = time.monotonic() + PROMPT_WAIT_S
+        while time.monotonic() < deadline:
+            current = self.core.checked(address, pid)
+            if status(current) in ("blocked", "error"):
+                raise Failed(f"{address} is {status(current)} after the send")
+            if current["turn"] == baseline + 1 or result.get("started") is True:
                 return
-            if agent["agent_status"] in SETTLED:
-                columns = 0
-                if agent["agent"] == "codex":
-                    pane = agent["pane_id"]
-                    layout = self.herdr("pane", "layout", "--pane", pane, check=False, deadline=deadline)
-                    panes = layout.get("result", {}).get("layout", {}).get("panes", [])
-                    columns = next((p["rect"]["width"] for p in panes if p["pane_id"] == pane), 0)
-                screen = self.herdr.screen(name, deadline=deadline)
-                if composer_holds(agent["agent"], screen, text, columns):
-                    self.herdr("agent", "send-keys", name, "enter", deadline=deadline)
-                    self.log(f"pressed Enter once for {name}, whose input box kept the prompt")
-            wait_ms = max(1, int(remaining_seconds(deadline) * 1000))
-            self.herdr("agent", "wait", name, *SUBMIT_UNTIL, "--timeout", str(wait_ms), deadline=deadline)
-        except HerdrError as e:
-            if not screen and time.monotonic() < deadline:
-                screen = self.herdr.screen(name, deadline=deadline)
-            tail = f"; last visible screen: {screen[-400:]}" if screen else ""
-            raise Failed(f"{name} did not start a turn on its brief within {PROMPT_WAIT_S} s ({e.code}){tail}") from e
+            time.sleep(0.25)
+        raise Failed(f"Delivery to {address} is uncertain, inspect it before sending again")
 
     def start_claude(self, pane: str, name: str, config_dir: str, args: list[str], api_key: bool = False) -> None:
         env = "export CLAUDE_TOOLS_PLAIN=1; " + (
@@ -380,7 +353,7 @@ class Agents:
 
     def start_rotated(self, pane: str, name: str, account: str, args: list[str]) -> None:
         env = f"unset CLAUDE_CONFIG_DIR CLAUDE_TOOLS_PLAIN; export CLAUDE_TOOLS_START_ACCOUNT={shlex.quote(account)}"
-        self.start_in_pane(pane, name, "claude", env, args)
+        self.start_in_pane(pane, name, "claude", env, args, rotate=True)
 
     def start_opencode(self, pane: str, name: str, agent: str | None, args: list[str],
                        config: dict[str, str] | None = None) -> None:
@@ -395,10 +368,10 @@ class Agents:
         deadline = time.monotonic() + OPENCODE_FOOTER_WAIT_S
         screen, shown, dismissed = "", None, False
         while time.monotonic() < deadline:
-            screen = self.herdr.screen(name, deadline=deadline)
+            screen = self.core.screen(name)
             if OPENCODE_NEWS in screen:
                 if not dismissed:
-                    self.herdr("agent", "send-keys", name, "esc", deadline=deadline)
+                    self.core.keys(self.core.live(name)["address"], self.agent_process(name)[1], "esc")
                     dismissed = True
             elif (footer := opencode_footer_agent(screen)) is not None:
                 shown = footer
@@ -406,30 +379,86 @@ class Agents:
                     return
             time.sleep(min(1, max(0, deadline - time.monotonic())))
         raise Failed(f"the opencode TUI of {name} did not show agent {agent} in its footer within "
-                     f"{OPENCODE_FOOTER_WAIT_S} s (last shown: {shown or 'none'}), so it may run another agent; "
-                     f"last visible screen: {screen[-400:]}")
+                     f"{OPENCODE_FOOTER_WAIT_S} s (last shown: {shown or 'none'})")
 
     def start_codex(self, pane: str, name: str, codex_home: str, args: list[str]) -> None:
         env = f"export CODEX_HOME={shlex.quote(codex_home)}" if codex_home else "unset CODEX_HOME"
         self.start_in_pane(pane, name, "codex", env, args)
 
-    def start_in_pane(self, pane: str, name: str, kind: str, env: str, args: list[str]) -> None:
-        h = self.herdr
+    @managed_start()
+    def start_in_pane(self, pane: str, name: str, kind: str, env: str, args: list[str], rotate: bool = False) -> None:
         self.wait_shell_ready(pane)
-        h("pane", "run", pane, env)
-        deadline = time.time() + 60
-        while True:
-            try:
-                h("agent", "start", name, "--kind", kind, "--pane", pane, "--timeout", "120000", "--", *args)
-                return
-            except HerdrError as e:
-                if e.code == "agent_pane_busy" and time.time() < deadline:
-                    time.sleep(1)
-                    continue
-                if e.code != "agent_not_ready":
-                    raise
-            screen = h.screen(name)
-            if not self.answer_trust(kind, name, screen):
-                raise self.blocked_at_startup(name, screen, "agent_not_ready")
-            h("agent", "wait", name, *until(*SETTLED), "--timeout", "60000")
-            return
+        self.core.targets.pop(pane, None)
+        executable = ["claude-tools", "rotate"] if rotate else [kind]
+        owned = self.core.checked(pane)["labels"].get("claude-tools.owner")
+        prefix = ["env", "-u", "OSC7577_TOKEN"] if owned else []
+        command = shlex.join([*prefix, *executable, *args])
+        with tempfile.NamedTemporaryFile(mode="w", dir=self.core.socket.parent) as script:
+            script.write(f"{env}\nexec {command}\n")
+            script.flush()
+            invocation = f"(. {shlex.quote(script.name)})"
+            if owned:
+                guard = uuid.uuid4().hex
+                marker = self.core.state / "lifetimes" / guard
+                marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                marker.write_text("running")
+                self.core.execute("label", pane, f"claude-tools.lifetime={guard}", "--json")
+                invocation += f"; printf exited > {shlex.quote(str(marker))}"
+            self.core.send(pane, invocation)
+            self.wait_agent(pane, kind)
+
+    def wait_agent(self, pane: str, kind: str) -> None:
+        deadline = time.monotonic() + READY_WAIT_S
+        answered = False
+        while time.monotonic() < deadline:
+            row = self.core.checked(pane)
+            if row.get("foreground") and row["foreground"]["pid"] != row["pid"]:
+                if (status(row) in SETTLED and next(self.in_pane(KINDS[kind], pane), None)
+                        and (kind == "opencode" or session_of(row))):
+                    return
+                if not answered:
+                    answered = self.answer_trust(kind, pane, self.core.screen(pane))
+            time.sleep(0.25)
+        raise Failed(f"{kind} did not report readiness in {pane}")
+
+def report_session(settings: Settings, kind: str, event: dict) -> bool:
+    sid = event.get("session_id")
+    if not settings.terminal or not sid or event.get("agent_id") or event.get("parent_session_id"):
+        return False
+    if not isinstance(sid, str) or not all(c.isalnum() or c in "-_" for c in sid):
+        return False
+    core = Core(settings)
+    if os.getenv("HC_TERMINAL_SOCKET") != str(core.socket):
+        return False
+    pid = os.getppid()
+    while pid > 1:
+        proc = Path(f"/proc/{pid}")
+        if proc.stat().st_uid != os.getuid():
+            return False
+        comm = (proc / "comm").read_text().strip()
+        if any(comm in names for names in KINDS.values()):
+            break
+        pid = int((proc / "stat").read_text().rsplit(")", 1)[1].split()[1])
+    if pid <= 1 or comm not in KINDS[kind]:
+        return False
+    argv = (proc / "cmdline").read_bytes().split(b"\0")
+    if any(arg in (b"-p", b"--print", b"exec", b"app-server") for arg in argv[1:]):
+        return False
+    identity = process_id(pid)
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        row = next((r for r in core.records() if r["address"] == settings.terminal), None)
+        if not row or row["labels"].get("claude-tools.kind", kind) != kind:
+            return False
+        group = (row.get("foreground") or {}).get("pid")
+        if group and os.getpgid(pid) == group and process_id(pid) == identity:
+            if pid != group:
+                parent = int((proc / "stat").read_text().rsplit(")", 1)[1].split()[1])
+                if parent != group or b"rotate" not in Path(f"/proc/{group}/cmdline").read_bytes().split(b"\0"):
+                    return False
+            core.execute("label", row["address"], f"claude-tools.process={identity}",
+                         f"claude-tools.session={sid}", f"claude-tools.kind={kind}", "--json")
+            live = core.live(row["address"])
+            return session_of(live) == sid and live["labels"].get("claude-tools.process") == identity
+        time.sleep(0.2)
+    return False

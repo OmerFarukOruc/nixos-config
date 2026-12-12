@@ -1,4 +1,16 @@
-# Sourced by agent-e2e.sh and limit-switch-e2e.sh. Needs h and fail from the caller.
+stop_trial_core() {
+  local socket="$XDG_RUNTIME_DIR/herdr-core/$HC_SESSION.sock"
+  [[ ! -S $socket ]] || hc server stop --json >/dev/null || return 1
+  for _ in {1..30}; do
+    if [[ ! -S $socket ]] && ! compgen -G "${socket%.sock}.holder.*.sock" >/dev/null; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  echo "trial Core or holder still present" >&2
+  return 1
+}
+
 foreign_available() {
   sudo -n -u sl-factory true 2>/dev/null && [[ -n "$(foreign_account)" ]]
 }
@@ -12,6 +24,7 @@ foreign_pids() {
 }
 start_foreign_agent() {
   local name=$1 dir=$2 account shim pane attempt
+  foreign_unit="factory-agent-$name.scope"
   account=$(foreign_account)
   shim="$dir/foreign-shim"
   mkdir -p "$shim"
@@ -19,24 +32,24 @@ start_foreign_agent() {
 #!/usr/bin/env bash
 account=$1
 shift
-config=$HOME/.claude-accounts/$account/.claude.json
-[ -s "$config" ] || echo '{}' >"$config"
+export CLAUDE_CONFIG_DIR="$XDG_RUNTIME_DIR/$1"
+shift
+mkdir -m700 "$CLAUDE_CONFIG_DIR"
+config=$CLAUDE_CONFIG_DIR/.claude.json
+echo '{}' >"$config"
 jq '.hasCompletedOnboarding = true | .projects[env.HOME].hasTrustDialogAccepted = true' "$config" >"$config.new" && mv "$config.new" "$config"
-export CLAUDE_CONFIG_DIR=$HOME/.claude-accounts/$account
 CLAUDE_CODE_OAUTH_TOKEN=$(<"$HOME/.config/claude-tokens/$account")
 export CLAUDE_CODE_OAUTH_TOKEN
 exec claude "$@"
 RUN
-  printf '%s\n' '#!/usr/bin/env bash' "exec sudo -n -u sl-factory -i bash $(printf %q "$shim/as-sl-factory.sh") $(printf %q "$account") \"\$@\"" >"$shim/claude"
-  chmod 755 "$shim/claude" "$shim/as-sl-factory.sh" "$shim"
+  printf '%q ' sudo -n -u sl-factory -i env "XDG_RUNTIME_DIR=/run/user/$(id -u sl-factory)" systemd-run --user --scope --collect --expand-environment=no --quiet "--unit=$foreign_unit" -- bash "$shim/as-sl-factory.sh" "$account" "$foreign_unit" --model haiku --dangerously-skip-permissions >"$shim/launch"
+  printf '\nexit $?\n' >>"$shim/launch"
+  chmod 755 "$shim/as-sl-factory.sh" "$shim"
   chmod 711 "$dir"
-  pane=$(h workspace create --cwd "$dir" --label "$name" --no-focus --env DIRENV_DIFF= \
-    --env "PATH=$shim:$PATH" --env CLAUDE_TOOLS_PLAIN=1 |
-    jq -er '.result.root_pane.pane_id') || fail "herdr could not create the workspace of the agent that runs as sl-factory"
-  h agent start "$name" --kind claude --pane "$pane" --timeout 120000 -- --model haiku --dangerously-skip-permissions >/dev/null ||
-    fail "herdr could not start the agent that runs as sl-factory"
-  foreign_sid=$(h pane process-info --pane "$pane" | jq -er '.result.process_info.shell_pid') ||
-    fail "herdr did not report the shell of the pane that runs as sl-factory"
+  pane=$(hc run --no-parent --rm --bg --cwd "$dir" --name "$name" --label claude-tools.role=factory --json | jq -er .address)
+  foreign_terminal=$pane
+  foreign_sid=$(hc get "$pane" --json | jq -er .pid)
+  hc send "$pane" "bash --norc $shim/launch" --json >/dev/null
   for ((attempt = 0; attempt < 30; attempt++)); do
     if foreign_start_pids=$(foreign_pids) && [[ -n "$foreign_start_pids" ]]; then
       return 0
@@ -44,4 +57,53 @@ RUN
     sleep 1
   done
   fail "no Claude process of sl-factory appeared in pane $pane (shell session $foreign_sid) within 30 s"
+}
+
+foreign_control() {
+  sudo -n -u sl-factory env "XDG_RUNTIME_DIR=/run/user/$(id -u sl-factory)" systemctl --user "$@" "$foreign_unit"
+}
+
+stop_foreign_agent() {
+  [[ -n ${foreign_terminal:-} ]] || return 0
+  if [[ $(foreign_control show -p LoadState --value) == loaded ]]; then
+    foreign_control stop || return 1
+  fi
+  [[ $(foreign_control show -p LoadState --value) == not-found ]] || return 1
+  local remaining
+  remaining=$(foreign_pids) || return 1
+  [[ -z $remaining ]] || return 1
+  sudo -n -u sl-factory rm -rf -- "/run/user/$(id -u sl-factory)/${foreign_unit:?}" || return 1
+  hc get "$foreign_terminal" --json | jq -e --argjson pid "$foreign_sid" '.pid == $pid and .foreground.pid == $pid' >/dev/null || return 1
+  hc kill "$foreign_terminal" --json >/dev/null 2>&1 || true
+  hc ls --json | jq -e --arg id "$foreign_terminal" 'all(.terminals[]; .address != $id)' >/dev/null || return 1
+  foreign_terminal=
+}
+
+wait_screen() {
+  local end=$((SECONDS + $3))
+  while ((SECONDS < end)); do
+    if hc read "$1" | grep -Fq "$2"; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+
+wait_state() {
+  local end=$((SECONDS + $3)) row trusted=0
+  while ((SECONDS < end)); do
+    row=$(hc get "$1" --json) || return 1
+    if jq -e --arg pattern "$2" '.state == "live" and .reported and ((.status.state // "idle") | test($pattern))' <<<"$row" >/dev/null; then
+      return 0
+    fi
+    if ((trusted == 0)) && hc read "$1" | grep -Fq "Yes, I trust this folder"; then
+      hc keys "$1" down enter --json >/dev/null || return 1
+      trusted=1
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+wait_ready() {
+  wait_state "$1" '^(idle|done)$' "$2"
 }

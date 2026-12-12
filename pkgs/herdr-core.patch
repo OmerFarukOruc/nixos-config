@@ -1,0 +1,194 @@
+--- a/crates/herdr-core/src/platform/unix.rs
++++ b/crates/herdr-core/src/platform/unix.rs
+@@ -795,10 +795,13 @@
+         return Err(io::Error::last_os_error());
+     }
+     let (stop, stop_sender) = Stream::pair()?;
+-    let mut cmd = Command::new(program);
+-    cmd.args(&argv[1..])
++    // Scope mode execs the payload in place after attaching this PTY leader.
++    let mut cmd = Command::new(env!("HC_SYSTEMD_RUN"));
++    cmd.args(env!("HC_TERMINAL_SCOPE").split_ascii_whitespace())
++        .arg("--").arg(program).args(&argv[1..])
+         .env_clear()
+         .envs(env)
++        .env_remove("HEAVY_ACTIVE")
+         .current_dir(cwd)
+         .stdin(Stdio::from(slave.try_clone()?))
+         .stdout(Stdio::from(slave.try_clone()?))
+--- a/crates/herdr-core/src/exec.rs
++++ b/crates/herdr-core/src/exec.rs
+@@ -151,7 +151,8 @@
+     std::fs::create_dir_all(&dir)
+         .and_then(|()| std::fs::write(&file, b""))
+         .map_err(|e| RpcError::internal(format!("cannot note the exec: {e}")))?;
+-    let mut cmd = tokio::process::Command::new(&argv[0]);
++    let mut cmd = tokio::process::Command::new(env!("HC_SYSTEMD_RUN"));
++    cmd.args(env!("HC_JOB_SCOPE").split_ascii_whitespace()).arg("--").arg(&argv[0]);
+     #[cfg(windows)]
+     if crate::platform::is_shell_line(&argv) {
+         cmd.args(&argv[1..4]).raw_arg(format!("\"{}\"", argv[4]));
+@@ -163,6 +164,7 @@
+     cmd.current_dir(&cwd)
+         .env_clear()
+         .envs(env(crate::platform::program_env().await, crate::api::labels(&p.env), &token, &cwd))
++        .env("HEAVY_ACTIVE", "1")
+         .stdin(if input.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() })
+         .stdout(std::process::Stdio::piped())
+         .stderr(std::process::Stdio::piped())
+--- a/crates/herdr-core/src/platform/systemd.rs
++++ b/crates/herdr-core/src/platform/systemd.rs
+@@ -64,7 +64,18 @@
+     }
+ }
+
+-const NO_MANAGER: &str = "hc: no systemd user manager here: the core ends with whatever started it";
++const NO_MANAGER: &str = "hc: a systemd user manager is required";
++
++pub fn check_unit(pid: u32, role: &str) -> io::Result<()> {
++    let group = std::fs::read_to_string(format!("/proc/{pid}/cgroup"))?;
++    let uid = unsafe { libc::getuid() };
++    let prefix = format!("0::/user.slice/user-{uid}.slice/user@{uid}.service/session.slice/hc-{role}-");
++    if group.trim_end().strip_prefix(&prefix).and_then(|s| s.strip_suffix(".service"))
++        .is_some_and(|id| id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit())) {
++        return Ok(());
++    }
++    Err(io::Error::other(format!("unmanaged hc {role}; drain it before starting the managed service")))
++}
+
+ /// Starts `cmd` as a user service with stderr appended to `log`. None: no
+ /// user manager here, start it the plain way.
+@@ -108,7 +119,7 @@
+     let here = std::env::current_dir().ok().filter(|d| d.is_dir()).unwrap_or_else(|| PathBuf::from("/"));
+     static VERSION: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+     let version = *VERSION.get_or_init(|| {
+-        Command::new("systemd-run")
++        Command::new(env!("HC_SYSTEMD_RUN"))
+             .arg("--version")
+             .output()
+             .ok()
+@@ -120,7 +131,7 @@
+         Err(e) => return Some(Err(e)),
+     };
+     let command_arguments = service_command_args(cmd, log, version);
+-    let out = Command::new("systemd-run")
++    let out = Command::new(env!("HC_SYSTEMD_RUN"))
+         .env_clear()
+         .envs(&env)
+         .args(unit_args(&name, &dir.join("environment"), &unset, log, &here, version))
+@@ -174,7 +185,7 @@
+     if start() {
+         return Ok(());
+     }
+-    let out = Command::new("systemd-run")
++    let out = Command::new(env!("HC_SYSTEMD_RUN"))
+         .env("XDG_RUNTIME_DIR", run)
+         .args(["--user", "--quiet", "--collect", "--service-type=oneshot", "--unit", &name])
+         .args(["-p", "RemainAfterExit=yes", "/bin/sh", "-c", ":"])
+@@ -261,6 +272,8 @@
+         out.extend([OsString::from("-p"), OsString::from("OOMPolicy=continue")]);
+     }
+     for p in [
++        "--slice=session.slice".into(),
++        "ManagedOOMPreference=avoid".into(),
+         format!("--unit={name}"),
+         format!("EnvironmentFile={}", environment.display()),
+         format!("RuntimeDirectory={name}"),
+--- a/crates/herdr-core/src/cli.rs
++++ b/crates/herdr-core/src/cli.rs
+@@ -353,6 +353,8 @@
+     let pick_finished = |given: String| crate::cli::target(&paths, (!given.is_empty()).then_some(given), json, true);
+     Ok(Some(match cmd {
+         Cmd::Serve => {
++            crate::platform::systemd::check_unit(std::process::id(), "serve")
++                .map_err(|e| RpcError::internal(e.to_string()))?;
+             // Serving starts single-threaded. Never pass this core's parent pane token on.
+             unsafe { std::env::remove_var(crate::resume::TOKEN) };
+             crate::platform::prepare_core();
+@@ -360,6 +362,8 @@
+             return Ok(None);
+         }
+         Cmd::Hold { socket } => {
++            crate::platform::systemd::check_unit(std::process::id(), "hold")
++                .map_err(|e| RpcError::internal(e.to_string()))?;
+             crate::holder::run(socket).map_err(|e| RpcError::internal(e.to_string()))?;
+             return Ok(None);
+         }
+--- a/crates/herdr-core/src/client.rs
++++ b/crates/herdr-core/src/client.rs
+@@ -69,8 +69,23 @@
+     RpcError::new("unavailable", message, "check the core log in the state directory")
+ }
+
++fn managed(stream: Stream) -> std::io::Result<Stream> {
++    use std::os::fd::AsRawFd;
++    let mut peer = libc::ucred { pid: 0, uid: 0, gid: 0 };
++    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
++    if unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED,
++                                 std::ptr::from_mut(&mut peer).cast(), &mut len) } != 0 {
++        return Err(std::io::Error::last_os_error());
++    }
++    platform::systemd::check_unit(peer.pid as u32, "serve")?;
++    if std::fs::read_link(format!("/proc/{}/exe", peer.pid))? != std::env::current_exe()? {
++        return Err(std::io::Error::other("different Core build; reconcile the managed server before starting work"));
++    }
++    Ok(stream)
++}
++
+ pub fn connect_existing(paths: &Paths) -> Option<Stream> {
+-    platform::connect(&paths.socket).ok()
++    platform::connect(&paths.socket).and_then(managed).ok()
+ }
+
+ /// Connects to this session's core, starting it if nobody is listening.
+@@ -84,7 +99,7 @@
+
+ fn connect_starting(paths: &Paths, explicit: bool) -> Result<Stream, RpcError> {
+     match platform::connect(&paths.socket) {
+-        Ok(stream) => return Ok(stream),
++        Ok(stream) => return managed(stream).map_err(|e| unavailable(e.to_string())),
+         Err(e) => {
+             if let Some(error) = platform::connect_error(&e, false) {
+                 return Err(error);
+@@ -117,7 +132,7 @@
+     let mut starting = false;
+     loop {
+         if let Ok(stream) = platform::connect(&paths.socket) {
+-            return Ok(stream);
++            return managed(stream).map_err(|e| unavailable(e.to_string()));
+         }
+         if !starting {
+             starting = platform::try_lock(&start_lock);
+@@ -138,11 +153,12 @@
+     drop(lock);
+     spawn_with_environment(paths, &["serve"], "core.log", explicit)
+         .map_err(|e| unavailable(format!("cannot start core: {e}")))?;
+-    wait_for_socket(&paths.socket, "core").map_err(unavailable)
++    managed(wait_for_socket(&paths.socket, "core").map_err(unavailable)?)
++        .map_err(|e| unavailable(e.to_string()))
+ }
+
+ pub fn require_existing(paths: &Paths) -> Result<Stream, RpcError> {
+-    platform::connect(&paths.socket)
++    platform::connect(&paths.socket).and_then(managed)
+         .map_err(|e| platform::connect_error(&e, true).unwrap_or_else(|| unavailable(e.to_string())))
+ }
+
+@@ -234,15 +250,8 @@
+         .env_remove(crate::resume::TOKEN)
+         .env_remove(platform::LOGIN_CAPTURE)
+         .env(crate::sweep::RUNTIME, "1");
+-    #[cfg(target_os = "linux")]
+-    if let Some(started) = platform::systemd::spawn(&cmd, &log, clean) {
+-        return started;
+-    }
+-    if platform::spawn_core_job(&mut cmd, &log, clean) {
+-        return Ok(());
+-    }
+-    let log = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
+-    platform::spawn_detached(cmd, log, clean)
++    platform::systemd::spawn(&cmd, &log, clean)
++        .ok_or_else(|| std::io::Error::other("cannot start Core outside the systemd user manager"))?
+ }
+
+ /// How long a starting core or holder may take to answer. A busy machine (or

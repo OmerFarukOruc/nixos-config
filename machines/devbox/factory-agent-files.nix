@@ -18,6 +18,7 @@ let
   desktopHooks = [
     "stop-sound.sh"
     "rotate-on-limit"
+    "core-session claude"
   ];
   runsHook = name: hook: lib.hasInfix name (hook.command or "");
   isFactoryHook = hook: !lib.any (name: runsHook name hook) desktopHooks;
@@ -43,16 +44,17 @@ let
       };
     }
   );
+  instructions = pkgs.callPackage ../../home-manager/modules/core-instructions.nix { };
   accountFiles = {
     "settings.json" = settings;
-    "CLAUDE.md" = ../../agents/claude/CLAUDE.md;
+    "CLAUDE.md" = "${instructions}/CLAUDE.md";
     rules = ../../agents/claude/rules;
     agents = ../../agents/claude/agents;
     skills = omer.claudeSkills;
   };
   homeFiles = {
-    shared = ../../agents/shared;
-    reference = ../../agents/reference;
+    shared = "${instructions}/shared";
+    reference = "${instructions}/reference";
     hooks = ../../agents/claude/hooks;
     "infisical.md" = ../../agents/infisical.md;
   };

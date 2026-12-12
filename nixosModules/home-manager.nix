@@ -7,8 +7,25 @@
 }:
 let
   llmAgents = pkgs.llm-agents // {
+    herdr-app =
+      if config.oruc.machine.name == "nixos-latitude" then
+        pkgs.llm-agents.herdr-app
+      else
+        pkgs.callPackage ../pkgs/herdr-app.nix { };
+    herdr-core =
+      if config.oruc.machine.name == "nixos-latitude" then
+        pkgs.llm-agents.herdr-core
+      else
+        pkgs.callPackage ../pkgs/herdr-core.nix {
+          server = config.oruc.machine.kind == "server";
+        };
     claude-code = pkgs.callPackage ../pkgs/claude-code.nix { };
-    codex = pkgs.callPackage ../pkgs/codex.nix { };
+    codex = pkgs.callPackage (
+      if config.oruc.machine.name == "nixos-latitude" then
+        ../machines/nixos-latitude/codex.nix
+      else
+        ../pkgs/codex.nix
+    ) { };
     grok = pkgs.callPackage ../pkgs/grok-build-cli.nix { };
   };
   homeManagerBackup = pkgs.writeShellScript "home-manager-backup" ''
@@ -54,7 +71,15 @@ in
         xdg.enable = true;
       }
     ];
-    users.${config.oruc.machine.user}.imports = [ ../home-manager/common.nix ];
+    users.${config.oruc.machine.user}.imports = [
+      ../home-manager/common.nix
+      (
+        if config.oruc.machine.name == "nixos-latitude" then
+          ../home-manager/modules/herdr.nix
+        else
+          ../home-manager/modules/herdr-core.nix
+      )
+    ];
     users.root.imports = [ ../home-manager/modules/shell.nix ];
   };
   users.users.root.shell = pkgs.zsh;

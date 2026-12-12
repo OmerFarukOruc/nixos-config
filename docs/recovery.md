@@ -219,35 +219,17 @@ Since then, with swap and memory both above 90%, systemd-oomd kills the leaf
 cgroup with the most swap under the user manager's `app.slice`
 (`ManagedOOMSwap=kill`), such as that one tab, Brave or a `heavy` build scope.
 
-For the current [terminal and job limits](workstations.md#heavy-commands)
-on nixos-desktop, nixos-rog and devbox, check the scope of the affected
-process with `cat /proc/<pid>/cgroup`. These hosts set no shared limit on
-`herdr-default.service`. Only nixos-latitude runs plain Zsh with a shared
-service limit, set in `machines/nixos-latitude/home.nix`.
+On nixos-desktop, nixos-rog and devbox, Core runs its server and holders in
+separate user services under `session.slice`. They have no shared Herdr
+budget. Check `systemctl --user status 'hc-serve-*.service' 'hc-hold-*.service'`
+and `cat /proc/<pid>/cgroup` before recovery. A holder can own live terminals
+after the server exits. Leave those processes running. If the default socket
+belongs to an unmanaged server, let the owner finish the work before cutover.
+See [terminal and job limits](workstations.md#heavy-commands).
 
-On 2026-10-31 that kill picked the Ghostty tab that ran the herdr server, which
-held 5.8 GiB of swap, and every agent in herdr died with it. The herdr server
-now runs as `herdr-default.service` (`home-manager/modules/herdr.nix`) in
-`session.slice`, outside `app.slice`, so the swap kill never picks it. oomd
-ignores `ManagedOOMPreference=avoid` for swap on a cgroup a user owns
-(systemd.resource-control(5)), so moving the server out of the watched slice is
-the only protection. For memory pressure, oomd watches each slice of the user
-manager and honors herdr's `avoid` there, because the user owns both cgroups.
-The root-owned `user.slice` has no pressure kill for that reason, so login and
-SSH session scopes outside the user manager have no oomd kill.
-
-Each Ghostty tab is a transient scope with `TasksMax=4096`, `MemoryMax=20G`
-and `MemorySwapMax=6G`. On 2026-10-24 the busiest normal tab peaked at 2494
-tasks, 16.2 GiB of RAM and 1.7 GiB of swap, and the runaway tab at 18.9 GiB of
-RAM and 23.8 GiB of swap, so `MemoryMax` alone would have missed it. The values
-sit above the normal peaks observed in that sample. The limits apply
-separately to each tab.
-
-A herdr server started from a terminal, before the service ran, still lives in
-that tab's scope. The service skips its start while any herdr server runs. To
-move a running server into the service, stop it from a terminal outside herdr,
-which ends its agents: `herdr server stop && systemctl --user start
-herdr-default.service`.
+Each Ghostty tab has its own 20 GiB RAM, 6 GiB swap and 4096 task limits.
+On 2026-10-24 a runaway tab reached 18.9 GiB of RAM and 23.8 GiB of swap,
+so a memory limit alone would have missed it.
 
 `memory-pressure-snapshot.service` writes every process with its parent and
 command line, and each user cgroup's memory, to

@@ -1,0 +1,49 @@
+{
+  agents,
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  reconcile = pkgs.writers.writePython3 "core-reconcile" { } (builtins.readFile ./core-reconcile.py);
+  settings =
+    pkgs.writers.writePython3 "core-settings"
+      {
+        libraries = [ (pkgs.callPackage ./settings-file.nix { }) ];
+      }
+      ''
+        import os
+        import sys
+        import tomlkit
+        from settings_file import read, replace
+
+        path = sys.argv[1]
+        text = read(path)
+        doc = tomlkit.parse(text)
+        if "socket" in doc:
+            sys.exit("Custom Core socket configured, resolve before migration")
+        if not os.path.exists(path):
+            replace(path, "")
+      '';
+in
+{
+  home.activation.coreSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    run ${settings} "${config.xdg.configHome}/herdr-core/config.toml"
+  '';
+  home.activation.reconcileCore = lib.hm.dag.entryAfter [ "coreSettings" ] ''
+    run ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version}
+  '';
+  systemd.user.services.herdr-core = {
+    Unit.Description = "Initialize the default Herdr Core session";
+    Service = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      UnsetEnvironment = "HC_SOCKET HC_SESSION HC_TERMINAL_ID HC_TERMINAL_SOCKET";
+      ExecStart = "${agents.herdr-core}/bin/hc ls --json";
+      StandardOutput = "null";
+      WorkingDirectory = "%h";
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+}

@@ -438,37 +438,28 @@ modules as the boot default. The current system stays active. The hourly
 installer records `awaiting-reboot` and exits successfully. A later run
 verifies the running system against the booted files. A matching build takes
 the usual test activation and health checks before committing boot entries.
-Only devbox schedules a reboot, between 03:00 and 07:00 Europe/Istanbul.
-A scheduled shutdown blocks a new manual deploy.
+Before test activation the installer locks out new managed starts and checks
+for work. Busy or incomplete checks defer activation before a transaction
+begins. Only a running generation matching the boot default enters the
+installed ledger. An unchanged commit can still require a reboot. Check
+`/var/lib/nixos-upgrade/pending-system`.
 
-**What a reboot cuts off.** After building and staging the boot entries,
-`scripts/lib/upgrade-reboot.sh` checks for work inside the window. It lists
-each herdr agent of the machine's user
-that is `working` or `blocked`, each Claude, Codex or opencode process with
-a shell child (a running shell command or background task), each user service
-in `activating` (a running oneshot such as `statuslantern-nightly`, not one
-waiting to restart) that still is 10 s later, so the minute's
-`claude-tools-limit-switch` scan drops out, and each `block` or
-`block-weak` shutdown inhibitor lock. A probe that fails or takes more than
-10 s defers reboot, including on a manual run. Detected work postpones
-automatic reboots for up to two distinct nights, tracked in
-`/var/lib/nixos-upgrade/postponed-nights`. A manual run or the third night
-can proceed with known work. The installer checks the time again before
-scheduling shutdown one minute ahead. Work begun in that last minute may
-still be interrupted. Read `journalctl -u nixos-upgrade` for the work
-check and any incomplete probes. A host still running the previous system
-appears as `behind` in `scripts/affected-hosts.sh --running`. From 2026-11-25 to 2026-12-01, with a
-single probe and no 10 s second look, the first run in the window found work
-on 5 of 7 nights: a working herdr agent on 4 of them, and
-`threadsift-update.service` on the fifth. The postponement lives in the
-upgrade script, which runs as root and decides itself, because a shutdown
-lock would need more: a user's `systemd-inhibit --mode=block-weak` fails
-with "Access denied" without a polkit rule, and a `block` lock also refuses
-root's `shutdown -r` since systemd 257. After the reboot,
-`claude-tools limit-switch` starts the herdr agents again
-([Limit switch](../pkgs/claude-tools/README.md#limit-switch)), and a shutdown
-restarts the nightly and audit runs at the next boot
-([devbox.md](devbox.md), the failure marker).
+**What a reboot cuts off.** Automatic and manual upgrades use
+`scripts/reboot-decision.sh` after the build. The window runs from 03:00
+until 07:00 Europe/Istanbul. Core work, blocked agents, unresolved holders,
+active factory scopes, shell commands, activating services, user jobs,
+shutdown inhibitors and failed probes defer the reboot. The final check
+locks out managed starts and verifies the work, window and boot generation
+again. Check `journalctl -u nixos-upgrade -g reboot-check` for the reason.
+
+Each eligible date counts once in `postponed-nights`. After two nights the
+host reports the episode through the install issue channel. Work continues
+to defer reboot on every later night. Another pending generation keeps the
+same episode. A new boot or a canceled update resets the count. The
+migration hold in `/var/lib/nixos-upgrade/maintenance` survives reboot.
+
+See [Limit switch](../pkgs/claude-tools/README.md#limit-switch) for
+conversation recovery and [devbox.md](devbox.md) for factory recovery.
 
 Limine counts no boot attempts, so a new kernel that does not boot leaves the
 host down until someone opens the provider's console and picks the previous
