@@ -1,0 +1,193 @@
+--- a/README.md
++++ b/README.md
+@@ -1,20 +1,5 @@
+ # ub-mode
+
+-`ub-mode` is an agent skill that enforces disciplined software engineering principles when writing or changing code. It is loosely based on portions of [@poteto](https://github.com/poteto)'s rules (`poteto-mode` / `pstack`), reduced and paired with deterministic quality-gate tools:
++This adaptation of [@poteto](https://github.com/poteto)'s engineering guidance uses [SKILL.md](SKILL.md) for the workflow. Shared rules govern testing, review and delivery.
+
+-1. **First Make it Work** — Laziness Protocol, Foundational Thinking, TDD, Redesign From First Principles, Attack the Premise, Subtract Before You Add, Outcome-Oriented Execution, Build the Lever, and Architecture (Model the Domain, Boundary Discipline, Type System Discipline, Make Operations Idempotent, Separate Before Serializing Shared State).
+-2. **Then Make it Right** — Fix Root Causes, Sequence Work into Verifiable Units, Test Behavior (Not Implementation), [Crapper](https://github.com/unclebob/crapper) (`CRAP < 10`), [Dryer](https://github.com/unclebob/dryer) (duplication `< 0.8`), [Mutator](https://github.com/unclebob/mutator) (cover the uncovered, kill the survivors, delete dead code), and Refactoring.
+-3. **Practice** — Keep a Log, Guard the Context Window, Worktree Cleanup, and Commit and Push in small ordered commits.
+-
+-## Companion Tool Repositories
+-
+-`ub-mode` relies on deterministic quality-gate tools to enforce structure, complexity, duplication, and test thoroughness:
+-
+-- [unclebob/crapper](https://github.com/unclebob/crapper) — Computes cyclomatic complexity, test coverage, and CRAP score per function so every function stays under the CRAP threshold (`< 10`).
+-- [unclebob/dryer](https://github.com/unclebob/dryer) — Detects structural code duplication so duplicate blocks (`>= 0.8` similarity) are eliminated.
+-- [unclebob/mutator](https://github.com/unclebob/mutator) — Runs mutation testing to expose uncovered code and surviving mutants that tests fail to catch.
+-- [unclebob/uml-viewer](https://github.com/unclebob/uml-viewer) — Visualizes components, coverage, CRAP, mutation scores, and dependency directions.
+-
+-## Installation
+-
+-Copy `SKILL.md` into your agent's skills directory as `ub-mode/SKILL.md` (for example `~/.grok/skills/ub-mode/SKILL.md`, `~/.claude/skills/ub-mode/SKILL.md`, or `~/.cursor/skills/ub-mode/SKILL.md`), then invoke `/ub-mode`.
++Crapper, Dryer and Mutator can help locate complexity, duplication and gaps in assertions. Investigate their findings. Only explicit user or repository thresholds gate delivery.
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -1,152 +1,25 @@
+ ---
+ name: ub-mode
+-description: >
+-  Follow the reduced principles when writing or changing code. Every change
+-  follows First Make it Work, then Then Make it Right, then Follow Practice.
+-  Use when the user runs /ub-mode or asks for the reduced principles.
++description: Guides implementation, debugging and refactoring. Use to simplify a design, remove duplication or verify a change without altering its intended behavior.
+ ---
+
+-# ub-mode
++# Engineering practice
+
+-Every time you are asked to make a change follow:
+-* First Make it Work.
+-* Then Make it Right.
+-* Follow Practice
++Use the project's instructions and shared engineering rules. Start from the behavior the caller needs. Read the existing implementation and find the nearest working example. For a defect reproduce the failure and explain the cause. If several approaches fail for the same reason, test their shared assumption before another attempt.
+
+-# First Make it Work
++## Make it work
+
+-## Laziness Protocol
++- Choose a data model that expresses valid states. Parse external values at entry, report actionable errors and use the validated types internally. Keep decisions separate from effects when that simplifies the design.
++- Give each decision a clear owner. Reuse a suitable existing mechanism. Remove complexity before adding a wrapper, mode or special case. Ask what design would have fit the requirement from the beginning. Deliver it in verifiable steps.
++- Isolate mutable state between concurrent operations. When it must be shared, enforce consistency at the owner. Consider interruption and replay. Retry only when repeating the operation is safe.
++- Choose tests using `~/.claude/shared/testing-discipline.md`. Run new behavioral tests against the missing behavior before implementing it whenever possible. Confirm the intended assertion fails, then make it pass.
+
+-* One decision lives in one place.
+-* Ship the smallest edit that solves the problem.
++## Make it easier to change
+
+-## Foundational Thinking
++Trace affected callers. Preserve contracts through a refactor and verify them afterwards. Improve the affected subsystem, separating substantial independent work as described in `~/.claude/shared/core.md`. Prefer a single source of truth over repeated decisions. Similar code serving different rules may need to change independently.
+
+-* Get the data shape right before you write the logic.
+-* Do first whatever helps every later phase.
+-* If a concurrent writer would matter, do not share state.
++Use tools when they answer a question. Dryer can locate duplicated logic, Crapper can highlight complex functions with weak coverage, and Mutator can expose assertions that miss realistic regressions. Use the repository's pinned versions where available. Inspect the actual behavior and maintenance cost before changing code. Only an explicit repository or user threshold gates delivery.
+
+-## TDD
++## Finish
+
+-* Write the failing test before you change the code.
+-* See it fail for the reason you expect.
+-* Make the smallest change that makes it pass.
+-* If an honest test is impractical, do not write a bad one.
+-
+-## Redesign From First Principles
+-
+-* Do not bolt a new requirement onto the old design.
+-* Ask what you would have built if it had been there from the start, think that through, and deliver it in pieces.
+-
+-## Attack the Premise
+-
+-* When two fixes that share one premise fail the same gate, write that premise in one sentence and count which actors hold the imbalance.
+-* Remove the assignment.
+-* Do not start another fix until you have done that.
+-
+-## Subtract Before You Add
+-
+-* Take complexity out before you add anything.
+-
+-## Outcome-Oriented Execution
+-
+-* Aim at the end state you can check.
+-* A break in the middle is allowed when you planned it and can undo it.
+-
+-## Build the Lever
+-
+-* If the work is not obvious at a glance, build the tool that does it.
+-* Do one unit by hand, then make the tool match that unit.
+-
+-## Architecture
+-
+-### Model the Domain
+-
+-* Put the domain in a structure that makes the illegal states impossible.
+-* Maintain a glossary of domain terms.
+-* If the code is already clear and local, leave it.
+-
+-### Boundary Discipline
+-
+-* Check the data where it enters.
+-* Inside, trust it.
+-* Keep the business logic in a pure function.
+-
+-### Type System Discipline
+-
+-* Make the illegal value impossible to write.
+-* Parse outside data once, where it comes in.
+-* Do not silence the compiler.
+-
+-### Make Operations Idempotent
+-
+-* Running it twice, or running it after a crash halfway through, ends in the same state.
+-
+-### Separate Before Serializing Shared State
+-
+-* If they do not need the same mutable thing, give each its own.
+-* If they do, allow one writer, and enforce that in the structure.
+-
+-# Then Make it Right
+-
+-## Fix Root Causes
+-
+-* Reproduce it.
+-* Fix the cause.
+-* A guard that only hides the crash is not a fix.
+-
+-## Sequence work into verifiable units
+-
+-* Finish one small unit and check it.
+-* Then start the next.
+-
+-## Test Behavior, Not Implementation
+-
+-* The test calls the code the way its user does and checks the result that user would see.
+-* If the test would still pass when every function returned nothing, throw it out.
+-
+-## Crapper
+-
+-* Use the crapper tool
+-* Reduce each function under  CRAP 10 by splitting it, by testing it, or both.
+-* Consider whether case statements are worth reducing.
+-
+-## Dryer
+-
+-* Use the dryer tool to eliminate duplication that rank 0.8 or above.
+-
+-## Mutator
+-
+-* Use the mutator tool
+-* Cover the uncovered.
+-* Kill the survivors.
+-* Delete dead code.
+-
+-## Refactoring
+-
+-* Pin what the code does.
+-* Change the structure.
+-* Prove the behavior did not change.
+-
+-# Practice
+-
+-## Keep a Log
+-
+-* Keep a log of every action you take and the reason you took it.
+-* Report that log upon completion.
+-
+-## Guard the Context Window
+-
+-* Keep the main thread small.
+-* Send the bulk elsewhere, and keep the summary.
+-
+-## Worktree Cleanup
+-
+-* Find what is safe to remove, confirm nothing still in use needs it, then reclaim the disk.
+-* Uncommitted work waits for a decision.
+-
+-## Commit and Push
+-
+-* Commit often, in small ordered commits.
+-* Each commit says why, what changed, and how you proved it.
+-* Push to the main line at the end.
++Use shared review, workspace and delivery guidance. Verify the final outcome and retain enough evidence to reproduce material findings. Report the result and limitations in plain language.
