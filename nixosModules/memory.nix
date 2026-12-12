@@ -22,7 +22,7 @@ in
 
   # With swap and memory both above 90%, oomd kills the leaf cgroup with the
   # most swap under app.slice: a Ghostty tab, Brave or a build scope. Core
-  # servers and holders share session-hc.slice outside app.slice.
+  # servers and holders run in separate services under session.slice.
   systemd.user.units."app.slice" = lib.mkIf (sessions.hasAnyDesktop config.oruc.machine) {
     overrideStrategy = "asDropin";
     text = ''
