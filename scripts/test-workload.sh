@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Check the local observer and the commands that start Nix work.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if python3 -I scripts/lib/measure-work.py 0 2>/dev/null; then
+  echo "The sample duration must be positive." >&2
+  exit 1
+fi
+python3 -I scripts/lib/measure-work.py 1 | jq -e '
+  .seconds >= 1 and .samples >= 1 and .available_min_mib > 0 and
+  .cpu_busy_pct >= 0 and .cpu_busy_pct <= 100 and
+  .stalls_pct.memory_some >= 0 and .stalls_pct.cpu_some >= 0 and
+  .stalls_pct.io_full >= 0 and .swap_in_mib >= 0 and .oom_kills >= 0 and
+  .wake_p95_ms >= 0 and .wake_max_ms >= .wake_p95_ms and
+  (.disks | type) == "object"
+' >/dev/null
+
+python3 -I - <<'PYTHON'
+import runpy
+
+rates = runpy.run_path("scripts/lib/measure-work.py")["disk_rates"]
+start = {"disk": [3, 0, 0, 9, 2, 0, 12, 2]}
+end = {"disk": [5, 0, 4096, 13, 2, 0, 12, 2]}
+assert rates(start, end, 2)["disk"] == {
+    "read_mib_s": 1, "read_mean_ms": 2, "write_mib_s": 0, "write_mean_ms": None,
+}
+assert not rates(end, start, 2)
+PYTHON
+
+tmp=$(mktemp -d)
+trap 'rm -rf -- "${tmp:?}"' EXIT
+mkdir -p "$tmp"/{bin,ci,scripts}
+cp ci/{gate,build-hosts}.sh "$tmp/ci"
+cp -r scripts/lib scripts/affected-hosts.sh "$tmp/scripts"
+cd "$tmp"
+export PATH="$tmp/bin:$PATH" XDG_CACHE_HOME="$tmp" TEST_DIR="$tmp"
+cat >bin/git <<'GIT'
+#!/usr/bin/env bash
+case "$1 ${2:-}" in
+  'fetch -q') ;;
+  'rev-parse --is-shallow-repository') echo false ;;
+  'rev-parse --verify') echo abc ;;
+  'branch -r') echo origin/main ;;
+  'remote get-url') echo https://github.com/example/test.git ;;
+  *) exit 1 ;;
+esac
+GIT
+cat >bin/heavy <<'HEAVY'
+#!/usr/bin/env bash
+export TEST_SCOPE=1
+exec "$@"
+HEAVY
+cat >ci/checks.sh <<'CHECKS'
+#!/usr/bin/env bash
+[[ ${TEST_SCOPE:-} == 1 ]]
+CHECKS
+cat >bin/nix <<'NIX'
+#!/usr/bin/env bash
+set -eu
+case "$1 ${2:-}" in
+  '--version ') echo 'nix (Nix) test' ;;
+  'flake prefetch-inputs')
+    touch "$TEST_DIR/ready-$CLIENT"
+    for ((i=0; i<500; i++)); do
+      if [[ -e $TEST_DIR/ready-a && -e $TEST_DIR/ready-b ]]; then exit 0; fi
+      sleep 0.01
+    done
+    echo "Both readers did not reach the cold cache" >&2
+    exit 1 ;;
+  'eval --raw') echo desktop ;;
+  'eval --json')
+    [[ ${TEST_SCOPE:-} == 1 ]]
+    if [[ $3 == .#nixosConfigurations ]]; then
+      if [[ -n ${FAIL_NAMES:-} ]]; then exit 1; fi
+      echo '["desktop"]'
+    else
+      if [[ -n ${FAIL_EVAL:-} ]]; then exit 1; fi
+      echo evaluation >> "$TEST_DIR/calls"
+      echo '{"drv":"drv","out":"out","deployUser":"test"}'
+    fi ;;
+  'build --no-link')
+    [[ ${TEST_SCOPE:-} == 1 ]]
+    echo "$4" >> "$TEST_DIR/builds"
+    if [[ -n ${FAIL_BUILD:-} ]]; then exit 1; fi ;;
+  *) exit 1 ;;
+esac
+NIX
+chmod +x bin/* ci/checks.sh
+ci/gate.sh || {
+  echo "gate ran checks outside heavy" >&2; exit 1
+}
+if FAIL_NAMES=1 ci/build-hosts.sh; then
+  echo "Host discovery failed but the build succeeded" >&2
+  exit 1
+fi
+ci/build-hosts.sh
+grep -Fxq '.#nixosConfigurations.desktop.config.system.build.toplevel' builds
+if FAIL_BUILD=1 ci/build-hosts.sh desktop; then
+  echo "A failed build must fail the command" >&2
+  exit 1
+fi
+CLIENT=a scripts/affected-hosts.sh abc..abc >first-result &
+first=$!
+CLIENT=b scripts/affected-hosts.sh abc..abc >second-result &
+second=$!
+wait "$first"
+wait "$second"
+cmp first-result second-result
+grep -q 'unchanged' first-result
+CLIENT=c scripts/affected-hosts.sh abc..abc >warm-result
+cmp first-result warm-result
+[[ $(wc -l <calls) == 1 ]] || {
+  echo "evaluated the same commit twice" >&2; exit 1
+}
+# A failed refresh must release the lock and leave the next call able to retry.
+echo '{}' >nixos-config/affected-hosts/abc-nix-test.json
+if CLIENT=d FAIL_EVAL=1 scripts/affected-hosts.sh abc..abc 2>failure; then
+  echo "A failed evaluation must fail the comparison" >&2
+  exit 1
+fi
+CLIENT=e scripts/affected-hosts.sh abc..abc >retry-result
+cmp first-result retry-result
+[[ $(wc -l <calls) == 2 ]]
