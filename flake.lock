@@ -319,11 +319,11 @@
         "systems": "systems_2"
       },
       "locked": {
-        "lastModified": 1796993132,
-        "narHash": "sha256-Y/M9Gz/HSZfmsW3wlGARfJe+W9x+XY3osBjzOyGcAtw=",
+        "lastModified": 1797057412,
+        "narHash": "sha256-FQGAyt4HSLvnvmrAIXi31J7HpWqMNOp/pacGsvAnBVI=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "2bc8d3a15ef31587a65e7e3804a087eac103b169",
+        "rev": "725f1841527ea984f01c5f35723cb623bd9263ab",
         "type": "github"
       },
       "original": {
@@ -557,16 +557,16 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796831396,
-        "narHash": "sha256-3FaHDDhGCtD2GS1DpQYg2n7HyOEgfxiVG8cU+Emo3vI=",
+        "lastModified": 1797051791,
+        "narHash": "sha256-5NTnAmTV5OoAfyBhARQqLP1rHd3QmI4lFTDCR/POTHw=",
         "owner": "superultrainc",
         "repo": "pods",
-        "rev": "984e9c5ace778915e304fdaa6f05f8f2cbe3bc52",
+        "rev": "9a16b2a86ba54fc667b9471a0c6c074f000e6c83",
         "type": "github"
       },
       "original": {
         "owner": "superultrainc",
-        "ref": "v1.0.6",
+        "ref": "v1.0.7",
         "repo": "pods",
         "type": "github"
       }
