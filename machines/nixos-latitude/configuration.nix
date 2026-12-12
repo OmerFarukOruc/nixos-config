@@ -20,6 +20,10 @@
 
   sops.age.sshKeyPaths = [ "/etc/ssh/ssh_host_ed25519_key" ];
 
+  services.udev.extraRules = ''
+    SUBSYSTEM=="powercap", KERNEL=="intel-rapl-mmio:0", ACTION=="add", ATTR{constraint_0_power_limit_uw}="25000000"
+  '';
+
   oruc.autoUpgrade.enable = true;
 
   home-manager.users.oruc.imports = [ ./home.nix ];

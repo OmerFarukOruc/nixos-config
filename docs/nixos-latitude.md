@@ -19,6 +19,12 @@ per condition, unless a line says otherwise. Re-measure before you rely on one.
   and 255. Writing `pwm1_enable=0` returns `Invalid argument` (2026-09-21).
 - The platform profile is the only fan lever. `power-profiles-daemon` sets it
   (`nixosModules/peripherals.nix`).
+- Dell's `dell-wmi-sysman` driver lists the BIOS settings under
+  `/sys/class/firmware-attributes/dell-wmi-sysman/attributes/`, 121 on
+  2026-12-12. None of them sets a CPU power limit. `ThermalManagement` read
+  `UltraPerformance` and `TurboMode` `Enabled` that day. No BIOS admin
+  password is set, so root can write a setting there; it takes effect at the
+  next boot.
 - The Blueman applet's KillSwitch plugin soft-blocks the Dell Bluetooth radio
   at login. `systemd-rfkill` saves that block, and the next boot restores it
   before the Intel firmware loads, so the Bluetooth controller disappears.
@@ -51,6 +57,40 @@ use three 10-second windows.
   Noctalia (`machines/inventory.nix`).
 - A reading from battery does not compare with one from AC, or with one from
   another session state. Record the power source with every measurement.
+
+## Power limit
+
+The firmware starts the CPU with a long-term power limit (PL1) of 15 W in
+`/sys/class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw`, and the
+lower of that and the 41 W in `intel-rapl:0/constraint_0_power_limit_uw`
+applies. The short-term limit is 41 W in `constraint_1` of both. No BIOS
+setting changes PL1 (see Hardware). The platform's own table allows 35 to 45 W
+(`/sys/bus/pci/devices/0000:00:04.0/power_limits/power_limit_0_{min,max}_uw`).
+On Windows, Intel's Dynamic Tuning driver raises PL1 inside that range; on this
+host nothing does, so the CPU held 15 W under load in every profile.
+`machines/nixos-latitude/configuration.nix` sets PL1 to 25 W with a udev rule
+when the `intel-rapl-mmio:0` device appears, for the most throughput; 20 W
+gives 8.2 GB/s at 80 to 81 degrees C. A power profile switch leaves the
+value as it is (2026-12-12). It holds on battery too, where no load was
+measured, and a change of power source was not tested.
+
+Each run below loaded all 12 threads with `sha256sum` on AC in
+`performance` for 150 to 300 s on 2026-12-12, kernel 7.3.8. The first 25 to
+30 s ran above PL1, at up to 27 W under the 41 W short-term limit, and at 91
+to 92 degrees C in every case.
+
+| PL1 | Held | Temperature | Fan | Throughput |
+|---|---|---|---|---|
+| 15 W | 15 W | 65 to 68 degrees C | about 3900 rpm | 6.9 GB/s |
+| 20 W | 20 W | 80 to 81 degrees C | about 4900 rpm | 8.2 GB/s |
+| 25 W | 23 W | 91 to 92 degrees C | about 4900 rpm | 9.0 GB/s |
+| 35 W | 23 W | 91 to 92 degrees C | about 4900 rpm | 9.0 GB/s |
+
+The cooler holds about 23 W at 91 to 92 degrees C, where the CPU slows itself:
+`tcc_offset_degree_celsius` reads 8, a margin of 8 degrees C below the CPU's
+limit. A PL1 above 25 W adds nothing. At 15 W, `balanced` ran the fan about
+300 rpm slower than `performance` at the same throughput, where the
+2026-09-21 measurement in Fan and heat found about 1000 rpm.
 
 ## Measured dead ends
 
