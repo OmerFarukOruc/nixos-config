@@ -100,6 +100,10 @@ SH
 chmod +x date
 CLOCK=07:00 bash reboot
 test ! -e scheduled
+mv intended/kernel intended/hidden
+bash reboot
+test ! -e scheduled
+mv intended/hidden intended/kernel
 touch busy
 test "$(bash probe)" = "shutdown inhibited"
 bash reboot

@@ -78,8 +78,8 @@ if pending; then
 else
   rc=$?
   if ((rc != 1)); then
-    echo "unchecked: cannot compare boot files" >&2
-    exit 1
+    echo "reboot-check: unchecked: cannot compare boot files, deferring reboot" >&2
+    exit 0
   fi
   reset_nights
   rm -f -- "$state/pending-system"

@@ -51,13 +51,9 @@ def activity(row):
         print("unchecked: unresolved foreground")
     elif comm in ("bash", "sh", "zsh", "fish"):
         children = (proc / "task" / str(pid) / "children").read_text()
-        for child in children.split():
-            if (int(child) != foreground or not status or
-                    os.getpgid(int(child)) != foreground):
-                print("shell has active children")
-        if foreground != pid and (
-            not status or str(foreground) not in children.split()
-        ):
+        if children.strip():
+            print("shell has active children")
+        elif foreground != pid:
             print("unchecked: unresolved shell job")
     elif not status or foreground != pid:
         print("unchecked: unresolved direct program")

@@ -14,6 +14,7 @@ in
     Unit.ConditionPathExists = [
       "!%h/.local/state/herdr-maintenance/scanner"
       "!/run/nixos-upgrade-reboot"
+      "!/run/nixos-upgrade-activating"
     ];
     Unit.Description = "Reconcile managed Core sessions";
     Unit.Requires = [ "herdr-core.service" ];
@@ -27,6 +28,7 @@ in
     Unit.ConditionPathExists = [
       "!%h/.local/state/herdr-maintenance/scanner"
       "!/run/nixos-upgrade-reboot"
+      "!/run/nixos-upgrade-activating"
     ];
     Unit.Description = "Reconcile managed Core sessions, every minute";
     Timer = {

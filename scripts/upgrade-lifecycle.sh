@@ -170,6 +170,8 @@ recover() {
 }
 
 if [[ $1 == recover ]]; then
+  # Keep scheduled starts paused through rollback, including supervisor loss.
+  trap 'rm -f /run/nixos-upgrade-activating' EXIT
   rm -f "$state/now"
   [[ -e $state/transaction ]] || exit 0
 fi
@@ -219,6 +221,7 @@ elif [[ ${REBOOTS:-false} == true ]]; then
     record deferred
     exit 0
   fi
+  touch /run/nixos-upgrade-activating
   if ! busy=$("${REBOOT_WORK:?}") || [[ -n $busy || -e /run/nixos-upgrade-reboot || -e $state/maintenance ]]; then
     echo "Activation postponed by the work probe or maintenance hold. $busy"
     record deferred

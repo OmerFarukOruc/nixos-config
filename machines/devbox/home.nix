@@ -52,7 +52,7 @@ let
     ${pkgs.util-linux}/bin/flock --shared 8
     exec 9</run/nixos-upgrade-start.lock
     ${pkgs.util-linux}/bin/flock --shared --nonblock 9 || exit 0
-    if [[ ! -e "$dir/dispatch" && ! -e /run/nixos-upgrade-reboot ]]; then
+    if [[ ! -e "$dir/dispatch" && ! -e /run/nixos-upgrade-reboot && ! -e /run/nixos-upgrade-activating ]]; then
       factory-control
     fi
   '';
@@ -77,6 +77,7 @@ let
             failure.rerun.service.Unit.ConditionPathExists
             dispatch
             "!/run/nixos-upgrade-reboot"
+            "!/run/nixos-upgrade-activating"
           ];
         };
       };
@@ -130,6 +131,7 @@ in
             Unit.ConditionPathExists = [
               marker
               "!/run/nixos-upgrade-reboot"
+              "!/run/nixos-upgrade-activating"
             ];
           };
           scheduled = lib.genAttrs [
