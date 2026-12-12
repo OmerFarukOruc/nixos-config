@@ -52,9 +52,10 @@ Done when `git worktree list` no longer shows the path, the folder is gone, and 
 When a task ends before merge, including an open PR awaiting approval, preserve the work on a branch. Never create archive tags.
 
 1. Check the branch with `git -C <path> branch --show-current` and the changes with `git -C <path> status --short`. Commit the task's changes by path. If the commit fails or the worktree still has changes, follow Keep.
-2. Record `git -C <path> rev-parse HEAD`. Compare it with the SHA returned by `git -C <path> ls-remote --exit-code origin refs/heads/<branch>`. A local tracking ref can be stale.
-3. For a branch this task created, remove the clean worktree and local branch with `wt -C <main checkout> remove --reap --foreground -D <branch>` only on an exact match. Otherwise use `wt -C <main checkout> remove --reap --foreground --no-delete-branch <branch>`. Keep the local branch whenever the remote check fails, returns no branch or gives a different SHA.
-4. Check that `git worktree list` no longer shows the path and that the retained local or remote branch still has the recorded SHA. Report the branch, where it remains and why.
+2. Record the SHA from `git -C <path> rev-parse HEAD`. Remove only the worktree with `wt -C <main checkout> remove --reap --foreground --no-delete-branch <branch>`. Check that `git worktree list` no longer shows its path or another checkout of that branch.
+3. Keep the local branch unless this task created it and `git ls-remote --exit-code origin refs/heads/<branch>` from the main checkout returns the recorded SHA for that exact ref. A missing branch, different SHA or failed lookup means keep it. A local tracking ref can be stale.
+4. On an exact match, run `git update-ref -d refs/heads/<branch> <recorded-sha>` from the main checkout. If the local tip moved, this command fails and the branch stays. Never retry deletion with the new tip.
+5. Verify the retained local or remote branch and report where the work remains and why.
 
 To resume, run `git fetch origin` for a remote branch, then `wt switch <branch> --no-cd` for either kind.
 
