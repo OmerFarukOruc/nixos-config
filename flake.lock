@@ -709,11 +709,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1797014204,
-        "narHash": "sha256-UA3x9MlUCBfpHwFvs8zPQXIlStlovEWL4x+l/xawZCU=",
+        "lastModified": 1797035827,
+        "narHash": "sha256-BMWksybMp6kOCDXBWrVSO8oI008ZNSlUqgiuKJQ0xlg=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "1edbd516a642fe058fd6f8b70db9ce85d306f9e8",
+        "rev": "35433ca4faa22033fe1747afffb3bd7932a12e62",
         "type": "github"
       },
       "original": {
@@ -741,11 +741,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1796941139,
-        "narHash": "sha256-1Bw4jEr9obY/o8r8ImWYBWQFZEe2b8gDZiPpNs7/Uis=",
+        "lastModified": 1797032180,
+        "narHash": "sha256-Gb0e0ckoUaJw+KMlj7arO28QTQy560vPTU1cqs+Rr/8=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "00d7c9184b119eb91205d659e19917bd97c5720e",
+        "rev": "65ed6104138fe07f21a5dd044241b81fa58d91a3",
         "type": "github"
       },
       "original": {
@@ -822,11 +822,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1796949590,
-        "narHash": "sha256-ZjJ7OFr/nFoy3tokRJpalBKn+4KvRCJAnuzQXLCTU2g=",
+        "lastModified": 1797028345,
+        "narHash": "sha256-AFIxCmtWchrwCkuSGzeNTOm3NYpjohZ42RtoFehIyaU=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "bc91dceb9443dfa14e8c2f4b1e50cfeb30a8d382",
+        "rev": "8693e5f8046858886ab24a99ab1051b2ef0797ae",
         "type": "github"
       },
       "original": {
