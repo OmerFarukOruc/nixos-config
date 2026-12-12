@@ -207,8 +207,10 @@
  }
 
  #[derive(Clone, Copy, PartialEq, Debug, clap::ValueEnum, Serialize, Deserialize, JsonSchema)]
-@@ -494,7 +496,7 @@
-     /// Only type if the status is exactly this.
+@@ -494,7 +496,8 @@
+-    /// Only type if the status is exactly this.
++    /// Match idle or working exactly. Settled accepts a terminal that has
++    /// reported and whose root status is idle, done or clear.
      #[arg(long = "if", value_name = "STATUS")]
      #[serde(rename = "if")]
 -    pub only_if: Option<IdleOrWorking>,

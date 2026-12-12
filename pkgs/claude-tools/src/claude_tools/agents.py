@@ -331,6 +331,8 @@ class Agents:
         try:
             result = self.core.send(address, text, pid, settled=True)
         except CoreError as exc:
+            if exc.code in ("status_mismatch", "blocked"):
+                raise Failed(f"{address} is not ready for a prompt") from exc
             raise Failed(f"Delivery to {address} is uncertain, inspect it before sending again") from exc
         current = self.core.checked(address, pid)
         if status(current) in ("blocked", "error"):
