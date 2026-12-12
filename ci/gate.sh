@@ -60,9 +60,10 @@ if ((${#agents[@]})); then
   fi
 fi
 
-# Check the actual activation and rollback paths when their implementation changes.
+# The local pre-push gate exercises changed deploy paths. The dependency
+# updater uses --no-private-scan and does not run the KVM test on its runner.
 if $scan && [[ -n $base ]] && ! git diff --quiet "$base" "$head" -- deploy.sh ci/deploy-script{.nix,/} \
-  nixosModules/{auto-upgrade,upgrade-program}.nix scripts/lib/{deploy-target,upgrade-reboot}.sh scripts/upgrade-*.sh; then
+  nixosModules/{auto-upgrade,upgrade-program}.nix scripts/lib/{deploy-target,upgrade-reboot}.sh 'scripts/upgrade-*.sh' scripts/install-report.sh 'scripts/test-upgrade-*.sh' scripts/test-install-report.sh; then
   scripts/build.sh .#checks.x86_64-linux.deploy-script
   bash scripts/test-install-report.sh
   bash scripts/test-upgrade-policy.sh

@@ -12,6 +12,8 @@ sed -e "s|^state=.*|state=$work|" -e "s|/proc/meminfo|$work/memory|" upgrade-con
 cd "$work"
 echo 'running_revision() { echo "unknown false switch main"; }; install_skip_cause() { return 1; }' >revision
 echo 'MemAvailable: 20480000 kB' >memory
+# A push hook can export the caller's repository into the fixture.
+unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 git init -q -b main local
 git -C local -c user.name=test -c user.email=test@example.invalid commit -qm fixture --allow-empty
 export REPOSITORY="$work/local"
