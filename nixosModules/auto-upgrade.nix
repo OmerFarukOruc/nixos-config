@@ -35,6 +35,8 @@ let
       gawk
       gh
       gh-token
+      jq
+      util-linux
       gitleaks
       gitMinimal
       gnugrep
@@ -53,11 +55,13 @@ let
     text = builtins.readFile ../scripts/upgrade-failed.sh;
   };
   runReport = mode: ''
-    ${pkgs.coreutils}/bin/timeout 120 ${lib.getExe report} ${mode} || echo "install-report: no answer from GitHub within 120 s"
+    ${pkgs.coreutils}/bin/timeout 120 ${lib.getExe report} ${mode} || echo "install-report: could not queue the install, retrying on the next install"
   '';
   reportEnvironment = {
     HOST = config.networking.hostName;
     SSH_LOGIN = "${config.oruc.machine.user}@${config.networking.hostName}";
+    RECOVERY_UNITS =
+      "tailscaled.service" + lib.optionalString config.services.openssh.enable " sshd.service";
     REBOOTS = lib.boolToString cfg.reboot;
     APP_ID_FILE = config.sops.secrets.install-reports-app-id.path;
     KEY_FILE = config.sops.secrets.install-reports-key.path;
@@ -121,9 +125,11 @@ in
         ExecCondition = lib.getExe condition;
         ExecStartPost = pkgs.writeShellScript "nixos-upgrade-installed" (
           ''
+            set -eu
             running=$(${pkgs.coreutils}/bin/readlink -f /run/current-system)
             if [[ $running == "$(${pkgs.coreutils}/bin/readlink -f /nix/var/nix/profiles/system)" ]]; then
-              printf 'system=%s\nrevision=%s\n' "$running" "$(<${state}/candidate)" >${state}/installed
+              printf 'system=%s\nrevision=%s\n' "$running" "$(<${state}/candidate)" >${state}/installed.new
+              ${pkgs.coreutils}/bin/mv ${state}/installed.new ${state}/installed
           ''
           + lib.optionalString cfg.issueReports (runReport "installed")
           + ''
@@ -134,11 +140,27 @@ in
       };
     };
 
+    systemd.timers.install-report = lib.mkIf cfg.issueReports {
+      wantedBy = [ "timers.target" ];
+      timerConfig.OnCalendar = "*:0/5";
+    };
+
+    systemd.services.install-report = lib.mkIf cfg.issueReports {
+      description = "Deliver queued installation reports to GitHub";
+      environment = reportEnvironment;
+      restartIfChanged = false;
+      unitConfig.ConditionPathExistsGlob = "${state}/outbox/*.json";
+      serviceConfig = {
+        Type = "oneshot";
+        TimeoutStartSec = "2min";
+        # A delivery outage must not make a concurrent activation fail.
+        ExecStart = "-${pkgs.coreutils}/bin/timeout -k 5 100 ${lib.getExe report} drain";
+      };
+    };
+
     systemd.services.nixos-upgrade-failed = {
       description = "Record a failed install of main and report it";
       serviceConfig.Type = "oneshot";
-      after = [ "network-online.target" ];
-      wants = [ "network-online.target" ];
       environment =
         lib.optionalAttrs cfg.issueReports (reportEnvironment // { INSTALL_REPORT = lib.getExe report; })
         // lib.optionalAttrs (sessions.hasAnyDesktop config.oruc.machine) {

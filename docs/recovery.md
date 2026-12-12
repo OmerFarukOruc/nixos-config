@@ -35,9 +35,8 @@ an older generation's install can write Limine unsigned.
 Every host installs `main` every hour on top of a generation you restored
 ([Updater](workstations.md#updater)), and that install makes a new newest
 generation. So every rollback recipe below pauses `nixos-upgrade.timer` before
-it changes the system profile, and resumes it once `main` holds a fix. The pause lasts until the next reboot, and
-`Persistent=true` runs a missed hour soon after boot, so pause it again after
-each reboot. [Updater](workstations.md#updater) has the pause, the wait for a
+it changes the system profile, and resumes it once `main` holds a fix. The mask survives
+reboot. A missed run can start as soon as you resume the timer. [Updater](workstations.md#updater) has the pause, the wait for a
 running install, and the resume.
 
 ## Roll back a running host
@@ -121,7 +120,7 @@ the newer ones are gone:
    ([Updater](workstations.md#updater)). Otherwise the next install of `main`
    makes a new newest generation, and Limine boots that one.
 2. Boot that generation from the Limine menu (its `Generation <number>` entry,
-   then `Default`), and pause the timer again after the reboot, or activate it
+   then `Default`), and check that the timer is still masked, or activate it
    with `switch-generation` and `switch-to-configuration switch` as
    [A generation the boot menu does not list](#a-generation-the-boot-menu-does-not-list)
    describes.

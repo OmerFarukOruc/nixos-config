@@ -72,30 +72,36 @@ A switch leaves the desktop shell, the keyring and other user services on their
 old version. `home-manager/README.md` lists them.
 
 The service installs `main` again on top of a generation you restored. To pause
-it on the host until the next reboot:
+it across reboots, mask the timer in the persistent control directory. This
+also works when the restored generation runs an older installer. The link command fails if the path is in use. The mask stops scheduled runs.
+Do not run `upgrade` by hand during recovery.
 
 ```sh
-sudo mkdir -p /run/systemd/system.control
-sudo ln -sfn /dev/null /run/systemd/system.control/nixos-upgrade.timer
+sudo mkdir -p /etc/systemd/system.control
+sudo ln -s /dev/null /etc/systemd/system.control/nixos-upgrade.timer
 sudo systemctl daemon-reload
 sudo systemctl stop nixos-upgrade.timer
+systemctl show -p LoadState nixos-upgrade.timer
 ```
 
-Use a mask, not a stop. An activation can restart a timer that was only
-stopped. `systemctl mask --runtime` does not work here: it writes the mask to
-`/run/systemd/system`, which systemd reads after `/etc/systemd/system`, where
-NixOS keeps the unit (`systemctl show -p UnitPath`). The mask in
-`/run/systemd/system.control` comes first, so
-`systemctl show -p LoadState nixos-upgrade.timer` prints
-`LoadState=masked`. The mask does not stop a run that is already going. Run
-`systemctl is-active nixos-upgrade.service` and wait until it prints
-`inactive` or `failed` before you restore a generation or deploy by hand. To
-resume before the next reboot, run
-`sudo rm /run/systemd/system.control/nixos-upgrade.timer`,
-`sudo systemctl daemon-reload` and then
-`sudo systemctl start nixos-upgrade.timer`. After a reboot the timer runs
-again, so pause it again after each reboot. Every rollback recipe in
-[recovery.md](recovery.md) uses this pause.
+Wait for `LoadState=masked` and for `systemctl is-active nixos-upgrade.service`
+to print `inactive` or `failed`. Masking the timer leaves an existing run
+alone. The control directory comes before the NixOS units in
+`systemctl show -p UnitPath`, so the mask also survives activation.
+A runtime mask under `/run/systemd/system` has lower priority and cannot
+override the installed unit. Check `systemctl is-enabled nixos-upgrade.timer`
+after reboot and keep the hold visible until someone resumes the timer.
+To resume, verify that the link is the mask you created, then run
+
+```sh
+sudo unlink /etc/systemd/system.control/nixos-upgrade.timer
+sudo systemctl daemon-reload
+sudo systemctl start nixos-upgrade.timer
+systemctl list-timers nixos-upgrade.timer
+```
+
+The persistent timer can run immediately to catch up. An older temporary
+mask in `/run/systemd/system.control` lasts until reboot.
 
 ### Packages no cache holds
 
@@ -143,18 +149,35 @@ package and its last 40 log lines from `nix log`, or the units that failed
 after the switch, the commits since the last installed revision, the command
 that reproduces it on the agent's own host, and how to prove the fix. The repository is
 public, so the log lines and unit names pass through the private-value filter
-of `secrets/agents.yaml` first; the commit lines are public already. After a recorded install, `install-report installed`
-closes the issue with a comment. The file `/var/lib/nixos-upgrade/reported`
-marks an issue that is open or could not be closed, so a GitHub outage
-leaves it for the next install to close. On devbox a fix that changes the
-kernel installs at the night reboot, so its issue closes at the first hourly
-run after that reboot. Each run mints a token that lasts an hour with
-`gh-token` from the App's key in `secrets/install-reports.yaml`, and stops
-after 2 minutes. When GitHub cannot be reached, the report prints one line to
-the journal and the run's result stays as it was; a failure whose issue could
-not be posted then shows only in the journal and, on a desktop, the popup, because the hourly
-runs skip that `main` until it moves. Text in which gitleaks finds a possible
-secret is left out of the issue.
+of `secrets/agents.yaml` first; the commit lines are public already. The report compares the
+active system with the last recorded install, system profile and booted system.
+A match alone says nothing about a failed service or a rollback.
+
+Before blocking the revision the host queues the filtered report under
+`/var/lib/nixos-upgrade/outbox`. If saving fails, the handler fails and the
+revision remains retryable. Each JSON file records one event. Its UUID stays
+in the issue body or comment across retries, including a lost GitHub reply.
+Deleting that marker or closing the issue by hand can break deduplication.
+The local sequence orders failures and recoveries even across clock changes.
+Each writer numbers the next file after the last pending one under a lock.
+The UUID distinguishes events even when an empty queue starts over.
+
+Every five minutes `install-report.timer` runs `install-report drain` for
+up to two minutes, even when the installer skips. It mints an App token only
+when events are pending. Delivery stops at the first error, leaving that event
+and later events for the next run. Check `journalctl -u install-report` for
+errors. The worker sets aside malformed files with a `.rejected` suffix.
+A GitHub rejection delays all later reports for that host until corrected.
+Delivery errors stay in the journal so they do not fail a concurrent switch.
+
+`reported` stores the open issue number so a queued recovery can close it
+without waiting for a label lookup. Older empty markers use a label lookup. A recorded install
+queues closure for that issue or a pending failure only when the active
+kernel, initrd and kernel modules match the booted ones and tailscaled and
+any configured sshd are active. The next successful hourly install checks
+again. A PC may need a reboot. These local checks do not test a remote login,
+the desktop or the application that failed. Run
+`bash scripts/test-install-report.sh` for the offline delivery and recovery test.
 
 A desktop app keeps running the store path it started from, so an update that
 a switch installs reaches it only after the app restarts.
