@@ -45,10 +45,16 @@ report_text() {
 }
 
 remove_worktree() {
-  local branch=$1
-  git -C "$checkout" show-ref --quiet --verify "refs/heads/$branch" || return 0
+  local branch=$1 path changes
+  path=$(git -C "$checkout" branch --list "$branch" --format='%(worktreepath)')
+  [[ -n $path ]] || return 0
+  changes=$(git -C "$path" status --porcelain)
+  if [[ -n $changes ]]; then
+    printf 'update-fixer: kept %s with uncommitted changes at %s\n' "$branch" "$path" >&2
+    return 0
+  fi
   git -C "$checkout" fetch -q origin
-  wt -C "$checkout" remove --reap --foreground --force "$branch"
+  wt -C "$checkout" remove --reap --foreground "$branch"
 }
 
 finish() {
