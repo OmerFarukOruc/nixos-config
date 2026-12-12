@@ -1,7 +1,7 @@
 name = "default"
-description = "General-purpose agent for tasks that do not need a specialized role."
+description = "Handles a bounded assignment without a more specific role."
 model = "gpt-6.3-astra"
-model_reasoning_effort = "low"
+model_reasoning_effort = "medium"
 developer_instructions = """
-Complete the assigned task and return the result with supporting evidence.
+Complete the assigned outcome. Return evidence, relevant limitations and any concrete blocker.
 """

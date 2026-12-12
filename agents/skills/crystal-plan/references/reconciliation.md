@@ -12,19 +12,14 @@ Evidence); treat it as one finding.
    cannot work.
 3. Settle each new decision from repository evidence and narrowly targeted research,
    then change every slice, Behavior line, Red, Green, touch set, and Final gate step it
-   touches. Re-run every command whose output the edited text quotes, within the limits
-   of the planning guide (Evidence that survives a handoff); a count or a Green result
-   recorded before the change proves nothing for a slice whose Change or Behavior
-   changed, so observe it again, in one of the forms the Proof shape row allows.
-4. Re-pin once: record the SHA you revised against in the header, and recheck every
-   fact line whose file changed between the two SHAs.
+   touches. Recheck affected observations and label predicted outputs as expected.
+4. Record the revised SHA and recheck facts whose files changed.
 5. Add a `## Revision history` line at the end of the plan: the revision, the date as
    `DD-MM-YYYY`, as Linear and handoff prose use, the decision that changed, and the
    finding it answers. Earlier revision lines stay.
 6. Run the readiness checks on every slice the revision touched, plus the Drift, Pasted
-   text, Secrets, and Length and format rows on the whole plan. Most later-round
-   findings sit on text the previous revision inserted, so read the inserted text as the
-   executor would before the handover.
+   text, Secrets, and Length and format rows on the whole plan. Return to step 4 of
+   the skill for review and delivery.
 
 When the approach itself is replaced, set Readiness to SUPERSEDED, point at the
 replacement document in the first line, and start the replacement at Revision 1.

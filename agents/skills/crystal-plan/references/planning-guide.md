@@ -13,12 +13,9 @@ A planning claim has one of three forms: an observed repository fact with `path:
 and a fact line true at the recorded SHA; an externally verified rule with its version
 and official source, found by the docs discovery or source check; or an
 open assumption listed under Open decisions. A command found in a config file is a
-command, not an observed run: run each command of the Commands table, the Red lines, and
-the Final gate at the pinned SHA, in the red worktree or on throwaway state the run owns
-in a test environment (`core.md`, Working), and copy the lines that show its result. A
-command that deploys, migrates, or writes to production, staging, or state that lasts is
-never run for a plan; it gets an Open decisions entry with the rule quoted. The Proof
-shape row of the readiness checklist says what stands beside a Red that cannot run.
+command, not an observed run. Check command definitions and run safe baselines
+that settle material uncertainties. Record the observed lines. Label future checks
+as expected and distinguish unavailable checks using the Proof shape row.
 A load-bearing shape is a TARGET, and the plan says so.
 
 Read the source contract fully, then the decisive implementation unit, its callers, and
@@ -92,10 +89,8 @@ and the side effects.
 
 ## Verification design
 
-`~/.claude/shared/testing-discipline.md` decides what counts as proof, and the Proof
-shape row applies it. The artifact matters because the executor and its reviewer are
-different agents: a rerun command and a captured result let the reviewer compare
-instead of trusting the executor's summary.
+Use `~/.claude/shared/testing-discipline.md` for coverage, impact and proof. Name
+the rerun command, result location and pass condition for each material claim.
 
 Use the repository's own commands, including the full pre-PR gate the contributing
 document names. A runner in watch mode never exits, and a filter that selects zero tests
@@ -104,25 +99,16 @@ can still exit 0, so either one turns a check into a step that cannot fail.
 Red states the intended pre-change output and why it happens; an import error, a missing
 dependency, or a broken runner is not the regression unless that failure is the defect.
 Green is the same command after the change, with the output that proves the behavior.
-When the behavior cannot fail at the pinned SHA, because the page it checks does not
-exist yet or the test already passes, observe Red on a stand-in in the red worktree,
-such as a scratch page or a reverted line, and say in the Red line which stand-in you
-used.
+For a new behavioral test plan an intended failure before implementation wherever
+possible. If the baseline already passes, revisit the premise and existing coverage.
+Use a targeted mutation only when it resolves uncertainty about existing coverage.
 
-The Final gate is the proof ladder, in order: every slice's Green again; once the diff
-is final, the local gate (with the tests the repository already has), one independent
-review (none when the equivalence check proves every hunk), and the equivalence check
-for each command-made hunk that `~/.claude/shared/reviews.md` lets the review leave out,
-all started together; the review fixes and the gate on the fixed head (when a pre-push
-hook runs the gate, the landing push is that gate); the full end-to-end suite or a
-runtime rehearsal where the change only shows when the real components run together; CI;
-and any post-merge check. Write the delivery boundary as a sentence, for example "no PR
-until the paired rehearsal passes after the final commit".
+The Final gate orders affected checks, mandatory repository gates and review under
+`~/.claude/shared/reviews.md`. Recheck affected evidence after fixes. Reuse valid
+results unless a fresh observation is required. Schedule expensive runtime proof
+on the final change, then delivery, CI and checks that need the landed system in
+repository order. Name the evidence required at each boundary.
 
-A proof that takes minutes sets the cost of every rerun after it, such as the rerun
-after review fixes, which is why the Slow proof row asks for its measured duration and a
-faster command for the rerun. Independent parts that run at once, such as the old and
-new copies in their own state directories, cut that cost. The paths other processes
-change between two compared runs, such as the `/tmp` folders a running test suite
-creates, are what the exclusions remove, so a difference that remains comes from the
-change and its stop condition needs no judgment.
+For costly checks, identify a faster diagnostic where available. Run independent
+checks concurrently when capacity allows. Exclude only unrelated changing paths
+from comparisons and name each exclusion.

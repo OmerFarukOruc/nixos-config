@@ -5,7 +5,7 @@ a third-party surface. A change inside repository code runs neither, writes `in-
 only` with the imports checked under Sources, and settles from the code.
 
 Run the docs discovery yourself, then a source check for every `docs do not settle`
-line it yields. When a brief's docs would fill much of your context, fill its
+line it yields. When delegation is available and would save substantial context, fill its
 angle-bracket inputs and send it as a subagent's whole prompt instead, and read the
 repository while it runs; each brief is self-contained, so the subagent needs no skill
 of its own.

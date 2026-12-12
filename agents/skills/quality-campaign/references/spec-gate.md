@@ -1,10 +1,10 @@
 # Spec gate
 
-An external adversarial reviewer grades the published campaign before any writer runs. Its question is "can these plans execute safely as written"; defect reality was settled in reconcile. A plan set that looks complete can still hide contradictory `Done when:` conditions, missing dependency edges, and acceptance checks that prove syntax instead of behavior. In the live trial the gate found blockers in 8 of 33 plans that three review models and a full verification pass had all missed.
+Check whether the plans can execute together. Look for contradictory completion conditions, missing dependency edges and checks that prove syntax alone.
 
 ## 1. Brief
 
-Write a self-contained brief to a file. The reviewer sees nothing else. It carries: repo, parent issue number, subissue range, planning snapshot SHA, and the readiness contract below.
+Include the repo, parent, child numbers, snapshot SHA and readiness criteria in the brief. Supply sanitized issue bodies and dependency metadata when reviewers lack tracker access.
 
 The campaign passes only when:
 
@@ -17,15 +17,15 @@ The campaign passes only when:
 7. Every behavioral change has positive and negative proof in its `Behavior:` lines.
 8. No acceptance gate rests only on line numbers, grep counts, total test counts, or manual observation where semantic automation is feasible.
 9. No issue prescribes a deliberately broken intermediate state.
-10. No issue performs unsafe deletion, live deployment, secret exposure, or cloud mutation.
+10. Each operational step names its authority, owner and recovery. Keep secrets out of issues.
 11. Persisted formats and public API contracts have explicit compatibility rules.
 12. An implementation agent can execute each issue without unstated context.
 
-Ask the reviewer for: a readiness grade per issue (BLOCKER, HIGH, MEDIUM), the finding and required correction per issue, and the minimum dependency-graph correction.
+Record readiness per issue, each finding with severity and correction, and the minimum dependency changes.
 
 ## 2. Run
 
-Run the spec-gate binding. Expect one long turn; use the binding's recovery path on a timeout.
+Apply the bindings to the combined plans. Use the criteria directly for self-review.
 
 ## 3. Triage
 
@@ -33,6 +33,6 @@ Verify every returned claim against the live issue bodies and code before acting
 
 - **Confirmed**: fix the issue body. Use anchored, scripted edits that assert on every replacement, so nothing silently misses.
 - **Refuted**: record the disproving evidence. Change nothing.
-- **Not adopted**: real but outside the contract. Record the reason; offer it as a follow-up issue.
+- **Not adopted**: outside the contract. Record the reason and handle unrelated findings separately.
 
-Then encode the confirmed dependency edges natively, remove the spurious ones, and prove the graph is acyclic. Update the parent so native metadata is the dispatch gate. Dispatch no writer while a confirmed blocker stands.
+Encode confirmed edges natively, remove spurious edges and prove the graph is acyclic. Read back the parent, labels and relations. Check minor fixes directly and repeat required review for material revisions or changed risk. Resolve blockers before dispatch.

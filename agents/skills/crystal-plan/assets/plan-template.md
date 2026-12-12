@@ -2,10 +2,10 @@
 
 # <Imperative title: what is true after this lands>
 
-Readiness: <READY | DRAFT | BLOCKED (smallest missing decision)>
+Readiness: <READY | DRAFT | BLOCKED with reason>
 Revision: 1
 Repository: <owner/repo> at `<full SHA>` on `<branch>`; local changes: <none | paths>
-Landing: <one squash PR per code slice, landed with `pr-land` | direct push for a standalone docs, config, skill, or hook change | gh-stack (why) | the shape the request, issue, or AGENTS.md names>
+Landing: <repository delivery path, verification and any explicit stopping point>
 
 ## Outcome
 
@@ -36,7 +36,7 @@ Bounds: <who uses it, who operates it, which processes write the same state at o
 | Purpose | Command (from `<config file>`) | Expected (copied from a run at the pinned SHA) |
 | --- | --- | --- |
 | Install | `<the install command a fresh worktree needs>` | exit 0 |
-| Tests | `<cmd>` | exit 0, <N> passed |
+| Tests | `<cmd>` | <selected behavior and pass condition> |
 | Gate | `<cmd>` | exit 0 |
 
 ## Slices
@@ -45,25 +45,25 @@ Bounds: <who uses it, who operates it, which processes write the same state at o
 
 Blocked by: <none | slice n>
 Commit: `<Conventional Commits subject>`
-Operator: <none | the deployment or production activation step a person runs, and its rollback>
+Operator: <none | activation step, owner and rollback>
 Touch set: `<path>`, `<path>`
 Interface: <none | produces `<signature>` | consumes `<signature>` from slice n>
 Behavior:
 
 - <An input and its output, a boundary, a failure, or an invariant. Each line can fail.>
 
-Red: `<cmd>` from `<directory>` drives <the cases>; it prints <the output the planner copied from a run at the pinned SHA; or the expected output followed by NOT RUN and the command, file, or endpoint the change adds; or BLOCKED RUN and the name of its Open decisions entry>. <Only when Omer requested a new test or the repository requires one: `<test file>::<owner test>` gains the cases, as <the message or issue that asked | `<instruction file>`, heading `<heading>`> requires.>
+Red: <caller command, working directory, observed baseline or NOT RUN / BLOCKED RUN with reason. Name any coverage gap, owner test and expected failure.>
 Change:
 
 1. Run the Install command, then `git diff --stat <pinned SHA> -- <every Current state and touch-set path>` and `git status --short -- <the same paths>`; they print no path outside the touch sets of earlier slices in this plan. <For a file another in-flight branch edits: `grep -n '<symbol>' <path>` prints the symbol.>
-2. <Add the required test cases, when Red names any, then> run `<cmd>`; it prints the Red output above. <When Red was observed on a stand-in because the behavior cannot fail at the pinned SHA, this step names the stand-in and runs on it. When Red is NOT RUN, this step runs the existing caller for the baseline, and the new command runs first after step 3.>
+2. <Run the baseline. Extend existing coverage first where useful. For each new behavioral test observe the intended failure before implementation when possible, or explain the constraint and first runnable check.>
 3. <Edit at `<path::symbol>`; what replaces what. Name the exemplar to copy.>
 
    ```<lang>
    <TARGET, as the readiness checklist defines it. Omit this fence when the edit has an exemplar.>
    ```
 
-4. Run `<the repository's full pre-PR gate on the touched files>`; it exits 0.
+4. <Run Green and affected checks. Name the expected results and evidence paths.>
 5. Commit the touch set with the Commit subject; `git status --short -- <touch set>` prints nothing.
 
 Green: `<cmd>` prints <expected output, including the test names or output lines that prove each Behavior line>
@@ -71,7 +71,7 @@ Done when: <observable condition>
 
 ## Final gate
 
-<The proof ladder from planning-guide.md, Verification design, in its order, each rung with its command and expected output, and any manual check with its owner and pass condition. Each end-to-end proof names the artifact it leaves: rerun command, captured result path, pass condition. A command that takes minutes gives its measured duration and host, and the faster command that runs after a fix to the code it covers. Name what must be green before the PR, the merge, or the deploy.>
+<Order checks and review per planning-guide.md, Verification design. Name required commands, pass conditions, artifacts, delivery boundaries and any manual check with owner and setup.>
 
 ## Stop conditions
 
@@ -79,10 +79,10 @@ Done when: <observable condition>
 - A change needs a path outside every touch set.
 - The Red run in Change step 2 prints other output than the Red line.
 - Two sections of this plan disagree, such as a Behavior line and a Change step.
-- Green or a Change step's gate still differs from its expected output after one edit to a touch-set path.
+- A failed check invalidates the contract or requires authority outside the task.
 - <This plan's own risk: the assumption that, if false, makes the plan wrong.>
 
-On a stop, change nothing more and report in this shape:
+Pause the affected step, reconcile the discrepancy and resume when resolved. Continue independent work. For an unresolved blocker report:
 
 ```text
 Stop: <the stop condition, quoted>
@@ -97,4 +97,4 @@ Evidence: <the command and its output>
 
 ## Open decisions
 
-<BLOCKED only: each decision with its options, the evidence for each, a recommendation, and who decides. A blocked run: its command, the probe and its error or the quoted rule, and who can clear it; one that Omer can clear keeps the plan BLOCKED, and one that a rule forbids does not. Otherwise "none".>
+<Each missing decision, options, evidence, recommendation and owner. For blocked checks include the probe and error or governing rule, effect on readiness and recovery. Otherwise "none".>

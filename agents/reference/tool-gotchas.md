@@ -65,7 +65,7 @@ Claude Code's Bash tool runs bash. Codex runs `zsh -lc`, and a remote login shel
 
 ## SSH
 
-- The login shell of `oruc` on nixos-rog and nixos-latitude, and of `omer` on devbox, is zsh, so `ssh <host> '...'` runs its command in zsh (core.md, Tools, has the quoting rules). Send a multi-line or glob-bearing command as `ssh <host> 'bash -s' <<'EOF'`. Put values into the script, not after `--`, because ssh joins its arguments into one string that the remote zsh splits again, so `ssh <host> bash -s -- "$value"` breaks a value with a space and runs one with a `;`.
+- The login shell of `oruc` on nixos-rog and nixos-latitude, and of `omer` on devbox, is zsh, so `ssh <host> '...'` runs its command in zsh (see Shell of Codex and SSH commands above). Send a multi-line or glob-bearing command as `ssh <host> 'bash -s' <<'EOF'`. Put values into the script, not after `--`, because ssh joins its arguments into one string that the remote zsh splits again, so `ssh <host> bash -s -- "$value"` breaks a value with a space and runs one with a `;`.
 - For a remote command longer than a line or with quotes inside quotes, write the script to a file and run it with stdin closed: `scp -q file <host>:/tmp/<name>.sh && ssh <host> 'bash /tmp/<name>.sh </dev/null; rc=$?; rm -f /tmp/<name>.sh; exit $rc'`. Write values into the file's first lines with `printf 'value=%q\n' "$value"`. The file has one quoting layer. `bash -n file` and `shellcheck file` check it before it runs, and a fix reruns the same file.
 - `ssh <host> bash -s < file` and `ssh <host> 'bash -s' <<'EOF'` feed the script on stdin, so a command in it that reads stdin, such as `ssh`, `cat`, `read`, or another `bash -s`, reads the rest of the script and the run ends there with exit 0, so a proof script can run only its first step and still report success. In a here-doc, give each such command `</dev/null`; for a script file, use the `scp` form above.
 - `data | ssh <host> bash -s <<'EOF'` runs the data as code: zsh joins a pipe and a heredoc into one stdin, pipe first, so the remote bash reads the data as script lines; a `git archive` stream, for example, runs line by line until a line in it calls `exit`. Send the data and the script in separate `ssh` calls.
@@ -88,3 +88,11 @@ Claude Code's Bash tool runs bash. Codex runs `zsh -lc`, and a remote login shel
 ## Claude Code settings
 
 - To learn whether Claude Code has a `settings.json` key or an environment variable for something, run `cc-setting KEY` (nixos-config `pkgs/agent-tools`), with the exact name or a word in it, such as `cc-setting concurrent`. For a variable the code reads outside its environment schema, such as `BASH_DEFAULT_TIMEOUT_MS`, it prints the code around the read, which often shows the default. It reads the installed binary and takes 0.06 s for a settings key, up to 1.5 s for another exact name, and about 4 s for a word as broad as `_` (measured on nixos-desktop). `grep` prints only "Binary file matches" for the 280 MiB binary, so read it through `cc-setting`.
+
+## Background jobs and shared processes
+
+Use `scratch-dir <task>` to get a session-specific directory. Keep worktrees outside temporary directories. Preserve evidence and failed logs until the cause is known or recorded. Check the session record before attributing a missing process, branch or worktree to someone else.
+
+Capture long jobs with `( command > "$log" 2>&1; ec=$?; echo "exit $ec" >> "$log"; exit $ec )` and substitute the actual command. Run in the background when supported. Use `wait-exit "$log" <seconds>` for a bounded observation of a running job. A polling timeout says nothing about the job's success. Keep a checkout unchanged while a push hook checks it. For a command that will sever its own connection use a detached tmux session with a result file.
+
+Check `ps -p <pid>` before sending a signal. Avoid broad process matches that could stop a shared proxy or a different session. Use a guarded path such as `"${d:?}"/name` for cleanup. On a host with documented passwordless sudo use `sudo -n`. For devbox follow its own Sudo instructions.

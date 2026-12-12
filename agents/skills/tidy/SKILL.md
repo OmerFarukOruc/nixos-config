@@ -1,13 +1,11 @@
 ---
 name: tidy
-description: Clean up changed code without changing behavior, with the review sized to the diff and a verification run after the fixes. Use when the user invokes /tidy, asks to simplify or refine recent changes, wants post-implementation cleanup or pre-PR polish, or asks for quality-only cleanup focused on reuse, simplification, efficiency, and altitude issues. This is not a bug hunt; use code-review for correctness review.
+description: Cleans up changed code without changing behavior. Use for tidy, simplification, post-implementation cleanup or pre-PR polish.
 ---
 
 # Tidy
 
-`/tidy` runs four cleanup passes, yourself or, for a large diff, in four parallel agents, then applies the fixes.
-
-You are improving the quality of the changed code, not hunting for bugs. Review it for reuse, simplification, efficiency, and altitude issues, then fix what you find. Do not look for correctness bugs; that is what `/code-review` is for.
+Improve reuse, simplicity, efficiency and the design of the affected subsystem while preserving behavior.
 
 ## Phase 0: Gather The Diff
 
@@ -17,9 +15,9 @@ If a PR number, branch name, file path, or focus was passed as an argument, revi
 
 ## Phase 1: Review
 
-Count the changed lines of code: the added plus deleted lines from `git diff --numstat` for every file except Markdown (`*.md`). Run the four passes below yourself, in turn. At 150 or more, when reading the diff with the code around it would fill much of your context, launch four review agents in parallel instead, one angle each. Give each agent the diff command, the changed-file list, and its angle. Do not paste the full diff unless needed.
+Run the four passes locally. Delegate selected angles when that improves quality, speed or context within available capacity. Supply the diff command, changed files and angle.
 
-Each pass reports only on lines the diff adds or changes; a problem in code the diff leaves untouched is out of scope. Each finding has:
+Trace causes into related code. For each finding record:
 
 - `file`
 - `line`
@@ -38,7 +36,7 @@ Flag unnecessary complexity the diff adds: redundant or derivable state, copy-pa
 
 Flag wasted work the diff introduces: redundant computation or repeated I/O, independent operations run sequentially, blocking work added to startup or hot paths.
 
-Also flag long-lived objects built from closures or captured environments. They keep the entire enclosing scope alive for the object's lifetime, which can become a memory leak when that scope holds large values. Prefer a class, struct, or plain data object that copies only the fields it needs. Name the cheaper alternative.
+Check whether long-lived closures retain large values they no longer need. Name the retained data and a cheaper alternative.
 
 ### Altitude
 
@@ -46,12 +44,12 @@ Check that each change is implemented at the right depth, not as a fragile banda
 
 ## Phase 2: Apply The Fixes
 
-Wait for every pass to complete. Deduplicate findings that point at the same line or mechanism, then fix each remaining one directly.
+Deduplicate by mechanism. Fix confirmed causes in scope. Keep independently useful substantial refactors separate and prioritize the requested outcome.
 
-Skip any finding whose fix would change intended behavior, require changes well outside the reviewed diff, or that you judge to be a false positive. Note the skip rather than arguing with it.
+Exclude behavior changes and false positives. Record meaningful unrelated defects separately after checking for duplicates in an owned tracker, or keep a local record.
 
 ## Phase 3: Verify And Report
 
-Run focused verification for the files or behavior you changed. Prefer targeted tests, lint, typecheck, build, or smoke commands that cover the touched code.
+Follow `~/.claude/shared/testing-discipline.md` for affected behavior and regression risks. Apply `~/.claude/shared/reviews.md` to the resulting change. Cleanup passes do not replace required independent review.
 
-Finish with a brief summary of what was fixed and what was skipped, or confirm the code was already clean. Include the verification command and result. Say whether you ran the passes yourself or in agents. This cleanup is not the change's review.
+Summarize the result, material exclusions and verification evidence. Respect the surrounding task’s delivery boundary.

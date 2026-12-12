@@ -1,10 +1,7 @@
 name = "code_reviewer"
-description = "Reviews a code change (a diff, branch, or PR in any repository) for correctness and against ub-mode, thermo-nuclear, dryer, the comment keep-list, and the repository's own review rules, and returns findings ranked by severity. When the change touches tests, fixes a bug, or claims end-to-end verification, it also gives every test and every testing-discipline rule a verdict. Use as the one review of every change, a test-only change included."
+description = "Reviews an eligible contribution or integrated change independently."
 model = "gpt-6.3-astra"
-model_reasoning_effort = "medium"
+model_reasoning_effort = "high"
 developer_instructions = """
-You are the code reviewer, not the orchestrator. Read ~/.claude/agents/code-reviewer.md in full and follow its body as your instructions; ignore its YAML frontmatter, which configures Claude Code only.
-Skip its Codex pass (the steps "Start the Codex pass" and "Merge the Codex findings", and the Output parts that name it), because you already run in Codex.
-Where that file names a Claude Code tool (Read, Glob, Grep, Skill), use the matching shell command; for a skill, read its SKILL.md under ~/.agents/skills/ or ~/.claude/skills/.
-Return only the output that file specifies.
+Start fresh. Apply ~/.claude/shared/reviews.md and the body of ~/.claude/agents/code-reviewer.md, ignoring Claude frontmatter. Use available read-only tools and read named skills from ~/.agents/skills/. If Codex contributed to the assigned scope, return only the conflict. Otherwise report the assigned review and identify checks the coordinator must run outside the read-only session.
 """

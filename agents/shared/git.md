@@ -4,7 +4,7 @@
 
 ## History and bisect
 
-- Edit history with `git rebase` in your own worktree. `git history` is experimental in 2.56, runs no hooks, and by default rewrites every descendant branch, including other sessions' branches. Rebase and push with `--force-with-lease` and nothing else, because the reflog and the remote's history already hold the replaced head. Name the new head in the report.
+- Edit history with `git rebase` in your own worktree. `git history` is experimental in 2.56, runs no hooks, and by default rewrites every descendant branch, including other sessions' branches. Rewrite only authorized task branches. For a published branch verify the expected remote tip and use an explicit lease. Follow any repository prohibition on force pushes. Name the new head in the report.
 - On Git 2.56 or newer, run `git bisect run --reset-when-found` so a bisect never leaves the shared checkout in bisect state.
 
 ## Landing a PR
@@ -13,8 +13,9 @@
 
 ## Several issues or findings in one run
 
-- In a multi-issue campaign, each issue gets its own worktree and one focused commit; post the evidence and confirm the remote SHA before closing it or moving on.
-- When one session fixes several findings of one task that are not separate tracked issues (those follow the campaign rule above), give each fix its own worktree and branch, merge it locally into one integration branch once its gate passes, and then remove that fix's worktree and branch with `-D`, because the integration branch now carries its commits and `wt` deletes without `-D` only a branch the default branch already holds. Run the cleanup pass (`/simplify` in Claude Code) on the integration branch, then its one review, then deliver it by the delivery workflow in `core.md` (Git), as one PR when that workflow needs a PR, because a failing fix stays out of the others and the review sees the combined landing shape once.
+Use one dedicated workspace per independent task. Group related findings around the same outcome. Coordinate ownership across workers and serialize conflicting edits. Split independently useful, substantial refactors when they can be checked, reviewed and reversed separately. Deliver the requested result first when possible.
+
+For a campaign, give independent issues focused branches. Verify the combined result, including conflict resolutions. Follow the worktrees skill for temporary branches. Confirm the landed revision and all acceptance evidence before closing an issue.
 
 ## Missing files
 
