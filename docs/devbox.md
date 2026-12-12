@@ -641,10 +641,11 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   report, a start that failed 3 times or found no account within 24 hours,
   or a run without a report after 120 minutes, which they stop. A run whose
   agent herdr cannot report, or whose herdr server is down, still ends at
-  those 120 minutes. A
-  finished run stops the agent and removes the worktree with `wt remove
-  --force`, which keeps uncommitted files in a `refs/wt-backup/` ref, and keeps
-  unlanded commits as the tag `archive/<branch>`. Each run's state, brief,
+  those 120 minutes. A finished run stops the agent and runs
+  `wt remove --reap --foreground --force`. Worktrunk removes the worktree
+  and keeps the local branch when its changes have not landed. It saves
+  uncommitted changes under `refs/wt-backup/` except ignored files and
+  changes inside submodules. Each run's state, brief,
   report and start log are in `~/.local/state/update-fixer/runs/<issue>-<hash>/`,
   and a failed timer run leaves the failure marker below.
 - `home.nix` also installs the agents' CLIs (`home-manager/modules/agent-cli.nix`,

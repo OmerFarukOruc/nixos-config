@@ -48,12 +48,7 @@ remove_worktree() {
   local branch=$1
   git -C "$checkout" show-ref --quiet --verify "refs/heads/$branch" || return 0
   git -C "$checkout" fetch -q origin
-  if git -C "$checkout" merge-base --is-ancestor "$branch" origin/main; then
-    wt -C "$checkout" remove --reap --foreground --force "$branch"
-  else
-    git -C "$checkout" tag -f "archive/$branch" "$branch" >/dev/null
-    wt -C "$checkout" remove --reap --foreground --force -D "$branch"
-  fi
+  wt -C "$checkout" remove --reap --foreground --force "$branch"
 }
 
 finish() {
