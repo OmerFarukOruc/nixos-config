@@ -38,7 +38,7 @@ longer applies or an input after whose move a host does not evaluate, leaves
 the run green: the run opens the issue
 `update: <item> stays where it is` with the label `update-held`, comments on it
 when the warning changes, such as a new upstream revision, and closes it once a
-run no longer holds the item back. On devbox, `update-fixer.timer` starts an agent that
+pushed move lists that item. A missing warning alone leaves it open. On devbox, `update-fixer.timer` starts an agent that
 fixes the patch of a `patch` issue, or the Nix code that reads the input of
 an `eval` issue, and lands the fix
 ([Agent runtime](devbox.md#agent-runtime)). When the run opens a new

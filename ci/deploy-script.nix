@@ -102,6 +102,24 @@ in
           script = "test ! -e /run/deploy-test-restore-fails";
         };
 
+        systemd.services.hourly-test =
+          let
+            program = lib.getExe (import ../nixosModules/upgrade-program.nix { inherit pkgs; });
+          in
+          {
+            restartIfChanged = false;
+            environment = {
+              HOST = host;
+              SESSION_USER = user;
+              RECOVERY_UNITS = "sshd.service tailscaled.service";
+              HOME = "/root";
+            };
+            serviceConfig = {
+              Type = "oneshot";
+              ExecStart = "${program} install";
+              ExecStopPost = "${program} recover";
+            };
+          };
         specialisation = lib.mapAttrs (_: configuration: { inherit configuration; }) {
           good = { };
           broken.systemd.services.sshd.preStart = lib.mkAfter "exit 1";
@@ -168,6 +186,7 @@ in
       };
 
     testScript = ''
+      target_lib = "${../scripts/lib/deploy-target.sh}"
       deploy_sh = "${../deploy.sh}"
       USER = "${user}"
       HOST = "${host}"

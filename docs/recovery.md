@@ -39,6 +39,19 @@ it changes the system profile, and resumes it once `main` holds a fix. The mask 
 reboot. A missed run can start as soon as you resume the timer. [Updater](workstations.md#updater) has the pause, the wait for a
 running install, and the resume.
 
+An interrupted hourly transaction leaves `transaction` or `committing`
+in `/var/lib/nixos-upgrade`. Even `upgrade` waits for operator recovery.
+Pause the timer and inspect `phase`, `failed-phase`, `transaction` and the
+unit journal. The transaction lists the invocation, previous active system,
+candidate and previous profile. A remaining `committing` means the boot
+entries may disagree with the profile. Check the ESP before rebooting.
+Use the appropriate restore below. The GC root
+`/nix/var/nix/gcroots/upgrade-healthy` can still point to a usable closure
+after profile cleanup. It does not guarantee that a boot entry exists.
+After verifying the active system, access and boot default, archive both
+markers outside this directory before resuming the timer. A system that
+does not reach userspace still needs the boot menu or provider console.
+
 ## Roll back a running host
 
 1. Pause `nixos-upgrade.timer` on the host and wait for a running install to

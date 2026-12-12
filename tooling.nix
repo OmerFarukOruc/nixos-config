@@ -116,6 +116,7 @@ in
           options = [ "scripts/check-exit-codes.sh" ];
           includes = [
             "deploy.sh"
+            "scripts/lib/deploy-target.sh"
             "docs/deploy.md"
           ];
         };

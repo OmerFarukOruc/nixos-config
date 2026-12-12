@@ -80,6 +80,21 @@ public_text() {
 
 classify() {
   local log build_log
+  phase=unknown
+  outcome=unknown
+  if [[ -s $state/phase ]]; then outcome=$(<"$state/phase"); fi
+  phase=$outcome
+  if [[ -s $state/failed-phase ]]; then phase=$(<"$state/failed-phase"); fi
+  case $phase in
+    activation | boot | health | preflight | recovery-required)
+      step=switch
+      what=$phase
+      drv=
+      details="No failed units recorded. Check the host journal."
+      if [[ -s $state/failed-units ]]; then details=$(public_text <"$state/failed-units"); fi
+      return
+      ;;
+  esac
   log=$(journalctl -u nixos-upgrade "_SYSTEMD_INVOCATION_ID=${MONITOR_INVOCATION_ID:-}" -o cat --no-pager 2>/dev/null || true)
   drv=$(grep -o -m 1 -E "error: (builder for|Cannot build) '/nix/store/[^']*\.drv'" <<<"$log" | grep -o "/nix/store/[^']*" || true)
   [[ -z $drv || $(private_filter <<<"$drv") == "$drv" ]] || drv=''
@@ -134,11 +149,13 @@ failure_body() {
   [[ $step != switch ]] || heading='Switch diagnostics (failed units may predate this attempt)'
   cat <<EOF
 ## What failed
-$host could not install \`main\` at $candidate ($(date -u '+%F %H:%M UTC')). The hourly installer tries again when \`main\` moves.
+$host could not install \`main\` at $candidate ($(date -u '+%F %H:%M UTC')). Check for a recovery hold before retrying.
 
 | Host | $host |
 | --- | --- |
-| Failed step | $step |
+| Failed step | $step ($phase) |
+| Last recorded phase | $outcome |
+| Failure group | $fingerprint |
 | Failed package | ${drv:-none named} |
 | Last recorded install | ${good:-unknown} |
 | Failed revision | $candidate |
@@ -208,6 +225,7 @@ enqueue() {
     good=$(revision_of)
     recorded=$(sed -n 's/^system=//p' "$state/installed" 2>/dev/null || true)
     classify
+    fingerprint=$(printf '%s\n' "$phase" "${drv:-$details}" | sed -E 's|/nix/store/[a-z0-9]{32}-||g' | sha256sum | cut -c1-16)
     title="$host: hourly install fails at ${candidate:0:12} ($what)"
     title=${title:0:240}
     body=$(failure_body "$candidate" "$good")

@@ -8,7 +8,7 @@ set -euo pipefail
 
 state=/var/lib/nixos-upgrade
 
-if [[ ${MONITOR_SERVICE_RESULT:-} == signal ]]; then
+if [[ ${MONITOR_SERVICE_RESULT:-} == signal && ! -e $state/transaction ]]; then
   echo "nixos-upgrade was stopped by a signal, so main is not recorded as failed"
   exit 0
 fi
@@ -18,11 +18,15 @@ if [[ ! -f $state/candidate ]]; then
 fi
 candidate=$(<"$state/candidate")
 
+phase=unknown
+if [[ -s $state/phase ]]; then phase=$(<"$state/phase"); fi
+printf '%s %s failed-%s %s\n' "$(date +%s)" "$candidate" "$phase" "${MONITOR_INVOCATION_ID:-unknown}" >>"$state/events"
+
 marked() {
   [[ -f $state/$1 && $(<"$state/$1") == "$candidate" ]]
 }
 
-if ! marked failed && ! marked retry; then
+if [[ ! -e $state/transaction ]] && ! marked failed && ! marked retry; then
   echo "$candidate" >"$state/retry"
   echo "Installing main at ${candidate:0:12} failed once, so the next hourly run tries it again before it is marked as failed"
   exit 0
@@ -34,7 +38,14 @@ if [[ -n ${INSTALL_REPORT:-} ]] && ! timeout 120 "$INSTALL_REPORT" failed; then
   message="could not queue the failure report. See journalctl -u nixos-upgrade-failed."
 else
   echo "$candidate" >"$state/failed"
-  message="will retry when main moves."
+  if [[ -e $state/transaction ]]; then
+    message="needs operator recovery before it can retry."
+  else
+    if [[ -s $state/target ]]; then
+      printf '%s %s\n' "$(date +%s)" "$(<"$state/target")" >"$state/rejected"
+    fi
+    message="will retry a changed system or probe again in six hours."
+  fi
 fi
 echo "Installing main at ${candidate:0:12} failed again. The installer $message"
 

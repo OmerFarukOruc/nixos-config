@@ -24,13 +24,22 @@ fetches `main` into `/var/lib/nixos-upgrade/repo.git` over git, which needs no
 GitHub token. The fetch runs git's automatic maintenance of that repository
 before it exits (`maintenance.autoDetach=false`), because a detached
 maintenance process outlives the check and systemd logs it as a left-over
-process when the next step starts. The service then runs
-`nixos-rebuild switch --refresh --flake git+file:///var/lib/nixos-upgrade/repo.git`,
-which builds this host's system from that `main` and switches to it. It never
-reboots a PC; devbox reboots at night for a new kernel
-([Deploy to a server](deploy.md#deploy-to-a-server)). It has none of `deploy.sh`'s rollback timer, session check or SSH
-check. On devbox, which reboots for a new kernel, the service runs
-`nixos-rebuild boot` first and switches only when the kernel stays the same.
+process when the next step starts. The timer waits for a successful `validate.yml` run on
+the exact SHA. The host caches the last validated SHA in `eligible`. The
+workflow checks pushes, and checks the default branch after the update
+workflow because a push with its repository token does not start push jobs.
+This gate trusts the repository workflow and anyone who can edit it.
+
+`scripts/upgrade-lifecycle.sh` builds that pinned revision. It shares
+preflight, test activation, session checks and boot installation with
+`deploy.sh` through `scripts/lib/deploy-target.sh`. During a 420-second
+trial it checks access services and repeats working baseline probes for
+local SSH, Tailscale, Secret Service, the collector, rendering devices and
+NVIDIA enumeration. Only the manual deploy checks SSH from outside.
+An unsuccessful trial triggers a local restore in `ExecStopPost`. A failed
+restore or interrupted boot write blocks the next attempt. See
+[Recovery](recovery.md). PCs never reboot automatically. Devbox stages
+changed boot files for its [night window](deploy.md#deploy-to-a-server).
 A successful run whose running system is the boot default writes the system
 and the commit to
 `/var/lib/nixos-upgrade/installed`, which `scripts/lib/running-revision.sh`
@@ -51,7 +60,7 @@ The service skips a run, without a failure, when:
 - the host runs a `test` deploy, a deploy from a dirty tree, or a commit that
   `main` lacks, such as a branch deployed for a proof, so the hour does not
   undo it;
-- this `main` is marked as failed (below); the next `main` runs again;
+- this revision has failed twice within six hours or awaits validation;
 - MemAvailable is below 10 GiB, because an evaluation of `main` took 6.9 GiB
   (journal, 2026-10-23) and two at once filled swap on 2026-10-31.
 
@@ -62,7 +71,7 @@ a command every host has). It starts `nixos-upgrade.service`, prints its log
 while it runs and exits with the run's status, or 1 when the run skipped. A
 switch that re-executes systemd makes `systemctl start` print "D-Bus
 connection terminated while waiting for jobs."; `upgrade` then takes the run's
-result from the journal. Its run ignores the last three skip reasons above. From nixos-desktop:
+result from the journal. Its run ignores the last three skip reasons above, including validation. A recovery hold always applies. From nixos-desktop:
 
 ```sh
 ssh -t nixos-rog upgrade
@@ -118,17 +127,33 @@ an update changes its derivation.
 
 ## Failures and notifications
 
-A run that fails, such as a build that fails on this host, leaves the host on
-the system it runs, and `nixos-upgrade-failed.service`
+Run `scripts/upgrade-dashboard.sh` on a workstation for the latest recorded
+event, completed installs (including staged boots), rollbacks, skips, last
+successful duration in seconds, event age in minutes and pending reports.
+It returns nonzero for unreadable hosts, holds, disabled timers, stale events
+or delivery delayed over 30 minutes. The desktop user timer checks devbox
+every 15 minutes and notifies once after two consecutive failures. This
+depends on a working desktop session. An offline laptop can be expected.
+
+`/var/lib/nixos-upgrade/events` records epoch seconds, revision, phase and
+systemd invocation ID. Follow a failure with
+`sudo journalctl _SYSTEMD_INVOCATION_ID=<id>` and inspect `failed-units`
+before the next attempt. Failure groups are hints for comparing hosts.
+The last verified closure remains rooted at
+`/nix/var/nix/gcroots/upgrade-healthy`. A successful activation with older
+boot files stays at `awaiting-reboot` until a matching run passes.
+
+On failure, `nixos-upgrade-failed.service`
 (`scripts/upgrade-failed.sh`) handles the failure. A build can fail from load
 alone, such as a test that waits 5 seconds for its daemon while the host swaps
 (nixos-desktop's `power-profiles-daemon` build in `journalctl -u nixos-upgrade`
 on 2026-11-28, which built on the idle host). So the first failure of a `main`
 only records it in `/var/lib/nixos-upgrade/retry`, and the next hourly run
 tries it again. When that `main` fails a second time, the service marks it as
-failed in `/var/lib/nixos-upgrade/failed`, so the hourly runs skip it until
-`main` moves, and shows a critical "Update failed" popup through
-systembus-notify, which `nixosModules/monitoring.nix` turns on. The first
+failed in `/var/lib/nixos-upgrade/failed`, records the candidate output in `rejected` when known, and shows a critical "Update failed" popup through
+systembus-notify. An unchanged output is deferred for six hours even if
+`main` moves. A new output is eligible immediately. The module that enables
+systembus-notify is `nixosModules/monitoring.nix`. The first
 `error:` line is in `journalctl -u nixos-upgrade`. `upgrade` tries that `main`
 again, and a failure of that run reports at once. A run that a signal stopped,
 such as a shutdown, or that failed before it chose a `main`, records nothing.
@@ -138,7 +163,7 @@ On nixos-desktop a run also fails when it cannot sign Limine for Secure Boot;
 On a host that imports `nixosModules/install-reports.nix` (nixos-desktop,
 nixos-rog, nixos-latitude and devbox), which sets `oruc.autoUpgrade.issueReports` and
 decrypts the App's secrets, the same service also runs `install-report failed`
-(`scripts/install-report.sh`) after that second failure. It keeps one open
+(`scripts/install-report.sh`) after that second failure or immediately for a failed restore. It keeps one open
 GitHub issue per host, with the labels `install-failed` and `host:<host>`,
 posted by the GitHub App `nixos-config-hosts` and assigned to the repository's owner. Omer does not
 watch the repository, so the assignment is what makes GitHub notify him; it never notifies a person

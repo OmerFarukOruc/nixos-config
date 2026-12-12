@@ -13,10 +13,22 @@ let
     lower = "03:00";
     upper = "07:00";
   };
+  observer = config.networking.hostName == "nixos-desktop";
+  dashboard = pkgs.writeShellApplication {
+    name = "upgrade-dashboard";
+    runtimeInputs = with pkgs; [
+      coreutils
+      inetutils
+      openssh
+    ];
+    text = builtins.readFile ../scripts/upgrade-dashboard.sh;
+  };
+  lifecycle = lib.getExe (import ./upgrade-program.nix { inherit pkgs; });
   condition = pkgs.writeShellApplication {
     name = "nixos-upgrade-condition";
     runtimeInputs = with pkgs; [
       coreutils
+      curl
       gawk
       gitMinimal
       gnugrep
@@ -57,12 +69,15 @@ let
   runReport = mode: ''
     ${pkgs.coreutils}/bin/timeout 120 ${lib.getExe report} ${mode} || echo "install-report: could not queue the install, retrying on the next install"
   '';
-  reportEnvironment = {
+  hostEnvironment = {
     HOST = config.networking.hostName;
     SSH_LOGIN = "${config.oruc.machine.user}@${config.networking.hostName}";
     RECOVERY_UNITS =
       "tailscaled.service" + lib.optionalString config.services.openssh.enable " sshd.service";
     REBOOTS = lib.boolToString cfg.reboot;
+    SESSION_USER = config.oruc.machine.user;
+  };
+  reportEnvironment = hostEnvironment // {
     APP_ID_FILE = config.sops.secrets.install-reports-app-id.path;
     KEY_FILE = config.sops.secrets.install-reports-key.path;
     VALUES_FILE = config.sops.secrets.agents-private-values.path;
@@ -104,39 +119,76 @@ in
 
     systemd.services.nixos-upgrade = {
       unitConfig.ConditionACPower = true;
+      script = lib.mkForce ''
+        ${lib.optionalString cfg.reboot ''
+          lower="${rebootWindow.lower}"
+          upper="${rebootWindow.upper}"
+          export REBOOT_WINDOW_LOWER=$lower REBOOT_WINDOW_UPPER=$upper
+        ''}
+        exec ${lifecycle} install
+      '';
       onFailure = [ "nixos-upgrade-failed.service" ];
-      environment = {
-        REPOSITORY = "https://github.com/OmerFarukOruc/nixos-config.git";
-        DEPLOY_HOME = config.users.users.${deployUser}.home;
-        RUNNING_REVISION_LIB = "${../scripts/lib/running-revision.sh}";
-      }
-      // lib.optionalAttrs cfg.reboot {
-        REBOOT_WINDOW_LOWER = rebootWindow.lower;
-        REBOOT_WINDOW_UPPER = rebootWindow.upper;
-        AGENTS_USER = config.oruc.machine.user;
-        AGENTS_HOME = config.users.users.${config.oruc.machine.user}.home;
-      }
-      // lib.optionalAttrs cfg.issueReports reportEnvironment;
+      environment =
+        hostEnvironment
+        // {
+          REPOSITORY = "https://github.com/OmerFarukOruc/nixos-config.git";
+          DEPLOY_HOME = config.users.users.${deployUser}.home;
+          RUNNING_REVISION_LIB = "${../scripts/lib/running-revision.sh}";
+        }
+        // lib.optionalAttrs cfg.reboot {
+          AGENTS_USER = config.oruc.machine.user;
+          AGENTS_HOME = config.users.users.${config.oruc.machine.user}.home;
+        }
+        // lib.optionalAttrs cfg.issueReports reportEnvironment;
       serviceConfig = {
         StateDirectory = "nixos-upgrade";
         SyslogIdentifier = "nixos-upgrade";
         TimeoutStartSec = "3h";
         MemoryHigh = "12G";
         ExecCondition = lib.getExe condition;
+        TimeoutStopSec = "5min";
+        ExecStopPost = "${lifecycle} recover";
         ExecStartPost = pkgs.writeShellScript "nixos-upgrade-installed" (
           ''
             set -eu
+            if [[ $(<${state}/phase) == deferred ]]; then exit 0; fi
             running=$(${pkgs.coreutils}/bin/readlink -f /run/current-system)
-            if [[ $running == "$(${pkgs.coreutils}/bin/readlink -f /nix/var/nix/profiles/system)" ]]; then
+            if [[ $running -ef ${state}/built && $running == "$(${pkgs.coreutils}/bin/readlink -f /nix/var/nix/profiles/system)" ]]; then
               printf 'system=%s\nrevision=%s\n' "$running" "$(<${state}/candidate)" >${state}/installed.new
               ${pkgs.coreutils}/bin/mv ${state}/installed.new ${state}/installed
           ''
           + lib.optionalString cfg.issueReports (runReport "installed")
           + ''
             fi
-            ${pkgs.coreutils}/bin/rm -f ${state}/failed ${state}/retry
+            ${pkgs.coreutils}/bin/rm -f ${state}/failed ${state}/retry ${state}/rejected
           ''
         );
+      };
+    };
+
+    systemd.user.timers.upgrade-observer = lib.mkIf observer {
+      wantedBy = [ "timers.target" ];
+      timerConfig.OnCalendar = "*:0/15";
+    };
+    systemd.user.services.upgrade-observer = lib.mkIf observer {
+      description = "Check devbox from the desktop";
+      unitConfig.ConditionUser = config.oruc.machine.user;
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = pkgs.writeShellScript "observe-devbox" ''
+          set -eu
+          marker="$XDG_RUNTIME_DIR/upgrade-observer"
+          if ${lib.getExe dashboard} --watch-devbox; then
+            ${pkgs.coreutils}/bin/rm -f "$marker"
+          elif [[ -f $marker ]]; then
+            if [[ ! -s $marker ]]; then
+              ${pkgs.libnotify}/bin/notify-send -u critical "Check devbox" "Two upgrade checks failed. See journalctl --user -u upgrade-observer."
+              echo notified > "$marker"
+            fi
+          else
+            : > "$marker"
+          fi
+        '';
       };
     };
 

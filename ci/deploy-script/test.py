@@ -68,11 +68,13 @@ machine.succeed(
     f" && openssl req -new -x509 -newkey rsa:2048 -nodes -sha256 -days 2 -subj '/CN=deploy-script/'"
     f" -keyout {signing_key} -out {signing_certificate}"
 )
+machine.copy_from_host(target_lib, "/tmp/deploy-target.sh")
 machine.copy_from_host(deploy_sh, "/tmp/deploy.sh")
 as_user(
     f"mkdir {checkout} && cd {checkout} && git init -q -b main"
     " && git config --global user.name test && git config --global user.email test@example.invalid"
     " && install -m 0755 /tmp/deploy.sh deploy.sh"
+    " && install -Dm0644 /tmp/deploy-target.sh scripts/lib/deploy-target.sh"
     " && echo '{\"nodes\":{\"root\":{}},\"root\":\"root\",\"version\":7}' > flake.lock"
     " && echo first > notes.txt"
     " && mkdir sub && echo inside > sub/file && ln -s sub link"
@@ -91,6 +93,47 @@ machine.succeed(f"grep -qx 'system={systems['good']}' \"$(readlink -f {state}/cu
 machine.succeed("test -s /boot/limine/limine.conf")
 assert loader_is_signed(), "the install of the good system left Limine unsigned"
 
+upgrade = "/var/lib/nixos-upgrade"
+machine.succeed(f"mkdir -p {upgrade} && git init -q --bare -b main {upgrade}/repo.git")
+
+
+def hourly(name, success=False, hold=False):
+    publish(name)
+    machine.succeed(f"git -C {upgrade}/repo.git -c safe.directory={checkout}/.git fetch {checkout} +main:main")
+    machine.succeed(f"git -C {upgrade}/repo.git rev-parse main > {upgrade}/candidate")
+    status, _ = machine.execute("systemctl start hourly-test.service")
+    print(machine.succeed("journalctl -u hourly-test.service -n 18 -o cat"))
+    assert (status == 0) == success, f"unexpected hourly result for {name}"
+    assert_on_good(f"hourly {name}")
+    if hold:
+        machine.succeed(f"test -s {upgrade}/transaction && grep -qx recovery-required {upgrade}/phase")
+    else:
+        machine.fail(f"test -e {upgrade}/transaction")
+
+
+print("phase: hourly candidate fails during activation")
+hourly("broken")
+machine.succeed(f"grep -qx rolled-back {upgrade}/phase")
+print("phase: hourly boot installation fails")
+hourly("bootfail")
+machine.succeed(f"grep -qx rolled-back {upgrade}/phase")
+print("phase: hourly session regression")
+hourly("session")
+machine.succeed(f"grep -qx health {upgrade}/failed-phase")
+machine.succeed(f"systemctl --user -M {USER}@ restart session-test.service ignored-test.service")
+print("phase: hourly failed rollback")
+machine.succeed("touch /run/deploy-test-restore-fails")
+hourly("restorefail", hold=True)
+machine.succeed("unlink /run/deploy-test-restore-fails && systemctl start restore-blocker.service")
+machine.succeed(f"unlink {upgrade}/transaction")
+print("phase: hourly replacement")
+hourly("good", success=True)
+
+print("phase: shutdown already scheduled")
+machine.succeed("shutdown -r +30")
+status, out = deploy("test")
+machine.succeed("shutdown -c")
+assert status == 77 and "scheduled shutdown" in out
 print("phase: another deploy holds the lock")
 held = f"flock {state}/deploy.lock sh -c 'cd {checkout} && ./deploy.sh {HOST} test'"
 status, out = machine.execute(f"runuser -l {USER} -c {shlex.quote(held)} 2>&1")
@@ -151,7 +194,7 @@ publish("bootfail")
 status, out = deploy("switch")
 assert status == 73, f"a failed boot entry install gave exit {status}, not 73"
 assert f"The boot default is {systems['good']} again." in out
-assert running() == systems["bootfail"], "the candidate does not keep running"
+assert_on_good("boot entry failure")
 assert boot_default() == systems["good"], "the good system is not the boot default again"
 links = machine.succeed(f"for l in {profile}-*-link; do readlink -f $l; done").split()
 assert systems["bootfail"] not in links, "the failed generation stays in the system profile"
@@ -169,6 +212,7 @@ assert f"{loader} carries no signature" in out
 assert f"The boot default is {systems['good']} again." in out
 assert boot_default() == systems["good"], "the good system is not the boot default again"
 assert loader_is_signed(), "the restore left Limine unsigned"
+assert_on_good("unsigned boot loader")
 publish("good")
 status, out = deploy("switch")
 assert status == 0, "the deploy back to the good system failed"

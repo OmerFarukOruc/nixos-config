@@ -433,51 +433,29 @@ because omer's sudo needs a password; run it there as root, or from
 nixos-desktop or nixos-rog. It refuses a shallow checkout, because its ancestry
 checks need the history of `main`.
 
-**The reboot.** With `allowReboot`, NixOS's upgrade service runs
-`nixos-rebuild boot` instead of `switch`. When the new system has the same
-kernel, initrd and kernel modules as `/run/booted-system`, it then runs
-`switch`. When they differ, it schedules a reboot in one minute, but only
-between 00:00 and 04:00 UTC (`rebootWindow`, which NixOS compares with the
-local time, so the module writes 03:00 to 07:00 Europe/Istanbul, and an
-assertion fails the build when the time zone changes). The window holds about
-four hourly runs, so one skipped or failed run does not hold the reboot back a
-day, while running work can hold it back two nights (What a reboot cuts off,
-below). Outside that window the new system waits as the boot default, and the host
-keeps running the old one, with none of the new `main` switched in, until the
-next run inside the window reboots it. The run still ends successfully, so the
-unit stays green while the host waits, and `upgrade` exits 0 after "Outside of
-configured reboot window, skipping." without switching anything. `/var/lib/nixos-upgrade/installed` is written only when
-the running system is the boot default, so `scripts/affected-hosts.sh --running`
-shows the host as behind while it waits. A `./deploy.sh devbox switch` in that
-time switches to its own build and leaves the reboot to the next window. A
-deploy that starts within the minute before the scheduled reboot can be cut
-short, because the reboot takes no deploy lock; the host then boots the boot
-default, the new `main`.
+**The reboot.** Devbox stages a system with a different kernel, initrd or kernel
+modules as the boot default. The current system stays active. The hourly
+installer records `awaiting-reboot` and exits successfully. A later run
+verifies the running system against the booted files. A matching build takes
+the usual test activation and health checks before committing boot entries.
+Only devbox schedules a reboot, between 03:00 and 07:00 Europe/Istanbul.
+A scheduled shutdown blocks a new manual deploy.
 
-**What a reboot cuts off.** While the host does not run the newest `main`,
-each run inside the window first lists what a reboot at that moment would cut
-off (`scripts/upgrade-condition.sh`): each herdr agent of the machine's user
+**What a reboot cuts off.** After building and staging the boot entries,
+`scripts/lib/upgrade-reboot.sh` checks for work inside the window. It lists
+each herdr agent of the machine's user
 that is `working` or `blocked`, each Claude, Codex or opencode process with
 a shell child (a running shell command or background task), each user service
 in `activating` (a running oneshot such as `statuslantern-nightly`, not one
 waiting to restart) that still is 10 s later, so the minute's
 `claude-tools-limit-switch` scan drops out, and each `block` or
 `block-weak` shutdown inhibitor lock. A probe that fails or takes more than
-10 s is named after `Not checked:` and holds nothing back. When the list is
-not empty, the run skips with a `reboot-check: postpones the reboot` line
-before it builds anything, and the night's date goes into
-`/var/lib/nixos-upgrade/postponed-nights`; a later run of the same window
-that finds the list empty installs and reboots. After 2 nights with a
-postponed run, running work no longer holds back the first run of a later
-night that gets this far, and that run logs what it cuts off. The other skips
-of the run (the deploy lock, `/boot` space, memory, a failed `main`) still
-apply first. A run that goes ahead, or finds the newest `main` installed,
-deletes the file, and a file the run cannot write or delete fails the unit.
-`upgrade` by hand never postpones. The list shows the state when the run
-starts, before the build: a build took at most 646 s in 162 runs from
-2026-11-17 to 2026-12-01, so a run that starts before the window ends before
-it, and work that starts during the build of a run that found nothing is cut
-off. A postponement shows only in
+10 s defers reboot, including on a manual run. Detected work postpones
+automatic reboots for up to two distinct nights, tracked in
+`/var/lib/nixos-upgrade/postponed-nights`. A manual run or the third night
+can proceed with known work. The installer checks the time again before
+scheduling shutdown one minute ahead. Work begun in that last minute may
+still be interrupted. See
 `journalctl -u nixos-upgrade -g reboot-check` and as `behind` in
 `scripts/affected-hosts.sh --running`. From 2026-11-25 to 2026-12-01, with a
 single probe and no 10 s second look, the first run in the window found work
@@ -657,16 +635,15 @@ When a step after the build fails, the deploy acts as follows:
   deploy.
 - **Installing the boot entries fails**, or a boot loader that the candidate
   names as signed does not verify after the install. The deploy tries to set
-  the system profile and boot entries back to the previous generation and
-  exits 73. Its output says whether that worked: "The boot default is
-  `<system>` again", or which step failed. On a `secureBoot` host, check both
+  the profile and boot entries back to the previous generation. After
+  `switch` it also restores the previously running system. Exit 73 means
+  these steps succeeded. Exit 82 means a restore failed. On a `secureBoot` host, check both
   copies of Limine before a reboot ([Secure Boot](recovery.md#secure-boot)).
 - **The boot entry install returns no result**, for example because the SSH
   connection dropped. The deploy reconnects and polls for the exit status that
   the install unit records in `/run/deploy-boot.status`, until 300 seconds
   after it started the install. When no status arrives in time, or the unit ended without one, it
-  exits 76. After `switch` the candidate then runs with no rollback timer
-  armed, and `journalctl -u deploy-boot.service` on the target shows how far
+  exits 76. Check the running system. No rollback timer is armed, and `journalctl -u deploy-boot.service` on the target shows how far
   the install got.
 
 For `switch`, the candidate becomes the boot default only after it passes the
@@ -691,15 +668,16 @@ such as 1.
 | 70 | A rollback timer from an earlier deploy is still pending. | System unchanged; the candidate release stays. |
 | 71 | The deploy could not arm the rollback timer. | Nothing activated. |
 | 72 | The rollback ran before the deploy stopped the rollback timer. | The rollback timer's restore ran; `/run/deploy-rollback.status` holds its status. Boot default unchanged. |
-| 73 | Installing the boot entries failed, or a boot loader that the candidate names as signed did not verify after the install. | System profile and boot entries set back to the previous generation, unless the output names a restore step that failed. After `switch`, the candidate still runs and no rollback timer is armed. |
+| 73 | The boot entry installation or signature check failed. | Previous default restored. After `switch`, previous running system restored too. |
 | 74 | The ESP lacks room for the new kernels and initrds plus 1 GiB. | ESP untouched. |
 | 75 | A recorded user service failed, waits to restart, or could not be queried. | Previous system restored, unless the output says `THE ROLLBACK FAILED`. |
-| 76 | The boot entry install reported no result, after a dropped connection or a unit that ended without one. | Unknown: the system profile and boot default point at the candidate or the previous system. After `switch`, the candidate runs and no rollback timer is armed. |
+| 76 | The boot entry install reported no result, after a dropped connection or a unit that ended without one. | Unknown: the system profile and boot default point at the candidate or the previous system. Verify the running system. No rollback timer is armed. |
 | 77 | Another deploy holds the lock on the host, or `nixos-upgrade.service` is installing main there. | Unchanged, or, when the lock was lost during activation, the candidate until the rollback timer restores the previous system, at most 420 seconds after the deploy armed it. |
 | 78 | A running or boot-default release holds files that this checkout lacks. | Unchanged. |
 | 79 | `/boot` is not mounted. | Unchanged. |
 | 80 | The candidate's units hold an ordering cycle, so the next boot would not finish. | Unchanged. |
 | 81 | The firmware enforces Secure Boot, the running or boot-default system signs Limine, and the candidate does not. | Unchanged. |
+| 82 | A restore after a boot entry failure failed. | Check the active system, profile and boot entries before rebooting. |
 
 ## Test deploy.sh in a VM
 

@@ -60,6 +60,13 @@ if ((${#agents[@]})); then
   fi
 fi
 
+# Check the actual activation and rollback paths when their implementation changes.
+if $scan && [[ -n $base ]] && ! git diff --quiet "$base" "$head" -- deploy.sh ci/deploy-script{.nix,/} \
+  nixosModules/{auto-upgrade,upgrade-program}.nix scripts/lib/{deploy-target,upgrade-reboot}.sh scripts/upgrade-*.sh; then
+  scripts/build.sh .#checks.x86_64-linux.deploy-script
+  bash scripts/test-install-report.sh
+fi
+
 if command -v heavy >/dev/null; then
   exec heavy ci/checks.sh
 fi

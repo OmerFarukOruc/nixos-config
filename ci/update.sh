@@ -327,11 +327,11 @@ held_issues() {
   while IFS=$'\t' read -r number title; do
     item=${title#update: }
     item=${item% stays where it is}
+    [[ $title == "update: $item stays where it is" && $head != "$base" ]] || continue
+    item_known "$item" || continue
     [[ -z ${held[$item]:-} ]] || continue
     if awk -v item="$item" '$2 == item":" || $2 == item { found = 1 } END { exit !found }' "$logs/moved"; then
       gh issue close "$number" --comment "\`$item\` moved in $(git rev-parse --short "$head")." >/dev/null || return
-    else
-      gh issue close "$number" --comment "The \`update\` workflow no longer holds \`$item\` back${run_url:+ ($run_url)}." >/dev/null || return
     fi
   done < <(gh issue list --state open --label update-held --limit 100 --json number,title --jq '.[] | "\(.number)\t\(.title)"')
 }
@@ -361,8 +361,8 @@ stalled_issue() {
 # report_issues: keeps one update-held issue open per app or input that the run
 # holds back and one update-stalled issue while a move stays out of main, each
 # assigned to the repository's owner, because GitHub notifies an assignee even
-# when the owner does not watch the repository. An issue closes once a run no
-# longer reports its item or failure. A run whose apps or inputs could not be
+# when the owner does not watch the repository. A held issue closes only with a recorded move
+# that reached main. A run whose apps or inputs could not be
 # prepared leaves the update-held issues alone, and a run whose push lost to a
 # moving main leaves every issue alone.
 report_issues() {

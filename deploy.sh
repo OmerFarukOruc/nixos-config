@@ -33,6 +33,8 @@ fi
 host=$1
 action=${2:-switch}
 repo_dir=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=/dev/null
+. "$repo_dir/scripts/lib/deploy-target.sh"
 ssh_opts=(-o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3)
 deployer=$(</proc/sys/kernel/hostname)
 local_target=false
@@ -198,6 +200,11 @@ exec 9>>"$state_dir/deploy.lock"
 if ! flock -n 9; then
   echo busy
   cat -- "$state_dir/deploy.owner" 2>/dev/null || true
+  exit 0
+fi
+if [[ -e /run/systemd/shutdown/scheduled ]]; then
+  echo busy
+  echo "a scheduled shutdown"
   exit 0
 fi
 case $(systemctl show -p ActiveState --value nixos-upgrade.service) in
@@ -446,44 +453,18 @@ REMOTE
 }
 
 session_services() {
-  on_target <<'REMOTE'
-set -euo pipefail
-export XDG_RUNTIME_DIR=/run/user/$(id -u)
-[[ -S $XDG_RUNTIME_DIR/bus ]] || exit 0
-ignore=()
-[[ ! -r /etc/nixos-config-deploy/session-ignore ]] || mapfile -t ignore </etc/nixos-config-deploy/session-ignore
-listing=$(systemctl --user list-units --type=service --state=running --plain --no-legend |
-  awk '$1 !~ /^(app|run|dbus)-/ { print $1 }' |
-  while read -r unit; do
-    for glob in "${ignore[@]}"; do
-      # shellcheck disable=SC2053
-      [[ $unit == $glob ]] && continue 2
-    done
-    printf '%s\n' "$unit"
-  done)
-[[ -n $listing ]] || exit 0
-mapfile -t units <<<"$listing"
-systemctl --user show -p Id -p TriggeredBy -- "${units[@]}" |
-  awk -F= '$1 == "Id" { id = $2 } $1 == "TriggeredBy" && $2 == "" { print id }'
-REMOTE
+  {
+    declare -f snapshot_session
+    printf '%s\n' 'snapshot_session "$@"'
+  } | on_target
 }
 
 check_session() {
   (($#)) || return 0
-  on_target "$@" <<'REMOTE'
-set -uo pipefail
-export XDG_RUNTIME_DIR=/run/user/$(id -u)
-sleep 20
-broken=$(systemctl --user show -p Id -p ActiveState -p SubState -- "$@" | awk -F= '
-  $1 == "Id" { id = $2 } $1 == "ActiveState" { state = $2 }
-  $1 == "SubState" && (state == "failed" || $2 == "auto-restart") { print id }') || {
-  printf '%s\n' 'Could not query the session services after the switch.' >&2
-  exit 1
-}
-[[ -z $broken ]] && exit 0
-printf 'These session services broke after the switch: %s\n' "${broken//$'\n'/ }" >&2
-exit 1
-REMOTE
+  {
+    declare -f verify_session
+    printf '%s\n' 'verify_session "$@"'
+  } | on_target "$@"
 }
 
 new_system=
@@ -494,7 +475,9 @@ build_candidate() {
   previous_system=$(target_system) || return $?
   local output
   output=$(
-    on_target "$host" "$release_relative" "$action" <<'REMOTE'
+    {
+      declare -f check_candidate check_esp_space
+      cat <<'REMOTE'
 set -euo pipefail
 
 host=$1
@@ -517,61 +500,10 @@ if command -v dix >/dev/null; then
   fi
 fi
 
-signer=sw/bin/sign-installed-limine
-secure_boot=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
-if [[ $action != test && ! -e $new/$signer && -e /sys/firmware/efi ]] &&
-  [[ -e /run/current-system/$signer || -e /nix/var/nix/profiles/system/$signer ]] &&
-  { ! enforced=$(od -An -tx1 "$secure_boot" 2>/dev/null | tr -d ' \n') || [[ ${enforced:8} != 00 ]]; }; then
-  printf '%s\n' "The firmware of $host enforces Secure Boot, and the new system does not sign Limine, so the firmware would refuse the boot loader it installs." \
-    'Nothing on the target changed. Set Secure Boot to Disabled in the firmware setup first, then deploy again.' >&2
-  exit 81
-fi
-
-# A unit ordered after a service that itself starts after the target that
-# wants the unit forms an ordering cycle; the next boot then waits on it and
-# never reaches that target. The candidate's systemd-analyze reads only the
-# candidate's units; it exits 0 also when it finds a cycle. Without --man=no it
-# looks up each unit's man pages and fails where man is not on PATH, as in the
-# deploy unit's service.
-analysis=$(SYSTEMD_UNIT_PATH="$new/etc/systemd/system" "$new/sw/bin/systemd-analyze" verify --man=no default.target 2>&1) ||
-  printf '%s\n' "$analysis" 'systemd-analyze could not check the new units for an ordering cycle.' >&2
-if grep -q 'Found ordering cycle' <<<"$analysis"; then
-  printf '%s\n' "$analysis" 'The new system would not finish booting. Nothing on the target changed.' >&2
-  exit 80
-fi
-
-if [[ $action != test ]] && ! mountpoint -q /boot; then
-  printf '%s\n' '/boot is not mounted, so the boot entries would miss the ESP.' \
-    'Nothing on the target changed. Mount the ESP and deploy again.' >&2
-  exit 79
-fi
-
-esp_headroom=$((1024 * 1024 * 1024))
-check_esp_space() {
-  local esp=/boot needed=0 free path
-  local -A seen=()
-  for path in "$new"/kernel "$new"/initrd "$new"/specialisation/*/kernel "$new"/specialisation/*/initrd; do
-    [[ -e $path ]] || continue
-    path=$(readlink -f -- "$path")
-    [[ -n ${seen[$path]:-} ]] && continue
-    seen[$path]=1
-    needed=$((needed + $(stat -c %s -- "$path")))
-  done
-  free=$(df -B1 --output=avail -- "$esp" | tail -n 1)
-  if (( free < needed + esp_headroom )); then
-    printf 'The ESP at %s has %d MiB free; the boot entries need up to %d MiB plus %d MiB headroom.\n' \
-      "$esp" $((free / 1048576)) $((needed / 1048576)) $((esp_headroom / 1048576)) >&2
-    printf '%s\n' 'Nothing on the target changed. Free space on the ESP or lower the generation limit.' >&2
-    exit 74
-  fi
-}
-
-if [[ $action != test ]]; then
-  check_esp_space
-fi
-
+check_candidate "$new" "$action" "$host"
 printf '%s\n' "$new"
 REMOTE
+    } | on_target "$host" "$release_relative" "$action"
   ) || return $?
   new_system=${output##*$'\n'}
   removed_packages=$(sed -n 's/^removed=//p' <<<"$output")
@@ -724,10 +656,6 @@ rollback_deadline() {
     "$rollback_seconds" "$host" >&2
 }
 
-activate() {
-  "$1/bin/switch-to-configuration" test
-}
-
 activate_with_rollback() {
   local activate_status=0 session_list
   local -a session=()
@@ -869,41 +797,15 @@ stop_rollback_timer_locked() {
   return "$stop_status"
 }
 
-install_entries() {
-  local new=$1 profile=/nix/var/nix/profiles/system
-  local previous_link previous_profile new_link restored=true verify=$new/etc/nixos-config-deploy/verify-boot-loaders
-  PATH=$new/sw/bin
-  previous_link=$(readlink "$profile")
-  previous_profile=$(readlink -f "$profile")
-  new_link=$previous_link
-  if nix-env --profile "$profile" --set "$new"; then
-    new_link=$(readlink "$profile")
-    "$new/bin/switch-to-configuration" boot && { [[ ! -e $verify ]] || "$verify"; } && return 0
-  fi
-  printf '%s\n' 'Installing the boot entries failed. Restoring the previous boot default.'
-  # Links are named system-<generation>-link.
-  # Limine makes the newest generation the default, so the new one must go.
-  if [[ $new_link != "$previous_link" && $(readlink -f "/nix/var/nix/profiles/$new_link") == "$new" ]]; then
-    nix-env --profile "$profile" --switch-generation "${previous_link//[!0-9]/}" || restored=false
-    nix-env --profile "$profile" --delete-generations "${new_link//[!0-9]/}" || restored=false
-  fi
-  if ! "$previous_profile/bin/switch-to-configuration" boot; then
-    printf '%s\n' 'Reinstalling the previous boot entries failed too. Check the ESP before rebooting.'
-  elif ! $restored; then
-    printf '%s\n' 'Removing the new generation from the system profile failed, so Limine may still default to it. Check before rebooting.'
-  else
-    printf 'The boot default is %s again.\n' "$previous_profile"
-  fi
-  return 73
-}
-
 install_boot_entries() {
   local install_status=0
-  run_unit deploy-boot "$install_seconds" "$(declare -f install_entries); install_entries \"\$@\"" "$new_system" ||
+  local restore=
+  if [[ $action == switch ]]; then restore=$previous_system; fi
+  run_unit deploy-boot "$install_seconds" "$(declare -f activate install_entries); install_entries \"\$@\"" "$new_system" "$restore" ||
     install_status=$?
   case $install_status in
     0) return 0 ;;
-    73) ;;
+    73 | 82) return "$install_status" ;;
     *)
       printf '%s\n' \
         'The boot entry install reported no result. The system profile and the boot default may point at the candidate or at the previous system.' \
@@ -911,10 +813,7 @@ install_boot_entries() {
       ;;
   esac
   [[ $action == boot ]] ||
-    printf '%s\n' 'The candidate keeps running until the next reboot or deploy, and no rollback timer is armed.' >&2
-  if ((install_status == 73)); then
-    return 73
-  fi
+    printf '%s\n' 'Check /run/current-system before taking further action. No rollback timer is armed.' >&2
   return 76
 }
 
