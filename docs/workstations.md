@@ -219,8 +219,13 @@ select the shell itself. Concurrent jobs can still exhaust the machine.
 
 The factory has a separate user manager. Its launchers already create
 named scopes. `machines/devbox/factory-resources.nix` matches that prefix
-and limits the account's system slice by its existing UID. The individual
-limit leaves room above the largest recorded peak of 17.8 GiB in 142
+and limits the account's system slice by its existing UID. Each named
+factory scope uses `OOMPolicy=kill`. If the account hits its ceiling,
+the kernel can select a different factory job from the one that grew.
+The selected job loses all its workers. The factory supervisor outside
+the scope handles the missing agent or failed assessment.
+
+The individual limit leaves room above the largest recorded peak of 17.8 GiB in 142
 recent scopes. The account ceiling leaves about 15 GiB of physical RAM
 outside that slice on the current machine. These are initial estimates.
 Check `memory.peak`, `memory.events` and `/proc/pressure/memory` during
