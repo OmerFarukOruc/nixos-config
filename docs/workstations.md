@@ -240,15 +240,18 @@ over SSH filled nixos-rog's memory on 2026-10-27. The scope covers the
 Nix client and evaluation. Builds in `nix-daemon.service`, containers
 and `nixos-upgrade.service` have their own resource policies.
 
-Home Manager leaves a running Herdr server alone. Until its next start,
-even new shells can still share the old service scope. The PC service
-keeps its 20 GiB, 6 GiB swap and 4096 task limits for the server and any
-children that bypass the launcher. After startup with the new configuration,
-each managed terminal runs outside all three service limits. Let live
-work finish. Check a new terminal with `cat /proc/$$/cgroup`, then compare
-`heavy cat /proc/self/cgroup`. An explicit Herdr `terminal.default_shell`
-overrides `$SHELL`. Check that setting and the server's launch method
-if the terminal stayed in the service.
+On these three hosts, `herdr-default.service` has no shared memory, swap
+or task cap. Only terminals that enter their own scope get a terminal
+budget. Home Manager leaves a running server alone, so let its work finish
+before switching. An old server can still open shells inside the service
+until it next starts. An explicit Herdr `terminal.default_shell` overrides
+`$SHELL`. Check for that override and start the managed server with the
+new configuration before opening more sessions.
+
+In a new terminal, `cat /proc/$$/cgroup` should show
+`session-terminals.slice`. Compare it with `heavy cat /proc/self/cgroup`,
+which should show `app-jobs.slice`. If the terminal shows
+`herdr-default.service`, it has no per-terminal protection.
 
 Run `scripts/build.sh .#checks.x86_64-linux.work-scopes` to check both
 budgets, nesting and factory isolation in a disposable VM.

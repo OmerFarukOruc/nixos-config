@@ -12,9 +12,7 @@ let
     in
     assert server.Slice == "session.slice" && server.OOMPolicy == "continue";
     assert server.ManagedOOMPreference == "avoid";
-    assert
-      c.oruc.machine.kind == "server"
-      || (server.MemoryMax == "20G" && server.MemorySwapMax == "6G" && server.TasksMax == 4096);
+    assert !(server ? MemoryHigh || server ? MemoryMax || server ? MemorySwapMax || server ? TasksMax);
     assert lib.elem "SHELL=${package}/libexec/zsh" server.Environment;
     package;
   desktop = scopes nixosConfigurations.nixos-desktop;

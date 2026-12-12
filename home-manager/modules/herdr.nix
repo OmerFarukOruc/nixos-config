@@ -59,14 +59,7 @@ in
       Restart = "always";
       RestartSec = 5;
     }
-    // lib.optionalAttrs isolate { OOMPolicy = "continue"; }
-    # An already running server keeps its old SHELL until the next start.
-    # New managed terminals leave this service before execing Zsh.
-    // lib.optionalAttrs hasDesktop {
-      MemoryMax = "20G";
-      MemorySwapMax = "6G";
-      TasksMax = 4096;
-    };
+    // lib.optionalAttrs isolate { OOMPolicy = "continue"; };
     Install.WantedBy = [ sessionTarget ];
   };
 
