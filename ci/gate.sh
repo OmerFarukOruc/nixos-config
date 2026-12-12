@@ -60,4 +60,7 @@ if ((${#agents[@]})); then
   fi
 fi
 
-ci/checks.sh
+if command -v heavy >/dev/null; then
+  exec heavy ci/checks.sh
+fi
+exec ci/checks.sh

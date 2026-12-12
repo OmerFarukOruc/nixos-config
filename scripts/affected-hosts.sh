@@ -154,6 +154,14 @@ fi
 systems_dir=$(mktemp -d)
 trap 'rm -rf -- "$systems_dir"' EXIT
 systems_of() {
+  local file lock
+  # Each parallel worker holds one commit lock until its cache write finishes.
+  # Another checkout may have filled this entry while we were fetching inputs.
+  file=$(host_systems_file "$1")
+  if command -v flock >/dev/null && mkdir -p "${file%/*}" && exec {lock}>>"$file.lock"; then
+    flock "$lock" || return 1
+    if stored_host_systems "$1" >"$systems_dir/$1"; then return 0; fi
+  fi
   evaluated_systems "$1" >"$systems_dir/$1"
 }
 commits=("$sha")
