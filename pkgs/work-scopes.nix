@@ -36,7 +36,7 @@ let
       ${scope} --slice=session-terminals.slice --description="Herdr terminal" \
         -p MemoryMax=${if server then "32G" else "20G"} \
         -p MemorySwapMax=${if server then "8G" else "6G"} \
-        -p OOMPolicy=continue -- "$SHELL" "$@"
+        -p ManagedOOMPreference=avoid -p OOMPolicy=continue -- "$SHELL" "$@"
     '';
   };
 in

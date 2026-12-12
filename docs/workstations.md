@@ -198,6 +198,8 @@ On nixos-desktop, nixos-rog and devbox, the managed Herdr server uses
 `$SHELL` to launch each terminal in a separate systemd scope. The server
 stays in `session.slice`. Its terminals run under `session-terminals.slice`
 and each build or test launched with `heavy` runs under `app-jobs.slice`.
+Both the server and the terminals ask systemd-oomd to prefer other
+candidates under memory pressure.
 The server and other terminals stay outside that job's limits.
 
 | Work | RAM | Swap | Tasks |
@@ -233,8 +235,11 @@ over SSH filled nixos-rog's memory on 2026-10-27. The scope covers the
 Nix client and evaluation. Builds in `nix-daemon.service`, containers
 and `nixos-upgrade.service` have their own resource policies.
 
-Home Manager leaves the running Herdr server alone. Existing sessions
-can keep the previous placement until the server next starts. Let live
+Home Manager leaves a running Herdr server alone. Until its next start,
+even new shells can still share the old service scope. The PC service
+keeps its 20 GiB, 6 GiB swap and 4096 task limits for the server and any
+children that bypass the launcher. After startup with the new configuration,
+each managed terminal runs outside all three service limits. Let live
 work finish. Check a new terminal with `cat /proc/$$/cgroup`, then compare
 `heavy cat /proc/self/cgroup`. An explicit Herdr `terminal.default_shell`
 overrides `$SHELL`. Check that setting and the server's launch method

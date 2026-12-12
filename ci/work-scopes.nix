@@ -11,16 +11,23 @@ let
       package = lib.findSingle (p: p.name or "" == "work-scopes") null null home.home.packages;
     in
     assert server.Slice == "session.slice" && server.OOMPolicy == "continue";
-    assert !(server ? MemoryMax || server ? MemorySwapMax || server ? TasksMax);
+    assert server.ManagedOOMPreference == "avoid";
+    assert
+      c.oruc.machine.kind == "server"
+      || (server.MemoryMax == "20G" && server.MemorySwapMax == "6G" && server.TasksMax == 4096);
     assert lib.elem "SHELL=${package}/libexec/zsh" server.Environment;
     package;
   desktop = scopes nixosConfigurations.nixos-desktop;
   laptop = scopes nixosConfigurations.nixos-rog;
   box = scopes nixosConfigurations.devbox;
+  devbox = nixosConfigurations.devbox.config;
 in
 {
   work-scopes =
     assert desktop == laptop;
+    assert devbox.users.users.sl-factory.uid == 1000;
+    assert devbox.systemd.slices ? user-1000;
+    assert devbox.systemd.user.units ? "factory-agent-.scope";
     pkgs.testers.runNixOSTest {
       name = "work-scopes";
       nodes.machine = {
@@ -70,11 +77,18 @@ in
             # A real terminal, a job and a nested invocation report their own groups.
             report = "cut -d: -f3 /proc/self/cgroup"
             heavy = f"{package}/bin/heavy"
-            nested = f"{report}; env -u HEAVY_ACTIVE {heavy} {report}; ps -o ni= -p $$"
-            launch = f"{report}; HEAVY_ACTIVE=1 {heavy} bash -ec {shlex.quote(nested)}; {report}"
-            output = run("operator", 1003, f"{package}/libexec/zsh -c {shlex.quote(launch)}")
-            shell, job, worker, nice, after = output.split()
+            nested = (f'test "$HEAVY_ACTIVE" = 1; {report}; '
+                      f'env -u HEAVY_ACTIVE {heavy} {report}; ps -o ni= -p $$')
+            launch = (
+                'test -z "$HEAVY_ACTIVE" || exit 1; '
+                f'"$SHELL" -c "{report}"; '
+                f'systemctl --user show --value -p ManagedOOMPreference "$(basename $({report}))"; '
+                f'HEAVY_ACTIVE=1 {heavy} bash -ec {shlex.quote(nested)}; {report}'
+            )
+            output = run("operator", 1003, f"HEAVY_ACTIVE=1 {package}/libexec/zsh -c {shlex.quote(launch)}")
+            shell, preference, job, worker, nice, after = output.split()
             assert shell == after and "/session.slice/session-terminals.slice/" in shell, output
+            assert preference == "avoid", output
             assert job == worker and "/app.slice/app-jobs.slice/" in job and nice == "0", output
             limits(run("operator", 1003, f"{package}/libexec/zsh -c {probe}"), ram, swap, 0)
             limits(run("operator", 1003, f"{heavy} bash -ec {probe}"), job_ram, job_swap, 1)
