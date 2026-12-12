@@ -273,6 +273,13 @@ ends that job's other workers too. A terminal uses `continue` so a killed
 child does not trigger a stop of the entire terminal. The kernel can still
 select the shell itself. Concurrent jobs can still exhaust the machine.
 
+For a large shell pipeline, start the shell inside the job. For example,
+`heavy zsh -c 'producer | consumer'` scopes both commands and the shell.
+The calling shell evaluates `$(...)` before it starts a command, so
+`heavy consumer "$(producer)"` can still fill the terminal's memory.
+Stream large output directly or write it to a file. This applies in
+Ghostty as well as Core.
+
 The factory has a separate user manager. Its launchers already create
 named scopes. `machines/devbox/factory-resources.nix` matches both prefixes
 and limits the account's system slice by its existing UID. Each named

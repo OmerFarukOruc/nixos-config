@@ -329,7 +329,7 @@ class Agents:
         baseline = row["turn"]
         self.core.bind_agent(row, pid)
         try:
-            result = self.core.send(address, text, pid)
+            result = self.core.send(address, text, pid, settled=True)
         except CoreError as exc:
             raise Failed(f"Delivery to {address} is uncertain, inspect it before sending again") from exc
         current = self.core.checked(address, pid)

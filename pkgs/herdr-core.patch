@@ -192,3 +192,43 @@
  }
 
  /// How long a starting core or holder may take to answer. A busy machine (or
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -65,9 +65,11 @@
+
+ #[derive(Clone, Copy, PartialEq, Debug, clap::ValueEnum, Serialize, Deserialize, JsonSchema)]
+ #[serde(rename_all = "lowercase")]
+-pub enum IdleOrWorking {
++pub enum SendCondition {
+     Idle,
+     Working,
++    /// A reporting agent that is idle, done, or has cleared its status.
++    Settled,
+ }
+
+ #[derive(Clone, Copy, PartialEq, Debug, clap::ValueEnum, Serialize, Deserialize, JsonSchema)]
+@@ -494,7 +496,7 @@
+     /// Only type if the status is exactly this.
+     #[arg(long = "if", value_name = "STATUS")]
+     #[serde(rename = "if")]
+-    pub only_if: Option<IdleOrWorking>,
++    pub only_if: Option<SendCondition>,
+     /// Then wait for the turn this send started.
+     #[arg(long)]
+     #[serde(default)]
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -507,8 +507,12 @@
+                         ),
+                     ));
+                 }
++                let accepts = |want: &str| match want {
++                    "settled" => t.reported && matches!(word.as_deref(), None | Some("idle" | "done")),
++                    _ => word.as_deref() == Some(want),
++                };
+                 if let Some(want) = only_if
+-                    && word.as_deref() != Some(want)
++                    && !accepts(want)
+                 {
+                     return Err(RpcError::new(
+                         "status_mismatch",

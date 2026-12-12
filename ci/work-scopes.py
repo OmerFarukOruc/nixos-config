@@ -153,6 +153,30 @@ echo = subprocess.run([heavy, "bash", "-c", 'read -r line; echo "$1:$line"; exit
                       input="two words\n", text=True, capture_output=True, timeout=10)
 assert echo.returncode == 23 and echo.stdout == "$literal:two words\n", echo
 
+# A status change between inspection and paste must leave the PTY untouched.
+guard = terminal("guard", "--", "bash", "-c", r"""
+  printf '\033]7501;state=working\007'
+  while [[ ! -e allow ]]; do sleep .05; done
+  printf '\033]7501;state=done\007'
+  read -r line
+  echo "$line" >received
+  printf '\033]7501;state=working\007'
+  sleep 600
+""")
+def guard_state():
+    return (json.loads(call(hc, "get", "guard", "--json")).get("status") or {}).get("state")
+
+
+wait(lambda: guard_state() == "working")
+refusal = subprocess.run([hc, "--json", "send", "guard", "--if", "settled", "--", "wrong"],
+                         capture_output=True, timeout=10)
+assert refusal.returncode and b"status_mismatch" in refusal.stderr, refusal.stderr
+Path("allow").touch()
+wait(lambda: guard_state() == "done")
+sent = json.loads(call(hc, "--json", "send", "guard", "--if", "settled", "--", "right"))
+assert sent["started"] and Path("received").read_text() == "right\n"
+call(hc, "kill", "guard")
+
 # Run real foreground jobs on two PTYs. The marker is deliberately stale on entry.
 def start_job(name, command):
     script = f'echo $$ > {root}/{name}.pid; {command}'

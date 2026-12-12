@@ -648,7 +648,7 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   (`pkgs/ovis.nix`, 127.0.0.1:7317), the default Core session, the
   Amp runner, the Amp orb provider and the Grok Build worker. An update by hand
   moves those packages like the others ([updates.md](updates.md#apps)). A
-  deploy leaves a running OpenChamber, Core session, Amp runner, Amp orb
+  deploy leaves a running OpenChamber, Amp runner, Amp orb
   provider and Grok Build worker alone (`X-SwitchMethod = "keep-old"`), so the new
   version starts at their next restart; `openchamber-refresh.timer` below
   makes that restart for OpenChamber. Their secrets, except the orb

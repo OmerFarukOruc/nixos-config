@@ -237,7 +237,8 @@ class Core:
         self.checked(address, pid)
         self.execute("keys", "--json", address, *keys)
 
-    def send(self, address: str, text: str, pid: int | None = None, *, shell_wait: float = 0) -> dict:
+    def send(self, address: str, text: str, pid: int | None = None, *,
+             shell_wait: float = 0, settled: bool = False) -> dict:
         deadline = time.monotonic() + shell_wait
         while True:
             row = self.checked(address, pid)
@@ -246,7 +247,8 @@ class Core:
             if time.monotonic() >= deadline:
                 raise CoreError("Cannot type into a busy terminal")
             time.sleep(0.25)
-        return self.execute("send", "--json", address, "--", text, timeout=90)
+        condition = ["--if", "settled"] if settled else []
+        return self.execute("send", "--json", address, *condition, "--", text, timeout=90)
 
     def launch_path(self, name: str) -> Path:
         if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", name):

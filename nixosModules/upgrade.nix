@@ -74,7 +74,14 @@ let
             exit 1
           fi
         ''
-      }sleep 1
+      }${lib.optionalString config.oruc.autoUpgrade.reboot ''
+        postponed=$(journalctl --after-cursor "$cursor" --output json --no-pager \
+          _SYSTEMD_UNIT="$unit" SYSLOG_IDENTIFIER="$identifier" | jq -r 'select(.MESSAGE | startswith("Activation postponed ")) | .MESSAGE' | tail -n 1)
+        if [[ -n $postponed ]]; then
+          echo "$postponed" >&2
+          exit 1
+        fi
+      ''}sleep 1
       skipped=$(journalctl --after-cursor "$cursor" --output json --no-pager \
         _PID=1 UNIT="$unit" UNIT_RESULT=exec-condition | jq -r '.INVOCATION_ID' | tail -n 1)
       if [[ -n $skipped ]]; then

@@ -16,9 +16,11 @@ edit("shared/handoffs.md", ("then deliver it yourself:", "When the peer keeps",
 edit("CLAUDE.md", ("Monitor herdr workers", None, "Monitor managed Core workers"))
 edit("reference/devbox.md",
      ("- `herdr-default.service`", "\n", "- Core terminals each get 32 GiB of RAM, 8 GiB of swap and 4096 tasks. "
-      "Use `heavy` for a separate job. See `~/.claude/reference/headless-clis/core.md`."),
+      "Use `heavy` for a separate job. Read `~/.claude/reference/headless-clis/core.md` for named agents. "
+      "Read `unattended-agents.md` before leaving agents running. After checking the session and account, "
+      "use `claude-tools limit-switch resume NAME` for an exited agent."),
      ("- `herdr-web-ui.service`", "\n", "- `ovis.service` serves Core through the tailnet."),
-     ("a herdr tab", None, "a Core tab"), ("`herdr agent start`", None, "a Core launcher"))
+     ("rendered in a herdr tab", None, "rendered in a Core tab"), ("`herdr agent start`", None, "a Core launcher"))
 edit("reference/nixos-hosts.md", ("Sessions that herdr starts", "An in-process subagent",
      "Each Core terminal gets 20 GiB of RAM, 6 GiB of swap and 4096 tasks. "
      "Check `cat /proc/$$/cgroup` for `session-terminals.slice`. "
@@ -34,6 +36,8 @@ The packaged Core runs its server and holders under the systemd user manager.
 Never start a standalone server. Compare the socket owner with the managed service.
 Use the project's scoped runner or `heavy COMMAND` for independent builds and suites.
 A nested invocation stays in the same job. Detached workers retain their scope.
+For large shell expansions, start the shell inside the job with `heavy zsh -c '...'`.
+Avoid capturing unbounded output in shell variables. Stream it to a file or a consumer.
 Match the terminal, task and current foreground before acting. Leave uncertain or busy terminals alone.
 Use `claude-tools agent watch NAME-REGEX` for events. Recheck state after a disconnect.
 Inspect the account and session before an explicit `claude-tools limit-switch resume NAME`.
