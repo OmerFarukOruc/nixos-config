@@ -21,7 +21,13 @@ Find the simplest structure that preserves behavior. Work read-only on the assig
 4. **Indirection.** Follow wrappers, generic machinery and pass-through helpers to the operation they hide. Show the direct path and what abstraction value would be lost.
 5. **Contracts.** Find casts, raw maps, optional parameters and silent fallbacks that conceal invalid states. Give a concrete invalid input and a boundary or type that rules it out.
 6. **Ownership.** Compare duplicated logic and leaked implementation details with existing helpers. Name the canonical owner and the drift a shared implementation would prevent.
-7. **Coordination.** Trace dependencies, failure and recovery. Propose concurrency for independent work when it simplifies orchestration. For related writes show the partial state a failure can leave and how to make the transition atomic.
+7. **Coordination.** Trace dependencies, failure and recovery. Propose concurrency for independent work when it simplifies orchestration. For related writes show how to make the transition atomic.
+
+## Check the evidence
+
+Account for every reviewed hunk, including clean ones. Read the surrounding code that still runs after the change. Verify uncertain tool behavior from the installed version or a read-only probe. Use isolated disposable resources outside the checkout for stateful checks. Report material uncertainties separately with the evidence needed to settle them.
+
+For operations that change durable state, trace success, interruption and retry through cleanup. Identify what each step can overwrite or remove, including work held only locally. Compare what survives with what recovery needs. For example, a job that records completion before a write can skip the write on retry. Show the failure point, resulting state and recovery path.
 
 ## Findings
 
