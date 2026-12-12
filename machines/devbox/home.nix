@@ -53,7 +53,7 @@ let
     exec 8>>"$dir/callback.lock"
     ${pkgs.util-linux}/bin/flock --shared 8
     if [[ ! -e "$dir/dispatch" ]]; then
-      exec factory-control
+      factory-control
     fi
   '';
   failureMarker =

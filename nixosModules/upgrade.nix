@@ -66,7 +66,10 @@ let
       ${lib.optionalString (nowFile != null) "sudo rm -f ${lib.escapeShellArg nowFile}"}
       ${
         lib.optionalString (config.networking.hostName != "nixos-latitude") ''
-          if [[ $(systemctl show "$unit" -p ConditionResult --value) == no ]]; then
+          sudo journalctl --sync
+          condition_skip=$(journalctl --after-cursor "$cursor" --output json --no-pager \
+            _PID=1 UNIT="$unit" JOB_TYPE=start | jq -r 'select(.MESSAGE | contains("ConditionPathExists=!/var/lib/nixos-upgrade/maintenance")) | .MESSAGE' | tail -n 1)
+          if [[ -n $condition_skip ]]; then
             echo "Upgrade skipped by a unit condition. Inspect systemctl status $unit and the maintenance hold." >&2
             exit 1
           fi
