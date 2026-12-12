@@ -139,6 +139,24 @@ HTTPS. A headless Chromium in the namespace sent a `file://` page's
 `http://` fetch to `https://` without the flag and kept it on `http://` with
 it (2026-10-31).
 
+IPTVnator plays through mpv on both PCs, with these settings under Settings >
+Playback: player MPV, Reuse MPV instance on, Stream format ts, and an empty
+mpv path and mpv arguments. IPTVnator keeps them in its own IndexedDB store,
+so set them once on each PC. mpv comes from `home-manager/modules/mpv.nix`,
+and IPTVnator finds it on `PATH`. With reuse off, each channel opens another
+player and the old one keeps its stream request, so the one-stream limit
+stalls the old window. With Stream format auto, IPTVnator hands mpv the HLS
+playlist, and mpv stopped 82 seconds in when the provider answered one
+playlist reload with HTTP 502; the ts stream is one long connection and played
+for 3 minutes without a break (2026-12-12).
+
+ModernZ's `script-opts/modernz.conf` (`home-manager/modules/mpv.nix`) sets
+`download_button=no`. With the button on, ModernZ runs `yt-dlp` on every
+network address (http, https, ftp, rtmp, rtsp, mms) to show a file size, and
+`yt-dlp` opened the stream twice more, so the provider ended mpv's own stream
+2 seconds after it started (2026-12-12). IPTVnator's `--ytdl=no` does not
+stop it, because ModernZ starts `yt-dlp` itself.
+
 `nixosModules/via-devbox.nix` makes the `via-devbox` network namespace, a veth
 pair to the host that NAT sends out of the PC's uplink, and a Tailscale node of
 its own, `<host>-via-devbox`, that runs in the namespace with devbox as its exit
