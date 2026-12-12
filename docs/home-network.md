@@ -13,6 +13,7 @@ A date in this guide marks a measurement or a reading of a setting on that day.
 - [Router bypass](#router-bypass)
 - [Router DNS](#router-dns)
 - [NextDNS profile](#nextdns-profile)
+- [Tailnet names](#tailnet-names)
 - [NixOS hosts](#nixos-hosts)
 - [Windows PC](#windows-pc)
 - [Decisions](#decisions)
@@ -29,6 +30,8 @@ LAN device ──► router ── nfqws2 bypass on ppp1 ──► ISP ──►
    │
 nixos-rog, nixos-desktop: own zapret2 on their uplink, DoT to NextDNS
 Windows PC:               DoH to NextDNS, its own winws2 bypass stopped
+iPhone:                   NextDNS DNS profile, tailnet names by Rewrite
+tailnet devices:          Tailscale DNS ── DoH ──► NextDNS (same profile)
 ```
 
 Every LAN device goes through the router's bypass. The NixOS hosts' own
@@ -41,9 +44,11 @@ Work through the steps in order; a step is done when its expected output shows.
 1. DNS reaches NextDNS. From the device, open
    `https://x<random>.test.nextdns.io/` in a browser or with curl. Expect
    `"status": "ok"`, with `"protocol": "DOT"` from a NixOS host, `"DOH"` from
-   the Windows PC, and `"DOT"` or `"DOH"` from a device that uses the router's
-   DNS. `"status": "unconfigured"` means the device left NextDNS. Never paste
-   the output anywhere public: it holds the public IP.
+   the Windows PC, `"DOT"` or `"DOH"` from a device that uses the router's
+   DNS, and `"DOH"` with `"clientName": "tailscale"` from a device that
+   resolves through Tailscale ([Tailnet names](#tailnet-names)).
+   `"status": "unconfigured"` means the device left NextDNS. Never paste the
+   output anywhere public: it holds the public IP.
 2. The router bypass runs: `/opt/etc/init.d/S51nfqws2 status` on the router.
 3. Discord connects through the router. Test from a client with no bypass of
    its own: the Windows PC with `winws2` stopped, or a NixOS host with its own
@@ -269,10 +274,10 @@ Why some stay off:
   nothing (HaGeZi README, Native Tracker), and the guide's Windows and Xbox
   allowlist entries exist because that list blocks them.
 
-The Allowlist holds 23 domains:
+The Allowlist holds 24 domains:
 
 ```
-risoluto.dev  statuslantern.com  sentry.io  web.plaud.ai  nextdns.io
+risoluto.dev  statuslantern.com  <tailnet-name>.ts.net  sentry.io  web.plaud.ai  nextdns.io
 graph.facebook.com  graph.instagram.com  i.instagram.com  b-graph.facebook.com
 connect.facebook.com  connect.facebook.net  graph-fallback.facebook.com
 z-m-graph.facebook.com  graph-fallback.instagram.com
@@ -281,10 +286,11 @@ settings-win.data.microsoft.com  v10.events.data.microsoft.com  v20.events.data.
 s.youtube.com  js.media-lab.ai
 ```
 
-`risoluto.dev` and `statuslantern.com` stay because the rebinding protection
-(Local Network Addresses) answers their Tailscale addresses with `0.0.0.0`
-([DNS](nixos-rog.md#dns)). `sentry.io` and `web.plaud.ai` are there because
-HaGeZi Multi PRO blocks them and Omer uses both. The rest come from
+`risoluto.dev`, `statuslantern.com` and `<tailnet-name>.ts.net` stay because
+the rebinding protection (Local Network Addresses) answers their Tailscale
+addresses with `0.0.0.0` ([DNS](nixos-rog.md#dns),
+[Tailnet names](#tailnet-names)). `sentry.io` and `web.plaud.ai` are there
+because HaGeZi Multi PRO blocks them and Omer uses both. The rest come from
 `yokoffing/NextDNS-Config`'s Allowlist section.
 
 The HaGeZi wildcard lists of 2026-11-18
@@ -302,10 +308,43 @@ blocked query within the day, and add the domain to the Allowlist. On nixos-rog,
 `gateway-discord-gg-resolves` or `cdn-discordapp-com-resolves` check when a
 list blocks Discord.
 
+## Tailnet names
+
+NextDNS's public servers cannot answer a tailnet name such as
+`devbox.<tailnet-name>.ts.net`, because only Tailscale's resolver
+(`100.100.100.100`) knows it. Two settings, made on 2026-12-12, keep tailnet
+names working without leaving NextDNS:
+
+- **Tailscale forwards to NextDNS.** The personal tailnet's DNS page in the
+  Tailscale admin console lists NextDNS as its only global nameserver, with
+  the endpoint `https://dns.nextdns.io/<profile-id>`, **Override DNS servers**
+  on and **Use with exit node** on. Every device that uses Tailscale DNS gets
+  `*.ts.net` names from Tailscale and sends every other name to the profile
+  over DoH, with its Tailscale device name, so NextDNS's Logs show each
+  device by name. devbox read this route back in `tailscale dns status`, and
+  `test.nextdns.io` from devbox answered `"status": "ok"`, `"protocol": "DOH"`,
+  `"clientName": "tailscale"` and `"deviceName": "devbox"`.
+- **NextDNS answers devbox on the iPhone.** The iPhone keeps the NextDNS DNS
+  profile (Settings → General → VPN & Device Management → DNS), so it filters
+  even while Tailscale is off. That profile overrides Tailscale's DNS, and
+  tailnet names then failed with "server can't be found" in Safari and
+  `ERR_NAME_NOT_RESOLVED` in Brave. The profile's Settings → Rewrites maps
+  `devbox.<tailnet-name>.ts.net` to devbox's Tailscale address, and the
+  Allowlist holds `<tailnet-name>.ts.net`, so the rebinding protection lets
+  the `100.x` answer through. A link that `show` prints on devbox then opened
+  in Safari, over the Tailscale tunnel. Another tailnet host the iPhone
+  should open needs its own Rewrite; the Allowlist entry already covers it.
+
+nixos-rog and nixos-desktop run Tailscale with `--accept-dns=true`
+(`nixosModules/connectivity.nix`), so they get Tailscale's route to NextDNS
+beside their own DoT route ([NixOS hosts](#nixos-hosts)). Both reach the same
+profile. Which one answers a lookup on those hosts was not measured.
+
 ## NixOS hosts
 
 nixos-desktop and nixos-rog resolve through systemd-resolved, with DNS over TLS
 to NextDNS and `DNSSEC = "allow-downgrade"` (`nixosModules/nextdns.nix`).
+Tailscale's DNS adds a second route to the same profile ([Tailnet names](#tailnet-names)).
 
 On 2026-11-27 two names of one zone failed on nixos-desktop while public
 resolvers answered them as validated. `resolvectl query <name>` printed
@@ -377,7 +416,7 @@ its next start.
 |---|---|
 | Tool | zapret2 from the official `bol-van` repositories; community forks are reference only |
 | Scope | Discord in browser, app and voice, plus an auto-list; Microsoft, banks, payment sites, `gov.tr` and the work domain are never treated |
-| DNS | Omer's NextDNS profile, natively on each device and through the router, with no helper software |
+| DNS | Omer's NextDNS profile, natively on each device, through the router and through Tailscale's DNS, with no helper software ([Tailnet names](#tailnet-names)) |
 | Updates | by hand only |
 | VPN | Cloudflare WARP or another VPN is not a workaround for Discord; a broken strategy gets a new strategy |
 | Anti-cheat | never disguise or hide WinDivert from an anti-cheat |
