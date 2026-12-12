@@ -180,7 +180,7 @@ in
       }) (lib.filterAttrs (_: skill: lib.elem ".claude/skills" (dirsFor skill)) upstream)
     );
     home.sessionVariables.ARCHIFY_UPDATE_CHECK_DISABLED = "1";
-    home.packages = [ pkgs.nodejs_26 ];
+    home.packages = [ inputs.nodepkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}.nodejs_26 ];
     home.file = lib.listToAttrs (
       lib.concatMap (
         name:

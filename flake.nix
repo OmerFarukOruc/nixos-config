@@ -3,6 +3,7 @@
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+    nodepkgs.url = "github:NixOS/nixpkgs/nixos-unstable-small";
     nix-cachyos-kernel.url = "github:xddxdd/nix-cachyos-kernel/release";
     base16.url = "github:SenchoPens/base16.nix";
     base16-schemes = {
