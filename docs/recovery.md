@@ -206,6 +206,12 @@ Since then, with swap and memory both above 90%, systemd-oomd kills the leaf
 cgroup with the most swap under the user manager's `app.slice`
 (`ManagedOOMSwap=kill`), such as that one tab, Brave or a `heavy` build scope.
 
+For the current [terminal and job limits](workstations.md#heavy-commands)
+on nixos-desktop, nixos-rog and devbox, check the scope of the affected
+process with `cat /proc/<pid>/cgroup`. These hosts set no shared limit on
+`herdr-default.service`. Only nixos-latitude runs plain Zsh with a shared
+service limit, set in `machines/nixos-latitude/home.nix`.
+
 On 2026-10-31 that kill picked the Ghostty tab that ran the herdr server, which
 held 5.8 GiB of swap, and every agent in herdr died with it. The herdr server
 now runs as `herdr-default.service` (`home-manager/modules/herdr.nix`) in
@@ -221,9 +227,8 @@ Each Ghostty tab is a transient scope with `TasksMax=4096`, `MemoryMax=20G`
 and `MemorySwapMax=6G`. On 2026-10-24 the busiest normal tab peaked at 2494
 tasks, 16.2 GiB of RAM and 1.7 GiB of swap, and the runaway tab at 18.9 GiB of
 RAM and 23.8 GiB of swap, so `MemoryMax` alone would have missed it. The values
-sit above the normal peaks; they are not measured limits. That busiest tab ran
-herdr and its agents, so `herdr-default.service` takes the same limits on the
-workstations; above 20G the kernel kills its largest process.
+sit above the normal peaks observed in that sample. The limits apply
+separately to each tab.
 
 A herdr server started from a terminal, before the service ran, still lives in
 that tab's scope. The service skips its start while any herdr server runs. To

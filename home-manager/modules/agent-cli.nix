@@ -6,7 +6,10 @@
   ...
 }:
 {
-  imports = [ ./worktree-sweep.nix ];
+  imports = [
+    ./heavy.nix
+    ./worktree-sweep.nix
+  ];
 
   oruc.piTheme = true;
 

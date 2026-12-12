@@ -209,6 +209,10 @@
           host = box;
         }
         // import ./ci/deploy-script.nix { inherit inputs; }
+        // import ./ci/work-scopes.nix {
+          inherit inputs;
+          inherit (inventory) nixosConfigurations;
+        }
         // import ./ci/scheme-catalogue.nix { inherit inputs; }
         // import ./ci/theme-contrast.nix {
           inherit inputs;

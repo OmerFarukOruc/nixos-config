@@ -30,6 +30,8 @@ let
   };
 in
 {
+  imports = [ ./factory-resources.nix ];
+
   sops = {
     secrets = {
       openchamber-ui-password.sopsFile = secrets;
