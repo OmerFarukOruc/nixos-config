@@ -15,6 +15,8 @@ curl -fsSL <docs page> -o /tmp/agents/<task>-<session8>/<cli>.md
 | Antigravity | `agy` | https://antigravity.google/docs/cli/headless.md |
 | OpenCode | `opencode` | https://opencode.ai/docs/cli/commands.md |
 
+For Antigravity, read [Headless mode](https://antigravity.google/docs/cli/headless/) for model selection, permissions and results, and [Prompting and instructions](https://antigravity.google/docs/learn/prompting/) for the brief. Save the second page from https://antigravity.google/docs/learn/prompting.md alongside the headless page above.
+
 Two files here are written from live sessions, not vendor pages:
 
 - `operational-notes.md`: what the docs pages omit or get wrong, per CLI.

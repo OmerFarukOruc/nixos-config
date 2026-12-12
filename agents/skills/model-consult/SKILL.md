@@ -1,58 +1,40 @@
 ---
 name: model-consult
-description: "Consults another model's CLI (claude, grok, codex, agy/Gemini) from inside a task for a second opinion, heavy reasoning, reverse engineering, decoding, or math. Use when Omer asks to \"ask grok\", \"ask kimi\", \"ask claude\", \"ask codex\", \"consult another model\", \"get a second opinion\", \"cross-check with another model\", or names a model such as fable, opus, astra, sol, neon or kimi; when a problem would profit from an outside model's strength even if he names none; and when a consult call errored or was refused, to decide the retry and the fallback lane."
+description: "Choose, run and verify a second opinion through the Grok CLI, Antigravity (agy for Gemini or Claude), Claude Code or Codex. Use for a design pass, a requested model comparison, a named reviewer such as Neon, Opus or Fable, a request to pick the reviewer first, or a consultation that hits a model, login or quota error. For Kimi, check the provider note."
 ---
 
 # Model consult
 
-Shell out to another model's CLI for a second opinion, heavy reasoning, reverse engineering, decoding, or math the current model should not carry alone. Four lanes answer on this machine; each is an independent single-turn command, they run in parallel, and they share nothing. pi (Kimi) is installed but has no provider logged in, so it is not a lane: check `pi auth check --provider opencode-go` and `notes.md` before routing there.
+## Choose the reviewer
 
-Per-CLI depth — sandboxing, session ids, output formats, prompt files, auth recovery — lives in `~/.claude/reference/headless-clis/operational-notes.md`. Read the lane's section there before composing anything beyond the plain command in the table; this skill is the router, not the cache.
+1. Read `~/.claude/shared/asking-omer.md` for when a consultation is due. Honor the requested family, CLI, model, effort and number of independent reviews. A model family can appear in several CLIs with different accounts. Two CLIs running the same family count as one family.
+2. If Omer asks to choose first, check the available options without sending the brief, recommend one with its CLI and ask one question. Wait for his selection. Otherwise choose the reviewer yourself. Keep required pairs such as Claude Opus and Grok xhigh for a critical Codex review.
+3. For an unassigned Codex design review, use one other family. Prefer Gemini Neon for a long document, Grok for a focused consistency check, or Claude for a design trade-off or detailed code review. Choose the exact variant from the live options and explain the choice briefly. Use the effort the question warrants. Check `notes.md` for prior decisions. Recheck availability rather than carrying an old quota report forward.
 
-## Lanes
+## Select the CLI and model
 
-| Lane | Plain command | Models | Reach for |
-| --- | --- | --- | --- |
-| Claude | `claude -p --model claude-fable-5-2 "<brief>"` | `claude-fable-5-2`, `claude-opus-5-5` | the hardest reverse engineering, decoding, algorithms, subtle bugs; premium quota |
-| Grok | `grok -p "<brief>"` | `grok-4.7`, `grok-4.6` (default `grok-4.7[fast=true,context=500k]`) | quick sanity checks, reasoning, review-shaped consults |
-| Codex | `codex-ask` | `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` | deep reasoning, math, architecture review |
-| Gemini (agy) | `agy --model gemini-4-neon-high -p "<brief>"` | `gemini-4-neon-{low,medium,high,xhigh}` | good all-round reasoning, cheap consultations, long-context analysis |
+Before assembling a command, follow `~/.claude/reference/headless-clis/INDEX.md`, the matching section of `operational-notes.md` there and the installed CLI's help. Use the actual model ID in place of `$model`. The examples below are candidates to verify. Keep each choice local to the call.
 
-Lane notes:
+| Request | Selection | Single turn |
+| --- | --- | --- |
+| Gemini | Use Antigravity. Choose an exact `agy models` slug, for example `gemini-4-neon-high` or `gemini-4-carbon-medium`. Reserve Hydrogen for simple lookups. | `agy --model "$model" --output-format json -p "$brief"` |
+| Claude Opus or Sonnet | For an ordinary opinion use an available Antigravity variant such as `claude-opus-5-5-high` or `claude-sonnet-5-5-medium`. Use Claude Code for a Claude Code request, its profiles or its tools. | Use the Antigravity command above or the Claude Code command below. |
+| Claude Code or Fable | Check the Claude model configuration reference in the operational notes. Pin an available ID or a requested alias. | `claude --model "$model" --output-format json -p "$brief"` |
+| Grok | Choose a Grok ID from `grok models`, for example `grok-4.7` or `grok-4.6`. The CLI default can point to Gemini. For a requested effort check `--reasoning-effort` against the chosen model. | `grok --model "$model" -p "$brief"` |
+| Codex | Match model and effort with `codex debug models`. Use the wrapper's help and its printed wait command. | `codex-ask --model "$model" --effort "$effort" advise "$checkout" "$brief_file" "$out_dir"` |
 
-- **Claude**: the two IDs are the pinned full names; the `fable` alias also resolves to Fable 5.2. A weekly usage cap applies, and a capped run prints the limit message with the reset time and exits 0 — check the reply text, not only the exit code. Record the cap in `notes.md` and route elsewhere until the reset.
-- **Grok**: the default is `grok-4.7` with its fast option, set in `agents/grok/managed_config.toml`; Grok 2.0 writes an option in brackets after the model id, and the separate id `grok-4.7-build-fast` no longer exists. Pass `-m grok-4.7` for the model without the fast option. `grok models` may print `not authenticated` while `-p` runs still work — trust a probe. A review-shaped consult can take `--agent code-reviewer`; plain runs need no agent.
-- **Codex**: `codex-ask` wraps `codex exec`, backgrounds it, and prints the `wait-exit` invocation to use; the unwrapped form is `codex exec --skip-git-repo-check -s read-only -m gpt-6.2-astra "<brief>"`. Reasoning effort defaults to `low`; pass `-c model_reasoning_effort=high` (up to `ultra`) for a hard question. The token-usage footer in the output is normal.
-- **Gemini (agy)**: put `--model` before `-p`, or agy reads the model flag as the prompt. Gate before routing — `timeout 20 agy models` must list models; a sign-in prompt or a timeout means the lane waits on Omer's interactive `agy` sign-in. Neon is the workhorse; carbon is new and unrated; argon is retired (operator decision 2026-11-28) even though the catalog still lists it; hydrogen only for trivial lookups. The catalog also mirrors `claude-opus-5-5-*`, `claude-sonnet-5-5-*` and `gemini-3.8-flash-*`, useful for a cross-family check without a second login.
-- **Oracle** (ChatGPT Pro through the browser) is a lane Omer starts himself with `/oracle`; the skill of that name holds its procedure. It spends his ChatGPT Pro allowance, so never fire it on your own.
+For Antigravity, check the catalog and the selected group's remaining windows with `agy usage --json` as described in the operational notes. Use the entire listed slug including any effort suffix. A Grok credit error on Gemini leaves Antigravity availability unknown. For example, repeating an unpinned `grok -p` can keep selecting the wrong family. For Gemini, check Antigravity and pin a listed Gemini slug. For Grok, pin a Grok ID in the Grok CLI.
 
-## The brief
+For Kimi, check `pi auth check --provider opencode-go` and the provider note before using it. Oracle requires Omer's explicit approval under `asking-omer.md`.
 
-The consulted model sees only what the command carries. Write it so a cold model can answer:
+## Send the brief
 
-- one question per call, with the answer shape named ("ranked hypotheses with the evidence that would confirm each", "a patch plan", "a decision with its trade-offs");
-- the artifact inline, or an absolute path — claude, codex, agy and grok read files in the working directory, and grok headless reads only inside its `--cwd`;
-- the piece, not the story: give the mechanism, the data and the constraints, and leave the task narrative out — a cold model cannot use it, and the answer gets sharper without it.
+State the question, relevant inputs, constraints, and what would count as proof. Specify the answer format. For example, “Review the attached cutover order. Use only the supplied service definitions. List each job that can start during the pause, cite its trigger and give the smallest fix. Do not edit anything.”
 
-## Running
+Give a text reviewer the necessary excerpt in a disposable directory. Keep credentials, unrelated files and raw account data out. For file access use the CLI's read-only restrictions in the operational notes. If no such restriction is available, pass the excerpt inline. Use independent calls in parallel for requested comparisons or distinct subtasks. Never duplicate a running request to hedge against a slow answer.
 
-- Set a generous timeout, 120–300 s; hard questions take minutes. Never retry a call that is still running.
-- A consult that must not touch the repo runs sandboxed: codex `-s read-only`, grok `--sandbox read-only`. The sandbox flags live in operational-notes.md.
+## Check the result
 
-## When a call errors or refuses
-
-1. Read the message. Quota, auth and sign-in failures name themselves — record the state in `notes.md`, switch lanes, and move on.
-2. A refusal on a legitimate technical question is usually the phrasing: rewrite the question as a cleaner, more self-contained technical question and retry once. Single-turn commands always start a fresh session, so the retry is clean.
-3. After two failed rewrites, take the question to another lane. Never loop the same phrasing.
-
-## Parallel consultation
-
-The lanes are independent CLIs; consult several in one tool-call block, each with its own timeout:
-
-- **Cross-check**: the same question to two families (fable + astra, neon + grok); disagreeing answers on a hard decode are the signal to dig, agreement a strong quality signal.
-- **Divide and conquer**: each lane gets a self-contained piece — one runs the crypto puzzle, another catalogs the strings, a third reviews the architecture — and you merge the answers.
-- **Fallback racing**: when one lane is flaky, fire a second alongside it and take the better answer.
-
-## notes.md
-
-Append one line per event worth remembering — a quota cap with its reset, an auth state, a lane notably strong or weak at something, a model ID that stopped resolving — and read the file before routing. Format: `YYYY-MM-DD lane note`.
+- Require the process result, a substantive reply and evidence for the requested check. Review diagnostics for a denied tool, login request or limit message even on exit 0. On Antigravity require `SUCCESS` and a completed model turn for an opinion. A local `/model` report only proves selection.
+- Attribute failures to the specific CLI, account, model and quota group. On an invalid ID refresh the catalog. For an automatic choice, use another available option within the same authorization and report the change. Keep explicit selections fixed. If Omer left a variant open, choose among available variants within his request. If the requested model or provider is unavailable, report the evidence and continue independent work. Do not buy credits or enable paid fallback.
+- Check the answer against primary evidence. Report the CLI and model used, the conclusion and any unresolved check. Keep useful, dated, non-sensitive observations in `notes.md`. Leave account state and transient quota readings out of the repository.
