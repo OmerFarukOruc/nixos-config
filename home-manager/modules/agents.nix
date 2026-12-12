@@ -156,7 +156,16 @@ in
               mode = "600";
               path = "${claude.configDir}/settings.json";
               staticSettings = claudeStaticSettings;
-              jqOperation = ''if ($dynamic | type) == "object" and ($static | type) == "object" then ({hooks: {SessionStart: ($dynamic.hooks | objects | .SessionStart | values)}} // {}) * $static else error("expected JSON objects") end'';
+              jqOperation = ''
+                if ($dynamic | type) != "object" or ($static | type) != "object" then error("expected JSON objects")
+                else
+                  ($dynamic.hooks.SessionStart // [] | map(
+                    .hooks |= map(select((.command // "" | test("^/nix/store/[a-z0-9]{32}-claude-tools-[^/]+/bin/claude-tools core-session claude$")) | not))
+                    | select(.hooks | length > 0)
+                  )) as $other
+                  | $static | .hooks.SessionStart = ($other + (.hooks.SessionStart // []))
+                end
+              '';
             }
           )
         )
