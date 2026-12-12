@@ -84,6 +84,11 @@ script prints a skip line for it. Chromium waits only on the SingletonLock of
 ~/.config/chromium, so its Default profile must hold the values even while a
 Chromium started with another --user-data-dir runs.
 
+It takes WAYLAND_DISPLAY, NIRI_SOCKET and DISPLAY from the systemd user
+manager when its shell lacks them, as an SSH shell does, so the Noctalia,
+DMS and niri checks reach the running desktop session. On a host without
+python3 it runs Python from the nixpkgs of the host's flake registry.
+
 It switches back to the scheme that was active, and exits 1 at the first
 failed check, naming it.
 EOF
@@ -121,6 +126,13 @@ if [[ -n $host ]]; then
   scp -q "${SSH_OPTS[@]}" "$lib/theme-contrast.py" "$host:$remote/lib/"
   exec ssh "${SSH_OPTS[@]}" "$host" "bash $remote/check-theme.sh $contrast $* </dev/null; rc=\$?; rm -r $remote; exit \$rc"
 fi
+
+while IFS='=' read -r name value; do
+  [[ -n ${!name:-} ]] || export "$name=$value"
+done < <(systemctl --user show-environment | grep -E '^(WAYLAND_DISPLAY|NIRI_SOCKET|DISPLAY)=')
+
+python=(python3)
+command -v python3 >/dev/null || python=(nix run nixpkgs#python3 --)
 
 state=${XDG_STATE_HOME:-$HOME/.local/state}/oruc
 pack=$state/theme/pack
@@ -212,7 +224,7 @@ check_niri_cursor() {
 check_cursor_frame() {
   local slug=$1 name=$2 fill
   fill=$(
-    python3 -I - "$HOME/.local/share/icons/$name/cursors/left_ptr" <<'PYTHON'
+    "${python[@]}" -I - "$HOME/.local/share/icons/$name/cursors/left_ptr" <<'PYTHON'
 import collections
 import struct
 import sys
@@ -254,7 +266,7 @@ holds_required() {
 }
 
 check_contrast() {
-  python3 -I "$lib/theme-contrast.py" "$pack" "$system_pack"
+  "${python[@]}" -I "$lib/theme-contrast.py" "$pack" "$system_pack"
 }
 
 check_vscode() {
