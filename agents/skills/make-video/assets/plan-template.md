@@ -1,6 +1,6 @@
 # Plan: <video title>
 
-Project folder: `<path>`. This file and `manifest.md` hold the state of the video; update Status after each stage.
+Project folder: `<path>`. This file, `manifest.md` and the ledgers hold the state of the video; update Status after each stage.
 
 ## Decisions
 
@@ -8,43 +8,78 @@ One row per interview branch, with the user's answer or "you decide" and what yo
 
 | Branch | Decision |
 |---|---|
-| Purpose: audience, feeling, private or published, where it may be uploaded | |
-| Shape: length, aspect ratio, resolution, deadline | |
+| Purpose: audience, feeling, private or published | |
+| Shape: length, aspect ratio of the full-size build, resolution, deadline | |
 | Language of speech and text, and its style guide | |
 | Voice: who says which line, voice source | |
 | Music: source and mood | |
-| Tools and spending: generators, editor, account plan, balance at start, limit | |
-| Browser steps | the agent drives signed-in tools through the agent-browser skill; the user approves |
-| Gates | |
+| Brand assets: logo file, colours, font | |
+| Tools and spending surface: generators, assembly route, where the balance is spent, balance read at start, budget | |
+| Who starts paid generations | the user, or the agent through an API runner, the MCP server, or the agent-browser skill |
+| Gates | fixed: plan, pilot (when paid generation follows); recommended: look, final files |
 | Authorship of the creative drafts | |
-| Delivery: final file name and folder | |
+| Channels and outputs | one row per channel in Outputs below |
 | Editable project required | yes or no |
-| Plan approved | date, and the user's words |
+| Plan approved | date, and the user's words; covers the budget and the text cards |
+
+## Outputs
+
+| Channel | Aspect ratio | Size | Captions | Poster | File in `final/` |
+|---|---|---|---|---|---|
+
+A channel that needs another length gets its own plan file, such as `plan-<channel>.md`, with its own Scenes and Build tables.
 
 ## Story
 
-The concept in two or three sentences.
+The concept in two or three sentences, and the research report or consult answers it rests on.
 
 ## Scenes
 
-| Scene | Content | Source | Route or tool | Kept range (s) | Length in edit (s) | Kind | Join to next |
-|---|---|---|---|---|---|---|---|
-| T0 | title card: exact text | card | editor text | | | card | |
+The cut list that `scripts/assemble.sh` reads; keep exactly these columns.
 
-Source is one of: supplied, generated clip, generated still, card. Kind decides the scene's sound and is the kind `scripts/check-export.sh` checks:
+| Scene | Source | Start | End | Join | Kind | Content |
+|---|---|---|---|---|---|---|
+| T0 | cards/title.txt | | 3 | fade 0.5 | card | title card |
 
-| Kind | Sound in the edit |
+- **Source**: a clip path such as `clips/S1_take02_uhd.mp4`, a still image such as `images/logo.png`, or a card file `cards/<name>.txt`. Before a take is picked, write the planned route, such as `generated clip`, and replace it with the path after the pick.
+- **Start**, **End**: seconds in the source clip; take them from `check-take.sh`'s kept range. Before the pick, write Start 0 and the planned length as End. A still or card row leaves Start empty and gives its length as End.
+- **Join**: to the next scene, `cut` or `fade <s>`.
+- **Content**: free text, which `assemble.sh` ignores.
+- **Kind** decides the scene's sound and is the kind `scripts/check-export.sh` checks:
+
+| Kind | Sound in the film |
 |---|---|
 | card | a text card under music |
-| music | music only: a muted clip or a still |
+| music | music only: a muted clip or a still; `assemble.sh` mutes the clip |
 | speech | the clip's own sound, with speech, kept under the music |
 | clip | the clip's own sound, without speech, kept under the music |
+| silent | no sound: a muted clip or a still in a film without music |
 
-Length of the film = the sum of the edit lengths minus the transition overlaps.
+Length of the film = the sum of the scene lengths minus the fade overlaps.
+
+## Build
+
+| Key | Value |
+|---|---|
+| size | 3840x2160 |
+| fps | 24 |
+| font | |
+| card-bg | 000000 |
+| card-box | |
+| music | |
+| music-offset | 0 |
+| music-db | -29 |
+| end-fade | 0.6 |
+| formats | |
+| captions | |
+| poster | |
+| allow-black | |
+
+`scripts/assemble.sh --help` describes each key. Leave a value empty to use the script's default (font: the system's sans-serif font) or to turn the key off; an empty `music` makes a film without music. `poster` is the time of the poster frame, taken from the full-size build.
 
 ## Shot cards
 
-One card per generated part, here or in `shots/<scene>.md`: the exact prompt, the inputs with their roles, the settings to read back before generating (model, resolution, duration, number of outputs, cost), the spoken line quoted unchanged, the speaker and the silent listener, and the take name to save.
+One card per generated part, here or in `shots/<scene>.md`: the exact prompt, the inputs with their roles in order, the settings to read back before generating (model, size, length, number of outputs, shown price), every sound the prompt asks for (or "no music, no speech"), the spoken line quoted unchanged, the speaker and the silent listener, and the take name to save. When a vertical or square output is planned, keep the action inside the centre crop of that aspect ratio.
 
 ## References and looks
 
@@ -52,7 +87,7 @@ Each real subject and its reference images in `refs/`, with their source. The ap
 
 ## Text cards
 
-Each card's exact text, line breaks included, its font, size and colours.
+Each card's file in `cards/` and its exact text, line breaks included, with font, size and colours. The plan approval covers this text.
 
 ## Music and voice
 
@@ -60,11 +95,11 @@ Music source, prompt and mood, and planned level: music-only parts about −28 t
 
 ## Pilot
 
-The pieces the pilot makes and the check that passes each.
+The pieces the pilot makes, the check that passes each, and the gate message: the review page, each pilot file's full path, `check-take.sh`'s numbers, and each item only the user's eyes or ears can confirm.
 
 ## Costs
 
-Cost per part, the expected total, and the limit.
+The budget and its unit, the price per part, the expected total, and the ledger files (`ledger-<unit>.tsv`).
 
 ## Tool facts
 

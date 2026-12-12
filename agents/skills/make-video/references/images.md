@@ -18,3 +18,10 @@ Read [`../../openai-image-gen/SKILL.md`](../../openai-image-gen/SKILL.md) and fo
 ## Start frames
 
 A start frame for a generated clip has a settled pose, the speaker's face unobstructed, room along the path of the movement, a quiet background, and no generated text. Where an approved pose already fits, composite the approved art into the scene with local tools instead of drawing it again.
+
+## Sizes and formats
+
+Use ffmpeg and ffprobe for image files (`nix shell nixpkgs#ffmpeg` when they are missing), because Python imaging libraries can fail to load in a project's own dev shell.
+
+- Measure an image: `ffprobe -v error -select_streams v:0 -show_entries stream=width,height,pix_fmt -of csv=p=0 <file>`. A `pix_fmt` of `rgba`, `bgra`, `argb`, `abgr`, `ya8`, `ya16`, or one that starts with `yuva` or `gbrap`, means the image has transparency.
+- Convert an opaque PNG to JPEG for an upload: `ffmpeg -v error -y -i <in.png> -q:v 2 <out.jpg>`. Keep an image with transparency as PNG.

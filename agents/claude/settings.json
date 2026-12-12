@@ -41,7 +41,6 @@
     "archify": "user-invocable-only",
     "security-audit": "user-invocable-only",
     "tidy": "user-invocable-only",
-    "make-video": "user-invocable-only",
     "wt-switch-create": "user-invocable-only",
     "domain-modeling": "user-invocable-only",
     "rex": "user-invocable-only",

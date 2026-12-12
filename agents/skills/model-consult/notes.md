@@ -6,3 +6,5 @@
 2026-11-30 codex: gpt-6.2-sol medium advise OK (~2.5 min for a PR claim check); codex-ask needs <checkout> to be a git repo or exec exits 1 "Not inside a trusted directory" — git init a scratch tree first
 2026-12-03 codex: six parallel gpt-6.2-astra high plain read-only sessions on one repo each finished in 17-23 min with 28-88 KB answers; in-memory python/tsc probes work under read-only
 2026-12-04 codex: gpt-6.2-astra medium plain through codex-ask answered a 14 kB brief in about 90 s (8.5 kB answer); a git-init scratch tree as <checkout> keeps the model to the brief
+2026-12-12 codex: `codex debug models` lists gpt-6.3-astra first (visibility list), ahead of gpt-6.2-sol and gpt-6.2-astra; agy models lists neon, carbon (unrated), hydrogen, and orchestrator-argon (retired); grok models marks grok-4.7 as default and also lists claude, gpt and gemini models
+2026-12-12 codex: 28 workspace-write implementer runs of four small spec tasks on gpt-6.3-astra low and medium, gpt-6.1-sol and gpt-6.2-sol medium all passed their hidden tests; per task astra low used 10-12 credits in 45-68 s, sol medium 3-6 credits in 62-174 s

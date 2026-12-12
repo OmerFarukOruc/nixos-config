@@ -1,16 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$0")/lib.sh"
+args=("$@")
 
 usage() {
   cat <<'EOF'
-Usage: check-export.sh <exported.mp4> <out dir> [segments file]
+Usage: check-export.sh [--no-music] [--allow-black <start>-<end>]... <exported.mp4> <out dir> [segments file]
 
-Use a scratch folder as <out dir>, never the delivery folder. The script writes
+Use a check folder as <out dir>, such as cut/check-<name>/ in the project
+folder, never the delivery folder. The script writes
 <out dir>/clean.mp4 (the video and audio streams only; subtitle and caption
 tracks removed), <out dir>/sheet.png (one frame per segment) and
 <out dir>/frame-<label>.png (a full frame of each card segment), and prints
 the streams, each segment's mean and max level, silences, loudness and true
-peak, then FAIL lines and a last line PASS or FAIL.
+peak, black runs, then FAIL lines and a last line PASS or FAIL.
+
+--no-music: the film has no music, so card segments are not level-checked,
+silence within card segments is allowed, and a music segment is an error.
+--allow-black <start>-<end>: black that the plan intends, such as a dark
+scene, in seconds; repeatable; a black run counts as covered when it lies
+within the range widened by 0.1 s.
 
 Exit codes: 0 every check passed; 1 a check failed; 2 bad arguments or a
 missing tool.
@@ -21,39 +31,68 @@ kind one of:
   music   only music sounds (a muted clip or a still)
   speech  a clip whose own sound, with speech, is kept
   clip    a clip whose own sound, without speech, is kept
+  silent  no sound at all (a muted clip or a still in a film without music)
 Blank lines and lines starting with # are ignored. Example:
   T0  0.5  3.0  card
   S01 4.0  8.5  music
   S02 9.2 14.0  speech
 
-Checks: a malformed segment line; a missing frame image; a card or music
-segment quieter than -35 dB mean; a speech segment less than 6 dB above the
-average of the music segments; a silence of 0.5 s or more below -50 dB that
-starts after 0.5 s and ends before the last 0.5 s; audio segments in a file
-without an audio stream.
+Checks:
+- a malformed segment line, or a missing frame image;
+- a card or music segment quieter than -35 dB mean (cards skipped with
+  --no-music);
+- a speech segment less than 6 dB above the average of the music segments;
+- a silence of 0.5 s or more below -50 dB that starts after 0.5 s and ends
+  before the last 0.5 s, except within silent segments and, with
+  --no-music, card segments;
+- black of 0.1 s or more that starts after 0.5 s and ends before the last
+  0.5 s, unless an --allow-black range covers it or it lies mostly inside
+  card segments, whose frames you look at (black-gap FAIL);
+- audio segments in a file without an audio stream;
+- a black or silence detector that fails to run.
 
 Needs bash, ffmpeg and ffprobe; when ffmpeg or ffprobe is missing and nix is
 present, the script runs itself again under `nix shell nixpkgs#ffmpeg`.
 EOF
 }
 
-case ${1:-} in --help | -h)
-  usage
-  exit 0
-  ;;
-esac
+no_music=0
+allow=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --help | -h)
+      usage
+      exit 0
+      ;;
+    --no-music)
+      no_music=1
+      shift
+      ;;
+    --allow-black)
+      [ $# -ge 2 ] && [[ $2 =~ ^[0-9]+([.][0-9]+)?-[0-9]+([.][0-9]+)?$ ]] || {
+        echo "--allow-black needs <start>-<end> in seconds" >&2
+        exit 2
+      }
+      allow+=("$2")
+      shift 2
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      echo "unknown option: $1" >&2
+      exit 2
+      ;;
+    *) break ;;
+  esac
+done
 [ $# -ge 2 ] || {
   usage >&2
   exit 2
 }
 
-if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-  command -v nix >/dev/null || {
-    echo "ffmpeg or ffprobe not found, and no nix to fetch them" >&2
-    exit 2
-  }
-  exec nix shell nixpkgs#ffmpeg -c bash "$0" "$@"
-fi
+need_ffmpeg "$0" "${args[@]}"
 
 in=$1 out=$2 seg=${3:-}
 case $in in -*) in=./$in ;; esac
@@ -70,6 +109,7 @@ clean="$out/clean.mp4"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fail=0
+cards=() quiet=()
 failure() {
   echo "FAIL $*"
   fail=1
@@ -88,12 +128,30 @@ levels() {
   ffmpeg -nostdin -nostats -v info -ss "$2" -to "$3" -i "$1" -vn -af volumedetect -f null - 2>&1 |
     sed -nE 's/.*(mean|max)_volume: (-?[0-9.]+) dB.*/\2/p' | paste -sd ' '
 }
-is_num() { [[ $1 =~ ^[0-9]+([.][0-9]+)?$ ]]; }
+covered() {
+  local s=$1 e=$2 tol=$3
+  shift 3
+  [ $# -gt 0 ] || return 1
+  printf '%s\n' "$@" | awk -v s="$s" -v e="$e" -v t="$tol" '
+    {a[NR] = $1 - t; b[NR] = $2 + t}
+    END {
+      pos = s
+      do { moved = 0; for (i in a) if (a[i] <= pos && b[i] > pos) { pos = b[i]; moved = 1 } } while (moved && pos < e)
+      exit !(pos >= e)
+    }'
+}
+mostly_card() {
+  local s=$1 e=$2
+  [ "${#cards[@]}" -gt 0 ] || return 1
+  printf '%s\n' "${cards[@]}" | awk -v s="$s" -v e="$e" '
+    {lo = $1 > s ? $1 : s; hi = $2 < e ? $2 : e; if (hi > lo) sum += hi - lo}
+    END {exit !(sum >= (e - s) / 2)}'
+}
 
 if [ -n "$seg" ]; then
   echo "== segments (mean dB, max dB)"
   music_sum=0 music_n=0 i=0
-  speech=() frames=()
+  speech=() frames=() cards=() quiet=()
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
     read -r label start end kind extra <<<"$line" || true
@@ -102,11 +160,15 @@ if [ -n "$seg" ]; then
       failure "segment line '$line': needs 4 fields"
       continue
     fi
-    case $kind in card | music | speech | clip) ;; *)
+    case $kind in card | music | speech | clip | silent) ;; *)
       failure "segment $label: unknown kind '$kind'"
       continue
       ;;
     esac
+    if [ "$kind" = music ] && [ "$no_music" = 1 ]; then
+      failure "segment $label: kind music in a film run with --no-music"
+      continue
+    fi
     if ! is_num "$start" || ! is_num "$end" || ! awk -v s="$start" -v e="$end" -v d="$dur" 'BEGIN{exit !(s < e && e <= d + 0.05)}'; then
       failure "segment $label: times $start to $end are not numbers inside 0 to $dur with start before end"
       continue
@@ -114,7 +176,7 @@ if [ -n "$seg" ]; then
     mean='' max=''
     if [ -n "$has_audio" ]; then
       read -r mean max <<<"$(levels "$clean" "$start" "$end")" || true
-    elif [ "$kind" != card ]; then
+    elif [ "$kind" != card ] && [ "$kind" != silent ]; then
       failure "segment $label: kind $kind needs audio, and the file has no audio stream"
     fi
     printf '%-6s %6s-%-6s %-6s %7s %7s\n' "$label" "$start" "$end" "$kind" "${mean:--}" "${max:--}"
@@ -124,13 +186,16 @@ if [ -n "$seg" ]; then
       else
         case $kind in
           card | music)
-            if awk -v m="$mean" 'BEGIN{exit !(m < -35)}'; then failure "segment $label: $kind at $mean dB mean, quieter than -35 dB"; fi
+            if [ "$kind" = card ] && [ "$no_music" = 1 ]; then
+              quiet+=("$start $end")
+            elif awk -v m="$mean" 'BEGIN{exit !(m < -35)}'; then failure "segment $label: $kind at $mean dB mean, quieter than -35 dB"; fi
             if [ "$kind" = music ]; then
               music_sum=$(awk -v a="$music_sum" -v m="$mean" 'BEGIN{print a + m}')
               music_n=$((music_n + 1))
             fi
             ;;
           speech) speech+=("$label $mean") ;;
+          silent) quiet+=("$start $end") ;;
         esac
       fi
     fi
@@ -142,6 +207,7 @@ if [ -n "$seg" ]; then
       i=$((i + 1))
     fi
     if [ "$kind" = card ]; then
+      cards+=("$start $end")
       if ffmpeg -nostdin -v error -y -ss "$mid" -i "$clean" -frames:v 1 "$out/frame-$label.png" && [ -s "$out/frame-$label.png" ]; then
         frames+=("$out/frame-$label.png")
       else
@@ -178,17 +244,40 @@ fi
 
 if [ -n "$has_audio" ]; then
   echo "== silences (-50 dB, 0.5 s)"
+  if sil=$(detect "$clean" 's/.*silence_start: (-?[0-9.]+).*/\1/p; s/.*silence_end: ([0-9.]+).*/\1/p' -vn -af silencedetect=noise=-50dB:d=0.5); then
+    sil=$(paste - - <<<"$sil" | awk -v d="$dur" 'NF == 1 {print $1, d; next} {print}')
+  else
+    failure "the silence detector did not run"
+    sil=''
+  fi
   while read -r s e; do
+    [ -n "${s:-}" ] || continue
     echo "silence $s to $e"
-    if awk -v s="$s" -v e="$e" -v d="$dur" 'BEGIN{exit !(s > 0.5 && e < d - 0.5)}'; then
+    if awk -v s="$s" -v e="$e" -v d="$dur" 'BEGIN{exit !(s > 0.5 && e < d - 0.5)}' && ! covered "$s" "$e" 0.5 "${quiet[@]}"; then
       failure "silent gap inside the film from $s to $e s"
     fi
-  done < <(ffmpeg -nostdin -nostats -i "$clean" -vn -af silencedetect=noise=-50dB:d=0.5 -f null - 2>&1 |
-    sed -nE 's/.*silence_start: (-?[0-9.]+).*/\1/p; s/.*silence_end: ([0-9.]+).*/\1/p' | paste - - |
-    awk -v d="$dur" 'NF == 1 {print $1, d; next} {print}')
+  done <<<"$sil"
   echo "== loudness"
   ffmpeg -nostdin -nostats -i "$clean" -vn -af ebur128=peak=true -f null - 2>&1 | grep -E '^\s+(I|Peak):' | tail -2 || true
 fi
+
+echo "== black runs (0.1 s, pixel threshold 0.08)"
+black=$(black_runs "$clean") || {
+  failure "the black detector did not run"
+  black=''
+}
+while read -r bs be; do
+  [ -n "${bs:-}" ] || continue
+  echo "black $bs to $be"
+  awk -v s="$bs" -v e="$be" -v d="$dur" 'BEGIN{exit !(s > 0.5 && e < d - 0.5)}' || continue
+  if covered "$bs" "$be" 0.1 "${allow[@]/-/ }"; then
+    echo "allowed by --allow-black"
+  elif mostly_card "$bs" "$be"; then
+    echo "mostly inside card segments: look at their frames"
+  else
+    failure "black gap inside the film from $bs to $be s"
+  fi
+done <<<"$black"
 
 if [ "$fail" = 0 ]; then echo "PASS: all checks"; else echo "FAIL: see the lines above"; fi
 exit "$fail"
