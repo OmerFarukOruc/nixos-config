@@ -27,7 +27,7 @@ ENDED_AT_STEP_1 = re.compile(r"slices 0|empty comparison|review-slices (?:exited
 VERDICT_LINES = 5
 REASON = (
     "No Codex pass ran in this review. Step 2 of your definition runs "
-    "`codex-ask --model gpt-6.2-astra --effort medium review <checkout> <tmp>/brief.md <tmp>/codex` "
+    "`codex-ask --model gpt-6.3-astra --effort medium review <checkout> <tmp>/brief.md <tmp>/codex` "
     "for every review, a slice review included, whatever the prompt says (Rule sources). "
     "Run step 2 now, then step 9, and rewrite the report's Codex line before you stop. "
     "When step 1 ended the review, at an empty comparison or a review-slices error, say that in the report's first line and stop."

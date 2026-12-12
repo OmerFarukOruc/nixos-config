@@ -1,6 +1,6 @@
 # Current bindings
 
-Tool and model bindings for every campaign role. Verified 16-08-2026 and 17-08-2026, except where marked. The Codex model `gpt-6.1-sol` in Council, Writer, and the oracle fallback replaced `gpt-5.6-sol` on 03-11-2026: on codex-cli 0.166.0, `codex debug models` lists it with the medium, xhigh, and max efforts used below, and a read-only `codex exec -m gpt-6.1-sol` answered at xhigh and at max; no Writer or Council run has used it yet. The session rows name Claude Fable 5.2 and Claude Opus 5.5 since 04-12-2026, and no campaign has run on them yet. When a binding changes, edit this file only; the route references stay untouched.
+Tool and model bindings for every campaign role. Verified 16-08-2026 and 17-08-2026, except where marked. The Codex model `gpt-6.1-sol` in Council and the oracle fallback replaced `gpt-5.6-sol` on 03-11-2026: on codex-cli 0.166.0, `codex debug models` lists it with the xhigh and max efforts used below, and a read-only `codex exec -m gpt-6.1-sol` answered at xhigh and at max; no Council run has used it yet. The Writer runs `gpt-6.3-astra` at low, verified 12-12-2026: on codex-cli 0.177.3, workspace-write `codex exec -m gpt-6.3-astra -c model_reasoning_effort=low` runs implemented four small spec tasks that passed their hidden tests; no campaign Writer has used it yet. The session rows name Claude Fable 5.2 and Claude Opus 5.5 since 04-12-2026, and no campaign has run on them yet. When a binding changes, edit this file only; the route references stay untouched.
 
 ## Sessions
 
@@ -17,7 +17,7 @@ Set the session model by hand with `/model`. A skill cannot set it.
 
 ## Council
 
-Codex, GPT 6.1 sol at xhigh, read-only, with web search, started detached:
+Codex, `gpt-6.1-sol` at xhigh, read-only, with web search, started detached:
 
     codex-ask --model gpt-6.1-sol --effort xhigh --search plain <repo> <brief-file> <out-dir>
 
@@ -32,10 +32,10 @@ The `--tools` list leaves Grok no shell, write, edit, or subagent tool, so it ca
 
 ## Writer
 
-Codex, GPT 6.1 sol at medium, workspace-write. Pass the effort explicitly, because `~/.codex/config.toml` changes across sessions and `gpt-6.1-sol` defaults to `low`. Start it under `heavy`, so a build or test suite it runs gets a capped scope of its own instead of the caller's; on devbox, which has no `heavy`, drop that word:
+Codex, `gpt-6.3-astra` at low, workspace-write. Pass the effort explicitly, because `~/.codex/config.toml` changes across sessions and `gpt-6.3-astra` defaults to `medium`. Start it under `heavy`, so a build or test suite it runs gets a capped scope of its own instead of the caller's; on devbox, which has no `heavy`, drop that word:
 
-    heavy codex exec --sandbox workspace-write -m gpt-6.1-sol \
-      -c model_reasoning_effort="medium" -C <worktree> \
+    heavy codex exec --sandbox workspace-write -m gpt-6.3-astra \
+      -c model_reasoning_effort="low" -C <worktree> \
       --add-dir <repo>/.git/worktrees/<name> --add-dir <repo>/.git/objects \
       --add-dir <repo>/.git/refs --add-dir <repo>/.git/logs \
       -o <last-message-file> "<prompt>"
@@ -44,8 +44,8 @@ Codex, GPT 6.1 sol at medium, workspace-write. Pass the effort explicitly, becau
 - The four `--add-dir` folders are required: the worktree's own git folder, which `git -C <worktree> rev-parse --path-format=absolute --git-dir` prints, and `objects`, `refs` and `logs` of the main repo's `.git`. The sandbox keeps a git folder read-only and blocks the writer's commit without them, and `--add-dir <repo>/.git` alone still fails on the worktree's `index.lock` (Codex 0.172.0, 2026-12-02).
 - Resume with a verdict, from the worktree as cwd:
 
-      heavy codex exec resume <session-id> -m gpt-6.1-sol \
-        -c model_reasoning_effort="medium" -o <last-message-file> "<verdict>"
+      heavy codex exec resume <session-id> -m gpt-6.3-astra \
+        -c model_reasoning_effort="low" -o <last-message-file> "<verdict>"
 
 ## Spec gate
 
