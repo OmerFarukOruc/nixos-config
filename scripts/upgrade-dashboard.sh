@@ -27,6 +27,8 @@ flag() { status="${status:+$status,}$1"; alert=true; }
 if [[ -e transaction || -e committing ]]; then
   [[ $(systemctl show -P ActiveState nixos-upgrade) == activating ]] || flag hold
 fi
+if [[ -e validation-wait ]] && ((now - $(stat -c %Y validation-wait) > 10800)); then flag validation; fi
+if [[ -e pending-boot ]] && ((now - $(stat -c %Y pending-boot) > 172800)); then flag reboot; fi
 if [[ -e failed ]]; then flag rejected; fi
 if ((${#queue[@]} > 0)); then
   for item in "${queue[@]}"; do
@@ -44,7 +46,7 @@ if [[ -s events ]]; then
       if (start[$4]) { elapsed=$1-start[$4]; count++ }
     }
     $3 == "rolled-back" { restores++ }
-    $3 == "skipped" || $3 == "deferred" { skips++ }
+    $3 ~ /^skipped/ || $3 == "deferred" { skips++ }
     END { printf "%-12s %-19s %5d %6d %6d %7d", substr($2,1,12),$3,count,restores,skips,elapsed }
   ' events
   printf ' %5sm' "$age"

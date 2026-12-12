@@ -86,7 +86,14 @@ classify() {
   phase=$outcome
   if [[ -s $state/failed-phase ]]; then phase=$(<"$state/failed-phase"); fi
   case $phase in
-    activation | boot | health | preflight | recovery-required)
+    preflight)
+      step=switch
+      what=preflight
+      drv=
+      details=$(tail -n 12 <<<"$log" | public_text)
+      return
+      ;;
+    activation | boot | health | recovery-required)
       step=switch
       what=$phase
       drv=

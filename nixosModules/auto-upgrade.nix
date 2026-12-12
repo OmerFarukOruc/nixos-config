@@ -13,6 +13,17 @@ let
     lower = "03:00";
     upper = "07:00";
   };
+  metrics = pkgs.writeShellApplication {
+    name = "upgrade-metrics";
+    runtimeInputs = with pkgs; [
+      coreutils
+      curl
+      gawk
+      jq
+      systemd
+    ];
+    text = builtins.readFile ../scripts/upgrade-metrics.sh;
+  };
   observer = config.networking.hostName == "nixos-desktop";
   dashboard = pkgs.writeShellApplication {
     name = "upgrade-dashboard";
@@ -146,7 +157,7 @@ in
         TimeoutStartSec = "3h";
         MemoryHigh = "12G";
         ExecCondition = lib.getExe condition;
-        TimeoutStopSec = "5min";
+        TimeoutStopSec = "6min";
         ExecStopPost = "${lifecycle} recover";
         ExecStartPost = pkgs.writeShellScript "nixos-upgrade-installed" (
           ''
@@ -163,6 +174,21 @@ in
             ${pkgs.coreutils}/bin/rm -f ${state}/failed ${state}/retry ${state}/rejected
           ''
         );
+      };
+    };
+
+    systemd.timers.upgrade-metrics = lib.mkIf config.oruc.telemetry.enable {
+      wantedBy = [ "timers.target" ];
+      timerConfig.OnCalendar = "*:0/5";
+    };
+    systemd.services.upgrade-metrics = lib.mkIf config.oruc.telemetry.enable {
+      description = "Export upgrade gauges through the local collector";
+      environment.OTLP_PORT = toString config.oruc.telemetry.localOtlpPort;
+      unitConfig.ConditionPathExists = "${state}/events";
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "-${lib.getExe metrics}";
+        TimeoutStartSec = "30s";
       };
     };
 

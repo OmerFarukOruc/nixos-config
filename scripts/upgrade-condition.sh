@@ -9,9 +9,15 @@ rm -f -- "$state/manual"
 if [[ -e $state/transaction || -e $state/committing ]]; then
   rm -f -- "$state/now"
   echo "An interrupted upgrade needs recovery. Check /var/lib/nixos-upgrade/transaction and docs/recovery.md."
+  # A crash may have prevented OnFailure from running. A failed condition
+  # (255) requests a report until the local outbox confirms the hold.
+  if [[ ! -e $state/hold-reported ]]; then
+    echo recovery-required >"$state/phase"
+    exit 255
+  fi
   exit 1
 fi
-rm -f -- "$state/candidate" "$state/phase"
+rm -f -- "$state/hold-reported" "$state/candidate" "$state/phase"
 now=false
 if [[ -e $state/now ]]; then
   now=true
@@ -19,7 +25,7 @@ if [[ -e $state/now ]]; then
 fi
 
 skip() {
-  printf '%s %s skipped %s\n' "$(date +%s)" "${main:--}" "${INVOCATION_ID:-manual}" >>"$state/events"
+  printf '%s %s %s %s\n' "$(date +%s)" "${main:--}" "${reason:-skipped}" "${INVOCATION_ID:-manual}" >>"$state/events"
   echo "$*"
   exit 1
 }
@@ -48,10 +54,14 @@ if ! $now && [[ ! -f $state/eligible || $(<"$state/eligible") != "$main" ]]; the
       .head_sha == $sha and .head_branch == "main" and .conclusion == "success" and
       .path == ".github/workflows/validate.yml" and
       (.event == "push" or .event == "workflow_run" or .event == "workflow_dispatch"))' >/dev/null; then
+    if [[ ! -e $state/validation-wait ]]; then touch "$state/validation-wait"; fi
+    reason=skipped-validation
     skip "Waiting for successful validation of ${main:0:12}."
   fi
   echo "$main" >"$state/eligible"
 fi
+
+rm -f "$state/validation-wait"
 
 # shellcheck source=/dev/null
 . "${RUNNING_REVISION_LIB:?}"

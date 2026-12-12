@@ -35,10 +35,13 @@ preflight, test activation, session checks and boot installation with
 `deploy.sh` through `scripts/lib/deploy-target.sh`. During a 420-second
 trial it checks access services and repeats working baseline probes for
 local SSH, Tailscale, Secret Service, the collector, rendering devices and
-NVIDIA enumeration. Only the manual deploy checks SSH from outside.
+NVIDIA enumeration. With the NVIDIA CDI generator enabled, it also
+requires a working generator and a nonempty device list. Only the manual deploy checks SSH from outside.
 An unsuccessful trial triggers a local restore in `ExecStopPost`. A failed
 restore or interrupted boot write blocks the next attempt. See
-[Recovery](recovery.md). PCs never reboot automatically. Devbox stages
+[Recovery](recovery.md). PCs never reboot automatically. When the NVIDIA module is loaded, a
+change to the booted kernel, modules or initrd stages the boot default and
+waits for a manual reboot to avoid mixing driver versions. Devbox stages
 changed boot files for its [night window](deploy.md#deploy-to-a-server).
 A successful run whose running system is the boot default writes the system
 and the commit to
@@ -131,14 +134,22 @@ Run `scripts/upgrade-dashboard.sh` on a workstation for the latest recorded
 event, completed installs (including staged boots), rollbacks, skips, last
 successful duration in seconds, event age in minutes and pending reports.
 It returns nonzero for unreadable hosts, holds, disabled timers, stale events
-or delivery delayed over 30 minutes. The desktop user timer checks devbox
+or delivery delayed over 30 minutes. Three hours awaiting validation or
+two days awaiting reboot also raise an alert. The desktop user timer checks devbox
 every 15 minutes and notifies once after two consecutive failures. This
 depends on a working desktop session. An offline laptop can be expected.
+Hosts with telemetry enabled send seven numeric `nixos.upgrade.*` gauges to
+the existing local collector every five minutes. Check the timestamps of
+the last event and last healthy install, install duration, rollbacks, skips,
+queued reports and recovery hold. Zero indicates no recorded sample for a
+timestamp or duration. Delivery runs independently of activation.
 
 `/var/lib/nixos-upgrade/events` records epoch seconds, revision, phase and
 systemd invocation ID. Follow a failure with
 `sudo journalctl _SYSTEMD_INVOCATION_ID=<id>` and inspect `failed-units`
-before the next attempt. Failure groups are hints for comparing hosts.
+and root-only `failed-evidence` before the next attempt. Use a failed
+unit’s InvocationID with the same journal command for the specific service
+error. Failure groups are hints for comparing hosts.
 The last verified closure remains rooted at
 `/nix/var/nix/gcroots/upgrade-healthy`. A successful activation with older
 boot files stays at `awaiting-reboot` until a matching run passes.
@@ -163,7 +174,8 @@ On nixos-desktop a run also fails when it cannot sign Limine for Secure Boot;
 On a host that imports `nixosModules/install-reports.nix` (nixos-desktop,
 nixos-rog, nixos-latitude and devbox), which sets `oruc.autoUpgrade.issueReports` and
 decrypts the App's secrets, the same service also runs `install-report failed`
-(`scripts/install-report.sh`) after that second failure or immediately for a failed restore. It keeps one open
+(`scripts/install-report.sh`) after that second failure or immediately for a failed restore. The first run after a crash also
+requests a report for an unreported hold. It keeps one open
 GitHub issue per host, with the labels `install-failed` and `host:<host>`,
 posted by the GitHub App `nixos-config-hosts` and assigned to the repository's owner. Omer does not
 watch the repository, so the assignment is what makes GitHub notify him; it never notifies a person

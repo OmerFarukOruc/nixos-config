@@ -39,3 +39,4 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           ci/checks.sh
           bash scripts/test-install-report.sh
+          bash scripts/test-upgrade-policy.sh

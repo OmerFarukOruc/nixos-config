@@ -318,7 +318,7 @@ held_issues() {
       printf '%s\n%s\n\n' "$mark" "$text"
       [[ -z $run_url ]] || printf 'Run: %s\n\n' "$run_url"
       [[ -L $logs/inputs.warnings.d/$item.md ]] || grep -v '^<!--' "$logs/inputs.warnings.d/$item.md" 2>/dev/null | head -c 8000 || true
-      printf "This issue closes when a run of the \`update\` workflow no longer holds \`%s\` back.\n" "$item"
+      printf 'This issue closes when a pushed update lists a move for %s.\n' "$item"
     )
     addition=()
     [[ $kind != patch && $kind != eval ]] || addition=(triage "$kind" "$item")

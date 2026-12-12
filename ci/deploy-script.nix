@@ -127,6 +127,14 @@ in
             sshd.preStart = lib.mkAfter "exit 1";
             restore-blocker.enable = false;
           };
+          missingcdi.systemd.services.nvidia-container-toolkit-cdi-generator = {
+            wantedBy = [ "multi-user.target" ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+            };
+            script = "true";
+          };
           session.systemd.services.session-breaker = {
             wantedBy = [ "multi-user.target" ];
             serviceConfig.Type = "oneshot";

@@ -103,8 +103,9 @@ This is my own setup, not a framework. Read it and copy the parts you need.
 - **🔄 Updates without anyone at a keyboard.** Every 2 hours a GitHub workflow
   moves the apps and inputs, keeps the coding agents where they are until a
   cache holds their builds, keeps an app only when it builds, and pushes to
-  `main` what passes the checks. Every hour each host installs the
-  newest `main` with NixOS's `system.autoUpgrade`; `upgrade` does it now.
+  `main` what passes the checks. Every hour each host checks the latest
+  commit on `main` for a successful validation before trying a guarded
+  install. Manual `upgrade` bypasses that validation gate.
   [`.github/workflows/update.yml`](.github/workflows/update.yml),
   [`ci/update.sh`](ci/update.sh),
   [`nixosModules/auto-upgrade.nix`](nixosModules/auto-upgrade.nix)
@@ -228,6 +229,7 @@ checkout with Nix. `scripts/prepare-update.sh` runs them
 | `scripts/move-inputs.sh` | move inputs to their newest release, or to the head of the branch they follow, except llm-agents and inputs pinned to a commit |
 | `scripts/update-release-tags.sh` | move release-pinned inputs to their newest tag |
 | `scripts/update-app.sh NAME` | move `pkgs/NAME.nix` to the vendor's newest release |
+| `scripts/upgrade-dashboard.sh` | check fleet events, rollbacks and queued reports over SSH |
 | `scripts/affected-hosts.sh [--running] [REV \| OLD..REV]` | list the hosts whose system a commit on `main`, or a push from OLD to REV, changes, or with `--running` the hosts whose running system differs from `main` or whose hourly install skips |
 | `scripts/check-theme.sh [--host HOST] [--contrast] SCHEME...` | run `theme SCHEME` for each scheme on this host or on HOST, check that the colour files and a running tmux and Neovim follow it, then switch back; `--contrast` first checks the contrast of every scheme in the pack |
 | `scripts/check-secrets.sh [FILE]` | on a host with a `secrets/<host>.yaml` (nixos-desktop, nixos-rog, devbox), decrypt that host's `secrets/<host>.yaml` (or FILE) with its host key and compare its keys with the secrets the configuration declares |

@@ -39,6 +39,7 @@ probe() {
   local -a units
   read -ra units <<<"${RECOVERY_UNITS:?}"
   for unit in "${units[@]}"; do
+    if [[ $1 == restore && ! -e $state/baseline/$unit ]]; then continue; fi
     systemctl is-active --quiet "$unit" || {
       echo "Inactive $unit" >&2; return 1
     }
@@ -57,12 +58,33 @@ probe() {
   if [[ -e $state/baseline/network ]]; then
     timeout 10 tailscale status --json | jq -e '.BackendState == "Running"' >/dev/null || return 1
   fi
+  # Integrated mode disables the generator. In hybrid mode a working
+  # driver does not prove that containers can discover a GPU.
+  if [[ -f /etc/systemd/system/nvidia-container-toolkit-cdi-generator.service && ($1 == trial || -e $state/baseline/cdi) ]]; then
+    if ! cdi_ready; then
+      echo "NVIDIA CDI generator or device list failed verification" >&2
+      return 1
+    fi
+  fi
   if [[ -e $state/baseline/gpu ]]; then
     timeout 15 nvidia-smi -L | grep -q '^GPU ' || return 1
   fi
   if [[ -e $state/baseline/keyring ]]; then
     keyring || return 1
   fi
+}
+
+cdi_ready() {
+  systemctl is-active --quiet nvidia-container-toolkit-cdi-generator.service &&
+    jq -e '.kind == "nvidia.com/gpu" and (.devices | type == "array" and length > 0)' /run/cdi/nvidia-container-toolkit.json >/dev/null
+}
+
+wait_ready() {
+  local deadline=$((SECONDS + 30))
+  until probe "$1"; do
+    ((SECONDS < deadline)) || return 1
+    sleep 3
+  done
 }
 
 keyring() {
@@ -80,7 +102,15 @@ collector_ready() {
 
 baseline() {
   mkdir -p "$state/baseline"
-  rm -f "$state"/baseline/{network,gpu,keyring,ssh,collector,render}
+  local unit
+  local -a units
+  read -ra units <<<"${RECOVERY_UNITS:?}"
+  for unit in "${units[@]}"; do
+    rm -f "$state/baseline/$unit"
+    if systemctl is-active --quiet "$unit"; then touch "$state/baseline/$unit"; fi
+  done
+  rm -f "$state"/baseline/{network,gpu,keyring,ssh,collector,render,cdi}
+  if cdi_ready; then touch "$state/baseline/cdi"; fi
   if ssh_ready; then touch "$state/baseline/ssh"; fi
   if collector_ready; then touch "$state/baseline/collector"; fi
   if compgen -G '/dev/dri/renderD*' >/dev/null; then touch "$state/baseline/render"; fi
@@ -102,7 +132,7 @@ trial() {
   record health
   mapfile -t services <"$state/baseline/session"
   if ((${#services[@]})); then session verify_session "${services[@]}"; fi
-  probe
+  wait_ready trial
 }
 
 recover() {
@@ -114,6 +144,11 @@ recover() {
   (
     umask 077
     timeout 5 systemctl --failed --no-legend --plain | awk '$1 != "nixos-upgrade.service" { print $1 }' >"$state/failed-units"
+    local -a failed
+    mapfile -t failed <"$state/failed-units"
+    if ((${#failed[@]})); then
+      timeout 5 systemctl show -p Id -p InvocationID -p Result -p ExecMainStatus -p NRestarts -- "${failed[@]}" >"$state/failed-evidence"
+    fi
   ) || true
   if [[ -e $state/committing ]]; then
     # A killed boot writer may have changed the ESP independently of the
@@ -125,7 +160,7 @@ recover() {
   # ExecStopPost unsuccessful even after a successful restore for OnFailure.
   record rollback
   if [[ $profile -ef $boot_before ]] && timeout -k 30 180 "$previous/bin/switch-to-configuration" test &&
-    [[ /run/current-system -ef $previous ]] && probe; then
+    [[ /run/current-system -ef $previous ]] && wait_ready restore; then
     record rolled-back
     rm "$state/transaction"
     return 1
@@ -152,7 +187,7 @@ case $1 in
 esac
 
 [[ ! -e $state/transaction && ! -e $state/committing ]]
-rm -f "$state/failed-phase" "$state/failed-units" "$state/target"
+rm -f "$state/failed-phase" "$state/failed-units" "$state/failed-evidence" "$state/target"
 record evaluation
 ref="git+file://$state/repo.git?rev=$revision#nixosConfigurations.${HOST:?}.config.system.build.toplevel"
 target=$(nix eval --raw --no-write-lock-file --apply builtins.toString "$ref")
@@ -179,7 +214,8 @@ mv "$state/transaction.new" "$state/transaction"
 sync "$state/transaction" "$state"
 
 stage=false
-if [[ ${REBOOTS:-false} == true ]] && ! boot_matches "$new"; then
+# Do not mix a newly installed NVIDIA library with the old loaded module.
+if [[ ${REBOOTS:-false} == true || -e /proc/driver/nvidia/version ]] && ! boot_matches "$new"; then
   stage=true
 else
   # ExecStopPost restores the previous system even when this supervisor dies.
@@ -201,11 +237,12 @@ fi
 rm "$state/committing" "$state/transaction"
 if ! boot_matches "$new"; then
   record awaiting-reboot
-  if $stage; then
+  if [[ ! -e $state/pending-boot ]]; then touch "$state/pending-boot"; fi
+  if $stage && [[ ${REBOOTS:-false} == true ]]; then
     "$BASH" "${REBOOT_SCRIPT:?}"
   fi
 else
-  rm -f "$state/postponed-nights"
+  rm -f "$state/postponed-nights" "$state/pending-boot"
   pin healthy "$new"
   record healthy
 fi

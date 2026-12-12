@@ -65,6 +65,7 @@ if $scan && [[ -n $base ]] && ! git diff --quiet "$base" "$head" -- deploy.sh ci
   nixosModules/{auto-upgrade,upgrade-program}.nix scripts/lib/{deploy-target,upgrade-reboot}.sh scripts/upgrade-*.sh; then
   scripts/build.sh .#checks.x86_64-linux.deploy-script
   bash scripts/test-install-report.sh
+  bash scripts/test-upgrade-policy.sh
 fi
 
 if command -v heavy >/dev/null; then

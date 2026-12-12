@@ -26,7 +26,7 @@ marked() {
   [[ -f $state/$1 && $(<"$state/$1") == "$candidate" ]]
 }
 
-if [[ ! -e $state/transaction ]] && ! marked failed && ! marked retry; then
+if [[ ! -e $state/transaction && ! -e $state/committing ]] && ! marked failed && ! marked retry; then
   echo "$candidate" >"$state/retry"
   echo "Installing main at ${candidate:0:12} failed once, so the next hourly run tries it again before it is marked as failed"
   exit 0
@@ -38,7 +38,8 @@ if [[ -n ${INSTALL_REPORT:-} ]] && ! timeout 120 "$INSTALL_REPORT" failed; then
   message="could not queue the failure report. See journalctl -u nixos-upgrade-failed."
 else
   echo "$candidate" >"$state/failed"
-  if [[ -e $state/transaction ]]; then
+  if [[ -e $state/transaction || -e $state/committing ]]; then
+    touch "$state/hold-reported"
     message="needs operator recovery before it can retry."
   else
     if [[ -s $state/target ]]; then
