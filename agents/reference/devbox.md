@@ -57,7 +57,19 @@ infisical secrets get DEVBOX_OMER_SUDO_PASSWORD --plain --silent \
 ```
 
 - The pipe takes the command's stdin. For a command that reads stdin, or for several commands, run `sudo -S -p '' sh -c '<commands>'` with the input in a file.
-- Run `./deploy.sh devbox test` on the box as root, from the checkout: `direnv exec . bash -c 'exec /run/wrappers/bin/sudo -A -H env "PATH=$PATH" ./deploy.sh devbox test'`. A deploy as `omer` keeps its records in omer's home, where `nixos-upgrade.service` does not look (nixos-config `docs/deploy.md`, Deploy to a server), so the hourly install replaced such a test deploy with `main` 23 minutes after it (26-11-2026). `sudo -i` gives a shell without `git`, so pass the devenv shell's `PATH` as shown.
+- Run a local test deploy from the nixos-config checkout as root. The hourly installer reads root's release records. It replaced a test recorded under `omer` on 26-11-2026. Add Git and the GitHub CLI from their store paths. Passing `omer`'s full PATH also selects `heavy`, which needs a user bus that this root command lacks.
+
+  ```bash
+  (
+    set -e
+    deploy_path=/run/current-system/sw/bin:/run/wrappers/bin
+    for tool in git gh; do
+      exe=$(readlink -e "/etc/profiles/per-user/omer/bin/$tool")
+      deploy_path="$deploy_path:${exe%/*}"
+    done
+    /run/wrappers/bin/sudo -A -H env "PATH=$deploy_path" ./deploy.sh devbox test
+  )
+  ```
 - End the root work with `sudo -k`, because sudo caches the login for some minutes.
 - Root follows the approval rules in `~/.claude/shared/core.md`. Host state that must last goes into nixos-config (`machines/devbox/`), which the box's deploy timer applies.
 - As `omer`, `journalctl` for a system unit prints only `-- No entries --` and exits 0, so a count through `grep -c` reads 0. Read the system journal through the pipe above.
