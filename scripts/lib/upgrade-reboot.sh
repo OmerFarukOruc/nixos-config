@@ -103,11 +103,11 @@ joined() {
 }
 
 if in_reboot_window; then
-  found=$(running_work 2>/dev/null) || skip "work probe failed"
+  found=$(running_work 2>/dev/null) || skip "reboot-check: work probe failed"
   work=$(grep -v '^unchecked: ' <<<"$found" | grep . | joined || true)
   unchecked=$(grep '^unchecked: ' <<<"$found" | sed 's/^unchecked: //' | joined || true)
   not_checked=${unchecked:+ Not checked: $unchecked.}
-  [[ -z $unchecked ]] || skip "Incomplete work checks.$not_checked"
+  [[ -z $unchecked ]] || skip "reboot-check: Incomplete work checks.$not_checked"
   night=$(window_night)
   earlier=$({ grep -vx -- "$night" "$postponed" 2>/dev/null || true; } | sort -u | grep -c . || true)
   if ! $now && [[ -n $work ]] && ((earlier < postpone_nights)); then
@@ -123,6 +123,6 @@ if in_reboot_window; then
     echo "reboot-check: goes ahead after $earlier postponed nights and a reboot would cut off: $work.$not_checked"
   fi
   clock=$(date +%H:%M)
-  in_reboot_window || skip "Reboot window ended during probes."
+  in_reboot_window || skip "reboot-check: Reboot window ended during probes."
   shutdown -r +1
 fi
