@@ -206,6 +206,11 @@ Since then, with swap and memory both above 90%, systemd-oomd kills the leaf
 cgroup with the most swap under the user manager's `app.slice`
 (`ManagedOOMSwap=kill`), such as that one tab, Brave or a `heavy` build scope.
 
+For the current [terminal and job limits](workstations.md#heavy-commands)
+on nixos-desktop, nixos-rog and devbox, check the scope of the affected
+process with `cat /proc/<pid>/cgroup`. The shared service limit described
+below applies to the original layout, still used on nixos-latitude.
+
 On 2026-10-31 that kill picked the Ghostty tab that ran the herdr server, which
 held 5.8 GiB of swap, and every agent in herdr died with it. The herdr server
 now runs as `herdr-default.service` (`home-manager/modules/herdr.nix`) in

@@ -97,7 +97,7 @@ The gate exists only where the devenv shell loaded. nixos-desktop,
 nixos-latitude and nixos-rog install devenv
 (`home-manager/profiles/workstation.nix`), and devbox installs it in its own
 Home Manager layer (`machines/devbox/home.nix`). A clone that never
-ran `direnv allow` has no hooks, and on nixos-rog and nixos-desktop `heavy`
+ran `direnv allow` has no hooks, and on nixos-rog, nixos-desktop and devbox `heavy`
 fails without a user session bus, which fails the push hook. Git opens the SSH
 connection to GitHub before the pre-push hook runs and holds it open, and GitHub
 closes it when it stays idle. A push whose hook took 420 s failed without
@@ -287,7 +287,7 @@ so the script compares the system `drvPath` of every host at the pushed commit
 `<sha>` with the one at `<old>`, the `main` the push landed on. The host that
 runs it evaluates both from GitHub, so this step needs no worktree. It runs
 one `nix eval` per host, under `heavy` where the host has it, because `heavy`
-(`home-manager/modules/heavy.nix`) caps the memory of each evaluation. One
+(`pkgs/work-scopes.nix`) caps the memory of each evaluation. One
 evaluation per host stays under that cap. Three systems in one evaluation did
 not, and systemd-oomd killed it. The two commits evaluate at the same time,
 each in its own `heavy` scope, so two evaluations run at once. In the pre-push

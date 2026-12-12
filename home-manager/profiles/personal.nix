@@ -36,7 +36,6 @@ in
   imports = [
     ./workstation.nix
     ../modules/claude-tools.nix
-    ../modules/heavy.nix
     ../modules/box-view.nix
     ../modules/sshfs-devbox.nix
     ../modules/via-devbox-launchers.nix

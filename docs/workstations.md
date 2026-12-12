@@ -194,27 +194,54 @@ and each run rewrites that list with the old versions still running.
 
 ## Heavy commands
 
-`heavy <command> [argument...]` (`home-manager/modules/heavy.nix`, on nixos-rog
-and nixos-desktop) runs a heavy command at nice 10, in a systemd user scope
-that the kernel slows above 14 GiB of memory and stops above 18 GiB or 4 GiB of
-swap. Commands never wait for each other. A `heavy` inside another one runs its
-command directly. One reached over SSH, as in `scripts/run-unit-on-rog.sh` from
-nixos-desktop, gets a scope of its own on nixos-rog.
-`scripts/lib/work-copy.sh` runs the Nix calls of `scripts/eval.sh`,
-`scripts/build.sh`, `scripts/check.sh` and `scripts/run-unit-on-rog.sh` under
-it. `scripts/affected-hosts.sh`, `scripts/thermal-test-rog.sh`, `deploy.sh`'s
-build of the system, the checks of the git hooks (`devenv.nix`) and the Codex
-session of `codex-ask` use it too.
-`nixos-upgrade.service` runs outside heavy; its `MemoryHigh` slows it above
-12 GiB (`nixosModules/auto-upgrade.nix`) but never stops it.
+On nixos-desktop, nixos-rog and devbox, the managed Herdr server uses
+`$SHELL` to launch each terminal in a separate systemd scope. The server
+stays in `session.slice`. Its terminals run under `session-terminals.slice`
+and each build or test launched with `heavy` runs under `app-jobs.slice`.
+The server and other terminals stay outside that job's limits.
 
-`heavy` exports
-`HEAVY_ACTIVE=1`, and a repository script that finds `heavy` on PATH while
-`HEAVY_ACTIVE` and `CI` are unset runs its suite through it, such as
-gastrodili's `scripts/heavy.ts`. Run any other Nix evaluation of this flake as `heavy nix ...` on the host you work on, never over
-SSH on the other one: on 2026-10-27 agents on nixos-desktop filled nixos-rog's
-memory that way. The cap covers evaluation only: Nix builds run in
-`nix-daemon.service`, outside the scope.
+| Work | RAM | Swap | Tasks |
+| --- | ---: | ---: | ---: |
+| One desktop or laptop terminal | 20 GiB | 6 GiB | 4096 |
+| One desktop or laptop job | 18 GiB | 4 GiB | 4096 |
+| One devbox terminal or job | 32 GiB | 8 GiB | 4096 |
+| One devbox `factory-agent-*.scope` | 32 GiB | 8 GiB | 4096 |
+| All work in the devbox factory user slice | 48 GiB | 10 GiB | 16384 |
+
+These are ceilings. No RAM is reserved. The launchers keep the caller's
+priority and add no CPU quota, early memory throttle or queue.
+If the kernel kills a job's worker for lack of memory, `OOMPolicy=kill`
+ends that job's other workers too. A terminal uses `continue` so a killed
+child does not trigger a stop of the entire terminal. The kernel can still
+select the shell itself. Concurrent jobs can still exhaust the machine.
+
+The factory has a separate user manager. Its launchers already create
+named scopes. `machines/devbox/factory-resources.nix` matches that prefix
+and limits the account's system slice by its existing UID. The individual
+limit leaves room above the largest recorded peak of 17.8 GiB in 142
+recent scopes. The account ceiling leaves about 15 GiB of physical RAM
+outside that slice on the current machine. These are initial estimates.
+Check `memory.peak`, `memory.events` and `/proc/pressure/memory` during
+large runs before adjusting them.
+
+The Nix helpers, pre-push gate and `codex-ask` already call `heavy` when
+installed. Use `heavy <command> [argument...]` for a standalone full suite,
+build or evaluation. `pkgs/work-scopes.nix` exports `HEAVY_ACTIVE=1` for
+project scripts and checks the actual cgroup to keep nested calls in the
+same job. Run Nix on the host you work on. Agents sending evaluations
+over SSH filled nixos-rog's memory on 2026-10-27. The scope covers the
+Nix client and evaluation. Builds in `nix-daemon.service`, containers
+and `nixos-upgrade.service` have their own resource policies.
+
+Home Manager leaves the running Herdr server alone. Existing sessions
+can keep the previous placement until the server next starts. Let live
+work finish. Check a new terminal with `cat /proc/$$/cgroup`, then compare
+`heavy cat /proc/self/cgroup`. An explicit Herdr `terminal.default_shell`
+overrides `$SHELL`. Check that setting and the server's launch method
+if the terminal stayed in the service.
+
+Run `scripts/build.sh .#checks.x86_64-linux.work-scopes` to check both
+budgets, nesting and factory isolation in a disposable VM.
 
 On 2026-10-16, Nix evaluations from several agents at once filled the 30 GiB:
 the kernel failed a page allocation, and Claude Code stopped the background
@@ -249,8 +276,7 @@ systems until their coverage is added. The host jobs and the job with the
 other checks run three at a time (`PARALLEL_EACH_JOBS`, which `ci/checks.sh`
 sets to 3 over the default of 2 in `scripts/lib/parallel-each.sh`), so a new
 host adds one evaluator heap only while it runs, and at most three heaps share
-the scope's `MemoryHigh`, which `home-manager/modules/heavy.nix` sets to 14 GiB
-for that. `parallel_each` prints a job's output when the job ends, so the
+the gate's job scope. `parallel_each` prints a job's output when the job ends, so the
 jobs' lines never interleave. `prepare-update.sh inputs` evaluates the hosts
 two at a time, the library default, when inputs moved.
 
