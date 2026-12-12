@@ -47,7 +47,12 @@ let
   hold = name: "!%h/.local/state/herdr-maintenance/${name}";
   dispatch = hold "dispatch";
   control = pkgs.writeShellScript "factory-control-unless-held" ''
-    if [[ ! -e "$HOME/.local/state/herdr-maintenance/dispatch" ]]; then
+    set -eu
+    dir="$HOME/.local/state/herdr-maintenance"
+    ${pkgs.coreutils}/bin/mkdir -p -m700 "$dir"
+    exec 8>>"$dir/callback.lock"
+    ${pkgs.util-linux}/bin/flock --shared 8
+    if [[ ! -e "$dir/dispatch" ]]; then
       exec factory-control
     fi
   '';

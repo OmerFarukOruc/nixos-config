@@ -83,6 +83,24 @@ ssh -t nixos-rog upgrade
 A switch leaves the desktop shell, the keyring and other user services on their
 old version. `home-manager/README.md` lists them.
 
+During Core migration, record each trigger's initial state. Stop
+`nixos-upgrade.timer` and wait for the service to finish before creating
+the root-owned `/var/lib/nixos-upgrade/maintenance` marker on the three
+migration hosts. Both units check it, including after boot. Confirm that
+`systemctl show nixos-upgrade.service -p ConditionResult` reports a
+skipped start and that `upgrade` exits 1 under the hold.
+
+On devbox, stop dispatch timers, the factory path, the fixer and the
+scanner timer. Leave the receiver and tunnel running. Under the deployment
+user's `~/.local/state/herdr-maintenance`, create separate `dispatch`,
+`scanner` and `ui` markers. Run `flock -x ~/.local/state/herdr-maintenance/callback.lock true`
+after setting the dispatch marker to wait for admitted callbacks. Verify
+that no jobs or worker scopes remain before switching. New stop requests
+stay in the queue. Release only the markers this migration created, one
+at a time, after verifying each new service. Restart the previously active
+timers and paths explicitly and inspect the queue and their active states.
+Removing a persistent marker alone does not start a skipped timer.
+
 The service installs `main` again on top of a generation you restored. To pause
 it across reboots, mask the timer in the persistent control directory. This
 also works when the restored generation runs an older installer. The link command fails if the path is in use. The mask stops scheduled runs.

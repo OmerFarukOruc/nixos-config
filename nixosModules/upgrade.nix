@@ -64,7 +64,14 @@ let
         fi
       fi
       ${lib.optionalString (nowFile != null) "sudo rm -f ${lib.escapeShellArg nowFile}"}
-      sleep 1
+      ${
+        lib.optionalString (config.networking.hostName != "nixos-latitude") ''
+          if [[ $(systemctl show "$unit" -p ConditionResult --value) == no ]]; then
+            echo "Upgrade skipped by a unit condition. Inspect systemctl status $unit and the maintenance hold." >&2
+            exit 1
+          fi
+        ''
+      }sleep 1
       skipped=$(journalctl --after-cursor "$cursor" --output json --no-pager \
         _PID=1 UNIT="$unit" UNIT_RESULT=exec-condition | jq -r '.INVOCATION_ID' | tail -n 1)
       if [[ -n $skipped ]]; then
