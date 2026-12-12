@@ -85,6 +85,7 @@ classify() {
   if [[ -s $state/phase ]]; then outcome=$(<"$state/phase"); fi
   phase=$outcome
   if [[ -s $state/failed-phase ]]; then phase=$(<"$state/failed-phase"); fi
+  log=$(journalctl -u nixos-upgrade "_SYSTEMD_INVOCATION_ID=${MONITOR_INVOCATION_ID:-}" -o cat --no-pager 2>/dev/null || true)
   case $phase in
     preflight)
       step=switch
@@ -102,7 +103,6 @@ classify() {
       return
       ;;
   esac
-  log=$(journalctl -u nixos-upgrade "_SYSTEMD_INVOCATION_ID=${MONITOR_INVOCATION_ID:-}" -o cat --no-pager 2>/dev/null || true)
   drv=$(grep -o -m 1 -E "error: (builder for|Cannot build) '/nix/store/[^']*\.drv'" <<<"$log" | grep -o "/nix/store/[^']*" || true)
   [[ -z $drv || $(private_filter <<<"$drv") == "$drv" ]] || drv=''
   if [[ -n $drv ]]; then

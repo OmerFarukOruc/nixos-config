@@ -28,7 +28,7 @@ if [[ -e transaction || -e committing ]]; then
   [[ $(systemctl show -P ActiveState nixos-upgrade) == activating ]] || flag hold
 fi
 if [[ -e validation-wait ]] && ((now - $(stat -c %Y validation-wait) > 10800)); then flag validation; fi
-if [[ -e pending-boot ]] && ((now - $(stat -c %Y pending-boot) > 172800)); then flag reboot; fi
+if [[ -e pending-boot ]] && ((now - $(stat -c %Y pending-boot) > 345600)); then flag reboot; fi
 if [[ -e failed ]]; then flag rejected; fi
 if ((${#queue[@]} > 0)); then
   for item in "${queue[@]}"; do

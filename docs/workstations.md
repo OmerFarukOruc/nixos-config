@@ -135,7 +135,7 @@ event, completed installs (including staged boots), rollbacks, skips, last
 successful duration in seconds, event age in minutes and pending reports.
 It returns nonzero for unreadable hosts, holds, disabled timers, stale events
 or delivery delayed over 30 minutes. Three hours awaiting validation or
-two days awaiting reboot also raise an alert. The desktop user timer checks devbox
+four days awaiting reboot also raise an alert. The desktop user timer checks devbox
 every 15 minutes and notifies once after two consecutive failures. This
 depends on a working desktop session. An offline laptop can be expected.
 Hosts with telemetry enabled send seven numeric `nixos.upgrade.*` gauges to

@@ -133,3 +133,9 @@ bad=$HOME/state/outbox/00000000000000000001-bad.json
 echo '{"mode":"failed","title":"","body":"bad","id":"bad"}' >"$bad"
 install-report drain
 test -s "$bad.rejected"
+
+# Preflight fails before a trial can record failed units.
+echo preflight >"$HOME/state/phase"
+printf '#!/usr/bin/env bash\necho "ESP has insufficient space"\n' >"$HOME/journalctl"
+install-report failed
+grep -Fq 'ESP has insufficient space' "$HOME"/state/outbox/*.json
