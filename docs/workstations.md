@@ -130,7 +130,7 @@ On nixos-desktop a run also fails when it cannot sign Limine for Secure Boot;
 [Secure Boot](recovery.md#secure-boot) says what that leaves on `/boot`.
 
 On a host that imports `nixosModules/install-reports.nix` (nixos-desktop,
-nixos-rog and devbox), which sets `oruc.autoUpgrade.issueReports` and
+nixos-rog, nixos-latitude and devbox), which sets `oruc.autoUpgrade.issueReports` and
 decrypts the App's secrets, the same service also runs `install-report failed`
 (`scripts/install-report.sh`) after that second failure. It keeps one open
 GitHub issue per host, with the labels `install-failed` and `host:<host>`,
@@ -154,8 +154,7 @@ after 2 minutes. When GitHub cannot be reached, the report prints one line to
 the journal and the run's result stays as it was; a failure whose issue could
 not be posted then shows only in the journal and, on a desktop, the popup, because the hourly
 runs skip that `main` until it moves. Text in which gitleaks finds a possible
-secret is left out of the issue. nixos-latitude has no age key in
-`.sops.yaml` yet, so it shows only the popup.
+secret is left out of the issue.
 
 A desktop app keeps running the store path it started from, so an update that
 a switch installs reaches it only after the app restarts.

@@ -3,6 +3,7 @@ keys:
   - &nixos-rog age1dv44zphjr702d598p7p4p35vk7834ttr8escl6geg0cuxx3mcukq6gm6gl
   - &nixos-desktop age1d5e58gp5cf272n7tyt02tmklzdck7d2yj5x2x08fcna3f0pj9vesagcwdh
   - &devbox age1aeavmprtx6wrnl99k7lhk5wyl0mjge2a57k4dtxfn8a9ef5lf5gspt0vaw
+  - &nixos-latitude age1rydsvzz5kl2rpch3csq0524fpg6k7x54m4sjahqeyffjv2jjneys2fts89
 creation_rules:
   - path_regex: secrets/nixos-rog\.yaml$
     key_groups:
@@ -32,3 +33,4 @@ creation_rules:
           - *nixos-rog
           - *nixos-desktop
           - *devbox
+          - *nixos-latitude

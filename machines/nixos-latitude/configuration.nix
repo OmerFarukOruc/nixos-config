@@ -1,6 +1,11 @@
-_:
+{ inputs, ... }:
 
 {
+  imports = [
+    inputs.sops-nix.nixosModules.sops
+    ../../nixosModules/install-reports.nix
+  ];
+
   nix = {
     daemonCPUSchedPolicy = "idle";
     daemonIOSchedClass = "idle";
@@ -12,6 +17,8 @@ _:
     HandleLidSwitchDocked = "ignore";
     HandlePowerKey = "ignore";
   };
+
+  sops.age.sshKeyPaths = [ "/etc/ssh/ssh_host_ed25519_key" ];
 
   oruc.autoUpgrade.enable = true;
 
