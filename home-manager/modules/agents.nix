@@ -160,7 +160,8 @@ in
                 if ($dynamic | type) != "object" or ($static | type) != "object" then error("expected JSON objects")
                 else
                   ($dynamic.hooks.SessionStart // [] | map(
-                    .hooks |= map(select((.command // "" | test("^/nix/store/[a-z0-9]{32}-claude-tools-[^/]+/bin/claude-tools core-session claude$")) | not))
+                    select(type == "object") | select(.hooks | type == "array")
+                    | .hooks |= map(select(type == "object") | select((.command // "" | test("^/nix/store/[a-z0-9]{32}-claude-tools-[^/]+/bin/claude-tools core-session claude$")) | not))
                     | select(.hooks | length > 0)
                   )) as $other
                   | $static | .hooks.SessionStart = ($other + (.hooks.SessionStart // []))
