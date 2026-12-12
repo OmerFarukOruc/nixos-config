@@ -7,7 +7,8 @@ trap 'rm -rf -- "$work"' EXIT
 export PATH="$work:$PATH" DEPLOY_HOME=$work AGENTS_HOME=$work AGENTS_USER=test
 export REBOOT_WINDOW_LOWER=03:00 REBOOT_WINDOW_UPPER=07:00 INVOCATION_ID=attempt
 export RUNNING_REVISION_LIB=$work/revision
-sed -e "s|^state=.*|state=$work|" -e "s|^  shutdown |  $work/shutdown |" lib/upgrade-reboot.sh >"$work/reboot"
+sed -e "s|^state=.*|state=$work|" -e "s|/run/|$work/run/|g" \
+  -e "s|/nix/var/nix/profiles/system|$work/intended|g" reboot-decision.sh >"$work/reboot"
 sed -e "s|^state=.*|state=$work|" -e "s|/proc/meminfo|$work/memory|" upgrade-condition.sh >"$work/condition"
 cd "$work"
 echo 'running_revision() { echo "unknown false switch main"; }; install_skip_cause() { return 1; }' >revision
@@ -58,17 +59,15 @@ touch now
 bash condition
 grep -qx "$INVOCATION_ID" manual
 unlink manual
-sed -i "s|herdr=/etc/.*|herdr=$work/herdr|" reboot
+mkdir -p run/booted-system intended
+touch {run/booted-system,intended}/{kernel,initrd,kernel-modules} run/nixos-upgrade-start.lock
+export REBOOT_WORK=$work/probe REBOOT_NOTICE=$work/notice CORE_WORK=$work/no-work
+printf '#!/usr/bin/env bash\nexit 0\n' >no-work
 printf '#!/usr/bin/env bash\necho 1000\n' >id
-chmod +x id
-cat >./date <<'SH'
-#!/usr/bin/env bash
-case $1 in
-  +%H:%M) echo "${CLOCK:-04:00}" ;;
-  +%F) echo "${NIGHT:-2026-12-13}" ;;
-  *) exit 1 ;;
-esac
-SH
+ln -s no-work ps
+ln -s no-work runuser
+chmod +x no-work id
+cp "$OLDPWD/reboot-work.sh" probe
 cat >busctl <<'SH'
 #!/usr/bin/env bash
 [[ ! -e unchecked ]] || exit 1
@@ -78,27 +77,52 @@ else
   echo '{"data":[[]]}'
 fi
 SH
-printf '#!/usr/bin/env bash\nexit 0\n' >systemctl
-printf '#!/usr/bin/env bash\necho '\''{"result":{"agents":[]}}'\''\n' >herdr
-printf '#!/usr/bin/env bash\necho "$*" >>"%s/scheduled"\n' "$work" >shutdown
-chmod +x date busctl systemctl herdr shutdown
-ln -s "$work/herdr" runuser
-ln -s "$work/systemctl" ps
-test "$(command -v shutdown)" = "$work/shutdown"
+printf '#!/usr/bin/env bash\necho delivered >> notices\n' >notice
+cat >systemctl <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  list-jobs|--user) ;;
+  is-system-running) echo running ;;
+  reboot) echo "$*" >>scheduled ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x systemctl busctl probe notice
+test "$(command -v systemctl)" = "$work/systemctl"
+cat >./date <<'SH'
+#!/usr/bin/env bash
+case $1 in
+  +%H:%M) echo "${CLOCK:-04:00}" ;;
+  +%F) echo "${NIGHT:-2026-12-13}" ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x date
 CLOCK=07:00 bash reboot
 test ! -e scheduled
 touch busy
+test "$(bash probe)" = "shutdown inhibited"
 bash reboot
 bash reboot
 test "$(wc -l <postponed-nights)" = 1
 NIGHT=2026-12-14 bash reboot
 test ! -e scheduled
 touch unchecked
+[[ $(bash probe) == "unchecked: shutdown locks"* ]]
 NIGHT=2026-12-15 bash reboot
 test ! -e scheduled
 unlink unchecked
 NIGHT=2026-12-15 bash reboot
-grep -qx -- '-r +1' scheduled
+test ! -e scheduled
+test "$(wc -l <postponed-nights)" = 3
+test "$(wc -l <notices)" = 1
+unlink busy
+NIGHT=2026-12-15 bash reboot
+grep -qx 'reboot --no-block' scheduled
+test ! -e run/nixos-upgrade-reboot
+rm -r intended
+ln -s run/booted-system intended
+bash reboot
 test ! -e postponed-nights
 
 # Capture the OTLP request without reaching a collector.

@@ -35,7 +35,12 @@ let
     ];
     text = builtins.readFile ../scripts/upgrade-dashboard.sh;
   };
-  lifecycle = lib.getExe (import ./upgrade-program.nix { inherit pkgs; latitude = config.networking.hostName == "nixos-latitude"; });
+  lifecycle = lib.getExe (
+    import ./upgrade-program.nix {
+      inherit pkgs;
+      latitude = config.networking.hostName == "nixos-latitude";
+    }
+  );
   condition = pkgs.writeShellApplication {
     name = "nixos-upgrade-condition";
     runtimeInputs = with pkgs; [

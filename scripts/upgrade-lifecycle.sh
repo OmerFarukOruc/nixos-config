@@ -207,17 +207,32 @@ boot_before=$(readlink -e "$profile")
 record preflight
 check_candidate "$new" switch "$HOST"
 baseline
+# A boot-only install can wait for an idle night. Live activation needs
+# exclusive admission before the transaction makes recovery necessary.
+stage=false
+if [[ ${REBOOTS:-false} == true || -e /proc/driver/nvidia/version ]] && ! boot_matches "$new"; then
+  stage=true
+elif [[ ${REBOOTS:-false} == true ]]; then
+  exec 8</run/nixos-upgrade-start.lock
+  if ! flock -n -x 8; then
+    echo "Activation postponed while a managed start holds the lock."
+    record deferred
+    exit 0
+  fi
+  if ! busy=$("${REBOOT_WORK:?}") || [[ -n $busy || -e /run/nixos-upgrade-reboot || -e $state/maintenance ]]; then
+    echo "Activation postponed by the work probe or maintenance hold. $busy"
+    record deferred
+    exit 0
+  fi
+fi
 pin previous "$previous"
 pin boot-default "$boot_before"
 printf '%s %s %s %s\n' "${INVOCATION_ID:?}" "$previous" "$new" "$boot_before" >"$state/transaction.new"
 mv "$state/transaction.new" "$state/transaction"
 sync "$state/transaction" "$state"
 
-stage=false
 # Do not mix a newly installed NVIDIA library with the old loaded module.
-if [[ ${REBOOTS:-false} == true || -e /proc/driver/nvidia/version ]] && ! boot_matches "$new"; then
-  stage=true
-else
+if ! $stage; then
   # ExecStopPost restores the previous system even when this supervisor dies.
   timeout -k 30 420 "$0" trial "$new"
 fi
@@ -238,9 +253,6 @@ rm "$state/committing" "$state/transaction"
 if ! boot_matches "$new"; then
   record awaiting-reboot
   if [[ ! -e $state/pending-boot ]]; then touch "$state/pending-boot"; fi
-  if $stage && [[ ${REBOOTS:-false} == true ]]; then
-    "$BASH" "${REBOOT_SCRIPT:?}"
-  fi
 else
   rm -f "$state/postponed-nights" "$state/pending-boot"
   pin healthy "$new"

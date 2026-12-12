@@ -1,4 +1,7 @@
-{ pkgs }:
+{
+  pkgs,
+  latitude ? false,
+}:
 pkgs.writeShellApplication {
   name = "upgrade-lifecycle";
   runtimeInputs = with pkgs; [
@@ -15,7 +18,17 @@ pkgs.writeShellApplication {
     systemd
     util-linux
   ];
-  runtimeEnv.REBOOT_SCRIPT = "${../scripts/lib/upgrade-reboot.sh}";
-  runtimeEnv.DEPLOY_LIB = "${../scripts/lib/deploy-target.sh}";
-  text = builtins.readFile ../scripts/upgrade-lifecycle.sh;
+  runtimeEnv =
+    pkgs.lib.optionalAttrs latitude {
+      REBOOT_SCRIPT = "${../machines/nixos-latitude/upgrade-reboot.sh}";
+    }
+    // {
+      DEPLOY_LIB = "${../scripts/lib/deploy-target.sh}";
+    };
+  text = builtins.readFile (
+    if latitude then
+      ../machines/nixos-latitude/upgrade-lifecycle.sh
+    else
+      ../scripts/upgrade-lifecycle.sh
+  );
 }
