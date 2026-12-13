@@ -133,6 +133,7 @@
     "pyright-lsp@claude-plugins-official": false,
     "modern-web-guidance@googlechrome": true,
     "impeccable@impeccable": true,
+    "flyer-carousel@kyanitehq": true,
     "eli5@claude-community": false,
     "avoid-ai-writing@conorbronsdon-skills": false,
     "grill-for-unknowns@grill-for-unknowns-marketplace": false,
@@ -163,6 +164,13 @@
       "source": {
         "source": "github",
         "repo": "pbakaus/impeccable"
+      },
+      "autoUpdate": true
+    },
+    "kyanitehq": {
+      "source": {
+        "source": "github",
+        "repo": "KyaniteHQ/flyer-carousel"
       },
       "autoUpdate": true
     },
