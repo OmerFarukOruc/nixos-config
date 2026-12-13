@@ -240,7 +240,7 @@ class Agents:
             except CoreError:
                 try:
                     state = (p / "stat").read_text().rsplit(")", 1)[1].split()[0]
-                except FileNotFoundError:
+                except (FileNotFoundError, ProcessLookupError):
                     continue
                 if state in ("Z", "X", "x"):
                     continue

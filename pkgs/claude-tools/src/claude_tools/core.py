@@ -78,11 +78,14 @@ def register_codex() -> int:
         stream.write(data)
         info = os.fstat(output)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    if not os.path.samestat(info, os.fstat(fd)):
+    try:
+        if not os.path.samestat(info, os.fstat(fd)):
+            raise CoreError("Codex launch record replaced")
+        fcntl.lockf(fd, fcntl.LOCK_SH | fcntl.LOCK_NB, length, start)
+        os.set_inheritable(fd, True)
+    except BaseException:
         os.close(fd)
-        raise CoreError("Codex launch record replaced")
-    fcntl.lockf(fd, fcntl.LOCK_SH | fcntl.LOCK_NB, length, start)
-    os.set_inheritable(fd, True)
+        raise
     return fd
 
 
@@ -112,7 +115,8 @@ def codex_launch(pid: int) -> dict[str, str]:
 
 def validated_launch(env: object) -> dict[str, str]:
     required = ("CODEX_HOME", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET")
-    if (not isinstance(env, dict)
+    if (not isinstance(env, dict) or env.keys() - {*required, "OSC7577_TOKEN"}
+            or env.get("OSC7577_TOKEN", "present") != "present"
             or any(not isinstance(env.get(k), str) or not env[k] or "\0" in env[k] for k in required)
             or not Path(env["CODEX_HOME"]).is_absolute() or not Path(env["HC_TERMINAL_SOCKET"]).is_absolute()
             or not ADDRESS.fullmatch(env["HC_TERMINAL_ID"])):

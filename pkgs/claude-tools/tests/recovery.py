@@ -419,7 +419,8 @@ os.execv(sys.executable, [sys.executable, "-c", "import sys; print('ready', flus
                 assert receipt.stat().st_mode & 0o777 == 0o400
                 original = receipt.read_bytes()
                 receipt.chmod(0o600)
-                for bad in [[], {}, *(dict(expected, CODEX_HOME=v) for v in ("", "relative", None, [], "/home/\0"))]:
+                for bad in [[], {}, dict(expected, OSC7577_TOKEN=None), dict(expected, unrelated="x"),
+                            *(dict(expected, CODEX_HOME=v) for v in ("", "relative", None, [], "/home/\0"))]:
                     with TestCase().assertRaisesRegex(Failed, "Invalid Codex launch"):
                         validated_launch(bad)
                 for invalid in ("", "relative", None, [], "/another/home"):
