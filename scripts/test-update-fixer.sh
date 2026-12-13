@@ -11,6 +11,7 @@ top=$(mktemp -d)
 trap 'rm -rf -- "$top"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+real_git=$(command -v git)
 failures=0
 cases=0
 
@@ -73,7 +74,7 @@ case $1 in
       state=$(<"$STUB/agents/$2")
       case $state in
         finished) jq -n --arg n "$2" '{name: $n, state: "finished"}' ;;
-        exited) jq -n --arg n "$2" '{name: $n, state: "live", pid: 100, foreground: {pid: 100}, status: {state: "idle"}}' ;;
+        exited | stuck) jq -n --arg n "$2" '{name: $n, state: "live", pid: 100, foreground: {pid: 100}, status: {state: "idle"}}' ;;
         running) jq -n --arg n "$2" '{name: $n, state: "live", pid: 100, foreground: {pid: 200}, status: {state: "working"}}' ;;
         *) jq -n --arg n "$2" --arg s "$state" '{name: $n, state: "live", pid: 100, foreground: {pid: 200}, status: {state: $s}}' ;;
       esac
@@ -112,6 +113,7 @@ case "$1 $2" in
     for arg; do [[ $arg != --force ]] || force=true; done
     name=${*: -1}
     case $(cat "$STUB/agents/$name" 2>/dev/null || echo finished) in
+      stuck) exit 1 ;;
       running | blocked) $force || exit 1 ;;
     esac
     echo finished >"$STUB/agents/$name" ;;
@@ -149,6 +151,11 @@ case $cmd in
     git -C "$co" worktree remove --force "$dir" ;;
 esac
 EOF
+  cat >"$T/bin/git" <<EOF
+#!/usr/bin/env bash
+if [[ -e \$STUB/show-ref-fails ]]; then for arg; do [[ \$arg != show-ref ]] || exit 128; done; fi
+exec $real_git "\$@"
+EOF
   chmod +x "$T/bin/"*
 }
 
@@ -171,6 +178,14 @@ comments_have() { grep -qF -- "$1" "$S/comments"; }
 elapse() { echo 0 >"$(run_of "$1")/retry-at"; }
 agent_ends() { echo exited >"$S/agents/$(cat "$(run_of "$1")/name")"; }
 agent_vanishes() { echo finished >"$S/agents/$(cat "$(run_of "$1")/name")"; }
+agent_sticks() { echo stuck >"$S/agents/$(cat "$(run_of "$1")/name")"; }
+other_picks() {
+  [[ -d $T/other ]] || git clone -q "$T/origin.git" "$T/other" 2>/dev/null
+  git -C "$T/other" pull -q origin main
+  git -C "$T/other" fetch -q "$(worktree_of "$1")" HEAD
+  git -C "$T/other" cherry-pick FETCH_HEAD >/dev/null
+  git -C "$T/other" push -q origin HEAD:main
+}
 agent_state_is() { [[ $(cat "$S/agents/$(cat "$(run_of "$1")/name")") == "$2" ]]; }
 worktree_of() { echo "$S/worktrees/fix_update-held-$1-aaaaaaaa"; }
 main_sha() { git -C "$checkout" ls-remote origin refs/heads/main | cut -f1; }
@@ -398,6 +413,55 @@ agent_ends 115
 run_fixer
 check "run waits to retry" phase_is 115 starting
 check "no push is reported" test ! -e "$(run_of 115)/final.md"
+
+new_env "a same-patch commit on main counts as a push"
+issue 121
+run_fixer
+other_pushes
+agent_commits 121
+other_picks 121
+agent_ends 121
+run_fixer
+check "run ends" phase_is 121 'done'
+check "the push is reported" final_has 121 "RESULT: pushed"
+check "no second agent" starts_are 1
+
+new_env "a commit whose patch main holds, then a rebase that dropped it, is retried"
+issue 122
+run_fixer
+other_pushes
+agent_commits 122
+other_picks 122
+agent_rebases 122
+agent_ends 122
+run_fixer
+check "run waits to retry" phase_is 122 starting
+check "no push is reported" test ! -e "$(run_of 122)/final.md"
+
+new_env "a branch lookup that fails holds the run"
+issue 123
+run_fixer
+agent_ends 123
+touch "$S/show-ref-fails"
+run_fixer
+check "the timer run fails" test "$rc" != 0
+check "the run waits" phase_is 123 started
+check "no retry" attempts_are 123 1
+
+new_env "an exited terminal that cannot be closed fails the timer run and holds the slot"
+issue 124
+issue 125
+run_fixer
+agent_sticks 124
+run_fixer
+check "the timer run fails" test "$rc" != 0
+check "the run waits" phase_is 124 started
+check "no second agent" starts_are 1
+touch -d '3 hours ago' "$(run_of 124)/started"
+run_fixer
+check "the forced stop failure fails the timer run" test "$rc" != 0
+check "the run stays in finishing" phase_is 124 finishing
+check "no second agent after the deadline" starts_are 1
 
 new_env "a run that cannot tell whether the agent pushed holds and fails the timer run"
 issue 116

@@ -131,22 +131,28 @@ finish() {
 # changed the branch (its subject names the commit it was rebased onto, which a
 # rebase that dropped every commit of the branch would leave as the tip). The
 # commit is on main when main contains it or holds a commit with the same patch,
-# as after the brief's rebase before the push. A reset back to main leaves no
-# such entry.
+# as after the brief's rebase before the push; once a rebase that dropped every
+# commit was seen, older entries count only when main contains them. A reset
+# back to main leaves no such entry.
 pushed_commit() {
-  local branch remote log sha subject onto ancestor cherry
+  local branch remote log sha subject onto ancestor cherry ref dropped=0
   branch=$(<"$1/branch")
   git -C "$checkout" fetch -q origin || return 2
   remote=$(git -C "$checkout" ls-remote origin refs/heads/main | cut -f1) || return 2
   [[ -n $remote ]] && git -C "$checkout" cat-file -e "$remote^{commit}" || return 2
-  git -C "$checkout" show-ref --quiet --verify "refs/heads/$branch" || return 1
+  ref=0
+  git -C "$checkout" show-ref --quiet --verify "refs/heads/$branch" || ref=$?
+  ((ref == 0)) || return $((ref == 1 ? 1 : 2))
   log=$(git -C "$checkout" reflog show --format='%H %gs' "refs/heads/$branch") || return 2
   while read -r sha subject; do
     case $subject in
       commit*) ;;
       'rebase (finish)'*)
         onto=${subject##* onto }
-        [[ $sha != "$onto" ]] || continue
+        if [[ $sha == "$onto" ]]; then
+          dropped=1
+          continue
+        fi
         ;;
       *) continue ;;
     esac
@@ -160,6 +166,7 @@ pushed_commit() {
       1) ;;
       *) return 2 ;;
     esac
+    ((dropped == 0)) || continue
     cherry=$(git -C "$checkout" cherry "$remote" "$sha") || return 2
     if grep -q "^- $sha" <<<"$cherry"; then
       printf '%s\n' "$sha"
@@ -230,6 +237,7 @@ $(report_text "$run/report.md")"
         if past_deadline "$run"; then
           finish "$run" "The fixing agent \`$name\` wrote no report within $((deadline / 60)) minutes. Cleanup waits for a confirmed stop. Its session transcript is on devbox under \`~/.claude*/projects/\`."
         elif [[ $state == exited ]] && ! stop_agent "$run" "$name"; then
+          errors=$((errors + 1))
           printf 'update-fixer: the terminal of %s is still open; tried again at the next run\n' "$name" >&2
         else
           retry_later "$run" "The fixing agent \`$name\` ended without a report. Its session transcript is on devbox under \`~/.claude*/projects/\`."

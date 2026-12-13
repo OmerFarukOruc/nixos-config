@@ -642,7 +642,10 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   its branch (a reflog entry of a commit, or of a rebase that kept commits)
   is on `main`, either as that commit or as one with the same patch, as after
   the rebase before the push. A branch reset back to `main` or rebased with no
-  commit of its own does not count. When git cannot tell, the run waits for
+  commit of its own does not count, and after a rebase that dropped every
+  commit only a commit that `main` itself contains counts. A terminal that
+  stays open with a leftover process, which `claude-tools agent stop` cannot
+  close, makes the timer run exit with status 1 and keeps the run's slot. When git cannot tell, the run waits for
   the next timer run, which exits with status 1, and uses no attempt. When a
   commit is found, the run ends
   with `RESULT: pushed <sha>` and starts no agent, so a push made just
