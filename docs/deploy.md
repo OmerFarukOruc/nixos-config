@@ -51,13 +51,21 @@ This guide uses these terms:
 ## Check before you deploy
 
 A change reaches `main` only through the git hooks of `devenv.nix`, which
-direnv installs when it loads the devenv shell. GitHub runs no check of a
-commit that a person pushes.
+direnv installs when it loads the devenv shell. GitHub does not block a push.
+The `validate` workflow (`.github/workflows/validate.yml`) then checks the
+pushed commit on a runner, and each host installs `main` only after a successful
+run on that exact commit ([Updater](workstations.md#updater)).
 
 | Hook | Runs | Took |
 | --- | --- | --- |
 | pre-commit | `nix fmt`; a file it rewrites stops the commit until a second `git add` | under 2 s of formatting on nixos-rog, as treefmt reports it (2026-11-01) |
 | pre-push | `ci/gate.sh` under `heavy` where it exists: the private-value scan and the `agents/` checks on the pushed commits ([agents/README.md](../agents/README.md#checks)), then `ci/checks.sh` on the working tree, which a push that changes only `agents/` skips | 153 s alone on nixos-rog with a 10.4 GiB peak (`ci/checks.sh` under `heavy`, 2026-11-13); it built no host's system. Before the job pool, the same checks took 389 s alone and 11 min 47 s beside the hourly install and another session's gate |
+
+The `validate` workflow runs `ci/checks.sh` and the two `scripts/test-*` policy
+tests, and the `deploy-script` VM test when the commit changes a path listed in
+`ci/lifecycle-paths.txt` ([Test deploy.sh in a VM](#test-deploysh-in-a-vm)). A
+run for a commit that already has a successful `validate` run, which a push
+followed by the `update` workflow's run produces, ends after a lookup of that run.
 
 Both times come from a test clone. The same checks run with one
 command, and `devenv tasks run ci` also builds every host's system with
@@ -680,6 +688,14 @@ the host that runs `scripts/build.sh`:
 ```sh
 scripts/build.sh .#checks.x86_64-linux.deploy-script
 ```
+
+`ci/gate.sh` runs it before a push that changes a path in
+`ci/lifecycle-paths.txt`, and the `validate` workflow runs it on GitHub for a
+commit that changes one since the newest successful `validate` run of the same
+branch. It also runs when no such run exists, when the compared commit cannot
+be fetched, or when the list of earlier runs is unavailable. Standard hosted
+Linux runners need a udev rule before the Nix builders can open `/dev/kvm`; the
+`deploy-vm` job sets the `enable_kvm` input of `cachix/install-nix-action`, which adds it.
 
 Limine installs to a separate ESP on `/dev/vdb`, while the VM boots its kernel
 directly, and the VM's specialisations are the candidates; each phase of

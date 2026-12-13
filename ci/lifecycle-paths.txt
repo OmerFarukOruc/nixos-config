@@ -1,0 +1,18 @@
+# Git pathspecs, one per line, of the files whose change needs the deploy-script VM test:
+# ci/gate.sh runs it before a push, and the validate workflow runs it on GitHub.
+deploy.sh
+ci/deploy-script.nix
+ci/deploy-script/
+nixosModules/auto-upgrade.nix
+nixosModules/deploy-host.nix
+nixosModules/upgrade-program.nix
+nixosModules/upgrade.nix
+scripts/lib/deploy-target.sh
+scripts/lib/running-revision.sh
+scripts/upgrade-*.sh
+scripts/reboot-*.sh
+scripts/install-report.sh
+scripts/test-upgrade-*.sh
+scripts/test-install-report.sh
+machines/nixos-latitude/upgrade-lifecycle.sh
+machines/nixos-latitude/upgrade-reboot.sh

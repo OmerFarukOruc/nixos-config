@@ -13,12 +13,63 @@ on:
 permissions:
   contents: read
 
+# A second run for a commit waits for the first, so the plan job sees its result.
 concurrency:
   group: validate-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
+  # A run for a commit whose run already succeeded ends here, with the same
+  # eligibility rule as scripts/upgrade-condition.sh. The deploy-script VM test
+  # runs unless the lifecycle paths match those of the newest successful run.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      validated: ${{ steps.plan.outputs.validated }}
+      vm: ${{ steps.plan.outputs.vm }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          runs=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/validate.yml/runs" \
+            -f branch="$BRANCH" -f status=success -F per_page=100) || {
+            echo "::warning::The list of earlier runs is unavailable, so this run validates in full."
+            runs='{"workflow_runs":[]}'
+          }
+          successes=$(jq -c --arg branch "$BRANCH" '[.workflow_runs[] | select(
+            .head_branch == $branch and .conclusion == "success" and
+            .path == ".github/workflows/validate.yml" and
+            (.event == "push" or .event == "workflow_run" or .event == "workflow_dispatch"))]' <<<"$runs")
+          validated=false vm=true base=
+          if jq -e --arg sha "$GITHUB_SHA" 'any(.[]; .head_sha == $sha)' <<<"$successes" >/dev/null; then
+            validated=true vm=false
+          else
+            base=$(jq -r '.[0].head_sha // empty' <<<"$successes")
+            mapfile -t paths < <(grep -vE '^(#|$)' ci/lifecycle-paths.txt)
+            if [[ -n $base ]] && git fetch --quiet --no-tags --depth=1 origin "$base"; then
+              rc=0
+              git diff --quiet "$base" "$GITHUB_SHA" -- "${paths[@]}" || rc=$?
+              if ((rc == 0)); then vm=false; fi
+            fi
+          fi
+          echo "validated=$validated" >>"$GITHUB_OUTPUT"
+          echo "vm=$vm" >>"$GITHUB_OUTPUT"
+          echo "validated=$validated vm=$vm base=${base:-none} sha=$GITHUB_SHA branch=$BRANCH" | tee -a "$GITHUB_STEP_SUMMARY"
+
   validate:
+    needs: plan
+    if: needs.plan.outputs.validated != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -40,3 +91,28 @@ jobs:
           ci/checks.sh
           bash scripts/test-install-report.sh
           bash scripts/test-upgrade-policy.sh
+
+  deploy-vm:
+    needs: plan
+    if: needs.plan.outputs.validated != 'true' && needs.plan.outputs.vm == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: wimpysworld/nothing-but-nix@687c797a730352432950c707ab493fcc951818d7 # v10
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+        with:
+          github_access_token: ${{ github.token }}
+          # Adds the udev rule that opens /dev/kvm on a hosted runner; the VM test needs it.
+          enable_kvm: true
+          extra_nix_config: |
+            extra-substituters = https://cache.numtide.com https://cache.lantian.pub/lantian
+            extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g= lantian:WVGO7vsRMSEN+h7Lp7kv6SAmrkEXgUGbbXm7jMDjBuQ=
+            http2 = false
+      - name: Run the deploy-script VM test
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          nix build --no-link --print-out-paths --no-write-lock-file .#checks.x86_64-linux.deploy-script

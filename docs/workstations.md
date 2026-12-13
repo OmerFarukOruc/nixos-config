@@ -28,6 +28,9 @@ process when the next step starts. The timer waits for a successful `validate.ym
 the exact SHA. The host caches the last validated SHA in `eligible`. The
 workflow checks pushes, and checks the default branch after the update
 workflow because a push with its repository token does not start push jobs.
+A run for a SHA that already has a successful run ends without repeating the
+checks and counts as a successful run itself; a failed or cancelled run never
+counts, so the next run for that SHA validates in full.
 This gate trusts the repository workflow and anyone who can edit it.
 
 `scripts/upgrade-lifecycle.sh` builds that pinned revision. It shares
