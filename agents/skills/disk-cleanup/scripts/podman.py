@@ -10,11 +10,12 @@ from typing import NamedTuple
 from activity import session_mentions
 from config import RECENT
 from docker import Engine, container_group_rows, created, volume_group_rows
-from holders import inside
+from holders import HOME, inside, tilde
 from layers import LayerIndex, group_rows, shares
 from rows import CommandError, Row, run
 
 LOCAL_HOST = "localhost"
+ROOTLESS_STORE = os.path.join(os.environ.get("XDG_DATA_HOME") or f"{HOME}/.local/share", "containers/storage")
 REMOTE_VARIABLES = ("CONTAINER_HOST", "CONTAINER_CONNECTION")
 STOPPED = ("exited", "stopped")
 
@@ -31,10 +32,14 @@ def podman() -> Engine:
     A remote connection or a volume path outside the graph root is not
     measured, because the checks read local files under the graph root.
     """
-    def unmeasured(reason: str) -> Engine:
+    def unmeasured(reason: str, root: str | None = None) -> Engine:
         failure = [Row("Podman", "look", reason)]
-        return Engine(None, None, lambda: failure)
+        return Engine(None, root, lambda: failure)
     if not shutil.which("podman"):
+        if os.path.isdir(ROOTLESS_STORE):
+            return unmeasured(f"`{tilde(ROOTLESS_STORE)}` exists but `podman` is not on PATH, so its images, volumes "
+                              "and containers are not measured; call a `podman` binary by its path, such as "
+                              "`/nix/store/*-podman-*/bin/podman`, with `system df`", ROOTLESS_STORE)
         return Engine(None, None, list)
     if remote := [v for v in REMOTE_VARIABLES if os.environ.get(v)]:
         return unmeasured(f"`{remote[0]}` points Podman at another engine; not measured")

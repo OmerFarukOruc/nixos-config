@@ -101,6 +101,7 @@ OUT_DIR = os.path.join(tempfile.gettempdir(), "disk-cleanup")
 RUNTIME_PREFIXES = ("systemd-private-", ".X11-unix", "pulse-")
 NEEDS_PASSWORD = ["/var/log", "/var/cache"]
 NIX_STORE = "/nix/store"
+KEEP_GENERATIONS = 5
 # What git's is_git_directory() checks.
 GIT_DIR = {"HEAD", "objects", "refs"}
 

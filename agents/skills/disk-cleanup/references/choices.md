@@ -27,6 +27,13 @@ Each section names the constant in `scripts/config.py` (or the module that owns 
 - `OUT_DIR` (`$TMPDIR/disk-cleanup`) and every folder that holds it are protected, so no row and no named path removes the survey's own output, which a new survey writes while an older list is read.
 - Another user's home that this user cannot read gets a leave row when `sudo -n -u <owner> du` measures it, such as `/home/threadsift` (1018 MiB) and `/home/sl-factory` (4.8 GiB) on devbox on 06-12-2026; the survey removes nothing there. A home that `sudo -n` refuses stays on the "Needs a password" line.
 
+## Nix roots
+
+- `nixroots.py` reads `nix-store --gc --print-roots` and sizes closures with `nix path-info -r --json`; both took 5 s on nixos-desktop on 13-12-2026 (184 roots). A row's size is the NAR size of the paths only that row's roots keep, so it counts bytes before compression and leaves out anything a root outside the row also reaches. A root of a running process (`/proc/...`) is left out, because it ends with the process.
+- `KEEP_GENERATIONS` (5) is a choice that matches the bootloader menu of nixos-config, which lists its newest 5 generations. The current and the booted system generation stay whatever their number. Rows under `FLOOR` are dropped.
+- Before the cleanup of 13-12-2026, a repository's `.devenv/machine-plans` held 18.6 GiB that nothing else kept on nixos-desktop, and 10 old system generations held about 50 GiB; after it, `nixroots.py` printed 18.8 GiB held only by project-folder links, with no old-generations row. `nix-collect-garbage` as a normal user freed 30.7 GiB of dead paths that the daily run had not yet taken.
+- `repo_rescue.py` replaces the manual check made on 13-12-2026: `gh api` showed 3 of 4 unpushed commits of an August 2026 copy already on GitHub, and the one left, a dirty tree and 6 stashes of another copy fitted in 1.2 MB of patches. The script itself was run on synthetic repositories (unpushed, detached and tag-only commits, a binary stash, an unreadable repository), not on those copies.
+
 ## Class tables
 
 `tables.json`, merged with this host's overlay, holds these tables:

@@ -1,6 +1,6 @@
 ---
 name: disk-cleanup
-description: "Proposes what to delete, what to look at, and what to leave on this host, each with a measured size: caches, finished agent scratch folders in /tmp/agents and /tmp, leftover worktree folders, unused container images and build cache."
+description: "Proposes what to delete, what to look at, and what to leave on this host, each with a measured size: caches, finished agent scratch folders in /tmp/agents and /tmp, leftover worktree folders, unused container images and build cache, and Nix store roots. Deletes what Omer names and investigates a look row he asks about."
 disable-model-invocation: true
 ---
 
@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Build a disk-reclaim **proposal** for this host: three lists (delete, look, and leave), then one question. Deleting waits for a later message that names what to delete.
 
-`scripts/survey.py` is the command; it runs the modules beside it: `config.py` holds the floor, the windows, and the class tables, `measure.py` the walks and size estimates, `classify.py` the rules that sort paths into rows (`own_class`), `activity.py` the checks for work an agent still needs (open `TASKS.md` items, git work no other copy holds, documents and running agents that name a folder, leftover worktree folders), `docker.py`, `podman.py`, and `host_rows.py` the rows for other tools and other users' homes, `layers.py` the image sizes both engines share, and `report.py` the printed text. `scripts/tables.json`, merged with this host's overlay `${XDG_STATE_HOME:-~/.local/state}/disk-cleanup/tables.<hostname>.json`, and `own_class` are the class list, so a class change is an edit there. A person edits `tables.json`, which every host shares; only learn.py writes the overlay, and the overlay stays on its host. [references/choices.md](references/choices.md) holds the measurements and choices behind each window and path set. `scripts/remove.py` owns the delete checks, in the order its docstring lists. `scripts/holders.py` owns the process check both scripts use. `scripts/learn.py` owns the run records and the rules that update this host's overlay.
+`scripts/survey.py` is the command; each module beside it opens with a docstring that says what it owns. `scripts/tables.json`, merged with this host's overlay `${XDG_STATE_HOME:-~/.local/state}/disk-cleanup/tables.<hostname>.json`, and `own_class` in `classify.py` are the class list, so a class change is an edit there. A person edits `tables.json`, which every host shares; only `learn.py` writes the overlay, and the overlay stays on its host. [references/choices.md](references/choices.md) holds the measurements and choices behind each window and path set. `remove.py` owns the delete checks, in the order its docstring lists, and `holders.py` owns the process check both scripts use.
 
 ## 1. Survey
 
@@ -20,7 +20,7 @@ python3 ~/.claude/skills/disk-cleanup/scripts/survey.py
 
 A traceback is the survey failing; quote its last line and stop.
 
-The survey removes nothing. On 31-10-2026 it took 4 min 44 s to 6 min on nixos-desktop, where it proposed 22 delete rows, and 42 to 84 s on nixos-rog; on 06-12-2026 it took 82 s on devbox. It takes longer when the delete rows hold many GiB, since the estimate reads every compressed byte once, and when agent folders in `/tmp/claude-<uid>` grow (they held 25 GiB on 06-10-2026). It prints the proposal draft in Markdown and writes the uncapped list, with every group's paths, to the path on its last line.
+The survey removes nothing (`nix-store --gc --print-roots`, which it runs, also drops root links whose target is gone, as nix-gc does). It takes 1 to 6 minutes, longer when the delete rows hold many GiB (the estimate reads every compressed byte once) or when `/tmp/claude-<uid>` holds many agent folders. It prints the proposal draft in Markdown and writes the uncapped list, with every group's paths, to the path on its last line.
 
 Done when the survey printed its three lists.
 
@@ -38,6 +38,12 @@ The reply is the last message of the turn. Omer reads in focus mode, where only 
 
 Done when the reply holds the three lists and ends on the question.
 
+## Investigate a look row
+
+Run this when Omer asks about a look row, instead of or before the delete answer. A look row goes only after Omer has seen its evidence and a later message names it (a row whose reason says "Trash when named" goes to the Trash by remove.py), so investigate read-only: open [references/look-rows.md](references/look-rows.md) and read the section for the row's class. Reply with what the row is, the evidence, a recommendation and what its deletion costs, then one question.
+
+Done when each row Omer named has its evidence, recommendation and cost in the reply.
+
 ## 3. Delete
 
 Run this step only after a later message says to delete all delete rows or names some. Run one of these in one Bash call, a background one in Claude Code (see below):
@@ -51,11 +57,13 @@ A PATH is a row's path, a group such as `group:stale-cache`, or one entry from a
 
 The script takes its rows from the latest survey, so when this session has not run the survey, run step 1 first. `--dry-run` runs the checks and removes nothing. Exit 1 means a check or the removal kept a path; the table names the cause, and the path stays.
 
-`remove.py --all` took 17 min 36 s on nixos-desktop on 06-11-2026 (the Bash call's start to its completion notice), longer than the 600000 ms Bash timeout, because the 19 delete rows included 12.5 GiB of Trash and 4280 stale `/tmp` folders. In Claude Code, start it with `run_in_background`, log its output to a file that ends with an exit line, and end the turn with one line that says it is running; the completion notice starts the turn that reads the table and runs step 4. In another harness, run it in the foreground with a timeout above that time, or poll the log with `wait-exit`.
+`remove.py --all` can take about 18 minutes when the delete rows hold GiB of Trash and thousands of stale `/tmp` folders, longer than the 600000 ms Bash timeout. In Claude Code, start it with `run_in_background`, log its output to a file that ends with an exit line, and end the turn with one line that says it is running; the completion notice starts the turn that reads the table and runs step 4. In another harness, run it in the foreground with a timeout above that time, or poll the log with `wait-exit`.
 
-A `ghcr.io` image that remove.py keeps with `check 6` and `403` in its Result cell may need a registry login; a 403 also comes from a deleted or unreadable package, which a login does not fix. The table shows only a group's first kept entry, so for each `ghcr.io` entry of `group:docker-untagged` and `group:docker-images` that Omer approved, run `remove.py --dry-run REF` and read its Result cell. When `gh auth status` shows the `read:packages` scope and `~/.docker/config.json` has no `ghcr.io` key under `auths` or `credHelpers`, log in yourself with `gh auth token | docker login ghcr.io -u "$(gh api user --jq .login)" --password-stdin`. Then run the survey again, because the entries' references come from the latest survey, run `remove.py REF...` on only the approved entries that check 6 kept, and run `docker logout ghcr.io` even when a step failed, because without a credential helper the token stays in `~/.docker/config.json`. An entry that stays kept after the login is reported as kept, and an entry the new survey adds to the group goes to Omer as a new proposal. When the scope is missing or a `ghcr.io` key already exists, the login needs Omer. Podman rows have no login step, because their registry check is anonymous: a private image stays kept, and `podman rmi` by hand removes it.
+A `ghcr.io` image that remove.py keeps with `check 6` and `403` needs the steps in [references/ghcr-login.md](references/ghcr-login.md).
 
-Done when remove.py printed its table.
+After a removal that dropped worktree folders, `.direnv` or `result` links, or system generations, run `nix-collect-garbage`: `df` shows the space only after it, and its last line prints the GiB freed.
+
+Done when remove.py printed its table, and `nix-collect-garbage` printed its total when the removal called for it.
 
 ## 4. Update the skill and reply
 

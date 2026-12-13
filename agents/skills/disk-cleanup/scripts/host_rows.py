@@ -35,14 +35,13 @@ def boot_rows() -> list[Row]:
 
 
 def nix_rows() -> list[Row]:
-    """The Nix store as one leave row: nix-gc runs daily, and angrr drops old system generations first.
+    """The Nix store as one leave row; nixroots.py makes the look rows for what holds it.
 
-    A `result` link or a `.direnv` folder in a work tree keeps its store paths
-    out of the GC until the link or folder goes.
+    nix-gc frees what no GC root keeps, so the store shrinks only when a root goes.
     """
     return [Row(NIX_STORE, "leave",
-                "the daily nix-gc frees what no GC root keeps; `result` links and `.direnv` folders in work "
-                "trees are GC roots", alloc=du_size(NIX_STORE))]
+                "the daily nix-gc frees what no GC root keeps; the look rows `Nix GC roots in project folders` and "
+                "`Old system generations` name the roots to drop", alloc=du_size(NIX_STORE))]
 
 
 def home_rows(homes: list[str]) -> tuple[list[Row], list[str]]:

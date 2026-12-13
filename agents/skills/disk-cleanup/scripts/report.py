@@ -25,6 +25,47 @@ def pool_line(*engine_roots: str | None) -> str:
     return " ".join(lines)
 
 
+def subordinate_ids() -> list[range]:
+    """The subordinate uid ranges of this user in /etc/subuid, which rootless containers map their users to."""
+    ranges = []
+    try:
+        with open("/etc/subuid") as f:
+            for line in f:
+                name, start, count = line.strip().split(":")
+                if name in (os.environ.get("USER"), str(os.getuid())):
+                    ranges.append(range(int(start), int(start) + int(count)))
+    except (OSError, ValueError):
+        pass
+    return ranges
+
+
+def unreadable_owners(paths: list[str]) -> str:
+    """Why the directories could not be read: who owns them, since the owner decides how to read them."""
+    ranges, counts = subordinate_ids(), {}
+    for p in paths:
+        try:
+            uid = os.lstat(p).st_uid
+        except FileNotFoundError:
+            uid = -1
+        except OSError:
+            uid = -2
+        counts[uid] = counts.get(uid, 0) + 1
+    parts = []
+    for uid, n in sorted(counts.items(), key=lambda c: -c[1]):
+        if uid == 0:
+            parts.append(f"{n} belong to root (for example the private folders of system services)")
+        elif any(uid in r for r in ranges):
+            parts.append(f"{n} belong to subordinate uid {uid} (rootless container storage, which `podman unshare` "
+                         "reads)")
+        elif uid == -1:
+            parts.append(f"{n} vanished before they were checked")
+        elif uid == -2:
+            parts.append(f"{n} could not be inspected")
+        else:
+            parts.append(f"{n} belong to uid {uid}")
+    return "; ".join(parts)
+
+
 def bounded(b: int, bound: bool) -> str:
     return f"up to {size(b)}" if bound else size(b)
 
@@ -90,7 +131,7 @@ def proposal(lists: dict[str, list[Row]], pool: str, locked: list[str], unreadab
     if unreadable:
         parents = sorted({tilde(os.path.dirname(p)) for p in unreadable})
         report.append(f"{len(unreadable)} directories were unreadable, so sizes under "
-                      f"{', '.join(f'`{p}`' for p in parents[:3])} are low.")
+                      f"{', '.join(f'`{p}`' for p in parents[:3])} are low: {unreadable_owners(unreadable)}.")
     if updates_section:
         report += ["", *updates_section, ""]
     report.append(f"Full list: `{full}`.")

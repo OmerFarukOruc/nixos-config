@@ -11,7 +11,7 @@ owner of another user's home through `sudo -n -u`, /proc, FIEMAP, which
 first writes a file's unwritten data to disk, SQLite file headers, TASKS.md
 files, the documents in ~/handoffs, ~/agent-runs, plans folders, and
 /tmp/agents, git status, rev-list, cat-file, and worktree list, docker and its socket,
-Claude Code session files, the system profile links, /sys/fs/btrfs, stat,
+Claude Code session files, the system profile links, nix-store --gc --print-roots (which also drops root links with no target) and nix path-info, /sys/fs/btrfs, stat,
 and df.
 
 A delete row's "Frees" is the expected `df` drop, from the facts of the
@@ -67,6 +67,7 @@ from holders import HOME, inside, users
 from host_rows import boot_rows, brave_rows, home_rows, nix_rows, side_rows
 from learn import record, section, updates
 from measure import area_walk, name_walk, scan
+from nixroots import nix_root_rows
 from podman import podman
 from report import full_table, pool_line, proposal
 
@@ -81,6 +82,7 @@ def main() -> int:
     with ThreadPoolExecutor(max_workers=8) as pool:
         side = [pool.submit(side_rows, label, f) for label, f in (
             ("Docker", dock.source), ("Podman", pod.source), ("Nix store", nix_rows),
+            ("Nix roots", nix_root_rows),
             ("Boot", boot_rows), ("Brave", brave_rows))]
         header = pool.submit(pool_line, dock.root, pod.root)
         others = [f"/home/{u}" for u in os.listdir("/home") if f"/home/{u}" != HOME]
