@@ -14,8 +14,12 @@ let
   };
   coreWatch = pkgs.runCommand "core-watch" { } ''
     mkdir -p $out
+    cp ${../../agents/claude/hooks/bash_call.py} $out/bash_call.py
+    cp ${../../agents/claude/hooks/bash_segments.py} $out/bash_segments.py
+    cp ${../../agents/claude/hooks/checkouts.py} $out/checkouts.py
     cp ${../../agents/claude/hooks/transcript_commands.py} $out/transcript_commands.py
     install -m755 ${./core-watch-lapsed.py} $out/core-watch-lapsed.py
+    echo '{"stop_hook_active":true}' | ${pkgs.python3}/bin/python3 -EsB $out/core-watch-lapsed.py
   '';
   baseSettings = lib.importJSON ../../agents/claude/settings.json;
   coreStop =
