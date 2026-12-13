@@ -1,12 +1,24 @@
 {
   callPackage,
   llm-agents,
+  python3,
   symlinkJoin,
   writeShellApplication,
+  writeText,
 }:
 let
   inherit (llm-agents) codex;
   tools = callPackage ./claude-tools.nix { };
+  launch = writeText "codex-launch.py" ''
+    import os
+    import sys
+
+    sys.path.insert(0, "${tools}/${python3.sitePackages}")
+    from claude_tools.core import register_codex
+
+    register_codex()
+    os.execv(sys.argv[1], sys.argv[1:])
+  '';
   # Codex's shared app-server runs every thread's hooks with the environment of
   # the client that started it, so the session hook reports to that
   # client's terminal: https://github.com/openai/codex/issues/64518 and
@@ -54,8 +66,7 @@ let
         echo "codex: Core terminal has no socket" >&2
         exit 1
       fi
-      ${tools}/bin/claude-tools core-codex-launch
-      exec "$real" --no-daemon "''${args[@]}"
+      exec ${python3}/bin/python3 -I ${launch} "$real" --no-daemon "''${args[@]}"
     '';
   };
 in

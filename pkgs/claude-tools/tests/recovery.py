@@ -379,10 +379,13 @@ def assert_label_lock(state):
 
 def codex_start(state):
     import fcntl
+    import json
     import os
+    import subprocess
+    import sys
 
     from claude_tools.agents import Agents
-    from claude_tools.core import codex_launch, codex_thread, process_id, register_codex, session_of
+    from claude_tools.core import codex_launch, codex_thread, process_id, session_of
 
     agents = Agents.__new__(Agents)
     agents.core = Mock(socket=state / "trial.sock")
@@ -395,25 +398,35 @@ def codex_start(state):
     agents.core.checked.return_value = row
     with TestCase().assertRaisesRegex(Failed, "verify process"):
         codex_thread(-1)
-    with (patch("claude_tools.core.codex_launches", return_value=state / "codex"),
-          patch.dict(os.environ, HC_TERMINAL_ID="t1", HC_TERMINAL_SOCKET="/socket",
-                     CODEX_HOME=str(state), OSC7577_TOKEN="test-only", UNRELATED="private")):
-        register_codex(pid)
-        assert codex_launch(pid) == {"HC_TERMINAL_ID": "t1", "HC_TERMINAL_SOCKET": "/socket",
-                                     "CODEX_HOME": str(state), "OSC7577_TOKEN": "present"}
-        import json
-
-        receipt = state / "codex" / f"{pid}.json"
-        data = json.loads(receipt.read_text())
-        for invalid in ("", "relative", None, []):
-            data["env"]["CODEX_HOME"] = invalid
-            receipt.write_text(json.dumps(data))
-            with TestCase().assertRaisesRegex(Failed, "inspect Codex launch"):
-                codex_launch(pid)
-        register_codex(pid)
-        with patch("claude_tools.core.process_id", return_value="different"):
-            with TestCase().assertRaisesRegex(Failed, "inspect Codex launch"):
-                codex_launch(pid)
+    program = """
+import os, sys
+from claude_tools.core import register_codex
+register_codex()
+os.execv(sys.executable, [sys.executable, "-c", "import sys; print('ready', flush=True); sys.stdin.readline()"])
+"""
+    with patch.dict(os.environ, XDG_RUNTIME_DIR=str(state), HC_TERMINAL_ID="t1", HC_TERMINAL_SOCKET="/socket",
+                    CODEX_HOME=str(state), OSC7577_TOKEN="test-only", UNRELATED="private"):
+        with subprocess.Popen([sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+            try:
+                assert child.stdout.readline() == b"ready\n"
+                target = child.pid
+                expected = {"HC_TERMINAL_ID": "t1", "HC_TERMINAL_SOCKET": "/socket",
+                            "CODEX_HOME": str(state), "OSC7577_TOKEN": "present"}
+                assert codex_launch(target) == expected
+                receipt = state / "claude-tools/codex" / f"{process_id(target)}.json"
+                original = receipt.read_bytes()
+                for invalid in ("", "relative", None, [], "/another/home"):
+                    receipt.write_text(json.dumps(dict(expected, CODEX_HOME=invalid)))
+                    with TestCase().assertRaisesRegex(Failed, "Unverified Codex launch"):
+                        codex_launch(target)
+                receipt.write_bytes(original)
+                assert codex_launch(target) == expected
+                receipt.unlink()
+                receipt.write_bytes(original)
+                with TestCase().assertRaisesRegex(Failed, "Unverified Codex launch"):
+                    codex_launch(target)
+            finally:
+                child.stdin.close()
     identity = process_id(pid)
     confirmed = dict(foreground=dict(pid=os.getpgid(pid)), labels={
         "claude-tools.process": identity, "claude-tools.kind": "codex",
@@ -435,8 +448,6 @@ def codex_start(state):
             with patch("claude_tools.core.flock_writers", side_effect=[{inode: [str(pid)]}, {}]):
                 with TestCase().assertRaisesRegex(Failed, "writer changed"):
                     codex_thread(pid, Path(folder))
-            import subprocess
-            import sys
 
             # A hardened writer exposes its lock but denies reads of fdinfo and environ.
             protected = str(module.uuid.uuid4())

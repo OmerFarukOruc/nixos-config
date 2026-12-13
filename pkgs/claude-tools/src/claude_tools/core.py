@@ -50,29 +50,61 @@ def codex_launches() -> Path:
     return runtime / "claude-tools/codex"
 
 
-def register_codex(pid: int) -> None:
-    # The wrapper execs in place. Never persist the resume token or the full environment.
+def receipt_range(data: bytes) -> tuple[int, int]:
+    # Linux POSIX record locks belong to the process across exec. Bind both
+    # ends of the lock to the contents, so replacing or editing the file
+    # cannot transfer an existing launch to a different home or terminal.
+    start, length = struct.unpack("QQ", hashlib.sha256(data).digest()[:16])
+    return start >> 2, (length >> 2) + 1
+
+
+def register_codex() -> None:
+    pid = os.getpid()
     folder = codex_launches()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     for old in folder.glob("*.json"):
-        if old.stem.isdecimal() and not Path(f"/proc/{old.stem}").exists():
+        owner = old.stem.split(":")
+        if len(owner) == 3 and owner[1].isdecimal() and not Path(f"/proc/{owner[1]}").exists():
             old.unlink(missing_ok=True)
     env = {key: os.environ[key] for key in ("HC_TERMINAL_ID", "HC_TERMINAL_SOCKET")}
     env["CODEX_HOME"] = str(Path(os.getenv("CODEX_HOME") or Path.home() / ".codex").resolve())
     if "OSC7577_TOKEN" in os.environ:
         env["OSC7577_TOKEN"] = "present"
-    write_json(folder / f"{pid}.json", {"process": process_id(pid), "env": env})
+    data = json.dumps(env).encode()
+    start, length = receipt_range(data)
+    path = folder / f"{process_id(pid)}.json"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, length, start)
+    if os.write(fd, data) != len(data):
+        raise CoreError("Incomplete Codex launch record")
+    os.set_inheritable(fd, True)
 
 
 def codex_launch(pid: int) -> dict[str, str]:
-    record = read_json(codex_launches() / f"{pid}.json")
-    env = record.get("env")
+    identity = process_id(pid)
+    path = codex_launches() / f"{identity}.json"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as receipt:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 65536:
+                raise CoreError("Invalid Codex launch file")
+            data = receipt.read(65537)
+            start, length = receipt_range(data)
+            # struct flock on the x86_64 Linux hosts.
+            query = struct.pack("hhqqi", fcntl.F_RDLCK, os.SEEK_SET, start, length, 0)
+            owner = struct.unpack("hhqqi", fcntl.fcntl(fd, fcntl.F_GETLK, query))
+            if owner != (fcntl.F_WRLCK, os.SEEK_SET, start, length, pid) or process_id(pid) != identity:
+                raise CoreError("Unverified Codex launch")
+            env = json.loads(data)
+    except (OSError, ValueError) as exc:
+        raise CoreError("Cannot inspect Codex launch") from exc
     required = ("CODEX_HOME", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET")
-    if (record.get("process") != process_id(pid) or not isinstance(env, dict)
+    if (not isinstance(env, dict)
             or any(not isinstance(env.get(k), str) or not env[k] or "\0" in env[k] for k in required)
             or not Path(env["CODEX_HOME"]).is_absolute() or not Path(env["HC_TERMINAL_SOCKET"]).is_absolute()
             or not ADDRESS.fullmatch(env["HC_TERMINAL_ID"])):
-        raise CoreError("Cannot inspect Codex launch")
+        raise CoreError("Invalid Codex launch")
     return env
 
 
@@ -108,14 +140,14 @@ def codex_thread(pid: int, home: Path | None = None) -> str | None:
                 continue
             if info.st_ino not in owned or not stat.S_ISREG(info.st_mode):
                 continue
-            if info.st_nlink != 1 or writers[info.st_ino] != [str(pid)]:
-                raise CoreError("Ambiguous Codex lock")
             with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as candidate:
                 if not os.path.samestat(os.fstat(candidate.fileno()), info):
                     raise CoreError("Codex lock changed")
                 try:
                     fcntl.flock(candidate, fcntl.LOCK_SH | fcntl.LOCK_NB)
                 except BlockingIOError:
+                    if info.st_nlink != 1 or writers[info.st_ino] != [str(pid)]:
+                        raise CoreError("Ambiguous Codex lock")
                     current = path.lstat()
                     if (current.st_nlink != 1 or not os.path.samestat(info, current)
                             or flock_writers().get(info.st_ino) != [str(pid)]):
