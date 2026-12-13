@@ -438,10 +438,45 @@ def codex_start():
         labels["claude-tools.process"] = identity
         with patch("claude_tools.agents.session_of", side_effect=[None, sid]):
             assert agents.codex_ready("t1", args, sid)
-        agents.core.execute.assert_called_once()
+        agents.core.execute.assert_called_once_with(
+            "label", "t1", f"claude-tools.process={identity}", f"claude-tools.session={sid}", "--json")
+        with TestCase().assertRaisesRegex(Failed, "another conversation"):
+            agents.codex_ready("t1", args, None)
         agents.process.return_value = (pid, ["codex", "--no-daemon", "-s", "read-only"], {})
         with patch("claude_tools.agents.session_of", side_effect=[None, sid]):
             assert agents.codex_ready("t1", ["--no-daemon", "-s", "read-only"], None)
 
 
 codex_start()
+
+def codex_hook_conflict():
+    from claude_tools.agents import report_session
+
+    pid = 145
+    tag = "boot:145:9"
+    core = Mock(socket=Path("/run/trial.sock"))
+    labels = {"claude-tools.process": tag, "claude-tools.session": "first", "claude-tools.kind": "codex"}
+    row = dict(address="t1", labels=labels, foreground=dict(pid=pid))
+    core.records.return_value = [row]
+    settings = SimpleNamespace(terminal="t1")
+    with (
+        patch("claude_tools.agents.Core", return_value=core),
+        patch("claude_tools.agents.os.getenv", return_value=str(core.socket)),
+        patch("claude_tools.agents.os.getppid", return_value=pid),
+        patch("claude_tools.agents.os.getpgid", return_value=pid),
+        patch("claude_tools.agents.os.getuid", return_value=123),
+        patch("pathlib.Path.stat", return_value=SimpleNamespace(st_uid=123)),
+        patch("pathlib.Path.read_text", return_value="codex"),
+        patch("pathlib.Path.read_bytes", return_value=b"codex\x00--no-daemon"),
+        patch("claude_tools.agents.process_id", return_value=tag),
+        patch("claude_tools.agents.codex_thread", return_value="first") as thread,
+    ):
+        for locked in ("first", "second"):
+            thread.return_value = locked
+            core.execute.reset_mock()
+            assert not report_session(settings, "codex", {"session_id": "second"})
+            core.execute.assert_called_once_with(
+                "label", "t1", "claude-tools.process=unverified", "claude-tools.session-hook=unverified", "--json")
+
+
+codex_hook_conflict()

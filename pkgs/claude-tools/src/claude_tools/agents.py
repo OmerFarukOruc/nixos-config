@@ -494,11 +494,14 @@ def report_session(settings: Settings, kind: str, event: dict) -> bool:
                 if parent != group or b"rotate" not in Path(f"/proc/{group}/cmdline").read_bytes().split(b"\0"):
                     return False
             labels = row["labels"]
-            if kind == "codex" and codex_thread(pid) != sid:
-                return False
-            if (kind == "codex" and labels.get("claude-tools.process") == identity
-                    and labels.get("claude-tools.session-hook") != identity and labels.get("claude-tools.session") != sid):
-                return False
+            if kind == "codex":
+                bound = labels.get("claude-tools.process") == identity
+                first = bound and labels.get("claude-tools.session-hook") != identity
+                if codex_thread(pid) != sid or (first and labels.get("claude-tools.session") != sid):
+                    if bound:
+                        core.execute("label", row["address"], "claude-tools.process=unverified",
+                                     "claude-tools.session-hook=unverified", "--json")
+                    return False
             core.execute("label", row["address"], f"claude-tools.process={identity}",
                          f"claude-tools.session={sid}", f"claude-tools.kind={kind}",
                          f"claude-tools.session-hook={identity}", "--json")
