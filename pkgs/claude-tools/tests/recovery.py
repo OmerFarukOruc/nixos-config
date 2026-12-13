@@ -717,3 +717,30 @@ def codex_hook_conflict(state):
 
 with TemporaryDirectory() as folder:
     codex_hook_conflict(Path(folder))
+
+
+def manual_shell_startup():
+    owner = Switcher.__new__(Switcher)
+    owner.core = Mock()
+    owner.agents = module.Agents.__new__(module.Agents)
+    owner.agents.core = owner.core
+    owner.start_kind = Mock()
+    owner.verify_session = Mock()
+    record = module.Record("t1", None, "/tmp", "saved", [], owner="mine", created_ms=1)
+    fresh = dict(address="t2", name="task", pid=7, labels={"claude-tools.owner": "new"})
+    owner.core.create.return_value = fresh
+    owner.core.agents.return_value = []
+    owner.core.checked.side_effect = [dict(fresh, ready=False), dict(fresh, ready=True), dict(fresh, ready=True)]
+    with patch("claude_tools.agents.time.sleep"), patch("claude_tools.agents.shell_ready", lambda r: r["ready"]), \
+            patch.object(module, "shell_ready", lambda r: r["ready"]), patch.object(module, "process_id", return_value="new"):
+        assert owner.start_recorded("task", record, "manual", [], manual=True) == "t2"
+        owner.start_kind.assert_called_once_with("t2", "task", record)
+        owner.start_kind.reset_mock()
+        busy = dict(address="t1", name="task", created_ms=1, labels={"claude-tools.owner": "mine"}, ready=False)
+        owner.core.checked.side_effect = [busy]
+        with TestCase().assertRaisesRegex(Failed, "another foreground"):
+            owner.start_recorded("task", record, "manual", [busy], manual=True)
+        owner.start_kind.assert_not_called()
+
+
+manual_shell_startup()

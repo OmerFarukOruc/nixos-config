@@ -2,6 +2,9 @@
 set -euo pipefail
 tools="$(readlink -f "${1:?usage: $0 BIN-DIR}")/claude-tools"
 unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SOCKET
+command -v ovis >/dev/null || {
+  echo "FAIL: put the deployed Ovis binary on PATH before running this suite"; exit 1
+}
 SHELL=$(getent passwd "$(id -un)" | cut -d: -f7) && [[ -n $SHELL ]] || {
   echo "FAIL: getent passwd gives no login shell for $(id -un), whose claude function the rotate steps need"
   exit 1
@@ -441,13 +444,25 @@ for _ in $(seq 30); do
 done
 [[ -z "$(claude_in "$pane")$(claude_in "$upane")" ]] || fail "claude outlived the stopped server"
 hc ls --json >/dev/null
-for target in "$pane" "$cpane"; do
-  for _ in {1..60}; do
-    hc get "$target" --json | jq -e '.pid and .pid == .foreground.pid' >/dev/null && break
-    sleep 1
-  done
-  hc get "$target" --json | jq -e '.pid and .pid == .foreground.pid' >/dev/null || fail "no replacement shell before scan"
-done
+sites=("$(dirname "$(dirname "$tools")")"/lib/python*/site-packages)
+PYTHONPATH="${sites[0]}" python3 - "$pane" "$cpane" "$upane" ${opane:+"$opane"} <<'SHELLS'
+import json
+import subprocess
+import sys
+import time
+from claude_tools.core import shell_ready
+targets = set(sys.argv[1:])
+deadline = time.monotonic() + 60
+while time.monotonic() < deadline:
+    rows = [json.loads(subprocess.check_output(["hc", "get", t, "--json"], timeout=5)) for t in targets]
+    ready = {r["address"] for r in rows if r["address"] in targets and r["pid"]
+             and (r.get("foreground") or {}).get("pid") == r["pid"] and shell_ready(r)}
+    if ready == targets:
+        break
+    time.sleep(0.25)
+else:
+    sys.exit("no replacement shell before scan")
+SHELLS
 ps -p "$ovis_pid" >/dev/null || fail "Ovis exited before recovery"
 cls scan || fail "automatic recovery failed"
 restored_claude=$(claude_in "$pane" | cut -f3)

@@ -192,6 +192,14 @@ Keep these true in every change:
 
 The end-to-end tests in `tests/` other than `prefs-e2e.sh` run on devbox against real Claude accounts and a real Core server, each in its own Core session or tmux server. Run them from a nixos-config checkout against the installed command, for example `pkgs/claude-tools/tests/agent-e2e.sh "$(dirname "$(readlink -f "$(command -v claude-tools)")")"`; each prints `PASS` and exits 0. Run them one at a time and stop at the first one that fails. After a fix to the package, run `./deploy.sh devbox test` again, then all four scripts from the start; after a fix to a script or a missing prerequisite, run only the failed script again. A `test` deploy of a changed system makes the box's hourly install skip, so after the change lands, end it as [Skipped installs](../../docs/deploy.md#skipped-installs) describes, until `scripts/affected-hosts.sh --running`, run from nixos-desktop or nixos-rog, prints `current` for devbox.
 
+The limit-switch test starts a private Ovis instance. Put the binary from the deployed service on the test shell’s PATH before running the suite.
+
+```sh
+start=$(systemctl --user show ovis -p ExecStart --value | grep -oE '/nix/store/[a-z0-9]+-ovis-start' | head -1)
+ovis=$(sed -n 's|^exec \(/nix/store/[^ ]*-ovis-[^ ]*/bin/ovis\)$|\1|p' "$start")
+test -x "$ovis" && export PATH="${ovis%/*}:$PATH"
+```
+
 - `limit-switch-e2e.sh` covers account holds and moves, custom settings, scheduled jobs, restart survival, automatic recovery of an explicit retry after loss, manual recovery of an unnamed conversation, intentional exit, duplicate resume and exclusion of foreign workers.
 - `rotate-e2e.sh`: the account picker and its accounts.json list, the exit codes of `rotate`, a signed-in account whose accounts.json entry names another email, which a real `usage` check marks `wrong-login` and which neither `usage --order` nor the picker offers, two sessions that hit a 5-hour limit on one account in the same second and move to two different accounts, and a Fable limit that holds only Fable on the account, so `usage --order --model haiku` still lists it. The picker step takes as its first account a signed-in profile without an open `claude` session whose real reading is under 70% for 5 h and 80% for the week, and the move step two more and a start account with the same room, because open sessions decide the start order and a real limit during the run would move a session on its own; when fewer accounts have that room, the test fails at the start and names it.
 - `agent-e2e.sh` covers name boundaries and reuse, the watcher, slow shells, trust, worktrees, concurrent Codex sessions, foreground work, foreign scope cleanup, stop and account selection.

@@ -456,6 +456,7 @@ class Switcher:
             if not r.named:
                 raise Failed("Select a new name before recovering an absent unnamed terminal")
             row = self.core.create(name, Path(r.cwd), r.kind, role=r.role, parent=r.parent)
+            self.agents.wait_shell(row["address"])
         else:
             self.core.pin(row)
         pane = row["address"]
