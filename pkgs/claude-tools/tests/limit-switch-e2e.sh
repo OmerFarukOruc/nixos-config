@@ -252,7 +252,7 @@ answer_loop_question() {
 }
 start_loop() {
   hc send "$name" "/loop 6h reply only with the word tick" --json --wait --timeout 120 >"$dir/loop.json" || fail "loop delivery uncertain"
-  if hc read "$name" | grep -q "This session only"; then
+  if wait_screen "$name" "2. This session only" 10; then
     answer_loop_question
   fi
   wait_ready "$name" 120 >/dev/null ||
