@@ -232,27 +232,24 @@ ask "Remember the code word PELICAN. Reply only OK."
 sid=$(session)
 [[ -n "$sid" && "$sid" != null ]] || fail "Core reports no session id"
 answer_loop_question() {
-  local screen
-  hc keys --json "$name" down >/dev/null
-  wait_screen "$pane" "❯ 2. This session only" 10 >/dev/null ||
-    {
-      hc read "$name" | tail -15
-      fail "the /loop question did not mark This session only"
-    }
-  for _ in $(seq 10); do
-    if screen=$(hc read "$name"); then
-      grep -q "This session only" <<<"$screen" || return 0
-      grep -q "❯ 2. This session only" <<<"$screen" || break
+  local screen end=$((SECONDS + 30)) moved=0
+  while ((SECONDS < end)); do
+    screen=$(hc read "$name") || fail "cannot read the /loop question"
+    if [[ $screen == *"❯ 2. This session only"* ]]; then
       hc keys --json "$name" enter >/dev/null
+      return
     fi
-    sleep 1
+    if ((moved == 0)) && [[ $screen == *"❯ 1. "* && $screen == *"2. This session only"* ]]; then
+      hc keys --json "$name" down >/dev/null
+      moved=1
+    fi
+    sleep 0.2
   done
-  hc read "$name" | tail -15
-  fail "the /loop question stayed open, or its mark left This session only"
+  fail "the /loop question did not mark This session only"
 }
 start_loop() {
   hc send "$name" "/loop 6h reply only with the word tick" --json --wait --timeout 120 >"$dir/loop.json" || fail "loop delivery uncertain"
-  if wait_screen "$name" "2. This session only" 10; then
+  if jq -e '.wait.status == "blocked"' "$dir/loop.json" >/dev/null; then
     answer_loop_question
   fi
   wait_ready "$name" 120 >/dev/null ||
