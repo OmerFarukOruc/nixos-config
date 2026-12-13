@@ -24,10 +24,37 @@ def terminals(path):
         )
         with conn.makefile("rb") as reader:
             response = json.loads(reader.readline())
+            conn.sendall(
+                b'{"jsonrpc":"2.0","id":2,'
+                b'"method":"server.status","params":{}}\n'
+            )
+            status = json.loads(reader.readline())
+        if status["id"] != 2 or status["result"]["pid"] != pid:
+            raise ValueError("invalid server status")
+        empty = {h["pid"] for h in status["result"]["holders"]
+                 if h["terminals"] == 0}
         rows = response["result"]["terminals"]
         if response["id"] != 1 or not isinstance(rows, list):
             raise ValueError("invalid reply")
-        return pid, rows
+        return pid, rows, empty
+
+
+def idle_agent(row, foreground):
+    if (not row.get("reported") or not foreground or
+            (row["status"] or {}).get("state") not in (None, "idle", "done")):
+        return False
+    child = Path(f"/proc/{foreground}")
+    if (child / "comm").read_text().strip() not in (
+            "claude", ".claude-wrapped", "codex", ".codex-wrapped",
+            "opencode", ".opencode2-wrap"):
+        return False
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    ticks = (child / "stat").read_text().rsplit(")", 1)[1].split()[19]
+    labels = row.get("labels", {})
+    return f"{boot}:{foreground}:{ticks}" in (
+        labels.get("claude-tools.process"),
+        labels.get("claude-tools.launch-process"),
+    )
 
 
 def activity(row):
@@ -51,7 +78,10 @@ def activity(row):
         print("unchecked: unresolved foreground")
     elif comm in ("bash", "sh", "zsh", "fish"):
         children = (proc / "task" / str(pid) / "children").read_text()
-        if children.strip():
+        if (children.split() == [str(foreground)] and
+                idle_agent(row, foreground)):
+            pass
+        elif children.strip():
             print("shell has active children")
         elif foreground != pid:
             print("unchecked: unresolved shell job")
@@ -71,7 +101,8 @@ def inspect():
             if re.fullmatch(r".+\.holder\.[0-9a-f]{8}\.sock", path.name):
                 holders.add(path)
             elif path.suffix == ".sock":
-                pid, rows = terminals(path)
+                pid, rows, empty = terminals(path)
+                parents[path] = empty
                 servers.add(pid)
                 for row in rows:
                     parent = activity(row)
@@ -81,7 +112,11 @@ def inspect():
                         group = Path(f"/proc/{pid}/cgroup").read_text().strip()
                         if "/session-terminals.slice/" not in group:
                             print("unchecked: Core terminal outside its scope")
-                        terminal_groups[group] = pid
+                        members = {pid}
+                        foreground = (row.get("foreground") or {}).get("pid")
+                        if idle_agent(row, foreground):
+                            members.add(foreground)
+                        terminal_groups[group] = members
     for proc in Path("/proc").iterdir():
         if not proc.name.isdecimal():
             continue
@@ -93,7 +128,7 @@ def inspect():
                 print("active job scope")
                 return
             if ("/session-terminals.slice/" in group and
-                    terminal_groups.get(group) != int(proc.name)):
+                    int(proc.name) not in terminal_groups.get(group, set())):
                 print("unchecked: terminal scope with surviving workers")
                 return
             comm = (proc / "comm").read_text().strip()

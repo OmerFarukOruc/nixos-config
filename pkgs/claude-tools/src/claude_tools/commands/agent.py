@@ -6,13 +6,14 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
 
 from claude_tools.accounts import account_of, accounts, config_dir_of
 from claude_tools.agents import SKIP_PERMISSIONS, UNNAMED, Agents, check_codex_choice, check_opencode_agent
-from claude_tools.core import ADDRESS, SETTLED, Core, session_of, shell_ready, status
+from claude_tools.core import ADDRESS, SETTLED, Core, managed_start, session_of, shell_ready, status
 from claude_tools.errors import Failed
 from claude_tools.selection import (
     START_MAX_AGE,
@@ -243,7 +244,25 @@ def prepare_opencode(settings: Settings, a: argparse.Namespace) -> Starter:
 PREPARE = {"claude": prepare_claude, "codex": prepare_codex, "opencode": prepare_opencode}
 
 
-def start(settings: Settings, a: argparse.Namespace) -> None:
+def write_receipt(path: Path, row: dict) -> None:
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent) as receipt:
+            json.dump({"task": row["labels"]["claude-tools.owner"], "address": row["address"],
+                       "created": row["created_ms"]}, receipt)
+            receipt.flush()
+            os.fsync(receipt.fileno())
+            os.link(receipt.name, path)
+        fd = os.open(path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise Failed(f"Cannot publish launch receipt: {exc}") from exc
+
+
+@managed_start()
+def launch(settings: Settings, a: argparse.Namespace) -> tuple[Agents, dict, bool]:
     ag = Agents(settings)
     if ag.running(a.name):
         raise Failed(f"{a.name} is already running; `claude-tools agent stop {a.name}` ends it once it is idle")
@@ -255,11 +274,7 @@ def start(settings: Settings, a: argparse.Namespace) -> None:
         row = ag.core.create(a.name, a.cwd, a.kind, a.space, a.role, a.parent or "", background)
     try:
         if a.receipt:
-            with a.receipt.open("x") as receipt:
-                json.dump({"task": row["labels"]["claude-tools.owner"], "address": row["address"],
-                           "created": row["created_ms"]}, receipt)
-                receipt.flush()
-                os.fsync(receipt.fileno())
+            write_receipt(a.receipt, row)
         begin(ag, row["address"], brief)
         with locked(ag.core.state / "lock"):
             live = ag.core.checked(row["address"])
@@ -267,10 +282,20 @@ def start(settings: Settings, a: argparse.Namespace) -> None:
                 ag.core.report(live, "active", verified=status(live), session=session_of(live))
     except BaseException:
         try:
+            current = ag.core.checked(row["address"])
+            if not ag.prompt_attempted and not shell_ready(current) and status(current) in SETTLED:
+                kind, pid = ag.agent_process(row["address"])
+                ag.core.bind_agent(current, pid, initial=True)
+                ag.end(a.name, row["address"], kind, pid)
             ag.core.close(row)
         except Failed as e:
             print(f"Inspect {row['address']} before another start: {e}", file=sys.stderr)
         raise
+    return ag, row, background
+
+
+def start(settings: Settings, a: argparse.Namespace) -> None:
+    ag, row, background = launch(settings, a)
     if not background:
         ag.core.attach(row)
 
@@ -295,7 +320,7 @@ def stop(settings: Settings, a: argparse.Namespace) -> None:
         ag.core.pin(row)
         if not shell_ready(row):
             kind, pid = ag.agent_process(address)
-            session = ag.core.bind_agent(row, pid)
+            session = ag.core.bind_agent(row, pid, initial=a.force or kind == "opencode")
             deadline = time.monotonic() + a.wait
             while not a.force and status(row) == "working" and time.monotonic() < deadline:
                 time.sleep(min(TURN_POLL_S, max(0, deadline - time.monotonic())))

@@ -223,8 +223,7 @@ stage=false
 if [[ ${REBOOTS:-false} == true || -e /proc/driver/nvidia/version ]] && ! boot_matches "$new"; then
   stage=true
 elif [[ ${REBOOTS:-false} == true ]]; then
-  exec 8</run/nixos-upgrade-start.lock
-  if ! flock -n -x 8; then
+  if ! exec 8</run/nixos-upgrade-start.lock || ! flock -n -x 8; then
     echo "Activation postponed while a managed start holds the lock."
     record deferred
     exit 0
@@ -235,6 +234,11 @@ elif [[ ${REBOOTS:-false} == true ]]; then
     record deferred
     exit 0
   fi
+fi
+if $stage && [[ ${REBOOTS:-false} == true && $profile -ef $new ]]; then
+  record awaiting-reboot
+  [[ -e $state/pending-boot ]] || touch "$state/pending-boot"
+  exit 0
 fi
 pin previous "$previous"
 pin boot-default "$boot_before"

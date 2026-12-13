@@ -361,7 +361,9 @@ the sockets under `$XDG_RUNTIME_DIR/herdr-core`. Resolve the selector from
 the unit's runtime environment. Leave custom or uncertain sockets alone.
 Home Manager checks the peer UID, executable, service and version on the
 running socket. Before writing settings it rejects a build change that
-would strand active work or require a downgrade. It asks an older server to
+would strand active work. Drain all live programs before a same-version
+replacement or downgrade. An unresolved managed session blocks activation.
+Custom endpoints are left alone. It asks an eligible server to
 restart, then reconnects with the packaged client and checks the version,
 executable and every live program's PID and start time. Review skips in the
 Home Manager journal. After work ends, repeat activation and verify the

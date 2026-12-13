@@ -68,7 +68,7 @@ let
         lib.optionalString (config.networking.hostName != "nixos-latitude") ''
           sudo journalctl --sync
           condition_skip=$(journalctl --after-cursor "$cursor" --output json --no-pager \
-            _PID=1 UNIT="$unit" JOB_TYPE=start | jq -r 'select(.MESSAGE | contains("ConditionPathExists=!/var/lib/nixos-upgrade/maintenance")) | .MESSAGE' | tail -n 1)
+            _PID=1 UNIT="$unit" JOB_TYPE=start | jq -r 'select(.MESSAGE | strings | contains("ConditionPathExists=!/var/lib/nixos-upgrade/maintenance")) | .MESSAGE' | tail -n 1)
           if [[ -n $condition_skip ]]; then
             echo "Upgrade skipped by a unit condition. Inspect systemctl status $unit and the maintenance hold." >&2
             exit 1
@@ -76,7 +76,7 @@ let
         ''
       }${lib.optionalString config.oruc.autoUpgrade.reboot ''
         postponed=$(journalctl --after-cursor "$cursor" --output json --no-pager \
-          _SYSTEMD_UNIT="$unit" SYSLOG_IDENTIFIER="$identifier" | jq -r 'select(.MESSAGE | startswith("Activation postponed ")) | .MESSAGE' | tail -n 1)
+          _SYSTEMD_UNIT="$unit" SYSLOG_IDENTIFIER="$identifier" | jq -r 'select(.MESSAGE | strings | startswith("Activation postponed ")) | .MESSAGE' | tail -n 1)
         if [[ -n $postponed ]]; then
           echo "$postponed" >&2
           exit 1

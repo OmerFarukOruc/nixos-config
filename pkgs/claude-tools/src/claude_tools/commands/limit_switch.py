@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from claude_tools.accounts import API_KEY_VAR, ROTATE_ID, account_of, read_accounts
-from claude_tools.agents import SKIP_PERMISSIONS, UNNAMED, Agents, opencode_agent_of, opencode_config
+from claude_tools.agents import SKIP_PERMISSIONS, UNNAMED, Agents, PromptRefused, opencode_agent_of, opencode_config
 from claude_tools.commands.rotate import (
     carried_args,
     claude_help,
@@ -321,6 +321,14 @@ class Switcher:
                 raise Failed("Agent has another outstanding action")
             self.core.report(live, "move-pending", session=session, turn=row["turn"])
 
+    def notify_move(self, row: dict, message: str) -> None:
+        try:
+            self.agents.prompt_when_ready(row["name"], self.resume_message(row["name"], message))
+        except PromptRefused:
+            if row["labels"].get("claude-tools.owner"):
+                self.core.report(row, "question", notification="refused")
+            raise
+
     def move_done(self, row: dict) -> None:
         if row["labels"].get("claude-tools.owner"):
             self.core.report(self.core.checked(row["address"]), "active", episode=None)
@@ -358,9 +366,12 @@ class Switcher:
                     self.log(f"{name}: no other verified account is available")
                 return False
             if to == current:
+                if status(agent) == "error":
+                    self.log(f"{name}: waiting for the agent to clear its error before continuing")
+                    return False
                 self.claim_move(agent, pid, session)
-                self.agents.prompt_when_ready(name, self.resume_message(name, (
-                    f"The usage limit of your Claude account {current} has reset. Continue where you stopped.")))
+                self.notify_move(agent, f"The usage limit of your Claude account {current} has reset. "
+                                 "Continue where you stopped.")
                 self.move_done(agent)
                 self.log(f"{name}: the limit of {current} has reset; told it to continue, session {session}")
                 return True
@@ -376,9 +387,9 @@ class Switcher:
         self.agents.exit_claude(name, pid)
         self.agents.start_claude(pane, name, dirs[to], args)
         self.verify_session(pane, session)
-        self.agents.prompt_when_ready(name, self.resume_message(name, (
+        self.notify_move(agent, (
             f"Your Claude account {current} hit its usage limit, so this session now runs on the {to} account. "
-            "Continue where you stopped.")))
+            "Continue where you stopped."))
         self.move_done(agent)
         self.log(f"{name}: moved from {current} to {to}, session {session}")
         return True
@@ -462,7 +473,11 @@ class Switcher:
             self.require_parent(row)
             current = self.core.checked(pane)
             self.core.report(current, "active", notification="pending", turn=current["turn"])
-            self.agents.prompt_until_turn(pane, self.resume_message(name, resume_message(r, why, pane != r.pane)))
+            try:
+                self.agents.prompt_until_turn(pane, self.resume_message(name, resume_message(r, why, pane != r.pane)))
+            except PromptRefused:
+                self.core.report(row, "question", notification="refused")
+                raise
             self.core.report(row, "active", notification="acknowledged")
         return pane
 
@@ -471,7 +486,11 @@ class Switcher:
             labels = row["labels"]
             if not labels.get("claude-tools.owner") or factory(labels):
                 continue
-            launch = self.core.launch(row)
+            try:
+                launch = self.core.launch(row)
+            except Failed:
+                self.log(f"{row['address']}: no matching launch, leaving the terminal alone")
+                continue
             if launch["action"] in ("stopped", "finished"):
                 continue
             if launch.get("native_conflict"):

@@ -32,13 +32,15 @@ def managed_start():
         except FileNotFoundError:
             pass
         except BlockingIOError as e:
-            raise Failed("Reboot handoff in progress") from e
-        if Path("/run/nixos-upgrade-reboot").exists():
-            raise Failed("Reboot handoff in progress")
+            raise Failed("Upgrade or reboot in progress") from e
+        if any(Path("/run", "nixos-upgrade-" + phase).exists() for phase in ("reboot", "activating")):
+            raise Failed("Upgrade or reboot in progress")
         yield
 
 
 def status(row: dict) -> str:
+    if row.get("reported") and row.get("status") is None:
+        return "idle"
     return (row.get("status") or {}).get("state") or "unknown"
 
 
@@ -204,10 +206,14 @@ class Core:
             raise CoreError("Cannot own a terminal without a live shell")
         self.pinned[row["address"]] = (self.server_id(), identity(row), process_id(row["pid"]))
 
-    def bind_agent(self, row: dict, pid: int) -> str:
+    def bind_agent(self, row: dict, pid: int, *, initial: bool = False) -> str | None:
         address = row["address"]
         session = session_of(row)
-        if not session or row["labels"].get("claude-tools.process") != process_id(pid):
+        labels = row["labels"]
+        if not session and initial and not labels.get("claude-tools.session"):
+            if labels.get("claude-tools.launch-process") != process_id(pid):
+                raise CoreError("No verified launch for the foreground process")
+        elif not session or labels.get("claude-tools.process") != process_id(pid):
             raise CoreError("No verified conversation for the foreground process")
         self.targets[address] = (process_id(pid), session, row["labels"]["claude-tools.kind"])
         self.checked(address, pid)
@@ -284,14 +290,13 @@ class Core:
             spaces = {r["labels"].get("herdr.space") for r in existing
                       if r["labels"].get("claude-tools.project") == project}
             saved = self.state / "spaces" / f"{project}.json"
-            if saved.exists():
+            if not spaces and saved.exists():
                 spaces.add(read_json(saved).get("space"))
             if len(spaces) > 1 or None in spaces or (spaces and space and space not in spaces):
                 raise Failed("Ambiguous project spaces")
             space = space or next(iter(spaces), f"project-{project}")
             if not re.fullmatch(r"[\w.-]+", space):
                 raise Failed("Invalid space label")
-            write_json(saved, {"space": space})
             parent_id = ""
             if parent:
                 parent_task = self.launch(self.live(parent))
@@ -320,6 +325,7 @@ class Core:
                         "task": labels["claude-tools.owner"], "parent": parent_id, "project": project,
                         "run": uuid.uuid4().hex, "event": uuid.uuid4().hex, "action": "starting",
                         "background": background, "changed": time.time()})
+            write_json(saved, {"space": space})
             return row
 
     def attach(self, original: dict) -> None:

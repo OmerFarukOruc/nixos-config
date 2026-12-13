@@ -98,17 +98,22 @@ case $1 in
 esac
 SH
 chmod +x date
-CLOCK=07:00 bash reboot
-test ! -e scheduled
 mv intended/kernel intended/hidden
+CLOCK=07:00 bash reboot
+test ! -e postponed-nights
 bash reboot
 test ! -e scheduled
+test ! -e postponed-nights
 mv intended/hidden intended/kernel
 touch busy
 test "$(bash probe)" = "shutdown inhibited"
 bash reboot
 bash reboot
 test "$(wc -l <postponed-nights)" = 1
+mv intended/kernel intended/hidden
+NIGHT=2026-12-14 bash reboot
+grep -qx 2026-12-14 postponed-nights
+mv intended/hidden intended/kernel
 NIGHT=2026-12-14 bash reboot
 test ! -e scheduled
 touch unchecked
@@ -124,6 +129,10 @@ unlink busy
 NIGHT=2026-12-15 bash reboot
 grep -qx 'reboot --no-block' scheduled
 test ! -e run/nixos-upgrade-reboot
+cp /proc/sys/kernel/random/boot_id run/nixos-upgrade-reboot
+bash reboot release
+test ! -e run/nixos-upgrade-reboot
+test "$(wc -l <scheduled)" = 1
 rm -r intended
 ln -s run/booted-system intended
 bash reboot

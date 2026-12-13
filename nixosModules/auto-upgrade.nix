@@ -154,6 +154,10 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
+        assertion = !cfg.reboot || cfg.issueReports;
+        message = "The pending reboot notice needs install reporting credentials.";
+      }
+      {
         assertion = !cfg.reboot || config.time.timeZone == "Europe/Istanbul";
         message = "oruc.autoUpgrade.reboot sets a rebootWindow in Europe/Istanbul time; change the window with the time zone.";
       }
@@ -210,7 +214,14 @@ in
         MemoryHigh = "12G";
         ExecCondition = lib.getExe condition;
         TimeoutStopSec = "6min";
-        ExecStopPost = "${lifecycle} recover";
+        ExecStopPost =
+          if cfg.reboot then
+            [
+              "${lifecycle} recover"
+              "${lib.getExe decide} release"
+            ]
+          else
+            "${lifecycle} recover";
         ExecStartPost = pkgs.writeShellScript "nixos-upgrade-installed" (
           ''
             set -eu

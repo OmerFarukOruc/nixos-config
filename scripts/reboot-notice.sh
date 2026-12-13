@@ -15,7 +15,7 @@ if [[ ! -s $receipt ]]; then
     existing=$(gh issue create -R "$repo" --title "$title" --assignee "${repo%%/*}" \
       --body "The system has an update ready to boot. Automatic checks continue in the night window. Working and blocked sessions stay protected.")
   fi
-  [[ $existing == "https://github.com/$repo/issues/"* && ${existing##*/} =~ ^[0-9]+$ ]]
+  [[ $existing != *$'\n'* && $existing == "https://github.com/$repo/issues/"* && ${existing##*/} =~ ^[0-9]+$ ]]
   printf '%s\n' "${existing##*/}" >"$receipt.new"
   mv "$receipt.new" "$receipt"
 fi

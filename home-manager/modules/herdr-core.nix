@@ -23,12 +23,13 @@ let
         doc = tomlkit.parse(text)
         if "socket" in doc:
             sys.exit("Custom Core socket configured, resolve before migration")
-        if not os.path.exists(path):
+        if len(sys.argv) == 2 and not os.path.exists(path):
             replace(path, "")
       '';
 in
 {
   home.activation.checkCoreUpgrade = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
+    run ${settings} "${config.xdg.configHome}/herdr-core/config.toml" --check
     run ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version} --check
   '';
   home.activation.coreSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

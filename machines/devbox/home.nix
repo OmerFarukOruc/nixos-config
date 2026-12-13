@@ -620,10 +620,11 @@ in
     script = "factory-run";
     service = {
       # A skipped start leaves DirectoryNotEmpty true and retriggers the path.
-      ExecStartPre = pkgs.writeShellScript "wait-for-upgrade" ''
+      ExecCondition = pkgs.writeShellScript "wait-for-upgrade" ''
         while [[ -e /run/nixos-upgrade-activating || -e /run/nixos-upgrade-reboot ]]; do
           ${pkgs.coreutils}/bin/sleep 1
         done
+        [[ ! -e "$HOME/.local/state/herdr-maintenance/dispatch" ]]
       '';
       Type = "oneshot";
       TimeoutStartSec = "infinity";

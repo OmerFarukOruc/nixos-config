@@ -7,6 +7,7 @@ export default {
     let reported;
     let resolving = false;
     let closed = false;
+    let reporter;
     function selected() {
       const route = api.ui.router.current();
       return route.type === "session" ? route.sessionID : undefined;
@@ -30,12 +31,16 @@ export default {
           const accepted = await new Promise(resolve => {
             const child = spawn("@claudeTools@/bin/claude-tools", ["core-session", "opencode"], {
               stdio: ["pipe", "ignore", "ignore"],
-              timeout: 5000,
-              killSignal: "SIGKILL",
             });
+            reporter = child;
+            const deadline = setTimeout(() => child.kill("SIGKILL"), 5000);
             child.once("error", () => resolve(false));
-            child.once("close", code => resolve(code === 0));
-            child.stdin.on("error", () => resolve(false));
+            child.once("close", code => {
+              clearTimeout(deadline);
+              if (reporter === child) reporter = undefined;
+              resolve(code === 0);
+            });
+            child.stdin.on("error", () => {});
             child.stdin.end(JSON.stringify({ session_id: id }));
           });
           if (accepted && !closed) reported = current;
@@ -50,6 +55,7 @@ export default {
     update();
     return () => {
       closed = true;
+      reporter?.kill("SIGKILL");
       clearInterval(timer);
       unsubscribe();
     };

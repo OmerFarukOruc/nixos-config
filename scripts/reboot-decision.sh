@@ -37,7 +37,7 @@ postpone() {
   grep -qsx "$night" "$state/postponed-nights" || echo "$night" >>"$state/postponed-nights"
   count=$(sort -u "$state/postponed-nights" | wc -l)
   if ((count >= 2)) && [[ ! -e $state/reboot-notified ]]; then
-    if "${REBOOT_NOTICE:?}"; then
+    if timeout -k 5 90 "${REBOOT_NOTICE:?}"; then
       touch "$state/reboot-notified"
       rm -f -- "$state/reboot-notice-failed"
     else
@@ -64,13 +64,19 @@ release_if_canceled() {
 
 if [[ -e $interlock ]]; then
   if [[ $(<"$interlock") == "$boot" ]]; then
+    if [[ ${1:-} == release ]]; then
+      jobs=$(systemctl list-jobs --no-legend --plain) || exit 0
+      if grep -Eq ' (reboot|shutdown|poweroff|halt)\.target ' <<<"$jobs"; then exit 0; fi
+    fi
     release_if_canceled || exit 0
   else
     rm -f -- "$interlock"
   fi
 fi
+[[ ${1:-} != release ]] || exit 0
 if [[ ! -f $state/boot-id || $(<"$state/boot-id") != "$boot" ]]; then
   reset_nights
+  rm -f -- "$state/pending-system"
   echo "$boot" >"$state/boot-id"
 fi
 if pending; then
@@ -79,6 +85,10 @@ else
   rc=$?
   if ((rc != 1)); then
     echo "reboot-check: unchecked: cannot compare boot files, deferring reboot" >&2
+    if in_window && [[ ! -e $state/maintenance && -s $state/pending-system ]] &&
+      [[ $(readlink -e /nix/var/nix/profiles/system) == "$(<"$state/pending-system")" ]]; then
+      postpone "unchecked boot files"
+    fi
     exit 0
   fi
   reset_nights
@@ -105,6 +115,8 @@ release_start_guard() {
   trap - EXIT
 }
 trap release_start_guard EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 echo "$boot" >"$interlock"
 if ! work=$("$REBOOT_WORK"); then
   release_start_guard

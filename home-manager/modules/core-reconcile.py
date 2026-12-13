@@ -30,9 +30,10 @@ def version(value):
 def programs(rows):
     result = {}
     for row in rows:
-        if "/" in row["address"] or row["state"] == "finished":
+        if row["state"] == "finished":
             continue
-        if row["state"] != "live" or not row["pid"]:
+        if ("/" in row["address"] or row["address"] in result or
+                row["state"] != "live" or not row["pid"]):
             raise Deferred("unresolved program")
         proc = Path("/proc") / str(row["pid"])
         start = (proc / "stat").read_text().rsplit(")", 1)[1].split()[19]
@@ -76,22 +77,25 @@ def reconcile(folder, binary, target, check):
         if running == binary.resolve():
             return
         with conn.makefile("rb") as reader:
-            hello = request(conn, reader, "hello")
-            running_version = version(hello["version"])
-            rows = request(conn, reader, "terminal.list")["terminals"]
-            before = programs(rows)
-            active = any(
-                (r.get("status") or {}).get("state") in ("working", "blocked")
-                for r in rows if r["state"] != "finished" and
-                "/" not in r["address"]
-            )
-            if running_version > target or (
-                running_version == target and before
-            ) or active:
-                reason = "drain the managed session before changing builds"
-                if check:
-                    raise RuntimeError(f"{folder.name}: {reason}")
-                raise Deferred(reason)
+            try:
+                hello = request(conn, reader, "hello")
+                running_version = version(hello["version"])
+                rows = request(conn, reader, "terminal.list")["terminals"]
+                before = programs(rows)
+                active = any(
+                    (r.get("status") or {}).get("state") in
+                    ("working", "blocked")
+                    for r in rows if r["state"] != "finished"
+                )
+            except (OSError, ValueError, KeyError, TypeError, IndexError,
+                    AttributeError, Deferred) as exc:
+                raise RuntimeError(
+                    f"{folder.name}: cannot verify managed session"
+                ) from exc
+            if (running_version >= target and before) or active:
+                raise RuntimeError(
+                    f"{folder.name}: drain before changing Core builds"
+                )
             if check:
                 return
             try:

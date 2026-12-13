@@ -189,10 +189,15 @@ def event_log(settings: Settings) -> Callable[[str], None]:
     return log
 
 
+class PromptRefused(Failed):
+    pass
+
+
 class Agents:
     def __init__(self, settings: Settings):
         self.core = Core(settings)
         self.log = event_log(settings)
+        self.prompt_attempted = False
 
     def foreground(self, pane: str) -> list[dict]:
         row = self.core.live(pane)
@@ -274,6 +279,8 @@ class Agents:
                     finally:
                         os.close(fd)
                     self.log(f"answered the background-work dialog of {name}")
+                except ProcessLookupError:
+                    break
                 except PermissionError:
                     self.core.keys(address, pid, "enter")
                 break
@@ -323,17 +330,24 @@ class Agents:
     def prompt_until_turn(self, name: str, text: str) -> None:
         row = self.core.live(name)
         address = row["address"]
-        _, pid = self.agent_process(address)
+        kind, pid = self.agent_process(address)
         if status(row) not in SETTLED:
-            raise Failed(f"{address} is not ready for a prompt")
+            raise PromptRefused(f"{address} is not ready for a prompt")
         baseline = row["turn"]
-        self.core.bind_agent(row, pid)
+        identity = process_id(pid)
+        session = self.core.bind_agent(row, pid, initial=kind == "opencode")
+        self.prompt_attempted = True
         try:
             result = self.core.send(address, text, pid, settled=True)
         except CoreError as exc:
             if exc.code in ("status_mismatch", "blocked"):
-                raise Failed(f"{address} is not ready for a prompt") from exc
+                raise PromptRefused(f"{address} is not ready for a prompt") from exc
             raise Failed(f"Delivery to {address} is uncertain, inspect it before sending again") from exc
+        if session is None:
+            current = self.core.checked(address)
+            if process_id(pid) != identity:
+                raise Failed("Foreground process changed after the initial prompt")
+            self.core.bind_agent(current, pid, initial=True)
         current = self.core.checked(address, pid)
         if status(current) in ("blocked", "error"):
             raise Failed(f"{address} is {status(current)} after the send")
@@ -402,6 +416,10 @@ class Agents:
                 invocation += f"; printf exited > {shlex.quote(str(marker))}"
             self.core.send(pane, invocation)
             self.wait_agent(pane, kind)
+            if owned:
+                pid, _, _ = self.process(kind, pane)
+                self.core.checked(pane, pid)
+                self.core.execute("label", pane, f"claude-tools.launch-process={process_id(pid)}", "--json")
 
     def wait_agent(self, pane: str, kind: str) -> None:
         deadline = time.monotonic() + READY_WAIT_S
