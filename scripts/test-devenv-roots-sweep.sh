@@ -37,6 +37,7 @@ touch "$WORKSPACE/indexed/.git/index"
 mkdir -p "$WORKSPACE/worktrees/repo/branch-a"
 project worktrees/repo/branch-a "$old"
 project 'odd [1] name' "$old"
+project build "$old"
 
 # Machine plans: an old plan that a newer plan of the same machine replaces, the
 # newest of two old plans, an old plan that is the only one for its machine, and
@@ -56,7 +57,9 @@ plan plan-spare-only '20 days ago' spare
 plan plan-obs-older '25 days ago' observability
 plan plan-obs-newer '12 days ago' observability
 
-(cd "$WORKSPACE/busy" && exec sleep 5) &
+# A process works in busy until the test writes to the pipe.
+mkfifo "$root/release"
+(cd "$WORKSPACE/busy" && exec bash -c 'read -r _ <"$1"' _ "$root/release") &
 busy_pid=$!
 
 "$here/devenv-roots-sweep.sh" --dry-run >"$root/dry.out"
@@ -74,6 +77,7 @@ check 'a recent git index keeps the links' test -L "$WORKSPACE/indexed/.devenv/g
 check 'a worktree is swept like a project' test ! -L "$WORKSPACE/worktrees/repo/branch-a/.devenv/gc/shell"
 check 'a project name with spaces and glob characters is swept' test ! -L "$WORKSPACE/odd [1] name/.devenv/gc/shell"
 check 'its .devenv/state stays whatever the name' test -L "$WORKSPACE/odd [1] name/.devenv/state/linked"
+check 'a project named like a build folder is still judged by its own files' test ! -L "$WORKSPACE/build/.devenv/gc/shell"
 check 'an old plan with a newer plan for the machine goes' test ! -d "$plans/plan-ci-oldest"
 check 'the newer of two old plans stays' test -d "$plans/plan-obs-newer"
 check 'the older of two old plans goes' test ! -d "$plans/plan-obs-older"
@@ -81,6 +85,7 @@ check 'the only plan of a machine stays' test -d "$plans/plan-spare-only"
 check 'a recent plan stays' test -d "$plans/plan-ci-fresh"
 check 'the report is written' grep -q 'machine plans and' "$REPORT_DIR/report.md"
 
+echo release >"$root/release"
 wait "$busy_pid"
 "$here/devenv-roots-sweep.sh" >"$root/second.out"
 check 'a project is swept once its process has ended' test ! -L "$WORKSPACE/busy/.devenv/gc/shell"
@@ -109,8 +114,17 @@ touch -d '30 days ago' "$plans/plan-dash"
 plan plan-tie-a '20 days ago' obs
 plan plan-tie-b '20 days ago' obs
 
+project brokengit "$old"
+mkdir -p "$WORKSPACE/brokengit/.git"
+plan_in_state=$WORKSPACE/proj/.devenv/state/nested/.devenv/machine-plans
+mkdir -p "$plan_in_state/plan-hidden"
+ln -s /nix/store/hidden "$plan_in_state/plan-hidden/ci-1-system"
+touch -d '60 days ago' "$plan_in_state/plan-hidden"
+
 rc=0
 "$here/devenv-roots-sweep.sh" >"$root/second.out" 2>"$root/second.err" || rc=$?
+check 'an invalid .git keeps the project' test -L "$WORKSPACE/brokengit/.devenv/gc/shell"
+check 'a plan under .devenv/state is never touched' test -d "$plan_in_state/plan-hidden"
 check 'an unreadable folder fails the run' test "$rc" -eq 1
 check 'a project with an unreadable folder keeps its links' test -L "$WORKSPACE/locked/.devenv/gc/shell"
 check 'a symlinked .devenv is not followed' test -L "$root/elsewhere/gc/shell"

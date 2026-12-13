@@ -34,27 +34,30 @@ note() { printf -- '- %s\n' "$*"; }
 # when a folder cannot be read, because the answer would be too old.
 last_change() {
   local dir=$1 newest t name path
-  newest=$(find "$dir" \( -name .devenv -o -name .direnv -o -name .git -o -name node_modules \
+  newest=$(find "$dir" -mindepth 1 \( -name .devenv -o -name .direnv -o -name .git -o -name node_modules \
     -o -name target -o -name .venv -o -name dist -o -name build -o -name __pycache__ \) -prune \
     -o -type f -printf '%T@\n' | sort -n | tail -n 1) || return 1
   newest=${newest%.*}
   newest=${newest:-0}
-  for name in index HEAD; do
-    if path=$(git -C "$dir" rev-parse --path-format=absolute --git-path "$name" 2>/dev/null); then
+  if [[ -e $dir/.git ]]; then
+    for name in index HEAD; do
+      path=$(git -C "$dir" rev-parse --path-format=absolute --git-path "$name") || return 1
       t=$(stat -c %Y "$path") || return 1
       if ((t > newest)); then newest=$t; fi
-    fi
-  done
+    done
+  fi
   echo "$newest"
 }
 
 # A process of this user whose working directory is inside the project.
 has_process() {
-  local cwd
+  local cwd target
   for cwd in /proc/[0-9]*/cwd; do
-    case $(readlink "$cwd" 2>/dev/null) in
-      "$1" | "$1"/*) return 0 ;;
-    esac
+    while IFS= read -r -d '' target; do
+      case $target in
+        "$1" | "$1"/*) return 0 ;;
+      esac
+    done < <(readlink -z "$cwd" 2>/dev/null || true)
   done
   return 1
 }
@@ -74,11 +77,13 @@ store_links() {
   local project=$1 action=$2 folders
   mapfile -t folders < <(link_folders "$project")
   ((${#folders[@]})) || return 0
-  cd "$project"
+  cd -- "$project" || return 1
   if [[ $action == remove ]]; then
-    find "${folders[@]}" -path .devenv/state -prune -o -type l -lname '/nix/store/*' -exec rm -f -- {} +
+    find "${folders[@]}" \( -path .devenv/state -o -name .git -o -name node_modules \) -prune \
+      -o -type l -lname '/nix/store/*' -exec rm -f -- {} +
   else
-    find "${folders[@]}" -path .devenv/state -prune -o -type l -lname '/nix/store/*' -print0
+    find "${folders[@]}" \( -path .devenv/state -o -name .git -o -name node_modules \) -prune \
+      -o -type l -lname '/nix/store/*' -print0
   fi
 }
 
@@ -89,7 +94,7 @@ plan_machines() {
     [[ -L $entry ]] || continue
     machine=${entry##*/}
     machine=${machine%-system}
-    if [[ -n $machine ]]; then echo "$machine"; fi
+    if [[ $machine =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then echo "$machine"; fi
   done
 }
 
@@ -165,7 +170,7 @@ suffix=''
 printf '# devenv roots sweep on %s at %s%s\n\n' "$(uname -n)" "$(date -u +%FT%TZ)" "$suffix" >"$draft"
 
 {
-  if ! find "$workspace" -maxdepth 7 \( -name .git -o -name node_modules \) -prune \
+  if ! find "$workspace" -maxdepth 7 \( -name .git -o -name node_modules -o -path '*/.devenv/state' \) -prune \
     -o \( -type d -path '*/.devenv/machine-plans' -print0 -prune \) >"$found"; then
     failed=1
     note "some folders under the workspace could not be read, so the sweep may have missed plans"
@@ -177,7 +182,7 @@ printf '# devenv roots sweep on %s at %s%s\n\n' "$(uname -n)" "$(date -u +%FT%TZ
     }
   done <"$found"
 
-  if ! find "$workspace" -maxdepth 7 \( -name .git -o -name node_modules \) -prune \
+  if ! find "$workspace" -maxdepth 7 \( -name .git -o -name node_modules -o -path '*/.devenv/state' \) -prune \
     -o \( -type d \( -name .devenv -o -name .direnv \) -print0 -prune \) >"$found"; then
     failed=1
     note "some folders under the workspace could not be read, so the sweep may have missed projects"
