@@ -117,9 +117,12 @@ def persisted(switcher, directory, agent, shell):
                                                         action="active", shell=shell, run="r"))
 
     def launch(item):
-        if item is agent:
+        if item.get("address") == agent["address"]:
             return records.launch(item)
-        return dict(action="active", task="original", native_conflict=item is conflict)
+        if item.get("address") == conflict["address"]:
+            return dict(native_conflict=True)
+        assert item["labels"]["claude-tools.owner"] == "original"
+        return dict(action="active", task="original")
 
     switcher.core.launch.side_effect = launch
     switcher.core.report = Mock(wraps=records.report)
@@ -146,7 +149,7 @@ def pending_move(reason):
     switcher.settings = Mock()
     switcher.settings.home = Path("/unneeded")
     switcher.load_state = Mock(return_value=state)
-    switcher.load = Mock(return_value={})
+    switcher.load = Mock(side_effect=lambda *_: {})
     switcher.restore = Mock(return_value=[])
     switcher.save = Mock()
     switcher.snapshot = Mock()
@@ -192,8 +195,7 @@ def pending_move(reason):
             switcher.agents.prompt_when_ready.assert_called_once()
             switcher.save.assert_not_called()
             switcher.snapshot.assert_not_called()
-            return
-        if reason in ("early", "late"):
+        elif reason in ("early", "late"):
             with TestCase().assertRaisesRegex(module.RecoveryHalt, "conflict"):
                 switcher.scan()
             switcher.save.assert_not_called()
@@ -207,10 +209,14 @@ def pending_move(reason):
             switcher.agents.prompt_when_ready.assert_not_called()
             return
         saved = records.launch(agent)
-        assert saved["action"] == "question" and saved["notification"] == "refused"
+        if reason == "unwritable":
+            assert saved["action"] == "move-pending" and saved["session"] == "session" and saved["turn"] == 4
+        else:
+            assert saved["action"] == "question" and saved["notification"] == "refused"
         switcher.core.agents.return_value = [agent]
         coordinator["labels"]["claude-tools.owner"] = "original"
-        assert switcher.scan() == 0
+        assert switcher.scan() == (1 if reason == "unwritable" else 0)
+        assert records.launch(agent) == saved
         switcher.verify_session.assert_called_once_with("t1", "session")
         switcher.agents.start_claude.assert_called_once()
         if reason in ("refused", "unwritable"):
@@ -291,21 +297,23 @@ def interrupted_restore(reason):
             with TestCase().assertRaisesRegex(module.RecoveryHalt, "cannot persist refusal"):
                 switcher.restore(scenario, "server")
             switcher.agents.prompt_until_turn.assert_called_once()
-            assert switcher.load_tries()["child"].started
-            return
-        if reason == "conflict":
+        elif reason == "conflict":
             with TestCase().assertRaisesRegex(module.RecoveryHalt, "conflict"):
                 switcher.restore(scenario, "server")
         else:
             assert switcher.restore(scenario, "server") == ["child"]
         saved = records.launch(agent)
-        assert saved["action"] == "question" and saved["notification"] == "refused"
+        if reason == "unwritable":
+            assert saved["action"] == "active" and saved["notification"] == "pending" and saved["turn"] == 4
+        else:
+            assert saved["action"] == "question" and saved["notification"] == "refused"
         assert saved["shell"] == "new" and saved["run"] != "r"
         assert switcher.load_tries()["child"].started
         switcher.core.agents.return_value = [agent]
         switcher.core.live.return_value = dict(labels={"claude-tools.owner": "original"})
         switcher.check_recovery_owner([agent])
-        assert switcher.restore(scenario, "server") == []
+        assert switcher.restore(scenario, "server") == (["child"] if reason == "unwritable" else [])
+        assert records.launch(agent) == saved
     switcher.start_kind.assert_called_once_with("t1", "child", child)
     switcher.verify_session.assert_called_once_with("t1", child.session)
     if reason in ("refused", "unwritable"):
