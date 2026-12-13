@@ -183,6 +183,8 @@ grep -q "is blocked" <<<"$err" || fail "no 'is blocked' in: $err"
 agent_listed "$name" || fail "the refused agent stop removed the blocked agent"
 # Core ends the working turn on the question. Dismissal may return straight to idle.
 wait_for 15 more_lines "$name finished a turn, now blocked" "$finished" || fail "no turn event for the open question"
+blocked_turn=$(hc get "$name" --json | jq -er '.turn')
+blocked_lines=$(lines_of "$name finished a turn")
 hc keys --json "$name" esc >/dev/null
 wait_ready "$name" 60 >/dev/null || fail "the agent did not settle after the question was dismissed"
 
@@ -193,8 +195,10 @@ hc label "$old_pane" "herdr.space=$run-moved" --json >/dev/null
 original_pid=$(hc get "$old_pane" --json | jq -er '.foreground.pid')
 hc server restart --json >/dev/null
 [[ $(hc get "$old_pane" --json | jq -er '.foreground.pid') == "$original_pid" ]] || fail "restart replaced the agent"
-before=$(lines_of "$name finished a turn")
-hc send --json "$name" "Run 'sleep 5' with the Bash tool, then reply with exactly one line: STATUS: after move" >/dev/null
+# A dismissal turn can reach the watcher late. Count through the send's baseline.
+sent_turn=$(hc send --json "$name" "Run 'sleep 5' with the Bash tool, then reply with exactly one line: STATUS: after move" | jq -er '.turn')
+((sent_turn >= blocked_turn)) || fail "the turn counter regressed across restart"
+before=$((blocked_lines + sent_turn - blocked_turn))
 wait_for 150 more_lines "$name finished a turn" "$before" || fail "no finished line for the turn after the move"
 
 step 4 "a watcher started after an agent finished a turn prints done for it"
