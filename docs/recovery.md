@@ -438,9 +438,10 @@ not boot.
 ## devbox
 
 devbox has no keyboard or screen we reach, so its only console is the one in
-netcup's Server Control Panel (SCP), a web page. No one has used it on this box
-yet, so every step below that names an SCP button is unverified. The agent that
-first runs it corrects this section with what it saw, in the same session.
+netcup's Server Control Panel (SCP), a web page. Omer has used it, but no step
+below has been checked since this section was written, so every step that names
+an SCP button stays unverified. The agent that first runs one corrects it with
+what it saw, in the same session.
 
 **When to use it.** Only when devbox stays unreachable after a reboot or a
 switch: `tailscale status | grep devbox` shows `offline` for more than about 6
