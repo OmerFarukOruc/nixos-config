@@ -1,7 +1,6 @@
 ---
 name: openai-image-gen
 description: Generates and edits images through the Codex login or with GPT Image 2.6 on the OpenAI Images API. Supports reference images, transparent assets, and route-specific diagnostics.
-disable-model-invocation: true
 ---
 # OpenAI Images 2.6
 

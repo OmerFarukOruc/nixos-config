@@ -27,7 +27,6 @@
     "research": "user-invocable-only",
     "architecture-diagram": "user-invocable-only",
     "codemap": "user-invocable-only",
-    "openai-image-gen": "user-invocable-only",
     "wayfinder": "user-invocable-only",
     "create-dependency-upgrade-campaign": "user-invocable-only",
     "ce-optimize": "user-invocable-only",
