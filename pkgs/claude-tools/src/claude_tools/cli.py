@@ -8,6 +8,7 @@ from pathlib import Path
 
 from claude_tools.agents import report_session
 from claude_tools.commands import agent, limit_switch, rotate, usage
+from claude_tools.core import register_codex
 from claude_tools.errors import Failed
 from claude_tools.settings import ACCOUNTS_TOOL, Settings
 
@@ -51,6 +52,9 @@ def child_path(path: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     os.environ["PATH"] = child_path(os.environ.get("PATH", ""))
+    if argv == ["core-codex-launch"]:
+        register_codex(os.getppid())
+        return 0
     if argv[:1] == ["accounts"]:
         os.execv(ACCOUNTS_TOOL, [str(ACCOUNTS_TOOL), *argv[1:]])
     if argv[:1] == ["--complete-words"]:

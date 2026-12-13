@@ -1,10 +1,12 @@
 {
+  callPackage,
   llm-agents,
   symlinkJoin,
   writeShellApplication,
 }:
 let
   inherit (llm-agents) codex;
+  tools = callPackage ./claude-tools.nix { };
   # Codex's shared app-server runs every thread's hooks with the environment of
   # the client that started it, so the session hook reports to that
   # client's terminal: https://github.com/openai/codex/issues/64518 and
@@ -48,6 +50,7 @@ let
       if [[ -z ''${HC_TERMINAL_ID-} ]] || ((remote)); then
         exec "$real" "$@"
       fi
+      ${tools}/bin/claude-tools core-codex-launch
       exec "$real" --no-daemon "''${args[@]}"
     '';
   };

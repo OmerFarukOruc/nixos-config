@@ -6,6 +6,7 @@ import json
 import os
 import re
 import socket
+import stat
 import struct
 import subprocess
 import time
@@ -44,41 +45,72 @@ def status(row: dict) -> str:
     return (row.get("status") or {}).get("state") or "unknown"
 
 
+def codex_launches() -> Path:
+    return Path(f"/run/user/{os.getuid()}/claude-tools/codex")
+
+
+def register_codex(pid: int) -> None:
+    # The wrapper execs in place. Never persist the resume token or the full environment.
+    folder = codex_launches()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for old in folder.glob("*.json"):
+        if old.stem.isdecimal() and not Path(f"/proc/{old.stem}").exists():
+            old.unlink(missing_ok=True)
+    env = {key: os.environ[key] for key in ("HC_TERMINAL_ID", "HC_TERMINAL_SOCKET")}
+    env["CODEX_HOME"] = str(Path(os.getenv("CODEX_HOME") or Path.home() / ".codex").resolve())
+    if "OSC7577_TOKEN" in os.environ:
+        env["OSC7577_TOKEN"] = "present"
+    write_json(folder / f"{pid}.json", {"process": process_id(pid), "env": env})
+
+
+def codex_launch(pid: int) -> dict[str, str]:
+    record = read_json(codex_launches() / f"{pid}.json")
+    if record.get("process") != process_id(pid) or not isinstance(record.get("env"), dict):
+        raise CoreError("Cannot inspect Codex launch")
+    return record["env"]
+
+
 def codex_thread(pid: int, home: Path | None = None) -> str | None:
     try:
-        proc = Path(f"/proc/{pid}")
         if home is None:
-            env = dict(v.split(b"=", 1) for v in (proc / "environ").read_bytes().split(b"\0") if b"=" in v)
-            if env.get(b"CODEX_HOME"):
-                home = Path(os.fsdecode(env[b"CODEX_HOME"]))
-            elif env.get(b"HOME"):
-                home = Path(os.fsdecode(env[b"HOME"])) / ".codex"
-            else:
-                raise CoreError("Cannot identify Codex home")
-        if not home.is_absolute():
-            home = (proc / "cwd").readlink() / home
-        return writer_thread(proc, (home / "thread-writer-locks").resolve())
-    except OSError as exc:
-        raise CoreError(f"Cannot inspect Codex process {pid}") from exc
-
-
-def writer_thread(proc: Path, locks: Path) -> str | None:
-    # Codex takes a per-thread writer lock before the TUI accepts its first turn.
-    held = set()
-    for fd in (proc / "fd").iterdir():
-        try:
-            path = fd.readlink()
-            if path.parent != locks or not re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.lock", path.name):
+            home = Path(codex_launch(pid)["CODEX_HOME"])
+        locks = home / "thread-writer-locks"
+        # Btrfs reports a subvolume device in stat and the superblock in
+        # /proc/locks. Require a unique writer across devices and verify the
+        # actual file conflicts with a shared lock before accepting its inode.
+        writers = {}
+        for line in Path("/proc/locks").read_text().splitlines():
+            fields = line.split()
+            if fields[1:4] == ["FLOCK", "ADVISORY", "WRITE"]:
+                inode = int(fields[5].rsplit(":", 1)[1])
+                writers.setdefault(inode, []).append(fields[4])
+        owned = {ino for ino, owners in writers.items() if str(pid) in owners}
+        if not owned:
+            return None
+        held = set()
+        for path in locks.glob("*.lock"):
+            if not re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", path.stem):
                 continue
-            info = (proc / "fdinfo" / fd.name).read_text()
-            if any(line.startswith("lock:") and line.split()[2:6] == ["FLOCK", "ADVISORY", "WRITE", proc.name]
-                   for line in info.splitlines()) and fd.samefile(path):
-                held.add(path.stem)
-        except FileNotFoundError:
-            continue
-    if len(held) > 1:
-        raise CoreError("Codex holds multiple thread locks")
-    return next(iter(held), None)
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if info.st_ino not in owned or not stat.S_ISREG(info.st_mode):
+                continue
+            if info.st_nlink != 1 or writers[info.st_ino] != [str(pid)]:
+                raise CoreError("Ambiguous Codex lock")
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as candidate:
+                if not os.path.samestat(os.fstat(candidate.fileno()), info):
+                    raise CoreError("Codex lock changed")
+                try:
+                    fcntl.flock(candidate, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    held.add(path.stem)
+        if len(held) > 1:
+            raise CoreError("Codex holds multiple thread locks")
+        return next(iter(held), None)
+    except (OSError, KeyError, ValueError, IndexError) as exc:
+        raise CoreError(f"Cannot inspect Codex process {pid}") from exc
 
 
 def session_of(row: dict) -> str | None:

@@ -137,7 +137,17 @@ templates.mkdir(parents=True)
 (templates / "trial.md").write_text("---\ncommand: sleep 600\nready: quiet\n---\n")
 first = terminal("first", "--keep")
 second = terminal("second")
-direct = terminal("direct", "--", "sleep", "600")
+# Hardened TUIs deny cwd reads while their foreground group remains observable.
+direct = terminal("direct", "--", sys.executable, "-c",
+                  "import ctypes,time; assert ctypes.CDLL(None).prctl(4,0,0,0,0)==0; time.sleep(600)")
+
+
+def protected_foreground():
+    fg = json.loads(call(hc, "get", "direct", "--json")).get("foreground")
+    return fg and fg["pid"] == direct and fg["cwd"] is None
+
+
+wait(protected_foreground)
 template = terminal("role", "trial")
 reporter = terminal("resume", "--keep", "--", sys.executable, __file__, "fixture", "initial")
 wait(Path("reported").exists)

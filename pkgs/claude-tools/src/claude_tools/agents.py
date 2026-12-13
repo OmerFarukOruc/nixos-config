@@ -17,6 +17,7 @@ from claude_tools.core import (
     ADDRESS,
     SETTLED,
     Core,
+    codex_launch,
     codex_thread,
     managed_start,
     process_id,
@@ -234,7 +235,7 @@ class Agents:
     def process(self, kind: str, pane: str) -> tuple[int, list[str], dict[str, str]]:
         for p in self.in_pane(KINDS[kind], pane):
             try:
-                env = environ(p)
+                env = codex_launch(int(p.name)) if kind == "codex" else environ(p)
                 argv = (p / "cmdline").read_bytes().decode().split("\0")[:-1]
             except OSError:
                 continue

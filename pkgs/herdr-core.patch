@@ -234,3 +234,83 @@
                  {
                      return Err(RpcError::new(
                          "status_mismatch",
+--- a/crates/herdr-core/src/foreground.rs
++++ b/crates/herdr-core/src/foreground.rs
+@@ -16,7 +16,7 @@
+     pub name: String,
+     pub argv: Vec<String>,
+     /// Its working directory now (resolved by the OS).
+-    pub cwd: String,
++    pub cwd: Option<String>,
+ }
+
+ /// The facts about `pid`, if it is still there to read.
+@@ -26,7 +26,7 @@
+     let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+     let argv =
+         cmdline.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+-    let cwd = process_cwd(pid)?;
++    let cwd = process_cwd(pid);
+     Some(Foreground { pid, name, argv, cwd })
+ }
+
+@@ -89,7 +89,7 @@
+         .into_iter()
+         .map(|arg| arg.to_string_lossy().into_owned())
+         .collect();
+-    Some(Foreground { pid, name, argv, cwd })
++    Some(Foreground { pid, name, argv, cwd: Some(cwd) })
+ }
+
+ #[cfg(target_os = "macos")]
+@@ -97,7 +97,7 @@
+     let mut name = [0u8; 256];
+     let n = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+     let name = String::from_utf8_lossy(&name[..n.max(0) as usize]).into_owned();
+-    let cwd = process_cwd(pid)?;
++    let cwd = process_cwd(pid);
+     let (argv, _) = procargs(pid)?;
+     Some(Foreground { pid, name, argv, cwd })
+ }
+@@ -109,7 +109,7 @@
+
+ #[cfg(windows)]
+ pub(crate) fn process_cwd(pid: i32) -> Option<String> {
+-    about(pid).map(|p| p.cwd)
++    about(pid).and_then(|p| p.cwd)
+ }
+
+ #[cfg(target_os = "macos")]
+@@ -193,8 +193,8 @@
+                     crate::status::reset(t)
+                 });
+                 let foreground_changed = t.foreground != now;
+-                if let Some(f) = &now {
+-                    t.last_cwd = Some(f.cwd.clone());
++                if let Some(cwd) = now.as_ref().and_then(|f| f.cwd.clone()) {
++                    t.last_cwd = Some(cwd);
+                 }
+                 t.foreground = now.clone();
+                 if change.is_some() || foreground_changed {
+@@ -218,7 +218,7 @@
+     #[test]
+     fn command_flags_keep_shell_roots_from_clearing_live_status() {
+         for shell in ["sh", "bash", "zsh", "fish", "nu", "dash", "ksh", "tcsh"] {
+-            let mut root = Foreground { pid: 1, name: shell.into(), argv: vec![shell.into()], cwd: "/".into() };
++            let mut root = Foreground { pid: 1, name: shell.into(), argv: vec![shell.into()], cwd: Some("/".into()) };
+             assert!(shell_root(&root), "{shell}");
+             for arg in ["-i", "-li", "--login", "--no-config"] {
+                 root.argv = vec![shell.into(), arg.into()];
+--- a/crates/herdr-core/src/terminals.rs
++++ b/crates/herdr-core/src/terminals.rs
+@@ -349,8 +349,8 @@
+                     "holder_lost" | "stopped_by_restart" | "server_stop" | "host_shutdown" | "signaled"
+                 );
+             t.state = if pending { "live" } else { "finished" }.into();
+-            if let Some(f) = &t.foreground {
+-                t.last_cwd = Some(f.cwd.clone());
++            if let Some(cwd) = t.foreground.as_ref().and_then(|f| f.cwd.clone()) {
++                t.last_cwd = Some(cwd);
+             }
+             if pending {
+                 if let Some(resume) = &mut t.resume {

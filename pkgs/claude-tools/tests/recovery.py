@@ -382,7 +382,7 @@ def codex_start(state):
     import os
 
     from claude_tools.agents import Agents
-    from claude_tools.core import codex_thread, process_id, session_of
+    from claude_tools.core import codex_launch, codex_thread, process_id, register_codex, session_of
 
     agents = Agents.__new__(Agents)
     agents.core = Mock(socket=state / "trial.sock")
@@ -393,8 +393,17 @@ def codex_start(state):
     labels = {"claude-tools.kind": "codex"}
     row = dict(foreground=dict(pid=pid), labels=labels, status=dict(state="idle"))
     agents.core.checked.return_value = row
-    with TestCase().assertRaisesRegex(Failed, "inspect Codex"):
+    with TestCase().assertRaisesRegex(Failed, "verify process"):
         codex_thread(-1)
+    with (patch("claude_tools.core.codex_launches", return_value=state / "codex"),
+          patch.dict(os.environ, HC_TERMINAL_ID="t1", HC_TERMINAL_SOCKET="socket",
+                     CODEX_HOME=str(state), OSC7577_TOKEN="test-only", UNRELATED="private")):
+        register_codex(pid)
+        assert codex_launch(pid) == {"HC_TERMINAL_ID": "t1", "HC_TERMINAL_SOCKET": "socket",
+                                     "CODEX_HOME": str(state), "OSC7577_TOKEN": "present"}
+        with patch("claude_tools.core.process_id", return_value="different"):
+            with TestCase().assertRaisesRegex(Failed, "inspect Codex launch"):
+                codex_launch(pid)
     identity = process_id(pid)
     confirmed = dict(foreground=dict(pid=os.getpgid(pid)), labels={
         "claude-tools.process": identity, "claude-tools.kind": "codex",
@@ -412,6 +421,26 @@ def codex_start(state):
             assert codex_thread(pid, Path(folder)) is None
             fcntl.flock(first, fcntl.LOCK_EX)
             assert codex_thread(pid, Path(folder)) == sid
+            import subprocess
+            import sys
+
+            # A hardened writer exposes its lock but denies reads of fdinfo and environ.
+            protected = str(module.uuid.uuid4())
+            program = """
+import ctypes, fcntl, sys
+with open(sys.argv[1], "w") as out:
+    fcntl.flock(out, fcntl.LOCK_EX)
+    assert ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) == 0
+    print("ready", flush=True)
+    sys.stdin.readline()
+"""
+            with subprocess.Popen([sys.executable, "-c", program, locks / f"{protected}.lock"],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+                try:
+                    assert child.stdout.readline() == b"ready\n"
+                    assert codex_thread(child.pid, Path(folder)) == protected
+                finally:
+                    child.stdin.close()
             alias = Path(folder) / "alias"
             alias.mkdir()
             (alias / "thread-writer-locks").symlink_to(locks)

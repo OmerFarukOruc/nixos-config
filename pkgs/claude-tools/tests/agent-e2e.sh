@@ -337,7 +337,7 @@ if [[ -n "$codex_ready" ]]; then
   [[ -x "$cx_unwrapped" ]] || fail "llm-agents' codex binary is missing at $cx_unwrapped"
   cx_home="$dir/codex-hand"
   mkdir -p "$cx_home"
-  ln -s "$codex_src/auth.json" "$codex_src/models_cache.json" "$codex_src/hooks.json" "$cx_home/"
+  ln -s "$codex_src/auth.json" "$codex_src/models_cache.json" "$cx_home/"
   printf '[features]\nhooks = true\n' >"$cx_home/config.toml"
   CODEX_HOME="$cx_home" codex app-server daemon start >/dev/null
   wait_for 60 cx_server_pid >/dev/null || fail "no shared server"
@@ -398,7 +398,13 @@ if [[ -n "$codex_ready" ]]; then
     cx_argv=$(tr '\0' ' ' <"/proc/$pid/cmdline")
     [[ "$cx_argv" == *"codex --no-daemon -m $codex_model -c model_reasoning_effort=$codex_effort -s workspace-write -c sandbox_workspace_write.network_access=true -a never$cx_dirs " ]] ||
       fail "codex started with other arguments: $cx_argv"
-    tr '\0' '\n' <"/proc/$pid/environ" | grep -qxF "CODEX_HOME=$CODEX_HOME" || fail "codex runs without the caller's CODEX_HOME=$CODEX_HOME"
+    sid=$(pane_session "$cx_pane")
+    lock="$CODEX_HOME/thread-writer-locks/$sid.lock"
+    [[ -f "$lock" ]] || fail "no thread lock in the caller's Codex home"
+    awk -v pid="$pid" -v ino="$(stat -c %i "$lock")" '
+      $2 == "FLOCK" && $4 == "WRITE" && $5 == pid && $6 ~ (":" ino "$") {found=1}
+      END {exit !found}
+    ' /proc/locks || fail "Codex does not own the expected writer lock"
   done
   grep -qF -- "[projects.\"$cx_repo/main\"]" "$CODEX_HOME/config.toml" || fail "answering Codex's trust question saved no trust for $cx_repo/main in $CODEX_HOME/config.toml"
   wait_screen "$cx" "• ready" 90 ||
