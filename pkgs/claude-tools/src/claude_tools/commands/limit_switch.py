@@ -304,12 +304,16 @@ class Switcher:
         if labels.get("claude-tools.role") != "reviewer":
             return
         parent = self.core.live(labels["claude-tools.parent"])
-        launch = self.core.launch(parent)
+        if (factory(parent["labels"]) or not labels.get("claude-tools.parent-id")
+                or parent["labels"].get("claude-tools.owner") != labels["claude-tools.parent-id"]):
+            raise Failed("Review parent no longer active")
+        launch = self.recovery_launch(parent)
         if (launch["task"] != labels.get("claude-tools.parent-id") or launch["action"] != "active"
                 or parent["labels"].get("claude-tools.intent") == "stopped" or not session_of(parent)):
             raise Failed("Review parent no longer active")
 
     def claim_move(self, row: dict, pid: int, session: str) -> None:
+        self.check_recovery_owner(self.core.agents())
         self.require_parent(row)
         live = self.core.checked(row["address"], pid)
         if (session_of(live) != session or live["turn"] != row["turn"] or status(live) != status(row)
@@ -471,6 +475,7 @@ class Switcher:
             self.core.report(row, "question" if r.action == "question" else "active", run=uuid.uuid4().hex,
                              session=r.session, shell=process_id(row["pid"]), notification="none")
         if not manual and (waiting or r.action == "retry" or (r.last_state == "working" and r.action == "active")):
+            self.check_recovery_owner(self.core.agents())
             self.require_parent(row)
             current = self.core.checked(pane)
             self.core.report(current, "active", notification="pending", turn=current["turn"])
@@ -548,8 +553,10 @@ class Switcher:
             if last and (last.started or (wait and last.at > time.time() - COOLDOWN)):
                 failed.append(name)
                 continue
+            fresh = self.core.agents()
+            self.check_recovery_owner(fresh)
             try:
-                pane = self.start_recorded(name, r, restart_reason(state), self.core.agents())
+                pane = self.start_recorded(name, r, restart_reason(state), fresh)
                 self.log(f"{name}: restored in {pane}")
                 tries.pop(r.owner, None)
                 self.save_tries(tries)
@@ -682,6 +689,7 @@ class Switcher:
             hit = recorded_limit(self.settings.home / ".claude/projects", session) if session else None
             if not hit:
                 continue
+            self.check_recovery_owner(self.core.agents())
             try:
                 local = local or read_accounts(self.settings.accounts_file).local
                 self.move_limited(a, hit, local)

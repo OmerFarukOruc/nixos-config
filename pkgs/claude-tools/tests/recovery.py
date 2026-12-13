@@ -26,12 +26,32 @@ with patch("claude_tools.commands.limit_switch.process_id", return_value="existi
     child.shell = "old"
     assert scanner.restore(state, "server") == ["child"]
     scanner.core.live.side_effect = None
-    for labels in ({}, {"statuslantern.launch": "run"}, {"claude-tools.owner": "different"}):
+    for labels in ({}, {"claude-tools.owner": "different"},
+                   {"claude-tools.owner": "original", "statuslantern.launch": "run"},
+                   {"claude-tools.owner": "original", "claude-tools.role": "factory"}):
         scanner.core.live.return_value = dict(labels=labels)
         scanner.core.launch.reset_mock()
-        scanner.restore(state, "server")
+        assert scanner.restore(state, "server") == []
         scanner.core.launch.assert_called_once_with(row)
     scanner.start_recorded.assert_not_called()
+
+    child.session = "child-session"
+    state.boot = ""
+    scanner.core.live.return_value = dict(labels={"claude-tools.owner": "original"})
+    conflict = dict(address="t2", pid=2, labels={"claude-tools.owner": "other"})
+    scanner.core.agents.side_effect = [[row], [row, conflict]]
+    scanner.core.launch.side_effect = lambda item: dict(
+        action="active", task="original", run="r", shell="existing", native_conflict=item is conflict)
+    with patch("claude_tools.commands.limit_switch.shell_ready", return_value=True):
+        try:
+            scanner.restore(state, "server")
+        except Failed as exc:
+            assert "conflict" in str(exc)
+        else:
+            raise AssertionError("restored after conflict")
+    scanner.start_recorded.assert_not_called()
+    scanner.core.agents.side_effect = None
+    scanner.core.launch.side_effect = None
 
 scanner.load_state = Mock(return_value=state)
 scanner.load = Mock(return_value={})
@@ -45,10 +65,20 @@ except Failed as exc:
 else:
     raise AssertionError("missed native recovery during restore")
 scanner.snapshot.assert_not_called()
+del scanner.snapshot
+scanner.save = Mock()
 try:
-    Core.__new__(Core).launch_path(None)
-except Failed:
-    pass
+    scanner.snapshot("server", state, [])
+except Failed as exc:
+    assert "conflict" in str(exc)
+else:
+    raise AssertionError("saved a snapshot after a conflict")
+scanner.save.assert_not_called()
+scanner.core = Core.__new__(Core)
+try:
+    scanner.check_recovery_owner([dict(row, name=None)])
+except Failed as exc:
+    assert "Invalid launch name" in str(exc)
 else:
     raise AssertionError("accepted missing launch name")
 
