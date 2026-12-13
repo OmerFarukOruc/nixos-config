@@ -399,11 +399,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796554698,
-        "narHash": "sha256-HD+gzu9E9NDrh3T5CaZiCwP5JRKhu3PpNLgGcw9EtDk=",
+        "lastModified": 1797180189,
+        "narHash": "sha256-hhm/mu8BU4J3NYffSz8I7B/NChaKE8M5kbU0f/xFMGY=",
         "owner": "nix-community",
         "repo": "nix-index-database",
-        "rev": "8b44a868d76dad6f757029e918541b3803a3539d",
+        "rev": "994c41041a6b4f1e58d01fe07f69a881553678e7",
         "type": "github"
       },
       "original": {
@@ -529,11 +529,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796960008,
-        "narHash": "sha256-Y99rNhgGBN58JDW/8FNzTKUqvN5pKpHbyJQJMyA3f1Y=",
+        "lastModified": 1797187981,
+        "narHash": "sha256-K4VAJDNUGEFtqrarN0vYoBKJU9Fp058j7nW5qVMdzrY=",
         "owner": "NotAShelf",
         "repo": "nvf",
-        "rev": "d12579292f2e25b0ba79a6eba3affb2908f27452",
+        "rev": "fc1f3024469d5e476c5f7662c93909d6af794e98",
         "type": "github"
       },
       "original": {
@@ -552,11 +552,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1785762349,
-        "narHash": "sha256-jZhZkzAwc7f3exzcTDJWP2WCAchCv0iNC3UF/QsahdQ=",
+        "lastModified": 1797184887,
+        "narHash": "sha256-Z0iM55+w5aV4in4HWxaW59f2GmDpcpD6imwwUJmgbzg=",
         "owner": "nix-community",
         "repo": "plasma-manager",
-        "rev": "a19a2a029fa180911bd89c554dca1616e10f4c1d",
+        "rev": "d6a5bbf2124e734318b295fc6ed482611bf210dc",
         "type": "github"
       },
       "original": {
@@ -695,11 +695,11 @@
     "skills-avoid-ai-writing": {
       "flake": false,
       "locked": {
-        "lastModified": 1797154887,
-        "narHash": "sha256-JAS2P5n4TYswa0LVXc4VRc/4ex/1DFQjEKp+Yc3hwhk=",
+        "lastModified": 1797192061,
+        "narHash": "sha256-hc2EH4IFH9z5ADF/qvQwObeybGaUrINVjBSJtD2XK7U=",
         "owner": "conorbronsdon",
         "repo": "avoid-ai-writing",
-        "rev": "4c6a9b40216e6e1f39748a70e884bc2d2a9a9b44",
+        "rev": "3637a2b3a02f32c5147967c1ab50e7dac7f5c843",
         "type": "github"
       },
       "original": {
@@ -759,11 +759,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1797114340,
-        "narHash": "sha256-8alWsyKqxL8uJx3VfwXjmRi9tGbKRImvMl8o3ZiMw2I=",
+        "lastModified": 1797200216,
+        "narHash": "sha256-gnNzEqXkk4PEACpeQUHA1pS667AuWx16WNL1Ou6Ighk=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "bf8074d0449c4a1a959053a9362a2de6feb064c2",
+        "rev": "1f70cfad090dfd6807d4602c37fac10d5a6442b2",
         "type": "github"
       },
       "original": {
@@ -775,11 +775,11 @@
     "skills-flyer-carousel": {
       "flake": false,
       "locked": {
-        "lastModified": 1797177569,
-        "narHash": "sha256-4zuoZSuhTdQPvV1MS/3cebGYaMxgZQbch47AVKAgmLg=",
+        "lastModified": 1797197679,
+        "narHash": "sha256-Z2MpcTs53abn2ifZXVAlvgVJ1CoF8RfJ7t3qgdkfCVU=",
         "owner": "KyaniteHQ",
         "repo": "flyer-carousel",
-        "rev": "caa06fc07351bd9f099c92100e55dd08866b7daa",
+        "rev": "6b198f30528ab11b03154e8b05e9fd8c6407e590",
         "type": "github"
       },
       "original": {
@@ -856,11 +856,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1797133906,
-        "narHash": "sha256-oACVKOsbnNSisNWLoLJufcKw2duvjUVY0pkGigRZJck=",
+        "lastModified": 1797199999,
+        "narHash": "sha256-E4uU0UBMarMaCDupgcnPXADZfhxvPy0gc5rbw8P/VBQ=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "6a5c946804d4429fbc04662917b5f1d1cd276be9",
+        "rev": "ddd7655cbc39e6d71925c083991369ffdd417c95",
         "type": "github"
       },
       "original": {
@@ -888,11 +888,11 @@
     "skills-mattpocock": {
       "flake": false,
       "locked": {
-        "lastModified": 1797152205,
-        "narHash": "sha256-XdcE8AtB1Dfo+TeKo3cHxEHLbrZ8tkifE7/4ZStBIWo=",
+        "lastModified": 1797195124,
+        "narHash": "sha256-TQ9u761p/w+030/ALl6zd4IPZ/LRiMHJ8NQYOMSLBE0=",
         "owner": "mattpocock",
         "repo": "skills",
-        "rev": "7dd7987c1ed67ba8703b93955830fc755546ec21",
+        "rev": "dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf",
         "type": "github"
       },
       "original": {
