@@ -548,8 +548,11 @@ def publish_session(core: Core, terminal: str, kind: str, pid: int, identity: st
                 writer = codex_thread(pid)
             except CoreError:
                 writer = None
-            if reporting_group(pid, identity) != group:
+            recheck = reporting_group(pid, identity)
+            if recheck is None:
                 return False
+            if recheck != group:
+                return None
             if writer != sid:
                 if (writer and labels.get("claude-tools.process") == identity
                         and labels.get("claude-tools.session-hook") == identity

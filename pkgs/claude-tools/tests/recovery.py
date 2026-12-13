@@ -497,17 +497,19 @@ def codex_binding(state):
         patch("claude_tools.agents.process_id", return_value=tag),
         patch("claude_tools.core.process_id", side_effect=lambda p: tag if p == pid else "boot:100:8"),
         patch("claude_tools.core.os.getpgid", return_value=pid),
-        patch("pathlib.Path.read_text", return_value="145 (codex) S 100 145 145 1 145"),
+        patch("pathlib.Path.read_text", return_value="145 (codex) S 100 145 72 1 145"),
         patch("claude_tools.agents.codex_thread", return_value="first") as writer,
         patch("claude_tools.core.codex_thread", side_effect=lambda p: writer(p)),
     ):
         core.pin(row)
         for state_code, foreground, expected in (("Z", pid, False), ("S", 300, None)):
-            with patch("pathlib.Path.read_text", return_value=f"145 (codex) {state_code} 100 145 145 1 {foreground}"):
+            sample = f"145 (codex) {state_code} 100 145 72 1 {foreground}"
+            with patch("pathlib.Path.read_text", return_value=sample):
                 assert report("second") is expected
-        with patch("pathlib.Path.read_text", side_effect=["145 (codex) S 100 145 145 1 145",
-                                                         "145 (codex) Z 100 145 145 1 145"]):
-            assert report("second") is False
+            with patch("pathlib.Path.read_text", side_effect=["145 (codex) S 100 145 72 1 145", sample]):
+                assert report("first") is expected
+        with patch("claude_tools.agents.process_id", return_value="boot:145:10"):
+            assert report("first") is False
         core.execute.assert_not_called()
         assert report("second") is None
         labels["claude-tools.process"] = tag
@@ -586,11 +588,10 @@ def codex_hook_conflict(state):
         patch("claude_tools.agents.Core", return_value=core),
         patch("claude_tools.agents.os.getenv", return_value=str(core.socket)),
         patch("claude_tools.agents.os.getppid", return_value=pid),
-        patch("claude_tools.agents.os.getpgid", return_value=pid),
         patch("claude_tools.agents.os.getuid", return_value=123),
         patch("pathlib.Path.stat", return_value=SimpleNamespace(st_uid=123, st_mode=0o40700)),
         patch("pathlib.Path.read_text", autospec=True, side_effect=lambda path: (
-            "codex" if path.name == "comm" else "145 (codex) S 100 145 145 1 145")),
+            "codex" if path.name == "comm" else "145 (codex) S 100 145 72 1 145")),
         patch("pathlib.Path.read_bytes", return_value=b"codex\x00--no-daemon"),
         patch("claude_tools.agents.process_id", return_value=tag),
         patch("claude_tools.agents.codex_thread", return_value="first") as thread,
@@ -623,9 +624,14 @@ def codex_hook_conflict(state):
             "label", "t1", "claude-tools.process=unverified", f"claude-tools.session-hook=unverified:{tag}", "--json")
         assert labels["claude-tools.process"] != tag
         core.execute.reset_mock()
-        thread.side_effect = [CoreError("multiple"), None, "second"]
-        with patch("claude_tools.agents.session_of", return_value="second"), patch("claude_tools.agents.time.sleep"):
+        thread.side_effect = ["second", CoreError("multiple"), None, "second"]
+        with (
+            patch("claude_tools.agents.session_of", return_value="second"),
+            patch("claude_tools.agents.reporting_group", side_effect=[pid, 0, pid, pid, pid, pid, pid, pid]),
+            patch("claude_tools.agents.time.sleep", side_effect=check_unlocked) as polling,
+        ):
             assert report_session(settings, "codex", {"session_id": "second"})
+        assert polling.call_count == 3
         core.execute.assert_called_once_with("label", "t1", f"claude-tools.process={tag}", "claude-tools.session=second",
                                             "claude-tools.kind=codex", f"claude-tools.session-hook={tag}", "--json")
         core.execute.reset_mock()
