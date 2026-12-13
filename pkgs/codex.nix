@@ -50,6 +50,10 @@ let
       if [[ -z ''${HC_TERMINAL_ID-} ]] || ((remote)); then
         exec "$real" "$@"
       fi
+      if [[ -z ''${HC_TERMINAL_SOCKET-} ]]; then
+        echo "codex: Core terminal has no socket" >&2
+        exit 1
+      fi
       ${tools}/bin/claude-tools core-codex-launch
       exec "$real" --no-daemon "''${args[@]}"
     '';

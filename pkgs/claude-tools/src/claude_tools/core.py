@@ -46,7 +46,8 @@ def status(row: dict) -> str:
 
 
 def codex_launches() -> Path:
-    return Path(f"/run/user/{os.getuid()}/claude-tools/codex")
+    runtime = Path(os.getenv("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    return runtime / "claude-tools/codex"
 
 
 def register_codex(pid: int) -> None:
@@ -65,9 +66,24 @@ def register_codex(pid: int) -> None:
 
 def codex_launch(pid: int) -> dict[str, str]:
     record = read_json(codex_launches() / f"{pid}.json")
-    if record.get("process") != process_id(pid) or not isinstance(record.get("env"), dict):
+    env = record.get("env")
+    required = ("CODEX_HOME", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET")
+    if (record.get("process") != process_id(pid) or not isinstance(env, dict)
+            or any(not isinstance(env.get(k), str) or not env[k] or "\0" in env[k] for k in required)
+            or not Path(env["CODEX_HOME"]).is_absolute() or not Path(env["HC_TERMINAL_SOCKET"]).is_absolute()
+            or not ADDRESS.fullmatch(env["HC_TERMINAL_ID"])):
         raise CoreError("Cannot inspect Codex launch")
-    return record["env"]
+    return env
+
+
+def flock_writers() -> dict[int, list[str]]:
+    writers = {}
+    for line in Path("/proc/locks").read_text().splitlines():
+        fields = line.split()
+        if fields[1:4] == ["FLOCK", "ADVISORY", "WRITE"]:
+            inode = int(fields[5].rsplit(":", 1)[1])
+            writers.setdefault(inode, []).append(fields[4])
+    return writers
 
 
 def codex_thread(pid: int, home: Path | None = None) -> str | None:
@@ -78,12 +94,7 @@ def codex_thread(pid: int, home: Path | None = None) -> str | None:
         # Btrfs reports a subvolume device in stat and the superblock in
         # /proc/locks. Require a unique writer across devices and verify the
         # actual file conflicts with a shared lock before accepting its inode.
-        writers = {}
-        for line in Path("/proc/locks").read_text().splitlines():
-            fields = line.split()
-            if fields[1:4] == ["FLOCK", "ADVISORY", "WRITE"]:
-                inode = int(fields[5].rsplit(":", 1)[1])
-                writers.setdefault(inode, []).append(fields[4])
+        writers = flock_writers()
         owned = {ino for ino, owners in writers.items() if str(pid) in owners}
         if not owned:
             return None
@@ -105,6 +116,10 @@ def codex_thread(pid: int, home: Path | None = None) -> str | None:
                 try:
                     fcntl.flock(candidate, fcntl.LOCK_SH | fcntl.LOCK_NB)
                 except BlockingIOError:
+                    current = path.lstat()
+                    if (current.st_nlink != 1 or not os.path.samestat(info, current)
+                            or flock_writers().get(info.st_ino) != [str(pid)]):
+                        raise CoreError("Codex writer changed")
                     held.add(path.stem)
         if len(held) > 1:
             raise CoreError("Codex holds multiple thread locks")

@@ -396,11 +396,21 @@ def codex_start(state):
     with TestCase().assertRaisesRegex(Failed, "verify process"):
         codex_thread(-1)
     with (patch("claude_tools.core.codex_launches", return_value=state / "codex"),
-          patch.dict(os.environ, HC_TERMINAL_ID="t1", HC_TERMINAL_SOCKET="socket",
+          patch.dict(os.environ, HC_TERMINAL_ID="t1", HC_TERMINAL_SOCKET="/socket",
                      CODEX_HOME=str(state), OSC7577_TOKEN="test-only", UNRELATED="private")):
         register_codex(pid)
-        assert codex_launch(pid) == {"HC_TERMINAL_ID": "t1", "HC_TERMINAL_SOCKET": "socket",
+        assert codex_launch(pid) == {"HC_TERMINAL_ID": "t1", "HC_TERMINAL_SOCKET": "/socket",
                                      "CODEX_HOME": str(state), "OSC7577_TOKEN": "present"}
+        import json
+
+        receipt = state / "codex" / f"{pid}.json"
+        data = json.loads(receipt.read_text())
+        for invalid in ("", "relative", None, []):
+            data["env"]["CODEX_HOME"] = invalid
+            receipt.write_text(json.dumps(data))
+            with TestCase().assertRaisesRegex(Failed, "inspect Codex launch"):
+                codex_launch(pid)
+        register_codex(pid)
         with patch("claude_tools.core.process_id", return_value="different"):
             with TestCase().assertRaisesRegex(Failed, "inspect Codex launch"):
                 codex_launch(pid)
@@ -421,6 +431,10 @@ def codex_start(state):
             assert codex_thread(pid, Path(folder)) is None
             fcntl.flock(first, fcntl.LOCK_EX)
             assert codex_thread(pid, Path(folder)) == sid
+            inode = os.fstat(first.fileno()).st_ino
+            with patch("claude_tools.core.flock_writers", side_effect=[{inode: [str(pid)]}, {}]):
+                with TestCase().assertRaisesRegex(Failed, "writer changed"):
+                    codex_thread(pid, Path(folder))
             import subprocess
             import sys
 

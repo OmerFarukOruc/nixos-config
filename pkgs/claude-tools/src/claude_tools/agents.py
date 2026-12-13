@@ -237,6 +237,10 @@ class Agents:
             try:
                 env = codex_launch(int(p.name)) if kind == "codex" else environ(p)
                 argv = (p / "cmdline").read_bytes().decode().split("\0")[:-1]
+            except CoreError:
+                if p.exists():
+                    raise
+                continue
             except OSError:
                 continue
             return int(p.name), argv, env
