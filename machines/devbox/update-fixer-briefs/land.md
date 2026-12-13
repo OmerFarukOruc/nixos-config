@@ -2,7 +2,7 @@
 
 Nobody watches this run: settle every question from the issue, the code and `AGENTS.md`, and when they cannot settle it, end with a report, because a question to a person waits until the timer stops you. The timer stops you 120 minutes after the start, so write the report by minute 100 whatever state you reached.
 
-Work in the worktree `@WORKTREE@` on the branch `@BRANCH@`, which starts at a freshly fetched `origin/main`. Read `AGENTS.md` before the first step.
+Work in the worktree `@WORKTREE@` on the branch `@BRANCH@`, which starts at a freshly fetched `origin/main`. Read `AGENTS.md` before the first step. When the branch already holds commits or the worktree holds changes, an earlier agent of this run ended without a report: read `git log origin/main..HEAD` and `git status`, continue from them, and push nothing twice.
 
 ## Review and land
 

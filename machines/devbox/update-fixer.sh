@@ -3,7 +3,10 @@
 # Starts one fixing agent in Core for the newest patch or eval warning of an
 # open update-held issue of nixos-config, from the templates KIND.md and
 # land.md in the folder BRIEFS, and posts its result, a block, a missed
-# deadline or a failed start on the issue.
+# deadline or a failed start on the issue. A start that fails, a wait for an
+# account that ends, and an agent that ends without a report each use one of
+# attempts_max attempts, with a backoff between them, after the run's branch and
+# origin/main are checked for a push that run already made.
 set -euo pipefail
 
 briefs=${1:?usage: update-fixer BRIEFS}
@@ -17,12 +20,14 @@ retry_after=$((24 * 3600))
 account_wait_max=$((24 * 3600))
 api_key_env=${XDG_RUNTIME_DIR:?}/infisical-agent/update-fixer.env
 attempts_max=3
+retry_backoff=$((30 * 60))
+errors=0
 mkdir -p "$runs"
 
 comment_once() {
   local run=$1 key=$2 text=$3
   [[ ! -e $run/posted-$key ]] || return 0
-  gh issue comment "$(<"$run/issue")" -R "$repo" --body "$text" >/dev/null
+  gh issue comment "$(<"$run/issue")" -R "$repo" --body "$text" >/dev/null || return
   touch "$run/posted-$key"
 }
 
@@ -48,39 +53,98 @@ report_text() {
   printf '```\n'
 }
 
+# remove_worktree BRANCH: returns non-zero when a step fails, so the caller
+# decides whether that blocks anything.
 remove_worktree() {
   local branch=$1 path changes
-  path=$(git -C "$checkout" branch --list "$branch" --format='%(worktreepath)')
+  path=$(git -C "$checkout" branch --list "$branch" --format='%(worktreepath)') || return
   [[ -n $path ]] || return 0
-  changes=$(git -C "$path" status --porcelain)
+  changes=$(git -C "$path" status --porcelain) || return
   if [[ -n $changes ]]; then
     printf 'update-fixer: kept %s with uncommitted changes at %s\n' "$branch" "$path" >&2
     return 0
   fi
-  git -C "$checkout" fetch -q origin
+  git -C "$checkout" fetch -q origin || return
   wt -C "$checkout" remove --reap --foreground "$branch"
 }
 
+# cleanup RUN: the steps that need no agent. A failure leaves the phase at
+# finishing for the next timer run.
+cleanup() {
+  local run=$1
+  comment_once "$run" final "$(<"$run/final.md")" &&
+    remove_worktree "$(<"$run/branch")" &&
+    echo "done" >"$run/phase"
+}
+
+# finish RUN TEXT: stops the run's agent, and once the stop is confirmed
+# records it in RUN/stopped, which ends the run's claim on the one agent slot.
+# A failing cleanup after that is counted in errors and retried at the next
+# timer run, and blocks nothing.
 finish() {
   local run=$1 text=$2 name state task
   name=$(<"$run/name")
   [[ -s $run/final.md ]] || printf '%s\n' "$text" >"$run/final.md"
   echo finishing >"$run/phase"
-  if [[ -e $run/receipt.json || -e $run/started ]]; then
-    state=$(agent_state "$name") || return 0
-    if [[ $state != gone ]]; then
-      task=$(jq -er '.task | select(type=="string" and length>0)' "$run/receipt.json") || return 0
-      claude-tools agent stop --task "$task" "$name" >/dev/null || return 0
-      [[ $(agent_state "$name") == gone ]] || return 0
+  if [[ ! -e $run/stopped ]]; then
+    if [[ -e $run/receipt.json || -e $run/started ]]; then
+      state=$(agent_state "$name") || return 0
+      if [[ $state != gone ]]; then
+        task=$(jq -er '.task | select(type=="string" and length>0)' "$run/receipt.json") || return 0
+        claude-tools agent stop --task "$task" "$name" >/dev/null || return 0
+        [[ $(agent_state "$name") == gone ]] || return 0
+      fi
     fi
+    touch "$run/stopped"
   fi
-  comment_once "$run" final "$(<"$run/final.md")"
-  remove_worktree "$(<"$run/branch")"
-  echo "done" >"$run/phase"
+  if ! cleanup "$run"; then
+    errors=$((errors + 1))
+    printf 'update-fixer: cleanup of %s failed, tried again at the next run\n' "$run" >&2
+  fi
+}
+
+# pushed_commit RUN: prints the tip of the run's branch when the branch holds a
+# commit made on it and origin/main holds that tip. Returns 1 when no such push
+# exists and 2 when git cannot tell. A rebase that adds no commit leaves no
+# commit entry in the branch's reflog, so it does not count.
+pushed_commit() {
+  local branch tip remote log
+  branch=$(<"$1/branch")
+  git -C "$checkout" fetch -q origin || return 2
+  remote=$(git -C "$checkout" ls-remote origin refs/heads/main | cut -f1) || return 2
+  [[ -n $remote ]] && git -C "$checkout" cat-file -e "$remote^{commit}" || return 2
+  tip=$(git -C "$checkout" rev-parse -q --verify "refs/heads/$branch^{commit}") || return 1
+  log=$(git -C "$checkout" reflog show --format=%gs "refs/heads/$branch") || return 2
+  grep -q '^commit' <<<"$log" || return 1
+  git -C "$checkout" merge-base --is-ancestor "$tip" "$remote" || return 1
+  printf '%s\n' "$tip"
+}
+
+# retry_later RUN FINAL: an infrastructure failure ended one attempt. The run
+# tries again after a backoff while attempts are left, otherwise it finishes
+# with FINAL.
+retry_later() {
+  local run=$1 final=$2 attempts name when
+  attempts=$(cat "$run/attempts" 2>/dev/null || echo 0)
+  if ((attempts >= attempts_max)); then
+    finish "$run" "$final"
+    return
+  fi
+  when=$(($(date +%s) + (retry_backoff << (attempts > 0 ? attempts - 1 : 0))))
+  echo "$when" >"$run/retry-at"
+  if [[ -e $run/receipt.json ]]; then
+    mkdir -p "$run/attempt-$attempts"
+    mv "$run/receipt.json" "$run/attempt-$attempts/"
+    mv -f "$run/started" "$run/attempt-$attempts/" 2>/dev/null || true
+    name=$(<"$run/name")
+    echo "${name%%-r[0-9]*}-r$((attempts + 1))" >"$run/name"
+  fi
+  comment_once "$run" "retry-$attempts" "$final A new agent starts at the next timer run after $(date -u -d "@$when" '+%H:%M UTC'), attempt $((attempts + 1)) of $attempts_max."
+  echo starting >"$run/phase"
 }
 
 check_run() {
-  local run=$1 name state
+  local run=$1 name state sha rc
   name=$(<"$run/name")
   state=$(agent_state "$name") || state=unknown
   if [[ -s $run/report.md ]]; then
@@ -90,7 +154,19 @@ $(report_text "$run/report.md")"
     return
   fi
   if [[ $state == gone ]]; then
-    finish "$run" "The fixing agent \`$name\` ended without a report. Its session transcript is on devbox under \`~/.claude*/projects/\`."
+    if sha=$(pushed_commit "$run"); then
+      finish "$run" "The fixing agent \`$name\` ended without a report, but its commit is on \`main\`.
+
+RESULT: pushed $sha"
+      return
+    else
+      rc=$?
+    fi
+    if ((rc == 1)); then
+      retry_later "$run" "The fixing agent \`$name\` ended without a report. Its session transcript is on devbox under \`~/.claude*/projects/\`."
+    else
+      printf 'update-fixer: cannot tell whether %s pushed; tried again at the next run\n' "$name" >&2
+    fi
   elif (($(date +%s) - $(stat -c %Y "$run/started") > deadline)); then
     finish "$run" "The fixing agent \`$name\` wrote no report within $((deadline / 60)) minutes. Cleanup waits for a confirmed stop. Its session transcript is on devbox under \`~/.claude*/projects/\`."
   elif [[ $state == blocked ]]; then
@@ -113,31 +189,60 @@ api_key_settings() {
   jq -n --arg file "$api_key_env" '{apiKeyHelper: "sed -n s/^ANTHROPIC_API_KEY=//p \($file | @sh)"}' >"$1/api-settings.json"
 }
 
+# start_agent RUN: one attempt to launch the run's agent. A failed start, a wait
+# for an account that ran out and an agent that ended without a report each use
+# one of attempts_max attempts, and the next one waits for RUN/retry-at.
 start_agent() {
-  local run=$1 name branch path attempts kind create=(--create) login=() on=
+  local run=$1 name branch path attempts kind sha rc since create=(--create) login=() on='' suffix='' wait_key=waiting
   name=$(<"$run/name")
   if [[ -e $run/receipt.json ]]; then
     touch "$run/started"
     echo started >"$run/phase"
     return
   fi
+  attempts=$(cat "$run/attempts" 2>/dev/null || echo 0)
+  [[ ! -e $run/retry-at ]] || (($(date +%s) >= $(<"$run/retry-at"))) || return 0
+  ((attempts == 0)) || wait_key=waiting-$attempts
+  if ((attempts > 0)); then
+    if sha=$(pushed_commit "$run"); then
+      finish "$run" "The fixing agent \`$name\` ended without a report, but its commit is on \`main\`.
+
+RESULT: pushed $sha"
+      return
+    else
+      rc=$?
+    fi
+    if ((rc != 1)); then
+      printf 'update-fixer: cannot tell whether %s pushed; tried again at the next run\n' "$name" >&2
+      return 0
+    fi
+  fi
   if ! account_free; then
     if api_key_settings "$run"; then
       login=(--api-key-settings "$run/api-settings.json")
       on=", on the Anthropic API key because no Claude account had room for it"
-    elif (($(date +%s) - $(stat -c %Y "$run/issue") > account_wait_max)); then
-      finish "$run" "The fixing agent \`$name\` did not start: no Claude account had room for it within $((account_wait_max / 3600)) hours."
-      return
     else
-      comment_once "$run" waiting "The fixing agent \`$name\` has not started yet: no Claude account has room for it. It tries again at each timer run for up to $((account_wait_max / 3600)) hours."
+      since=$(cat "$run/wait-since" 2>/dev/null || stat -c %Y "$run/issue")
+      if (($(date +%s) - since > account_wait_max)); then
+        attempts=$((attempts + 1))
+        echo "$attempts" >"$run/attempts"
+        if ((attempts >= attempts_max)); then
+          finish "$run" "The fixing agent \`$name\` did not start: no Claude account had room for it in $attempts waits of $((account_wait_max / 3600)) hours."
+        else
+          date +%s >"$run/wait-since"
+        fi
+      else
+        comment_once "$run" "$wait_key" "The fixing agent \`$name\` has not started yet: no Claude account has room for it. It tries again at each timer run for up to $((account_wait_max / 3600)) hours."
+      fi
       return
     fi
   fi
   kind=$(cat "$run/kind" 2>/dev/null || echo patch)
   branch=$(<"$run/branch")
-  attempts=$(($(cat "$run/attempts" 2>/dev/null || echo 0) + 1))
+  attempts=$((attempts + 1))
   echo "$attempts" >"$run/attempts"
-  if git -C "$checkout" show-ref --quiet --verify "refs/heads/$(<"$run/branch")"; then
+  ((attempts == 1)) || suffix=-$attempts
+  if git -C "$checkout" show-ref --quiet --verify "refs/heads/$branch"; then
     create=()
   fi
   if {
@@ -150,15 +255,18 @@ start_agent() {
       claude-tools agent start "$name" --role maintenance --space fixer --receipt "$run/receipt.json" --background --cwd "$path" \
         --model "$model" --effort high "${login[@]}" --brief "$run/brief.md"
   } 2>>"$run/start.log"; then
+    rm -f "$run/retry-at"
     touch "$run/started"
     echo started >"$run/phase"
-    comment_once "$run" started "A fixing agent started on devbox: the Core agent \`$name\` in the \`fixer\` workspace, on the branch \`$branch\`$on. Its result follows here."
+    comment_once "$run" "started$suffix" "A fixing agent started on devbox: the Core agent \`$name\` in the \`fixer\` workspace, on the branch \`$branch\`$on. Its result follows here. This is attempt $attempts of $attempts_max."
   elif [[ -e $run/receipt.json ]]; then
     touch "$run/started"
     echo started >"$run/phase"
-    comment_once "$run" uncertain "The fixing agent launch is unconfirmed. No second brief will be sent."
+    comment_once "$run" "uncertain$suffix" "The fixing agent launch is unconfirmed. No second brief will be sent."
   elif ((attempts >= attempts_max)); then
     finish "$run" "The fixing agent \`$name\` could not start on devbox after $attempts attempts. The log is on devbox in \`~/.local/state/update-fixer/runs/$(basename "$run")/start.log\`."
+  else
+    echo $(($(date +%s) + (retry_backoff << (attempts - 1)))) >"$run/retry-at"
   fi
 }
 
@@ -185,6 +293,9 @@ unfixed_lately() {
 hc ls --json >/dev/null 2>&1 ||
   echo "update-fixer: Core is unreachable, open runs still reach their deadline" >&2
 
+# A run holds the one agent slot until its agent is confirmed gone: while it
+# waits to start or retry, while its agent runs, and while a stop is
+# unconfirmed. A run that only has cleanup left holds nothing.
 active=false
 for run in "$runs"/*/; do
   run=${run%/}
@@ -195,9 +306,14 @@ for run in "$runs"/*/; do
     finishing) finish "$run" "" ;;
     *) continue ;;
   esac
-  [[ $(<"$run/phase") == "done" ]] || active=true
+  case $(<"$run/phase") in
+    starting | started) active=true ;;
+    finishing) [[ -e $run/stopped ]] || active=true ;;
+  esac
 done
-$active && exit 0
+if $active; then
+  exit $((errors > 0))
+fi
 
 issues=$(gh issue list -R "$repo" --label update-held --state open --limit 100 --json number --jq '.[].number')
 inputs=$(git -C "$checkout" show origin/main:flake.lock | jq -r '.nodes.root.inputs | keys[]')
@@ -232,3 +348,4 @@ while read -r number; do
   start_agent "$run"
   break
 done <<<"$issues"
+exit $((errors > 0))

@@ -610,7 +610,7 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   a report instead. Both land the fix with the moved input in one commit after
   one `code-reviewer` review, pushed to `main` with omer's SSH key; any
   other fix ends with a report and no push. One agent runs at a time, and
-  each warning gets one run. An issue with a run that ended without a push or
+  each warning gets one run: one logical repair with up to 3 attempts. An issue with a run that ended without a push or
   a `nothing to fix` result in the last 24 hours gets no new run, because
   each new upstream revision of the held input makes a new warning. While
   `claude-tools usage --order` names no account with room for Sonnet 5.5, a
@@ -624,17 +624,39 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   the agent's requests fail and the run ends at that deadline. Without
   the key, the run waits and tries the start again at each timer run for up
   to 24 hours, because an agent started without room does no work and uses up
-  the warning's run; the wait counts as no attempt. The agent on the key counts
+  an attempt; a wait that runs out counts as one attempt and starts the next
+  24-hour wait. The agent on the key counts
   as no session of an account in the start order, and `limit-switch` leaves
   it where it is. When the usage reading or the order cannot be read, the run
-  starts anyway, on the account `claude-tools agent start` picks. A start that fails is tried again at the
-  next timer runs, 3 times in all. The runs comment on the issue: a wait for
+  starts anyway, on the account `claude-tools agent start` picks. Only an
+  infrastructure failure uses up an attempt: a start that fails, a wait for
+  an account that runs out, or an agent that ends without a report. The next
+  attempt waits 30 minutes after the first failure and 60 minutes after the
+  second (`retry-at` in the run's folder), and a third failure ends the
+  run. `RESULT: refused`, `RESULT: nothing to fix`, `RESULT: failed` and
+  `RESULT: pushed`, a report that cannot be read and the 120-minute
+  deadline end the run for good. Before an attempt after the first, the run
+  runs `git fetch` and `git ls-remote` and checks whether its branch holds
+  a commit made on it that `main` already holds. When it does, the run ends
+  with `RESULT: pushed <sha>` and starts no agent, so a push made just
+  before the agent vanished is not repeated. Otherwise the new agent is
+  named `update-fix-<issue>-<hash>-r2` or `-r3`, works in the same branch
+  and worktree with the earlier commits and changes, and the earlier
+  launch's receipt moves to `attempt-<n>/` in the run's folder. The runs comment on the issue: a wait for
   an account, the report's `RESULT:` line with at most 15 more lines in a
   code block, a question the agent waits at, an agent that ended without a
-  report, a start that failed 3 times or found no account within 24 hours,
+  report, a start that failed 3 times, an agent that ended without a report on
+  every attempt, no account in 3 waits of 24 hours,
   or a run without a report after 120 minutes, which they stop. A run whose
   agent Core cannot report, or whose Core server is down, still ends at
-  those 120 minutes. A finished run stops the agent. If uncommitted
+  those 120 minutes. A finished run stops the agent. A run holds the one agent slot, so no other
+  issue starts, while it waits for an attempt, while its agent runs and while
+  a stop is unconfirmed, for example when Core does not answer or
+  `claude-tools agent stop` fails; the run stays in `finishing`. Once the
+  agent is confirmed gone (the `stopped` file in the run's folder), the
+  final comment and the worktree removal hold nothing: a failure there is
+  tried again at the next timer run, which exits with status 1, and the next
+  issue starts. If uncommitted
   changes remain, it keeps the worktree and logs its path in the journal.
   Otherwise `wt remove --reap --foreground` removes the worktree and keeps
   the local branch when its changes have not landed. Each run's state, brief,
