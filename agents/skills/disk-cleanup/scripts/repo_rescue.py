@@ -30,7 +30,7 @@ MAX_UNTRACKED = 2 * 2**20
 def git_bytes(repo: str, *args: str) -> bytes | None:
     """Raw output of a git command, or None when it fails."""
     proc = subprocess.run(["git", "--no-optional-locks", "--no-lazy-fetch", "-c", "safe.directory=*", "-C", repo, *args],
-                          capture_output=True)
+                          capture_output=True, check=False)
     return proc.stdout if proc.returncode == 0 else None
 
 
@@ -80,7 +80,7 @@ def on_github(repo: str, sha: str) -> bool:
     if not match:
         return False
     proc = subprocess.run(["gh", "api", f"repos/{match.group(1)}/commits/{sha}", "--jq", ".sha"],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, check=False)
     return proc.returncode == 0 and proc.stdout.strip() == sha
 
 
