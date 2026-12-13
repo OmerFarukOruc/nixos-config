@@ -2,6 +2,7 @@
 # No host actions. Only a temporary Git repository and fake system commands.
 set -euo pipefail
 cd "$(dirname "$0")"
+bash test-upgrade-core-work.sh
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 export PATH="$work:$PATH" DEPLOY_HOME=$work AGENTS_HOME=$work AGENTS_USER=test

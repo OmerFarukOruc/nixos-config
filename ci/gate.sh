@@ -78,7 +78,7 @@ if $scan && changed "${lifecycle[@]}"; then
   bash scripts/test-upgrade-policy.sh
 fi
 
-if changed machines/devbox/update-fixer.sh scripts/test-update-fixer.sh; then
+if changed machines/devbox/update-fixer.sh machines/devbox/update-fixer-briefs/ scripts/test-update-fixer.sh; then
   bash scripts/test-update-fixer.sh
 fi
 

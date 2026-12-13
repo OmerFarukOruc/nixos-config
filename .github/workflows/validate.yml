@@ -15,7 +15,7 @@ permissions:
 
 # A second run for a commit waits for the first, so the plan job sees its result.
 concurrency:
-  group: validate-${{ github.sha }}
+  group: validate-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -54,7 +54,9 @@ jobs:
           }
           validated=false vm=true base=
           if exact=$(successes -f head_sha="$GITHUB_SHA"); then
-            if [[ $(jq length <<<"$exact") -gt 0 ]]; then validated=true vm=false; fi
+            if jq -e --arg sha "$GITHUB_SHA" 'any(.[]; .head_sha == $sha)' <<<"$exact" >/dev/null; then
+              validated=true vm=false
+            fi
           else
             echo "::warning::The list of runs for this commit is unavailable, so this run validates in full."
           fi
