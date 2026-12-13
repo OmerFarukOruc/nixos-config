@@ -165,7 +165,12 @@ in
       openssh.authorizedKeys.keys = [
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMV6Kg6JIDEOFDbA5ezTsHnxFq2fXzB75x0+tybHlB/h omer-all-devices"
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKvgaR/EwKDAYa14k1c9NhJx1m6gAt139mEM0+QCTrxy herdr-mobile"
-      ];
+      ]
+      ++ lib.optional (lib.elem cfg.name [
+        "devbox"
+        "nixos-desktop"
+        "nixos-rog"
+      ]) "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID8gjowfhv9CnquzucdtMo4k8CzKopHtSNCz2iAs3fVg herdr-mobile";
     };
     programs.zsh.enable = true;
     programs.command-not-found.enable = false;
