@@ -409,10 +409,8 @@ class Agents:
         current = self.core.checked(pane, pid)
         if current["labels"].get("claude-tools.process") != identity or session_of(current) != sid:
             raise Failed("Codex changed before launch confirmation")
-        if status(current) not in SETTLED:
-            return False
         self.core.bind_agent(current, pid)
-        return True
+        return status(current) in SETTLED
 
     @managed_start()
     def start_in_pane(self, pane: str, name: str, kind: str, env: str, args: list[str],
@@ -502,6 +500,9 @@ def report_session(settings: Settings, kind: str, event: dict) -> bool:
                 except CoreError:
                     locked = None
                 if locked != sid:
+                    if (locked and labels.get("claude-tools.session-hook") == identity
+                            and labels.get("claude-tools.session") == locked):
+                        return False
                     if labels.get("claude-tools.process") == identity:
                         core.execute("label", row["address"], "claude-tools.process=unverified",
                                      "claude-tools.session-hook=unverified", "--json")
