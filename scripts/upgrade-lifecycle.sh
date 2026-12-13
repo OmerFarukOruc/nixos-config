@@ -101,7 +101,7 @@ keyring() {
 }
 
 ssh_ready() {
-  timeout 10 ssh-keyscan -T 5 -t ed25519 127.0.0.1 2>/dev/null | grep -q ssh-ed25519
+  timeout 10 ssh-keyscan -T 5 -p "${SSH_PORT:-22}" -t ed25519 127.0.0.1 2>/dev/null | grep -q ssh-ed25519
 }
 
 collector_ready() {

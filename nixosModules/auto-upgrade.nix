@@ -136,6 +136,7 @@ let
       "tailscaled.service" + lib.optionalString config.services.openssh.enable " sshd.service";
     REBOOTS = lib.boolToString cfg.reboot;
     SESSION_USER = config.oruc.machine.user;
+    SSH_PORT = toString (lib.head (config.services.openssh.ports ++ [ 22 ]));
   };
   reportEnvironment = hostEnvironment // {
     APP_ID_FILE = config.sops.secrets.install-reports-app-id.path;

@@ -131,6 +131,7 @@ machine.succeed("unlink /run/deploy-test-restore-fails && systemctl start restor
 machine.succeed(f"unlink {upgrade}/transaction")
 print("phase: hourly replacement")
 hourly("good", success=True)
+machine.succeed(f"test -e {upgrade}/baseline/ssh")
 
 print("phase: shutdown already scheduled")
 machine.succeed("shutdown -r +30")

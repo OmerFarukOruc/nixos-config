@@ -73,7 +73,11 @@ in
           pkgs.rsync
           pkgs.sbsigntool
         ];
-        services.openssh.enable = true;
+        # devbox listens on 2222 only, so the probe must follow the configured port.
+        services.openssh = {
+          enable = true;
+          ports = [ 2222 ];
+        };
         services.tailscale.enable = true;
         security.sudo.wheelNeedsPassword = false;
 
@@ -112,6 +116,7 @@ in
               HOST = host;
               SESSION_USER = user;
               RECOVERY_UNITS = "sshd.service tailscaled.service";
+              SSH_PORT = "2222";
               HOME = "/root";
             };
             serviceConfig = {
