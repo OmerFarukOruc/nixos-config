@@ -263,7 +263,7 @@ class Core:
         return self.execute("send", "--json", address, *condition, "--", text, timeout=90)
 
     def launch_path(self, name: str) -> Path:
-        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", name):
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", name):
             raise Failed("Invalid launch name")
         return self.state / "launches" / f"{name}.json"
 

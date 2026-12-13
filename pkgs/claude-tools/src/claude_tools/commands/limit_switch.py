@@ -527,17 +527,20 @@ class Switcher:
                 continue
             if launch["action"] != r.action or launch["run"] != r.run_id:
                 continue
+            if process_id(row["pid"]) == r.shell:
+                continue
             if r.parent_id:
                 try:
                     parent_row = self.core.live(r.parent)
                 except Failed:
                     failed.append(name)
                     continue
+                labels = parent_row["labels"]
+                if factory(labels) or labels.get("claude-tools.owner") != r.parent_id:
+                    continue
                 parent_launch = self.recovery_launch(parent_row)
                 if parent_launch["action"] != "active" or parent_launch["task"] != r.parent_id:
                     continue
-            if process_id(row["pid"]) == r.shell:
-                continue
             if not shell_ready(row) or any(session_of(x) == r.session for x in live):
                 failed.append(name)
                 continue
@@ -600,7 +603,9 @@ class Switcher:
 
     def snapshot(self, server: str, state: State, failed: list[str]) -> None:
         agents: dict[str, Record] = {}
-        for a in self.core.agents():
+        live = self.core.agents()
+        self.check_recovery_owner(live)
+        for a in live:
             key = key_of(a)
             if not key:
                 continue
@@ -648,7 +653,9 @@ class Switcher:
         lost = self.restore(state, server)
         switched = self.load("switched.json")
         local, failed = None, len(lost)
-        for a in self.core.agents():
+        live = self.core.agents()
+        self.check_recovery_owner(live)
+        for a in live:
             name = a.get("name")
             if (not name or not a["labels"].get("claude-tools.owner")
                     or a["labels"].get("claude-tools.kind") != "claude"
