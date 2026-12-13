@@ -323,7 +323,8 @@ class Switcher:
 
     def notify_move(self, row: dict, message: str) -> None:
         try:
-            self.agents.prompt_when_ready(row["name"], self.resume_message(row["name"], message))
+            target = row.get("name") or row["address"]
+            self.agents.prompt_when_ready(row["address"], self.resume_message(target, message))
         except PromptRefused:
             if row["labels"].get("claude-tools.owner"):
                 self.core.report(row, "question", notification="refused")
@@ -486,11 +487,7 @@ class Switcher:
             labels = row["labels"]
             if not labels.get("claude-tools.owner") or factory(labels):
                 continue
-            try:
-                launch = self.core.launch(row)
-            except Failed:
-                self.log(f"{row['address']}: no matching launch, leaving the terminal alone")
-                continue
+            launch = self.core.launch(row)
             if launch["action"] in ("stopped", "finished"):
                 continue
             if launch.get("native_conflict"):

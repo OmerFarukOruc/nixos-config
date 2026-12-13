@@ -85,10 +85,6 @@ else
   rc=$?
   if ((rc != 1)); then
     echo "reboot-check: unchecked: cannot compare boot files, deferring reboot" >&2
-    if in_window && [[ ! -e $state/maintenance && -s $state/pending-system ]] &&
-      [[ $(readlink -e /nix/var/nix/profiles/system) == "$(<"$state/pending-system")" ]]; then
-      postpone "unchecked boot files"
-    fi
     exit 0
   fi
   reset_nights

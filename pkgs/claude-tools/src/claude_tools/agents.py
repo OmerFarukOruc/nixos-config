@@ -334,8 +334,7 @@ class Agents:
         if status(row) not in SETTLED:
             raise PromptRefused(f"{address} is not ready for a prompt")
         baseline = row["turn"]
-        identity = process_id(pid)
-        session = self.core.bind_agent(row, pid, initial=kind == "opencode")
+        self.core.bind_agent(row, pid, initial=kind == "opencode")
         self.prompt_attempted = True
         try:
             result = self.core.send(address, text, pid, settled=True)
@@ -343,11 +342,6 @@ class Agents:
             if exc.code in ("status_mismatch", "blocked"):
                 raise PromptRefused(f"{address} is not ready for a prompt") from exc
             raise Failed(f"Delivery to {address} is uncertain, inspect it before sending again") from exc
-        if session is None:
-            current = self.core.checked(address)
-            if process_id(pid) != identity:
-                raise Failed("Foreground process changed after the initial prompt")
-            self.core.bind_agent(current, pid, initial=True)
         current = self.core.checked(address, pid)
         if status(current) in ("blocked", "error"):
             raise Failed(f"{address} is {status(current)} after the send")

@@ -98,6 +98,9 @@ case $1 in
 esac
 SH
 chmod +x date
+CLOCK=07:00 bash reboot
+test ! -e scheduled
+test ! -e postponed-nights
 mv intended/kernel intended/hidden
 CLOCK=07:00 bash reboot
 test ! -e postponed-nights
@@ -112,7 +115,8 @@ bash reboot
 test "$(wc -l <postponed-nights)" = 1
 mv intended/kernel intended/hidden
 NIGHT=2026-12-14 bash reboot
-grep -qx 2026-12-14 postponed-nights
+test "$(cat postponed-nights)" = 2026-12-13
+test ! -e notices
 mv intended/hidden intended/kernel
 NIGHT=2026-12-14 bash reboot
 test ! -e scheduled

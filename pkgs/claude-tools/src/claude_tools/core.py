@@ -216,8 +216,7 @@ class Core:
         elif not session or labels.get("claude-tools.process") != process_id(pid):
             raise CoreError("No verified conversation for the foreground process")
         self.targets[address] = (process_id(pid), session, row["labels"]["claude-tools.kind"])
-        self.checked(address, pid)
-        return session
+        return session_of(self.checked(address, pid))
 
     def checked(self, address: str, foreground: int | None = None) -> dict:
         row = self.live(address)
@@ -225,8 +224,15 @@ class Core:
             raise CoreError(f"Core or shell changed for {address}")
         if foreground is not None:
             target = self.targets.get(address)
-            if target and target != (process_id(foreground), session_of(row), row["labels"].get("claude-tools.kind")):
-                raise CoreError("The foreground conversation changed")
+            if target:
+                labels = row["labels"]
+                observed = (process_id(foreground), session_of(row), labels.get("claude-tools.kind"))
+                if target != observed:
+                    if (target != (observed[0], None, "opencode") or observed[2] != "opencode"
+                            or not observed[1] or labels.get("claude-tools.process") != observed[0]
+                            or labels.get("claude-tools.launch-process") != observed[0]):
+                        raise CoreError("The foreground conversation changed")
+                    self.targets[address] = observed
             try:
                 group = os.getpgid(foreground)
                 tpgid = int(Path(f"/proc/{row['pid']}/stat").read_text().rsplit(")", 1)[1].split()[5])

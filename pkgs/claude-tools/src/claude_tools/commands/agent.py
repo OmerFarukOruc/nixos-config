@@ -288,7 +288,7 @@ def launch(settings: Settings, a: argparse.Namespace) -> tuple[Agents, dict, boo
                 ag.core.bind_agent(current, pid, initial=True)
                 ag.end(a.name, row["address"], kind, pid)
             ag.core.close(row)
-        except Failed as e:
+        except (Failed, OSError, ValueError, KeyError) as e:
             print(f"Inspect {row['address']} before another start: {e}", file=sys.stderr)
         raise
     return ag, row, background
@@ -320,12 +320,12 @@ def stop(settings: Settings, a: argparse.Namespace) -> None:
         ag.core.pin(row)
         if not shell_ready(row):
             kind, pid = ag.agent_process(address)
-            session = ag.core.bind_agent(row, pid, initial=a.force or kind == "opencode")
+            ag.core.bind_agent(row, pid, initial=a.force or kind == "opencode")
             deadline = time.monotonic() + a.wait
             while not a.force and status(row) == "working" and time.monotonic() < deadline:
                 time.sleep(min(TURN_POLL_S, max(0, deadline - time.monotonic())))
                 row = ag.core.checked(address, pid)
-                if row["name"] != a.name or session_of(row) != session:
+                if row["name"] != a.name:
                     raise Failed("The agent changed during the stop wait")
             if not a.force and status(row) not in SETTLED:
                 raise Failed(f"{a.name} is {status(row)}. Inspect with hc read {address} or hc wait {address}.")
@@ -333,7 +333,7 @@ def stop(settings: Settings, a: argparse.Namespace) -> None:
             print(ag.core.screen(address, LAST_LINES), flush=True)
             with locked(ag.core.state / "lock"):
                 current = ag.core.checked(address, pid)
-                if session_of(current) != session or (not a.force and status(current) not in SETTLED):
+                if current["name"] != a.name or (not a.force and status(current) not in SETTLED):
                     raise Failed("The agent changed before stop")
                 ag.core.report(current, "stopped")
                 ag.core.execute("label", address, "claude-tools.intent=stopped", "--json")
@@ -391,8 +391,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                                      "~/.config/.wrangler and the pnpm-* folders of XDG_RUNTIME_DIR, where they "
                                      "exist. opencode runs its TUI "
                                      "with --standalone and starts in the agent that --agent names, which sets its "
-                                     "model and permissions. On a failure after the tab exists, the agent stops and "
-                                     "the tab closes, so the command can run again.")
+                                     "model and permissions. If launch or delivery is uncertain, inspect the tab "
+                                     "and the launch receipt before taking further action.")
     st.add_argument("name", type=agent_name)
     st.add_argument("--space", type=nonempty)
     st.add_argument("--background", action="store_true", help="leave the invoking terminal in place")
