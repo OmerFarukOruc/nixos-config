@@ -7,6 +7,7 @@
 }:
 {
   imports = [
+    ./devenv-roots-sweep.nix
     ./heavy.nix
     ./worktree-sweep.nix
   ];

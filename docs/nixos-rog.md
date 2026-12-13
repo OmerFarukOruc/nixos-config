@@ -286,6 +286,22 @@ in a repository, it still sweeps the others, then fails the unit, so
 ([what the marker covers](devbox.md#agent-runtime)); read
 `journalctl --user -t worktree-sweep`.
 
+`devenv-roots-sweep.timer` (same module) runs weekly and frees Nix store paths
+that project folders keep alive. devenv and direnv pin each shell and each
+`.devenv/machine-plans/plan-*` folder with a symlink into `/nix/store`, and
+nothing removes those links, so the daily `nix-gc` cannot reclaim the paths. On
+nixos-desktop in December 2026 they held about 39 GiB, 18.6 GiB of it in 27 old
+machine plans of one repository. The sweep removes a plan folder that is at least 7
+days old and not the newest plan of any machine it holds. It also removes the
+store links under `.devenv` and `.direnv` (not `.devenv/state`) of a project
+whose files, git index and `HEAD` have not changed for 30 days and in which no
+process of omer runs; the next `direnv` or `devenv` entry evaluates the shell
+again, which can rebuild or download packages. The report is
+`/tmp/agents/devenv-roots-sweep/report.md`; `devenv-roots-sweep --dry-run`
+lists what a run would do, and `bash scripts/test-devenv-roots-sweep.sh` runs
+it on a throwaway workspace. A failed run leaves the same failure marker as
+`worktree-sweep`; read `journalctl --user -t devenv-roots-sweep`.
+
 `nixosModules/codex-hooks.nix` writes `/etc/codex/hooks.json`, Codex's system
 hook layer. Codex runs a system hook without the trust prompt that a hook in
 `~/.codex/hooks.json` needs. The hook sends each `apply_patch` to
