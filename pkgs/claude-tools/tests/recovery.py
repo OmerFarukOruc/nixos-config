@@ -370,10 +370,10 @@ with TestCase().assertRaisesRegex(module.RecoveryHalt, "unconfirmed report"):
     probe.admit_followup(row)
 
 
-def assert_label_lock(state, pid):
+def assert_label_lock(state):
     import fcntl
 
-    with (state / f"codex-{pid}.lock").open() as lock:
+    with (state / "trial.t1.labels.lock").open() as lock:
         with TestCase().assertRaises(BlockingIOError):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
@@ -475,13 +475,13 @@ def codex_binding(state):
     agents.process = Mock(return_value=(pid, ["codex", *args], {}))
 
     def apply(op, address, *flags):
-        assert_label_lock(state, pid)
+        assert_label_lock(state)
         assert (op, address) == ("label", "t1")
         labels.update(arg.split("=", 1) for arg in flags[:-1])
         row["status"]["state"] = "working"
 
     def report(sid):
-        with locked(state / f"codex-{pid}.lock"):
+        with locked(state / "trial.t1.labels.lock"):
             return publish_session(core, "t1", "codex", pid, tag, sid)
 
     core.execute = Mock(side_effect=apply)
@@ -513,12 +513,42 @@ def codex_binding(state):
         assert core.targets == {"t1": (tag, "second", "codex")}
         row["status"]["state"] = "idle"
         assert agents.codex_ready("t1", args, "second")
-        assert core.execute.call_count == 1
+        core.execute.assert_called_once_with("label", "t1", f"claude-tools.process={tag}",
+                                             "claude-tools.session=second", "--json")
+        assert labels["claude-tools.session-hook"] == "boot:145:8"
+        assert report("first") is None
+        assert session_of(row) is None
+        assert report("second")
         writer.return_value = "third"
         args[:] = ["--no-daemon", "-s", "read-only"]
         agents.process.return_value = (pid, ["codex", *args], {})
         with TestCase().assertRaisesRegex(CoreError, "conversation changed"):
             agents.codex_ready("t1", args, None)
+
+        core.targets.clear()
+        labels.update({"claude-tools.process": "unverified", "claude-tools.session-hook": "unverified:boot:145:8"})
+        core.execute.reset_mock()
+        row["status"]["state"] = "idle"
+        with patch("claude_tools.agents.process_id", side_effect=[tag, CoreError("gone")]):
+            writer.side_effect = CoreError("gone")
+            assert report("second") is False
+        core.execute.assert_not_called()
+        writer.side_effect = None
+
+        def settle(op, address, *flags):
+            apply(op, address, *flags)
+            row["status"]["state"] = "idle"
+
+        core.execute.side_effect = settle
+        assert agents.codex_ready("t1", args, None)
+        assert core.targets == {"t1": (tag, "third", "codex")}
+        core.targets.clear()
+        labels.clear()
+        labels["claude-tools.kind"] = "codex"
+        with patch("claude_tools.core.codex_thread", return_value="other"):
+            with TestCase().assertRaisesRegex(Failed, "launch confirmation"):
+                agents.codex_ready("t1", args, None)
+        assert not core.targets
 
 
 with TemporaryDirectory() as folder:
@@ -549,12 +579,12 @@ def codex_hook_conflict(state):
         from claude_tools.errors import CoreError
 
         def apply(op, address, *args):
-            assert_label_lock(state, pid)
+            assert_label_lock(state)
             assert (op, address) == ("label", "t1")
             labels.update(arg.split("=", 1) for arg in args[:-1])
 
         def records():
-            assert_label_lock(state, pid)
+            assert_label_lock(state)
             return [row]
 
         core.records.side_effect = records
@@ -563,12 +593,13 @@ def codex_hook_conflict(state):
         def check_unlocked(delay):
             import fcntl
 
-            with (state / f"codex-{pid}.lock").open() as lock:
+            with (state / "trial.t1.labels.lock").open() as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
         with patch("claude_tools.agents.time.monotonic", side_effect=[0, 1, 5]), patch(
-                "claude_tools.agents.time.sleep", side_effect=check_unlocked):
+                "claude_tools.agents.time.sleep", side_effect=check_unlocked) as polling:
             assert not report_session(settings, "codex", {"session_id": "second"})
+        polling.assert_called_once_with(0.2)
         core.execute.assert_called_once_with(
             "label", "t1", "claude-tools.process=unverified", f"claude-tools.session-hook=unverified:{tag}", "--json")
         assert labels["claude-tools.process"] != tag

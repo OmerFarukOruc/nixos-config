@@ -13,7 +13,17 @@ from pathlib import Path
 
 from claude_tools.accounts import API_KEY_VAR, normalize
 from claude_tools.composer import opencode_footer_agent
-from claude_tools.core import SETTLED, Core, codex_thread, managed_start, process_id, session_of, shell_ready, status
+from claude_tools.core import (
+    ADDRESS,
+    SETTLED,
+    Core,
+    codex_thread,
+    managed_start,
+    process_id,
+    session_of,
+    shell_ready,
+    status,
+)
 from claude_tools.errors import CoreError, Failed, NoProcess
 from claude_tools.settings import Settings
 from claude_tools.store import append_event, locked
@@ -390,8 +400,8 @@ class Agents:
         self.start_in_pane(pane, name, "codex", env, args, expected=expected)
 
     def codex_ready(self, pane: str, args: list[str], expected: str | None) -> bool:
-        pid, argv, _ = self.process("codex", pane)
-        with locked(self.core.socket.parent / f"codex-{pid}.lock"):
+        with locked(label_lock(self.core, pane)):
+            pid, argv, _ = self.process("codex", pane)
             return self.confirm_codex(pane, pid, argv, args, expected)
 
     def confirm_codex(self, pane: str, pid: int, argv: list[str], args: list[str], expected: str | None) -> bool:
@@ -468,6 +478,12 @@ class Agents:
             time.sleep(0.25)
         raise Failed(f"{kind} did not report readiness in {pane}")
 
+def label_lock(core: Core, terminal: str) -> Path:
+    if not ADDRESS.fullmatch(terminal):
+        raise CoreError("Expected a local terminal address")
+    return core.socket.with_suffix(f".{terminal}.labels.lock")
+
+
 def report_session(settings: Settings, kind: str, event: dict) -> bool:
     sid = event.get("session_id")
     if not settings.terminal or not sid or event.get("agent_id") or event.get("parent_session_id"):
@@ -494,7 +510,7 @@ def report_session(settings: Settings, kind: str, event: dict) -> bool:
     identity = process_id(pid)
     deadline = time.monotonic() + 4
     while time.monotonic() < deadline:
-        with locked(core.socket.parent / f"{kind}-{pid}.lock"):
+        with locked(label_lock(core, settings.terminal)):
             result = publish_session(core, settings.terminal, kind, pid, identity, sid)
         if result is not None:
             return result
@@ -519,12 +535,18 @@ def publish_session(core: Core, terminal: str, kind: str, pid: int, identity: st
                 writer = codex_thread(pid)
             except CoreError:
                 writer = None
+            try:
+                if process_id(pid) != identity or os.getpgid(pid) != group:
+                    return False
+            except (CoreError, OSError):
+                return False
             if writer != sid:
                 if (writer and labels.get("claude-tools.process") == identity
                         and labels.get("claude-tools.session-hook") == identity
                         and labels.get("claude-tools.session") == writer):
                     return False
-                if labels.get("claude-tools.session-hook") != f"unverified:{identity}":
+                if (labels.get("claude-tools.process") != "unverified"
+                        or labels.get("claude-tools.session-hook") != f"unverified:{identity}"):
                     core.execute("label", row["address"], "claude-tools.process=unverified",
                                  f"claude-tools.session-hook=unverified:{identity}", "--json")
                 return None
