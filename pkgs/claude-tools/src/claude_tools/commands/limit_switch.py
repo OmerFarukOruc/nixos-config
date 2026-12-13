@@ -517,20 +517,16 @@ class Switcher:
             if not row["pid"] or row["labels"].get("claude-tools.owner") != r.owner:
                 failed.append(name)
                 continue
-            try:
-                launch = self.core.launch(row)
-                if launch.get("notification") == "pending" or launch.get("native_conflict"):
-                    failed.append(name)
-                    continue
-                if launch["action"] != r.action or launch["run"] != r.run_id:
-                    continue
-                if r.parent_id:
-                    parent_launch = self.core.launch(self.core.live(r.parent))
-                    if parent_launch["action"] != "active" or parent_launch["task"] != r.parent_id:
-                        continue
-            except Failed:
+            launch = self.core.launch(row)
+            if launch.get("notification") == "pending" or launch.get("native_conflict"):
                 failed.append(name)
                 continue
+            if launch["action"] != r.action or launch["run"] != r.run_id:
+                continue
+            if r.parent_id:
+                parent_launch = self.core.launch(self.core.live(r.parent))
+                if parent_launch["action"] != "active" or parent_launch["task"] != r.parent_id:
+                    continue
             if process_id(row["pid"]) == r.shell:
                 continue
             if not shell_ready(row) or any(session_of(x) == r.session for x in live):
@@ -650,10 +646,7 @@ class Switcher:
                     or factory(a["labels"])
                     or status(a) not in ("idle", "done", "error")):
                 continue
-            try:
-                launch = self.core.launch(a)
-            except Failed:
-                continue
+            launch = self.core.launch(a)
             if launch.get("notification") == "pending" or launch["action"] == "move-pending":
                 if (session_of(a) and launch.get("session") == session_of(a)
                         and a["turn"] == launch.get("turn", -2) + 1 and status(a) in ("idle", "done")):
