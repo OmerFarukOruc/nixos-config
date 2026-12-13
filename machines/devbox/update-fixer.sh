@@ -31,11 +31,15 @@ comment_once() {
   touch "$run/posted-$key"
 }
 
+# agent_state NAME: gone (finished or unknown to Core), exited (the terminal is
+# live but no program runs in front of its shell, as after the agent quits),
+# or the agent's status such as working, idle or blocked.
 agent_state() {
   local out rc
   if out=$(hc get "$1" --json 2>&1); then
     jq -er --arg name "$1" 'select(.name == $name) |
       if .state == "finished" then "gone"
+      elif .state == "live" and .pid != null and (.foreground.pid // .pid) == .pid then "exited"
       elif .state == "live" then .status.state // "unknown" else empty end' <<<"$out"
   else
     rc=$?
@@ -77,22 +81,40 @@ cleanup() {
     echo "done" >"$run/phase"
 }
 
+# past_deadline RUN: whether the run's agent started more than deadline seconds ago.
+past_deadline() {
+  [[ -e $1/started ]] && (($(date +%s) - $(stat -c %Y "$1/started") > deadline))
+}
+
+# stop_agent RUN NAME [ARGS...]: stops the agent and succeeds once Core confirms
+# it gone. Without --force, claude-tools refuses an agent that is working or
+# waits at a question.
+stop_agent() {
+  local run=$1 name=$2 state task
+  state=$(agent_state "$name") || return 1
+  if [[ $state != gone ]]; then
+    task=$(jq -er '.task | select(type=="string" and length>0)' "$run/receipt.json") || return 1
+    claude-tools agent stop "${@:3}" --task "$task" "$name" >/dev/null || return 1
+    [[ $(agent_state "$name") == gone ]] || return 1
+  fi
+}
+
 # finish RUN TEXT: stops the run's agent, and once the stop is confirmed
 # records it in RUN/stopped, which ends the run's claim on the one agent slot.
-# A failing cleanup after that is counted in errors and retried at the next
-# timer run, and blocks nothing.
+# After the deadline the stop is forced, and a forced stop that fails counts in
+# errors. A failing cleanup after the stop is counted in errors and retried at
+# the next timer run, and blocks nothing.
 finish() {
-  local run=$1 text=$2 name state task
+  local run=$1 text=$2 name force=()
   name=$(<"$run/name")
   [[ -s $run/final.md ]] || printf '%s\n' "$text" >"$run/final.md"
   echo finishing >"$run/phase"
   if [[ ! -e $run/stopped ]]; then
     if [[ -e $run/receipt.json || -e $run/started ]]; then
-      state=$(agent_state "$name") || return 0
-      if [[ $state != gone ]]; then
-        task=$(jq -er '.task | select(type=="string" and length>0)' "$run/receipt.json") || return 0
-        claude-tools agent stop --task "$task" "$name" >/dev/null || return 0
-        [[ $(agent_state "$name") == gone ]] || return 0
+      ! past_deadline "$run" || force=(--force)
+      if ! stop_agent "$run" "$name" "${force[@]}"; then
+        ((${#force[@]} == 0)) || errors=$((errors + 1))
+        return 0
       fi
     fi
     touch "$run/stopped"
@@ -103,21 +125,65 @@ finish() {
   fi
 }
 
-# pushed_commit RUN: prints the tip of the run's branch when the branch holds a
-# commit made on it and origin/main holds that tip. Returns 1 when no such push
-# exists and 2 when git cannot tell. A rebase that adds no commit leaves no
-# commit entry in the branch's reflog, so it does not count.
+# pushed_commit RUN: prints a commit of the run's branch that origin/main
+# holds, and returns 1 when there is none and 2 when git cannot tell. A commit
+# of the run is a branch reflog entry made by commit, or by a rebase that
+# changed the branch (its subject names the commit it was rebased onto, which a
+# rebase that dropped every commit of the branch would leave as the tip). The
+# commit is on main when main contains it or holds a commit with the same patch,
+# as after the brief's rebase before the push. A reset back to main leaves no
+# such entry.
 pushed_commit() {
-  local branch tip remote log
+  local branch remote log sha subject onto ancestor cherry
   branch=$(<"$1/branch")
   git -C "$checkout" fetch -q origin || return 2
   remote=$(git -C "$checkout" ls-remote origin refs/heads/main | cut -f1) || return 2
   [[ -n $remote ]] && git -C "$checkout" cat-file -e "$remote^{commit}" || return 2
-  tip=$(git -C "$checkout" rev-parse -q --verify "refs/heads/$branch^{commit}") || return 1
-  log=$(git -C "$checkout" reflog show --format=%gs "refs/heads/$branch") || return 2
-  grep -q '^commit' <<<"$log" || return 1
-  git -C "$checkout" merge-base --is-ancestor "$tip" "$remote" || return 1
-  printf '%s\n' "$tip"
+  git -C "$checkout" show-ref --quiet --verify "refs/heads/$branch" || return 1
+  log=$(git -C "$checkout" reflog show --format='%H %gs' "refs/heads/$branch") || return 2
+  while read -r sha subject; do
+    case $subject in
+      commit*) ;;
+      'rebase (finish)'*)
+        onto=${subject##* onto }
+        [[ $sha != "$onto" ]] || continue
+        ;;
+      *) continue ;;
+    esac
+    git -C "$checkout" cat-file -e "$sha^{commit}" 2>/dev/null || continue
+    ancestor=0
+    git -C "$checkout" merge-base --is-ancestor "$sha" "$remote" || ancestor=$?
+    case $ancestor in
+      0)
+        printf '%s\n' "$sha"; return 0
+        ;;
+      1) ;;
+      *) return 2 ;;
+    esac
+    cherry=$(git -C "$checkout" cherry "$remote" "$sha") || return 2
+    if grep -q "^- $sha" <<<"$cherry"; then
+      printf '%s\n' "$sha"
+      return 0
+    fi
+  done <<<"$log"
+  return 1
+}
+
+# push_found RUN NAME: sets pushed_text when the run's branch was pushed, and
+# returns 0 then, 1 when it was not, and 2 when git cannot tell, which counts in
+# errors and holds the run for the next timer run without using an attempt.
+push_found() {
+  local sha rc=0
+  sha=$(pushed_commit "$1") || rc=$?
+  if ((rc == 0)); then
+    pushed_text="The fixing agent \`$2\` left no report, but its commit is on \`main\`.
+
+RESULT: pushed $sha"
+  elif ((rc == 2)); then
+    errors=$((errors + 1))
+    printf 'update-fixer: cannot tell whether %s pushed; tried again at the next run\n' "$2" >&2
+  fi
+  return "$rc"
 }
 
 # retry_later RUN FINAL: an infrastructure failure ended one attempt. The run
@@ -139,12 +205,15 @@ retry_later() {
     name=$(<"$run/name")
     echo "${name%%-r[0-9]*}-r$((attempts + 1))" >"$run/name"
   fi
-  comment_once "$run" "retry-$attempts" "$final A new agent starts at the next timer run after $(date -u -d "@$when" '+%H:%M UTC'), attempt $((attempts + 1)) of $attempts_max."
+  if ! comment_once "$run" "retry-$attempts" "$final A new agent starts at the next timer run after $(date -u -d "@$when" '+%H:%M UTC'), attempt $((attempts + 1)) of $attempts_max."; then
+    errors=$((errors + 1))
+    return 0
+  fi
   echo starting >"$run/phase"
 }
 
 check_run() {
-  local run=$1 name state sha rc
+  local run=$1 name state rc=0
   name=$(<"$run/name")
   state=$(agent_state "$name") || state=unknown
   if [[ -s $run/report.md ]]; then
@@ -153,22 +222,20 @@ check_run() {
 $(report_text "$run/report.md")"
     return
   fi
-  if [[ $state == gone ]]; then
-    if sha=$(pushed_commit "$run"); then
-      finish "$run" "The fixing agent \`$name\` ended without a report, but its commit is on \`main\`.
-
-RESULT: pushed $sha"
-      return
-    else
-      rc=$?
-    fi
-    if ((rc == 1)); then
-      retry_later "$run" "The fixing agent \`$name\` ended without a report. Its session transcript is on devbox under \`~/.claude*/projects/\`."
-    else
-      printf 'update-fixer: cannot tell whether %s pushed; tried again at the next run\n' "$name" >&2
-    fi
-  elif (($(date +%s) - $(stat -c %Y "$run/started") > deadline)); then
-    finish "$run" "The fixing agent \`$name\` wrote no report within $((deadline / 60)) minutes. Cleanup waits for a confirmed stop. Its session transcript is on devbox under \`~/.claude*/projects/\`."
+  if past_deadline "$run" || [[ $state == gone || $state == exited ]]; then
+    push_found "$run" "$name" || rc=$?
+    case $rc in
+      0) finish "$run" "$pushed_text" ;;
+      1)
+        if past_deadline "$run"; then
+          finish "$run" "The fixing agent \`$name\` wrote no report within $((deadline / 60)) minutes. Cleanup waits for a confirmed stop. Its session transcript is on devbox under \`~/.claude*/projects/\`."
+        elif [[ $state == exited ]] && ! stop_agent "$run" "$name"; then
+          printf 'update-fixer: the terminal of %s is still open; tried again at the next run\n' "$name" >&2
+        else
+          retry_later "$run" "The fixing agent \`$name\` ended without a report. Its session transcript is on devbox under \`~/.claude*/projects/\`."
+        fi
+        ;;
+    esac
   elif [[ $state == blocked ]]; then
     comment_once "$run" blocked "The fixing agent \`$name\` waits at a question or an approval. Read it on devbox with \`hc read $name\`."
   fi
@@ -193,7 +260,7 @@ api_key_settings() {
 # for an account that ran out and an agent that ended without a report each use
 # one of attempts_max attempts, and the next one waits for RUN/retry-at.
 start_agent() {
-  local run=$1 name branch path attempts kind sha rc since create=(--create) login=() on='' suffix='' wait_key=waiting
+  local run=$1 name branch path attempts kind rc=0 since create=(--create) login=() on='' suffix='' wait_key=waiting
   name=$(<"$run/name")
   if [[ -e $run/receipt.json ]]; then
     touch "$run/started"
@@ -204,18 +271,15 @@ start_agent() {
   [[ ! -e $run/retry-at ]] || (($(date +%s) >= $(<"$run/retry-at"))) || return 0
   ((attempts == 0)) || wait_key=waiting-$attempts
   if ((attempts > 0)); then
-    if sha=$(pushed_commit "$run"); then
-      finish "$run" "The fixing agent \`$name\` ended without a report, but its commit is on \`main\`.
-
-RESULT: pushed $sha"
-      return
-    else
-      rc=$?
-    fi
-    if ((rc != 1)); then
-      printf 'update-fixer: cannot tell whether %s pushed; tried again at the next run\n' "$name" >&2
-      return 0
-    fi
+    push_found "$run" "$name" || rc=$?
+    case $rc in
+      0)
+        finish "$run" "$pushed_text"
+        return
+        ;;
+      1) ;;
+      *) return 0 ;;
+    esac
   fi
   if ! account_free; then
     if api_key_settings "$run"; then
@@ -230,6 +294,7 @@ RESULT: pushed $sha"
           finish "$run" "The fixing agent \`$name\` did not start: no Claude account had room for it in $attempts waits of $((account_wait_max / 3600)) hours."
         else
           date +%s >"$run/wait-since"
+          echo $(($(date +%s) + (retry_backoff << (attempts - 1)))) >"$run/retry-at"
         fi
       else
         comment_once "$run" "$wait_key" "The fixing agent \`$name\` has not started yet: no Claude account has room for it. It tries again at each timer run for up to $((account_wait_max / 3600)) hours."

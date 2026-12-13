@@ -71,11 +71,12 @@ case $1 in
   get)
     if [[ -e $STUB/agents/$2 ]]; then
       state=$(<"$STUB/agents/$2")
-      if [[ $state == finished ]]; then
-        jq -n --arg n "$2" '{name: $n, state: "finished"}'
-      else
-        jq -n --arg n "$2" --arg s "$state" '{name: $n, state: "live", status: {state: $s}}'
-      fi
+      case $state in
+        finished) jq -n --arg n "$2" '{name: $n, state: "finished"}' ;;
+        exited) jq -n --arg n "$2" '{name: $n, state: "live", pid: 100, foreground: {pid: 100}, status: {state: "idle"}}' ;;
+        running) jq -n --arg n "$2" '{name: $n, state: "live", pid: 100, foreground: {pid: 200}, status: {state: "working"}}' ;;
+        *) jq -n --arg n "$2" --arg s "$state" '{name: $n, state: "live", pid: 100, foreground: {pid: 200}, status: {state: $s}}' ;;
+      esac
     else
       echo '{"error": {"kind": "not_found"}}'
       exit 3
@@ -98,10 +99,22 @@ case "$1 $2" in
     fi
     while [[ $1 != --receipt ]]; do shift; done
     jq -n --arg t "task-$name" '{task: $t}' >"$2"
+    late=$(cat "$STUB/start-fails-late" 2>/dev/null || echo 0)
+    if ((late > 0)); then
+      echo $((late - 1)) >"$STUB/start-fails-late"
+      echo 'start failed after the receipt' >&2
+      exit 1
+    fi
     echo running >"$STUB/agents/$name" ;;
   'agent stop')
     [[ ! -e $STUB/stop-fails ]] || exit 1
-    echo finished >"$STUB/agents/${*: -1}" ;;
+    force=false
+    for arg; do [[ $arg != --force ]] || force=true; done
+    name=${*: -1}
+    case $(cat "$STUB/agents/$name" 2>/dev/null || echo finished) in
+      running | blocked) $force || exit 1 ;;
+    esac
+    echo finished >"$STUB/agents/$name" ;;
   *) exit 2 ;;
 esac
 EOF
@@ -156,7 +169,9 @@ attempts_are() { [[ $(cat "$(run_of "$1")/attempts") == "$2" ]]; }
 final_has() { grep -qF -- "$2" "$(run_of "$1")/final.md"; }
 comments_have() { grep -qF -- "$1" "$S/comments"; }
 elapse() { echo 0 >"$(run_of "$1")/retry-at"; }
-agent_ends() { echo finished >"$S/agents/$(cat "$(run_of "$1")/name")"; }
+agent_ends() { echo exited >"$S/agents/$(cat "$(run_of "$1")/name")"; }
+agent_vanishes() { echo finished >"$S/agents/$(cat "$(run_of "$1")/name")"; }
+agent_state_is() { [[ $(cat "$S/agents/$(cat "$(run_of "$1")/name")") == "$2" ]]; }
 worktree_of() { echo "$S/worktrees/fix_update-held-$1-aaaaaaaa"; }
 main_sha() { git -C "$checkout" ls-remote origin refs/heads/main | cut -f1; }
 agent_commits() {
@@ -164,16 +179,26 @@ agent_commits() {
   git -C "$(worktree_of "$1")" add fix.txt
   git -C "$(worktree_of "$1")" commit -q -m "fix: patch $1"
 }
+agent_amends() {
+  echo more >>"$(worktree_of "$1")/fix.txt"
+  git -C "$(worktree_of "$1")" commit -q -a --amend --no-edit
+}
 agent_pushes() { git -C "$(worktree_of "$1")" push -q origin HEAD:main; }
+agent_rebases() {
+  git -C "$(worktree_of "$1")" fetch -q origin
+  git -C "$(worktree_of "$1")" rebase -q origin/main
+}
 other_pushes() {
-  git clone -q "$T/origin.git" "$T/other" 2>/dev/null
-  echo other >"$T/other/other.txt"
-  git -C "$T/other" add other.txt
+  [[ -d $T/other ]] || git clone -q "$T/origin.git" "$T/other" 2>/dev/null
+  git -C "$T/other" pull -q origin main
+  echo other >"$T/other/other-$RANDOM.txt"
+  git -C "$T/other" add .
   git -C "$T/other" commit -q -m other
   git -C "$T/other" push -q origin HEAD:main
 }
 report() {
   printf '%s\nreason\n' "$2" >"$(run_of "$1")/report.md"
+  echo idle >"$S/agents/$(cat "$(run_of "$1")/name")"
 }
 
 new_env "a failed start is retried within the bound, after a backoff"
@@ -212,6 +237,7 @@ check "first agent started" starts_are 1
 agent_ends 103
 run_fixer
 check "run waits to retry" phase_is 103 starting
+check "the exited agent's terminal is closed" test "$(cat "$S/agents/update-fix-103-aaaaaaaa")" = finished
 check "retry is announced" comments_have "attempt 2 of 3"
 check "first launch receipt is archived" test -e "$(run_of 103)/attempt-1/receipt.json"
 run_fixer
@@ -309,6 +335,110 @@ run_fixer
 check "run waits to retry" phase_is 109 starting
 check "no push is reported" test ! -e "$(run_of 109)/final.md"
 
+new_env "an agent that wrote no report at the deadline is stopped by force, also when blocked"
+issue 111
+run_fixer
+echo blocked >"$S/agents/update-fix-111-aaaaaaaa"
+touch -d '3 hours ago' "$(run_of 111)/started"
+run_fixer
+check "run ends" phase_is 111 'done'
+check "the miss is reported" final_has 111 "wrote no report within 120 minutes"
+check "the agent was stopped" agent_state_is 111 finished
+run_fixer
+check "no second agent" starts_are 1
+
+new_env "an agent that vanished after the deadline is not retried"
+issue 112
+run_fixer
+agent_vanishes 112
+touch -d '3 hours ago' "$(run_of 112)/started"
+run_fixer
+check "run ends" phase_is 112 'done'
+check "the miss is reported" final_has 112 "wrote no report within 120 minutes"
+check "no second agent" starts_are 1
+
+new_env "a launch that fails after its receipt is retried once the terminal is gone"
+issue 113
+echo 1 >"$S/start-fails-late"
+run_fixer
+check "the launch is treated as unconfirmed" phase_is 113 started
+check "no second brief is sent" starts_are 1
+run_fixer
+check "run waits to retry" phase_is 113 starting
+run_fixer
+check "no agent during the backoff" starts_are 1
+elapse 113
+run_fixer
+check "second agent started" starts_are 2
+
+new_env "a push then a rebase onto a newer main is still a push"
+issue 114
+run_fixer
+other_pushes
+agent_commits 114
+agent_rebases 114
+agent_pushes 114
+pushed=$(main_sha)
+other_pushes
+agent_amends 114
+agent_ends 114
+run_fixer
+check "run ends" phase_is 114 'done'
+check "the push is reported" final_has 114 "RESULT: pushed"
+check "no second agent" starts_are 1
+check "the terminal is closed" agent_state_is 114 finished
+
+new_env "a commit reset back to main is not a push"
+issue 115
+run_fixer
+agent_commits 115
+git -C "$(worktree_of 115)" fetch -q origin
+git -C "$(worktree_of 115)" reset -q --hard origin/main
+agent_ends 115
+run_fixer
+check "run waits to retry" phase_is 115 starting
+check "no push is reported" test ! -e "$(run_of 115)/final.md"
+
+new_env "a run that cannot tell whether the agent pushed holds and fails the timer run"
+issue 116
+run_fixer
+agent_ends 116
+mv "$T/origin.git" "$T/origin.off"
+run_fixer
+check "the timer run fails" test "$rc" != 0
+check "the run waits" phase_is 116 started
+check "no retry yet" attempts_are 116 1
+mv "$T/origin.off" "$T/origin.git"
+run_fixer
+check "the run retries once git answers" phase_is 116 starting
+
+new_env "a failed retry comment is counted and the retry completes later"
+issue 117
+run_fixer
+agent_ends 117
+touch "$S/gh-fails"
+run_fixer
+check "the timer run fails" test "$rc" != 0
+check "the run waits" phase_is 117 started
+rm "$S/gh-fails"
+run_fixer
+check "the retry is set up" phase_is 117 starting
+check "the retry is announced once" test "$(grep -c 'attempt 2 of 3' "$S/comments")" = 1
+check "it used one attempt" attempts_are 117 1
+
+new_env "a report written while the agent still works waits for it to settle"
+issue 118
+issue 119
+run_fixer
+printf 'RESULT: refused\nreason\n' >"$(run_of 118)/report.md"
+run_fixer
+check "run waits in finishing" phase_is 118 finishing
+check "the next issue does not start" starts_are 1
+echo idle >"$S/agents/update-fix-118-aaaaaaaa"
+run_fixer
+check "run ends once the agent settles" phase_is 118 'done'
+check "the next issue starts" starts_are 2
+
 new_env "waits for an account count as attempts and then end the run"
 issue 110
 echo x >"$S/no-account"
@@ -319,13 +449,28 @@ run_fixer
 check "the first wait ran out without ending the run" phase_is 110 starting
 check "the wait is a counted attempt" attempts_are 110 1
 echo 0 >"$(run_of 110)/wait-since"
+elapse 110
 run_fixer
 check "the second wait ran out" attempts_are 110 2
 echo 0 >"$(run_of 110)/wait-since"
+elapse 110
 run_fixer
 check "the third wait ends the run" phase_is 110 'done'
 check "the end is reported" final_has 110 "no Claude account had room"
 check "no agent started" starts_are 0
+
+new_env "an account that returns after a wait ran out starts the agent after a backoff"
+issue 120
+echo x >"$S/no-account"
+run_fixer
+touch -d '25 hours ago' "$(run_of 120)/issue"
+run_fixer
+rm "$S/no-account"
+run_fixer
+check "no agent during the backoff" starts_are 0
+elapse 120
+run_fixer
+check "the agent starts after the backoff" starts_are 1
 
 new_env "a run whose agent is gone does not block the next issue while its cleanup fails"
 issue 201

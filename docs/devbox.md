@@ -630,14 +630,21 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   it where it is. When the usage reading or the order cannot be read, the run
   starts anyway, on the account `claude-tools agent start` picks. Only an
   infrastructure failure uses up an attempt: a start that fails, a wait for
-  an account that runs out, or an agent that ends without a report. The next
-  attempt waits 30 minutes after the first failure and 60 minutes after the
-  second (`retry-at` in the run's folder), and a third failure ends the
-  run. `RESULT: refused`, `RESULT: nothing to fix`, `RESULT: failed` and
+  an account that runs out, or an agent that ends without a report, which means
+  Core no longer knows the agent or its terminal stays open with no program in
+  front of the shell. The next attempt waits 30 minutes after the first failure
+  and 60 minutes after the second (`retry-at` in the run's folder, also after
+  a wait for an account), and a third failure ends the run. `RESULT: refused`, `RESULT: nothing to fix`, `RESULT: failed` and
   `RESULT: pushed`, a report that cannot be read and the 120-minute
-  deadline end the run for good. Before an attempt after the first, the run
-  runs `git fetch` and `git ls-remote` and checks whether its branch holds
-  a commit made on it that `main` already holds. When it does, the run ends
+  deadline end the run for good, also when the agent is gone by then. Before
+  an attempt after the first, and before the run ends without a report, it
+  runs `git fetch` and `git ls-remote` and checks whether a commit made on
+  its branch (a reflog entry of a commit, or of a rebase that kept commits)
+  is on `main`, either as that commit or as one with the same patch, as after
+  the rebase before the push. A branch reset back to `main` or rebased with no
+  commit of its own does not count. When git cannot tell, the run waits for
+  the next timer run, which exits with status 1, and uses no attempt. When a
+  commit is found, the run ends
   with `RESULT: pushed <sha>` and starts no agent, so a push made just
   before the agent vanished is not repeated. Otherwise the new agent is
   named `update-fix-<issue>-<hash>-r2` or `-r3`, works in the same branch
@@ -649,7 +656,10 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   every attempt, no account in 3 waits of 24 hours,
   or a run without a report after 120 minutes, which they stop. A run whose
   agent Core cannot report, or whose Core server is down, still ends at
-  those 120 minutes. A finished run stops the agent. A run holds the one agent slot, so no other
+  those 120 minutes. A finished run stops the agent; after the deadline it forces the stop,
+  because `claude-tools agent stop` otherwise refuses an agent that works or
+  waits at a question, and a forced stop that fails makes the timer run exit
+  with status 1. A run holds the one agent slot, so no other
   issue starts, while it waits for an attempt, while its agent runs and while
   a stop is unconfirmed, for example when Core does not answer or
   `claude-tools agent stop` fails; the run stays in `finishing`. Once the
