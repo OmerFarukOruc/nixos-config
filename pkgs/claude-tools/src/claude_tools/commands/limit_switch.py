@@ -420,7 +420,7 @@ class Switcher:
 
     def start_kind(self, pane: str, name: str, r: Record) -> None:
         if r.kind == "codex":
-            self.agents.start_codex(pane, name, r.codex_home, self.codex_args(r.args, r.session))
+            self.agents.start_codex(pane, name, r.codex_home, self.codex_args(r.args, r.session), r.session)
         elif r.kind == "opencode":
             self.agents.start_opencode(pane, name, opencode_agent_of(r.opencode_config),
                                        opencode_args(r.args, r.session), r.opencode_config)

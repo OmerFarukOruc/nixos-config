@@ -367,32 +367,63 @@ with TestCase().assertRaisesRegex(module.RecoveryHalt, "unconfirmed report"):
 
 
 def codex_start():
+    import fcntl
+    import os
+
     from claude_tools.agents import Agents
+    from claude_tools.core import codex_thread
 
     agents = Agents.__new__(Agents)
     agents.core = Mock()
-    sid = "01234567-8901-7234-8123-123456789abc"
-    args = ["resume", sid, "-s", "read-only", "-c", 'tui.status_line=["thread-id"]']
-    agents.process = Mock(return_value=(12, ["codex", "--no-daemon", *args], {}))
-    agents.core.checked.return_value = dict(foreground=dict(pid=12), labels={}, status=dict(state="idle"))
-    footer = f"› Ask Codex to do anything\n\n  {sid}\n  ← for agents · ? for shortcuts\n"
-    with patch("claude_tools.agents.process_id", return_value="boot:12:2"):
-        for screen in ("", sid, footer + "another dialog", footer.replace(sid, sid[:-3] + "...")):
-            agents.core.screen.return_value = screen
-            assert not agents.codex_ready("t1", args)
-        agents.core.screen.return_value = footer.replace(sid, str(module.uuid.uuid4()))
-        with TestCase().assertRaises(Failed):
-            agents.codex_ready("t1", args)
-        agents.core.screen.return_value = footer
-        agents.core.checked.return_value["foreground"]["pid"] = 13
-        with TestCase().assertRaises(Failed):
-            agents.codex_ready("t1", args)
-        agents.core.checked.return_value["foreground"]["pid"] = 12
+    sid = str(module.uuid.uuid4())
+    pid = os.getpid()
+    args = ["resume", sid, "-s", "read-only"]
+    agents.process = Mock(return_value=(pid, ["codex", "--no-daemon", *args], {}))
+    labels = {"claude-tools.kind": "codex"}
+    row = dict(foreground=dict(pid=pid), labels=labels, status=dict(state="idle"))
+    agents.core.checked.return_value = row
+    with TemporaryDirectory() as folder:
+        locks = Path(folder) / "thread-writer-locks"
+        locks.mkdir()
+        with (locks / f"{sid}.lock").open("w") as first, (locks / f"{module.uuid.uuid4()}.lock").open("w") as other:
+            assert codex_thread(pid, Path(folder)) is None
+            fcntl.flock(first, fcntl.LOCK_SH)
+            assert codex_thread(pid, Path(folder)) is None
+            fcntl.flock(first, fcntl.LOCK_EX)
+            assert codex_thread(pid, Path(folder)) == sid
+            assert codex_thread(pid, locks) is None
+            fcntl.flock(other, fcntl.LOCK_EX)
+            with TestCase().assertRaisesRegex(Failed, "multiple"):
+                codex_thread(pid, Path(folder))
+            fcntl.flock(other, fcntl.LOCK_UN)
+            first_path = Path(first.name)
+            first_path.unlink()
+            first_path.touch()
+            assert codex_thread(pid, Path(folder)) is None
+
+    with patch("claude_tools.agents.codex_thread", return_value=sid) as thread:
+        with TestCase().assertRaisesRegex(Failed, "another conversation"):
+            agents.codex_ready("t1", args, "other")
+        with TestCase().assertRaisesRegex(Failed, "arguments"):
+            agents.codex_ready("t1", args[:-2], sid)
+        labels["claude-tools.kind"] = "claude"
+        with TestCase().assertRaisesRegex(Failed, "changed"):
+            agents.codex_ready("t1", args, sid)
+        labels["claude-tools.kind"] = "codex"
+        row["foreground"]["pid"] = pid + 1
+        with TestCase().assertRaisesRegex(Failed, "changed"):
+            agents.codex_ready("t1", args, sid)
+        row["foreground"]["pid"] = pid
+        thread.return_value = None
+        assert not agents.codex_ready("t1", args, sid)
         agents.core.execute.assert_not_called()
+        thread.return_value = sid
         with patch("claude_tools.agents.session_of", side_effect=[None, sid]):
-            assert agents.codex_ready("t1", args)
-        agents.core.execute.assert_called_once_with(
-            "label", "t1", "claude-tools.process=boot:12:2", f"claude-tools.session={sid}", "--json")
+            assert agents.codex_ready("t1", args, sid)
+        agents.core.execute.assert_called_once()
+        agents.process.return_value = (pid, ["codex", "--no-daemon", "-s", "read-only"], {})
+        with patch("claude_tools.agents.session_of", side_effect=[None, sid]):
+            assert agents.codex_ready("t1", ["--no-daemon", "-s", "read-only"], None)
 
 
 codex_start()

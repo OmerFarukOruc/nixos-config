@@ -44,6 +44,31 @@ def status(row: dict) -> str:
     return (row.get("status") or {}).get("state") or "unknown"
 
 
+def codex_thread(pid: int, home: Path | None = None) -> str | None:
+    # Codex takes a per-thread writer lock before the TUI accepts its first turn.
+    proc = Path(f"/proc/{pid}")
+    if home is None:
+        env = (proc / "environ").read_bytes().split(b"\0")
+        home = next((Path(os.fsdecode(v.removeprefix(b"CODEX_HOME="))) for v in env if v.startswith(b"CODEX_HOME=")),
+                    Path.home() / ".codex")
+    locks = home.resolve() / "thread-writer-locks"
+    held = set()
+    for fd in (proc / "fd").iterdir():
+        try:
+            path = fd.readlink()
+            if path.parent != locks or not re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.lock", path.name):
+                continue
+            info = (proc / "fdinfo" / fd.name).read_text()
+            if any(line.startswith("lock:") and line.split()[2:6] == ["FLOCK", "ADVISORY", "WRITE", str(pid)]
+                   for line in info.splitlines()) and fd.samefile(path):
+                held.add(path.stem)
+        except FileNotFoundError:
+            continue
+    if len(held) > 1:
+        raise CoreError("Codex holds multiple thread locks during startup")
+    return next(iter(held), None)
+
+
 def session_of(row: dict) -> str | None:
     labels = row.get("labels", {})
     pid = (row.get("foreground") or {}).get("pid")
@@ -52,7 +77,11 @@ def session_of(row: dict) -> str | None:
         try:
             child = int(tag.split(":")[1])
             if os.getpgid(child) == pid and tag == process_id(child):
-                return labels.get("claude-tools.session")
+                session = labels.get("claude-tools.session")
+                if (labels.get("claude-tools.kind") == "codex" and labels.get("claude-tools.session-hook") != tag
+                        and codex_thread(child) != session):
+                    return None
+                return session
         except (OSError, IndexError, ValueError, CoreError):
             return None
     return None

@@ -343,11 +343,12 @@ claude_in "$upane" | cut -f2 | grep -q -- --model && fail "the rotate agent has 
 echo "setup: unnamed rotate agent in $upane on $uaccount, session $usid, model from the pane shell's ANTHROPIC_MODEL, which the restarted server's shells lack"
 
 cpane=$(new_shell "$run-cx" codex --no-daemon -s read-only -a never)
+pre_sid=$(sid_of "$cpane")
 prompt_to "$cpane" "Remember the code word OTTER. Reply only OK."
 wait_ready "$cpane" 120
 check_codex_hook "$run-cx"
 csid=$(sid_of "$run-cx")
-[[ -n "$csid" && "$csid" != null ]] || fail "Core reports no session id for the codex agent"
+[[ -n "$csid" && "$csid" != null && "$csid" == "$pre_sid" ]] || fail "Core reports no session id for the codex agent"
 echo "setup: codex agent $run-cx in $cpane, session $csid"
 
 if [[ -n $oc_ready ]]; then
@@ -488,11 +489,12 @@ wait_ready "$run-cx" 180 >/dev/null
 cpid=$(proc_in "$cpane" 'codex|\.codex-wrapped')
 [[ -n "$cpid" ]] || fail "restore started no codex in $cpane"
 ccmd=$(tr '\0' ' ' <"/proc/$cpid/cmdline")
-[[ "$ccmd" == *"codex --no-daemon resume $csid -s read-only -a never -c tui.status_line=[\"thread-id\"] " ]] ||
+[[ "$ccmd" == *"codex --no-daemon resume $csid -s read-only -a never " ]] ||
   fail "restore did not start codex as resume $csid with its options and without its first prompt: $ccmd"
 prompt_to "$run-cx" "What was the code word I gave you? Reply with only the code word followed directly by the digit 7, no space."
 wait_ready "$run-cx" 120 >/dev/null
 check_codex_hook "$run-cx"
+[[ "$(sid_of "$run-cx")" == "$csid" ]] || fail "SessionStart changed the restored thread"
 hc read "$run-cx" --lines 40 | grep -qi otter7 || fail "the codex agent lost its code word after the restore"
 echo "restore: codex agent back in $cpane on session $csid"
 

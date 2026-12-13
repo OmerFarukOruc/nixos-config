@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shlex
 import signal
 import subprocess
@@ -14,7 +13,7 @@ from pathlib import Path
 
 from claude_tools.accounts import API_KEY_VAR, normalize
 from claude_tools.composer import opencode_footer_agent
-from claude_tools.core import SETTLED, Core, managed_start, process_id, session_of, shell_ready, status
+from claude_tools.core import SETTLED, Core, codex_thread, managed_start, process_id, session_of, shell_ready, status
 from claude_tools.errors import CoreError, Failed, NoProcess
 from claude_tools.settings import Settings
 from claude_tools.store import append_event
@@ -386,33 +385,30 @@ class Agents:
         raise Failed(f"the opencode TUI of {name} did not show agent {agent} in its footer within "
                      f"{OPENCODE_FOOTER_WAIT_S} s (last shown: {shown or 'none'})")
 
-    def start_codex(self, pane: str, name: str, codex_home: str, args: list[str]) -> None:
+    def start_codex(self, pane: str, name: str, codex_home: str, args: list[str], expected: str | None = None) -> None:
         env = f"export CODEX_HOME={shlex.quote(codex_home)}" if codex_home else "unset CODEX_HOME"
-        self.start_in_pane(pane, name, "codex", env, [*args, "-c", 'tui.status_line=["thread-id"]'])
+        self.start_in_pane(pane, name, "codex", env, args, expected=expected)
 
-    def codex_ready(self, pane: str, args: list[str]) -> bool:
-        # SessionStart runs on the first turn. Require the new TUI's full thread ID before sending anything.
+    def codex_ready(self, pane: str, args: list[str], expected: str | None) -> bool:
         pid, argv, _ = self.process("codex", pane)
         identity = process_id(pid)
+        sid = codex_thread(pid)
+        if not sid:
+            return False
         if argv[1:] != ["--no-daemon", *(arg for arg in args if arg != "--no-daemon")]:
             raise Failed("Unexpected Codex launch arguments")
-        lines = self.core.screen(pane).rstrip().splitlines()
-        if len(lines) < 4 or not lines[-4].startswith("› ") or lines[-3].strip() or "? for shortcuts" not in lines[-1]:
-            return False
-        sid = lines[-2].strip()
-        if not re.fullmatch("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", sid):
-            return False
-        if args[0] == "resume" and args[1] != sid:
+        if (expected is None and "resume" in args) or (expected is not None and expected != sid):
             raise Failed("Codex opened another conversation")
         row = self.core.checked(pane, pid)
         if (row["foreground"]["pid"] != pid or process_id(pid) != identity or status(row) not in SETTLED
-                or session_of(row) not in (None, sid)):
+                or row["labels"].get("claude-tools.kind") != "codex" or session_of(row) not in (None, sid)):
             raise Failed("Codex changed during startup")
         self.core.execute("label", pane, f"claude-tools.process={identity}", f"claude-tools.session={sid}", "--json")
         return session_of(self.core.checked(pane, pid)) == sid
 
     @managed_start()
-    def start_in_pane(self, pane: str, name: str, kind: str, env: str, args: list[str], rotate: bool = False) -> None:
+    def start_in_pane(self, pane: str, name: str, kind: str, env: str, args: list[str],
+                      rotate: bool = False, expected: str | None = None) -> None:
         self.wait_shell_ready(pane)
         self.core.targets.pop(pane, None)
         executable = ["claude-tools", "rotate"] if rotate else [kind]
@@ -431,13 +427,15 @@ class Agents:
                 self.core.execute("label", pane, f"claude-tools.lifetime={guard}", "--json")
                 invocation += f"; printf exited > {shlex.quote(str(marker))}"
             self.core.send(pane, invocation)
-            self.wait_agent(pane, kind, args)
+            self.wait_agent(pane, kind, args, expected)
             if owned:
                 pid, _, _ = self.process(kind, pane)
-                self.core.checked(pane, pid)
+                row = self.core.checked(pane, pid)
+                if kind == "codex" and (not session_of(row) or row["labels"]["claude-tools.process"] != process_id(pid)):
+                    raise Failed("Codex changed before launch confirmation")
                 self.core.execute("label", pane, f"claude-tools.launch-process={process_id(pid)}", "--json")
 
-    def wait_agent(self, pane: str, kind: str, args: list[str]) -> None:
+    def wait_agent(self, pane: str, kind: str, args: list[str], expected: str | None) -> None:
         deadline = time.monotonic() + READY_WAIT_S
         answered = False
         while time.monotonic() < deadline:
@@ -445,7 +443,7 @@ class Agents:
             if row.get("foreground") and row["foreground"]["pid"] != row["pid"]:
                 if status(row) in SETTLED and next(self.in_pane(KINDS[kind], pane), None):
                     if kind == "codex":
-                        if self.codex_ready(pane, args):
+                        if self.codex_ready(pane, args, expected):
                             return
                     elif kind == "opencode" or session_of(row):
                         return
@@ -489,6 +487,10 @@ def report_session(settings: Settings, kind: str, event: dict) -> bool:
                 parent = int((proc / "stat").read_text().rsplit(")", 1)[1].split()[1])
                 if parent != group or b"rotate" not in Path(f"/proc/{group}/cmdline").read_bytes().split(b"\0"):
                     return False
+            labels = row["labels"]
+            if (kind == "codex" and labels.get("claude-tools.process") == identity
+                    and labels.get("claude-tools.session-hook") != identity and labels.get("claude-tools.session") != sid):
+                return False
             core.execute("label", row["address"], f"claude-tools.process={identity}",
                          f"claude-tools.session={sid}", f"claude-tools.kind={kind}",
                          f"claude-tools.session-hook={identity}", "--json")
