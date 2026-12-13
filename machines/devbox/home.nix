@@ -134,6 +134,7 @@ in
               "!/run/nixos-upgrade-activating"
             ];
           };
+          trigger.Unit.ConditionPathExists = [ dispatch ];
           scheduled = lib.genAttrs [
             "statuslantern-audit"
             "statuslantern-nightly"
@@ -151,14 +152,14 @@ in
         in
         {
           services = scheduled // {
-            statuslantern-factory-run = guarded dispatch;
+            statuslantern-factory-run = trigger;
             statuslantern-nightly-pin-move = guarded dispatch;
           };
-          timers = scheduled // {
-            statuslantern-audit-rerun = guarded dispatch;
-            statuslantern-nightly-rerun = guarded dispatch;
+          timers = lib.mapAttrs (_: _: trigger) scheduled // {
+            statuslantern-audit-rerun = trigger;
+            statuslantern-nightly-rerun = trigger;
           };
-          paths.statuslantern-factory-run = guarded dispatch;
+          paths.statuslantern-factory-run = trigger;
         };
     }
     ../../home-manager/modules/agent-cli.nix
@@ -618,6 +619,12 @@ in
     description = "Dispatch pending Status Lantern factory events";
     script = "factory-run";
     service = {
+      # A skipped start leaves DirectoryNotEmpty true and retriggers the path.
+      ExecStartPre = pkgs.writeShellScript "wait-for-upgrade" ''
+        while [[ -e /run/nixos-upgrade-activating || -e /run/nixos-upgrade-reboot ]]; do
+          ${pkgs.coreutils}/bin/sleep 1
+        done
+      '';
       Type = "oneshot";
       TimeoutStartSec = "infinity";
     }

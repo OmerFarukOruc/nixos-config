@@ -14,9 +14,9 @@ NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 STEP_WORDS = re.compile(r"agent(?:\s|\\\n)+(?:start|stop)")
 VALUE_OPTIONS = {
     ("claude-tools", "start"): {
-        "--cwd", "--kind", "--agent", "--account", "--model", "--effort", "--permission-mode", "--brief", "--role", "--parent", "--space", "--api-key-settings",
+        "--cwd", "--kind", "--agent", "--account", "--model", "--effort", "--permission-mode", "--brief", "--role", "--parent", "--space", "--api-key-settings", "--receipt",
     },
-    ("claude-tools", "stop"): {"--wait"},
+    ("claude-tools", "stop"): {"--wait", "--task"},
 }
 WATCH = "claude-tools agent watch"
 

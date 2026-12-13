@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 
 export default {
   id: "core.opencode.root",
@@ -27,11 +27,18 @@ export default {
             id = session.parentID;
             continue;
           }
-          const result = spawnSync("@claudeTools@/bin/claude-tools", ["core-session", "opencode"], {
-            input: JSON.stringify({ session_id: id }),
-            timeout: 5000,
+          const accepted = await new Promise(resolve => {
+            const child = spawn("@claudeTools@/bin/claude-tools", ["core-session", "opencode"], {
+              stdio: ["pipe", "ignore", "ignore"],
+              timeout: 5000,
+              killSignal: "SIGKILL",
+            });
+            child.once("error", () => resolve(false));
+            child.once("close", code => resolve(code === 0));
+            child.stdin.on("error", () => resolve(false));
+            child.stdin.end(JSON.stringify({ session_id: id }));
           });
-          if (result.status === 0) reported = current;
+          if (accepted && !closed) reported = current;
           return;
         }
       } finally {

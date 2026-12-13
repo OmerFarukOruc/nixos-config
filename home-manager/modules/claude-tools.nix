@@ -25,11 +25,7 @@ in
     };
   };
   systemd.user.timers.claude-tools-limit-switch = {
-    Unit.ConditionPathExists = [
-      "!%h/.local/state/herdr-maintenance/scanner"
-      "!/run/nixos-upgrade-reboot"
-      "!/run/nixos-upgrade-activating"
-    ];
+    Unit.ConditionPathExists = [ "!%h/.local/state/herdr-maintenance/scanner" ];
     Unit.Description = "Reconcile managed Core sessions, every minute";
     Timer = {
       OnCalendar = "*:*:00";
