@@ -146,6 +146,12 @@ sid_of() {
   done
   echo "$s"
 }
+check_codex_hook() {
+  hc get --json "$1" | jq -e '.labels | .["claude-tools.session-hook"] != null and
+    .["claude-tools.session-hook"] == .["claude-tools.process"] and
+    .["claude-tools.process"] == .["claude-tools.launch-process"]' >/dev/null ||
+    fail "Codex SessionStart did not confirm the launched process"
+}
 name_of() { hc get --json "$1" | jq -r '.name'; }
 said_in() {
   local f
@@ -339,6 +345,7 @@ echo "setup: unnamed rotate agent in $upane on $uaccount, session $usid, model f
 cpane=$(new_shell "$run-cx" codex --no-daemon -s read-only -a never)
 prompt_to "$cpane" "Remember the code word OTTER. Reply only OK."
 wait_ready "$cpane" 120
+check_codex_hook "$run-cx"
 csid=$(sid_of "$run-cx")
 [[ -n "$csid" && "$csid" != null ]] || fail "Core reports no session id for the codex agent"
 echo "setup: codex agent $run-cx in $cpane, session $csid"
@@ -481,10 +488,11 @@ wait_ready "$run-cx" 180 >/dev/null
 cpid=$(proc_in "$cpane" 'codex|\.codex-wrapped')
 [[ -n "$cpid" ]] || fail "restore started no codex in $cpane"
 ccmd=$(tr '\0' ' ' <"/proc/$cpid/cmdline")
-grep -q -- "codex --no-daemon resume $csid -s read-only -a never *$" <<<"$ccmd" ||
+[[ "$ccmd" == *"codex --no-daemon resume $csid -s read-only -a never -c tui.status_line=[\"thread-id\"] " ]] ||
   fail "restore did not start codex as resume $csid with its options and without its first prompt: $ccmd"
 prompt_to "$run-cx" "What was the code word I gave you? Reply with only the code word followed directly by the digit 7, no space."
 wait_ready "$run-cx" 120 >/dev/null
+check_codex_hook "$run-cx"
 hc read "$run-cx" --lines 40 | grep -qi otter7 || fail "the codex agent lost its code word after the restore"
 echo "restore: codex agent back in $cpane on session $csid"
 

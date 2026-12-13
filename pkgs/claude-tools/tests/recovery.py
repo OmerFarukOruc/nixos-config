@@ -364,3 +364,35 @@ probe.core.agents.return_value = [row]
 probe.core.report.side_effect = Failed("unconfirmed report")
 with TestCase().assertRaisesRegex(module.RecoveryHalt, "unconfirmed report"):
     probe.admit_followup(row)
+
+
+def codex_start():
+    from claude_tools.agents import Agents
+
+    agents = Agents.__new__(Agents)
+    agents.core = Mock()
+    sid = "01234567-8901-7234-8123-123456789abc"
+    args = ["resume", sid, "-s", "read-only", "-c", 'tui.status_line=["thread-id"]']
+    agents.process = Mock(return_value=(12, ["codex", "--no-daemon", *args], {}))
+    agents.core.checked.return_value = dict(foreground=dict(pid=12), labels={}, status=dict(state="idle"))
+    footer = f"› Ask Codex to do anything\n\n  {sid}\n  ← for agents · ? for shortcuts\n"
+    with patch("claude_tools.agents.process_id", return_value="boot:12:2"):
+        for screen in ("", sid, footer + "another dialog", footer.replace(sid, sid[:-3] + "...")):
+            agents.core.screen.return_value = screen
+            assert not agents.codex_ready("t1", args)
+        agents.core.screen.return_value = footer.replace(sid, str(module.uuid.uuid4()))
+        with TestCase().assertRaises(Failed):
+            agents.codex_ready("t1", args)
+        agents.core.screen.return_value = footer
+        agents.core.checked.return_value["foreground"]["pid"] = 13
+        with TestCase().assertRaises(Failed):
+            agents.codex_ready("t1", args)
+        agents.core.checked.return_value["foreground"]["pid"] = 12
+        agents.core.execute.assert_not_called()
+        with patch("claude_tools.agents.session_of", side_effect=[None, sid]):
+            assert agents.codex_ready("t1", args)
+        agents.core.execute.assert_called_once_with(
+            "label", "t1", "claude-tools.process=boot:12:2", f"claude-tools.session={sid}", "--json")
+
+
+codex_start()

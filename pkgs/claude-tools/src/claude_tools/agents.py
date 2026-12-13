@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -387,7 +388,28 @@ class Agents:
 
     def start_codex(self, pane: str, name: str, codex_home: str, args: list[str]) -> None:
         env = f"export CODEX_HOME={shlex.quote(codex_home)}" if codex_home else "unset CODEX_HOME"
-        self.start_in_pane(pane, name, "codex", env, args)
+        self.start_in_pane(pane, name, "codex", env, [*args, "-c", 'tui.status_line=["thread-id"]'])
+
+    def codex_ready(self, pane: str, args: list[str]) -> bool:
+        # SessionStart runs on the first turn. Require the new TUI's full thread ID before sending anything.
+        pid, argv, _ = self.process("codex", pane)
+        identity = process_id(pid)
+        if argv[1:] != ["--no-daemon", *(arg for arg in args if arg != "--no-daemon")]:
+            raise Failed("Unexpected Codex launch arguments")
+        lines = self.core.screen(pane).rstrip().splitlines()
+        if len(lines) < 4 or not lines[-4].startswith("› ") or lines[-3].strip() or "? for shortcuts" not in lines[-1]:
+            return False
+        sid = lines[-2].strip()
+        if not re.fullmatch("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", sid):
+            return False
+        if args[0] == "resume" and args[1] != sid:
+            raise Failed("Codex opened another conversation")
+        row = self.core.checked(pane, pid)
+        if (row["foreground"]["pid"] != pid or process_id(pid) != identity or status(row) not in SETTLED
+                or session_of(row) not in (None, sid)):
+            raise Failed("Codex changed during startup")
+        self.core.execute("label", pane, f"claude-tools.process={identity}", f"claude-tools.session={sid}", "--json")
+        return session_of(self.core.checked(pane, pid)) == sid
 
     @managed_start()
     def start_in_pane(self, pane: str, name: str, kind: str, env: str, args: list[str], rotate: bool = False) -> None:
@@ -409,21 +431,24 @@ class Agents:
                 self.core.execute("label", pane, f"claude-tools.lifetime={guard}", "--json")
                 invocation += f"; printf exited > {shlex.quote(str(marker))}"
             self.core.send(pane, invocation)
-            self.wait_agent(pane, kind)
+            self.wait_agent(pane, kind, args)
             if owned:
                 pid, _, _ = self.process(kind, pane)
                 self.core.checked(pane, pid)
                 self.core.execute("label", pane, f"claude-tools.launch-process={process_id(pid)}", "--json")
 
-    def wait_agent(self, pane: str, kind: str) -> None:
+    def wait_agent(self, pane: str, kind: str, args: list[str]) -> None:
         deadline = time.monotonic() + READY_WAIT_S
         answered = False
         while time.monotonic() < deadline:
             row = self.core.checked(pane)
             if row.get("foreground") and row["foreground"]["pid"] != row["pid"]:
-                if (status(row) in SETTLED and next(self.in_pane(KINDS[kind], pane), None)
-                        and (kind == "opencode" or session_of(row))):
-                    return
+                if status(row) in SETTLED and next(self.in_pane(KINDS[kind], pane), None):
+                    if kind == "codex":
+                        if self.codex_ready(pane, args):
+                            return
+                    elif kind == "opencode" or session_of(row):
+                        return
                 if not answered:
                     answered = self.answer_trust(kind, pane, self.core.screen(pane))
             time.sleep(0.25)
@@ -465,7 +490,8 @@ def report_session(settings: Settings, kind: str, event: dict) -> bool:
                 if parent != group or b"rotate" not in Path(f"/proc/{group}/cmdline").read_bytes().split(b"\0"):
                     return False
             core.execute("label", row["address"], f"claude-tools.process={identity}",
-                         f"claude-tools.session={sid}", f"claude-tools.kind={kind}", "--json")
+                         f"claude-tools.session={sid}", f"claude-tools.kind={kind}",
+                         f"claude-tools.session-hook={identity}", "--json")
             live = core.live(row["address"])
             return session_of(live) == sid and live["labels"].get("claude-tools.process") == identity
         time.sleep(0.2)
