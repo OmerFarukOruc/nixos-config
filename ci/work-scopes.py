@@ -187,6 +187,49 @@ sent = json.loads(call(hc, "--json", "send", "guard", "--if", "settled", "--", "
 assert sent["started"] and Path("received").read_text() == "right\n"
 call(hc, "kill", "guard")
 
+# A reporting TUI can keep redrawing past Core's first five-second settle window.
+def slow_start(name):
+    terminal(name, "--", "bash", "-c", r"""
+      stty -echo
+      printf '\033]7501;state=idle\007'
+      while [[ ! -e "$0.go" ]]; do sleep .05; done
+      for i in {1..65}; do
+        echo drawing
+        if [[ $0 == changed && $i == 35 ]]; then
+          printf '\033]7501;state=working\007\033]7501;state=done\007'
+        elif [[ $0 == replaced && $i == 58 ]]; then
+          set -m
+          bash -c 'read -r line && echo "$line" >replaced.input'
+        elif [[ $0 == stable && $i == 45 ]]; then
+          printf '\033]7501;state=idle\007'
+        fi
+        sleep .1
+      done
+      while read -r line; do
+        echo "$line" >>"$0.input"
+        printf '\033]7501;state=working\007'
+      done
+    """, name)
+    wait(lambda: all(json.loads(call(hc, "get", name, "--json")).get(k) for k in ("foreground", "reported")))
+    Path(name + ".go").touch()
+    condition = [] if name == "plain" else ["--if", "settled"]
+    return subprocess.Popen([hc, "--json", "send", name, *condition, "--", "once"],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+draws = {name: slow_start(name) for name in ("stable", "changed", "replaced", "plain")}
+for name, sender in draws.items():
+    out, err = sender.communicate(timeout=20)
+    if name == "stable":
+        assert sender.returncode == 0 and json.loads(out)["started"], err
+        assert Path("stable.input").read_text() == "once\n"
+    else:
+        reason = "unavailable" if name == "plain" else "status_mismatch"
+        assert sender.returncode and json.loads(err)["error"]["kind"] == reason, (name, err)
+        assert not Path(name + ".input").exists()
+    call(hc, "kill", name)
+
+
 # Run real foreground jobs on two PTYs. The marker is deliberately stale on entry.
 def start_job(name, command):
     script = f'echo $$ > {root}/{name}.pid; {command}'

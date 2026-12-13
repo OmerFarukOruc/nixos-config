@@ -135,7 +135,7 @@ check_move() {
 }
 
 prompt_to() {
-  hc send "$1" "$2" --json --wait --timeout 180 | jq -e '.wait.ended and .wait.reason != "timeout" and .wait.reason != "error"' >/dev/null
+  hc send "$1" --if settled "$2" --json --wait --timeout 180 | jq -e '.wait.ended and .wait.reason != "timeout" and .wait.reason != "error"' >/dev/null
 }
 sid_of() {
   local s

@@ -220,7 +220,50 @@
      #[serde(default)]
 --- a/crates/herdr-core/src/input.rs
 +++ b/crates/herdr-core/src/input.rs
-@@ -507,8 +507,12 @@
+@@ -486,12 +486,38 @@
+         only_if: Option<&str>,
+         first_task: bool,
+     ) -> Result<Sent, RpcError> {
+-        if let Some(t) = self.lock().reg.terminals.get(&id) {
+-            t.check_program()?;
+-        }
+-        self.settle(id).await?;
++        // A reporting TUI can animate through the five-second quiet wait.
++        // Extend only guarded sends, before any paste, on the same conversation.
++        let target = |t: &Terminal| {
++            (t.holder.clone(), t.pid, t.program_started_ms, t.foreground.as_ref().map(|f| f.pid),
++             t.turn, t.status_ms, t.labels.clone())
++        };
++        let initial = {
++            let st = self.lock();
++            let t = st.reg.terminals.get(&id);
++            if let Some(t) = t {
++                t.check_program()?;
++            }
++            t.filter(|t| only_if == Some("settled") && t.reported && t.foreground.is_some()
++                && matches!(state_word(t).as_deref(), None | Some("idle" | "done"))).map(target)
++        };
++        let changed = || RpcError::new("status_mismatch", "target changed during startup", "nothing was typed");
++        let mut extended = false;
++        if let Err(error) = self.settle(id).await {
++            let Some(ref expected) = initial else { return Err(error) };
++            crate::server::check_cancelled()?;
++            self.settle(id).await?;
++            let group = self.foreground(id).await;
++            if group <= 0 || Some(group) != expected.3 {
++                return Err(changed());
++            }
++            extended = true;
++        }
+         let (status, turn, reported) = self
+             .type_in(id, quiet(), true, |st, t| {
++                if extended && initial != Some(target(t)) {
++                    return Err(changed());
++                }
+                 let word = state_word(t);
+                 if word.as_deref() == Some("blocked") && !force {
+                     return Err(RpcError::new(
+@@ -507,8 +533,12 @@
                          ),
                      ));
                  }
