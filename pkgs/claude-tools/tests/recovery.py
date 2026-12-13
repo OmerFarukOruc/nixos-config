@@ -1,9 +1,9 @@
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest import TestCase
+from unittest.mock import DEFAULT, Mock, patch
 
 from claude_tools.commands import limit_switch as module
 from claude_tools.commands.limit_switch import Switcher
@@ -373,9 +373,8 @@ with TestCase().assertRaisesRegex(module.RecoveryHalt, "unconfirmed report"):
 def assert_label_lock(state):
     import fcntl
 
-    with (state / "trial.t1.labels.lock").open() as lock:
-        with TestCase().assertRaises(BlockingIOError):
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with (state / "trial.t1.labels.lock").open() as lock, TestCase().assertRaises(BlockingIOError):
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def codex_start(state):
@@ -452,7 +451,7 @@ def codex_start(state):
 
 
 def codex_binding(state):
-    from claude_tools.agents import Agents, publish_session
+    from claude_tools.agents import Agents, label_lock, publish_session
     from claude_tools.core import session_of
     from claude_tools.errors import CoreError
     from claude_tools.store import locked
@@ -474,6 +473,15 @@ def codex_binding(state):
     args = ["--no-daemon", "-s", "read-only"]
     agents.process = Mock(return_value=(pid, ["codex", *args], {}))
 
+    def check_lookup(kind, pane):
+        assert_label_lock(state)
+        return DEFAULT
+
+    agents.process.side_effect = check_lookup
+    with TestCase().assertRaises(CoreError):
+        label_lock(core, "../t1")
+    assert label_lock(core, "t1") != label_lock(core, "t2")
+
     def apply(op, address, *flags):
         assert_label_lock(state)
         assert (op, address) == ("label", "t1")
@@ -489,12 +497,22 @@ def codex_binding(state):
         patch("claude_tools.agents.process_id", return_value=tag),
         patch("claude_tools.core.process_id", side_effect=lambda p: tag if p == pid else "boot:100:8"),
         patch("claude_tools.core.os.getpgid", return_value=pid),
-        patch("pathlib.Path.read_text", return_value="100 (shell) S 1 100 100 1 145"),
+        patch("pathlib.Path.read_text", return_value="145 (codex) S 100 145 145 1 145"),
         patch("claude_tools.agents.codex_thread", return_value="first") as writer,
         patch("claude_tools.core.codex_thread", side_effect=lambda p: writer(p)),
     ):
         core.pin(row)
+        for state_code, foreground, expected in (("Z", pid, False), ("S", 300, None)):
+            with patch("pathlib.Path.read_text", return_value=f"145 (codex) {state_code} 100 145 145 1 {foreground}"):
+                assert report("second") is expected
+        with patch("pathlib.Path.read_text", side_effect=["145 (codex) S 100 145 145 1 145",
+                                                         "145 (codex) Z 100 145 145 1 145"]):
+            assert report("second") is False
+        core.execute.assert_not_called()
         assert report("second") is None
+        labels["claude-tools.process"] = tag
+        assert report("second") is None
+        assert labels["claude-tools.process"] == "unverified"
         with TestCase().assertRaisesRegex(Failed, "changed"):
             agents.codex_ready("t1", args, None)
         assert not core.targets and session_of(row) is None
@@ -571,7 +589,8 @@ def codex_hook_conflict(state):
         patch("claude_tools.agents.os.getpgid", return_value=pid),
         patch("claude_tools.agents.os.getuid", return_value=123),
         patch("pathlib.Path.stat", return_value=SimpleNamespace(st_uid=123, st_mode=0o40700)),
-        patch("pathlib.Path.read_text", return_value="codex"),
+        patch("pathlib.Path.read_text", autospec=True, side_effect=lambda path: (
+            "codex" if path.name == "comm" else "145 (codex) S 100 145 145 1 145")),
         patch("pathlib.Path.read_bytes", return_value=b"codex\x00--no-daemon"),
         patch("claude_tools.agents.process_id", return_value=tag),
         patch("claude_tools.agents.codex_thread", return_value="first") as thread,

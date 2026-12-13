@@ -518,13 +518,26 @@ def report_session(settings: Settings, kind: str, event: dict) -> bool:
     return False
 
 
+def reporting_group(pid: int, identity: str) -> int | None:
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        if fields[0] in ("Z", "X", "x") or process_id(pid) != identity:
+            return None
+        return int(fields[5]) if fields[2] == fields[5] else 0
+    except (CoreError, OSError, ValueError, IndexError):
+        return None
+
+
 def publish_session(core: Core, terminal: str, kind: str, pid: int, identity: str, sid: str) -> bool | None:
     proc = Path(f"/proc/{pid}")
     row = next((r for r in core.records() if r["address"] == terminal), None)
     if not row or row["labels"].get("claude-tools.kind", kind) != kind:
         return False
     group = (row.get("foreground") or {}).get("pid")
-    if group and os.getpgid(pid) == group and process_id(pid) == identity:
+    owner = reporting_group(pid, identity)
+    if owner is None:
+        return False
+    if group and owner == group:
         if pid != group:
             parent = int((proc / "stat").read_text().rsplit(")", 1)[1].split()[1])
             if parent != group or b"rotate" not in Path(f"/proc/{group}/cmdline").read_bytes().split(b"\0"):
@@ -535,10 +548,7 @@ def publish_session(core: Core, terminal: str, kind: str, pid: int, identity: st
                 writer = codex_thread(pid)
             except CoreError:
                 writer = None
-            try:
-                if process_id(pid) != identity or os.getpgid(pid) != group:
-                    return False
-            except (CoreError, OSError):
+            if reporting_group(pid, identity) != group:
                 return False
             if writer != sid:
                 if (writer and labels.get("claude-tools.process") == identity
