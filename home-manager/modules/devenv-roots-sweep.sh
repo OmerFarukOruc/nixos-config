@@ -3,13 +3,18 @@
 # pin each shell and each machine plan with a symlink into /nix/store, and
 # nothing removes those links, so the daily nix-gc cannot reclaim the paths.
 #
-#   1. A machine plan under .devenv/machine-plans goes when it is older than
-#      PLAN_DAYS and a newer plan exists for each machine it holds.
+#   1. A machine plan under .devenv/machine-plans goes when it is at least
+#      PLAN_DAYS old and, for each machine it holds, a newer plan exists.
 #   2. A project whose files, git index and HEAD have not changed for IDLE_DAYS,
 #      and that no running process works in, loses its store links under
-#      .devenv and .direnv. The next shell entry evaluates again.
+#      .devenv (except .devenv/state) and .direnv. The next shell entry
+#      evaluates again, which can rebuild or download.
 #
-# Pass --dry-run to list what would go.
+# Anything the script cannot read counts as unknown, and unknown keeps the
+# project or plan: a failed check never leads to a deletion. Pass --dry-run to
+# list what would go.
+set -euo pipefail
+
 workspace=${WORKSPACE:-$HOME/Desktop/workspace}
 plan_days=${PLAN_DAYS:-7}
 idle_days=${IDLE_DAYS:-30}
@@ -19,24 +24,25 @@ dry_run=0
 [[ ${1:-} == --dry-run ]] && dry_run=1
 now=$(date +%s)
 removed_plans=0
-declare -A seen=()
 cleared_projects=0
 failed=0
+declare -A seen=()
 
 note() { printf -- '- %s\n' "$*"; }
 
-# Newest modification time of what a person or tool wrote in the project.
+# Newest modification time of what a person or tool wrote in the project. Fails
+# when a folder cannot be read, because the answer would be too old.
 last_change() {
   local dir=$1 newest t name path
   newest=$(find "$dir" \( -name .devenv -o -name .direnv -o -name .git -o -name node_modules \
     -o -name target -o -name .venv -o -name dist -o -name build -o -name __pycache__ \) -prune \
-    -o -type f -printf '%T@\n' 2>/dev/null | sort -n | tail -n 1 || true)
+    -o -type f -printf '%T@\n' | sort -n | tail -n 1) || return 1
   newest=${newest%.*}
   newest=${newest:-0}
   for name in index HEAD; do
-    if path=$(git -C "$dir" rev-parse --path-format=absolute --git-path "$name" 2>/dev/null) &&
-      t=$(stat -c %Y "$path" 2>/dev/null) && ((t > newest)); then
-      newest=$t
+    if path=$(git -C "$dir" rev-parse --path-format=absolute --git-path "$name" 2>/dev/null); then
+      t=$(stat -c %Y "$path") || return 1
+      if ((t > newest)); then newest=$t; fi
     fi
   done
   echo "$newest"
@@ -53,32 +59,65 @@ has_process() {
   return 1
 }
 
+# The folders of a project that hold store links: real folders only, so a
+# symlinked .devenv is never followed.
+link_folders() {
+  local folder
+  for folder in .devenv .direnv; do
+    if [[ -d $1/$folder && ! -L $1/$folder ]]; then echo "$folder"; fi
+  done
+}
+
+# Store links of a project, NUL-separated and relative to it, or removed with
+# `remove`; paths are literal because find runs inside the project.
+store_links() {
+  local project=$1 action=$2 folders
+  mapfile -t folders < <(link_folders "$project")
+  ((${#folders[@]})) || return 0
+  cd "$project"
+  if [[ $action == remove ]]; then
+    find "${folders[@]}" -path .devenv/state -prune -o -type l -lname '/nix/store/*' -exec rm -f -- {} +
+  else
+    find "${folders[@]}" -path .devenv/state -prune -o -type l -lname '/nix/store/*' -print0
+  fi
+}
+
+# The machines of a plan: its *-N-system symlinks, without the -system suffix.
+plan_machines() {
+  local entry machine
+  for entry in "$1"/*-system; do
+    [[ -L $entry ]] || continue
+    machine=${entry##*/}
+    machine=${machine%-system}
+    if [[ -n $machine ]]; then echo "$machine"; fi
+  done
+}
+
 sweep_plans() {
-  local plans=$1 plan machine entry mtime
+  local plans=$1 plan machine mtime keep
   local -A newest=()
-  local -A newest_time=()
   for plan in "$plans"/plan-*/; do
     plan=${plan%/}
     [[ -d $plan && ! -L $plan ]] || continue
-    mtime=$(stat -c %Y "$plan")
-    for entry in "$plan"/*-system; do
-      [[ -e $entry || -L $entry ]] || continue
-      machine=${entry##*/}
-      machine=${machine%-system}
-      if ((mtime > ${newest_time[$machine]:-0})); then
-        newest[$machine]=$plan
-        newest_time[$machine]=$mtime
-      fi
-    done
+    mtime=$(stat -c %Y "$plan") || return 1
+    while IFS= read -r machine; do
+      if ((mtime > ${newest[$machine]:-0})); then newest[$machine]=$mtime; fi
+    done < <(plan_machines "$plan")
   done
   for plan in "$plans"/plan-*/; do
     plan=${plan%/}
     [[ -d $plan && ! -L $plan ]] || continue
-    mtime=$(stat -c %Y "$plan")
+    mtime=$(stat -c %Y "$plan") || return 1
     ((now - mtime >= plan_days * 86400)) || continue
-    for machine in "${!newest[@]}"; do
-      [[ ${newest[$machine]} == "$plan" ]] && continue 2
-    done
+    keep=1
+    while IFS= read -r machine; do
+      keep=0
+      if ((mtime >= newest[$machine])); then
+        keep=1
+        break
+      fi
+    done < <(plan_machines "$plan")
+    if ((keep)); then continue; fi
     if ((dry_run)); then
       note "would remove machine plan ${plan#"$workspace"/} ($(((now - mtime) / 86400)) days old)"
     else
@@ -90,52 +129,65 @@ sweep_plans() {
 }
 
 sweep_project() {
-  local project=$1 changed links
-  changed=$(last_change "$project")
-  if ((now - changed < idle_days * 86400)); then
-    return 0
+  local project=$1 changed links label=${1#"$workspace"/}
+  if ! changed=$(last_change "$project"); then
+    note "kept $label: some of its files could not be read"
+    return 1
   fi
+  if ((now - changed < idle_days * 86400)); then return 0; fi
   if has_process "$project"; then
-    note "kept ${project#"$workspace"/}: a running process works there"
+    note "kept $label: a running process works there"
     return 0
   fi
-  links=$(find "$project/.devenv" "$project/.direnv" -path "$project/.devenv/state" -prune \
-    -o -type l -lname '/nix/store/*' -print 2>/dev/null | wc -l || true)
+  if ! links=$(store_links "$project" list | tr -cd '\0' | wc -c); then
+    note "kept $label: its store links could not be listed"
+    return 1
+  fi
   ((links > 0)) || return 0
   if ((dry_run)); then
-    note "would clear $links store links in ${project#"$workspace"/} (no change for $(((now - changed) / 86400)) days)"
+    note "would clear $links store links in $label (no change for $(((now - changed) / 86400)) days)"
   else
-    find "$project/.devenv" "$project/.direnv" -path "$project/.devenv/state" -prune \
-      -o -type l -lname '/nix/store/*' -exec rm -f -- {} + 2>/dev/null || true
-    note "cleared $links store links in ${project#"$workspace"/} (no change for $(((now - changed) / 86400)) days)"
+    if ! store_links "$project" remove; then
+      note "could not remove every store link in $label"
+      return 1
+    fi
+    note "cleared $links store links in $label (no change for $(((now - changed) / 86400)) days)"
   fi
   cleared_projects=$((cleared_projects + 1))
 }
 
 [[ -d $workspace ]] || exit 0
 mkdir -p "$report_dir"
-printf '# devenv roots sweep on %s at %s%s\n\n' "$(uname -n)" "$(date -u +%FT%TZ)" \
-  "$( ((dry_run)) && echo ' (dry run)')" >"$draft"
+found=$(mktemp)
+trap 'rm -f -- "$found"' EXIT
+suffix=''
+((dry_run)) && suffix=' (dry run)'
+printf '# devenv roots sweep on %s at %s%s\n\n' "$(uname -n)" "$(date -u +%FT%TZ)" "$suffix" >"$draft"
 
 {
+  if ! find "$workspace" -maxdepth 7 \( -name .git -o -name node_modules \) -prune \
+    -o \( -type d -path '*/.devenv/machine-plans' -print0 -prune \) >"$found"; then
+    failed=1
+    note "some folders under the workspace could not be read, so the sweep may have missed plans"
+  fi
   while IFS= read -r -d '' plans; do
     sweep_plans "$plans" || {
       failed=1
       note "sweep failed in ${plans#"$workspace"/}"
     }
-  done < <(find "$workspace" -maxdepth 7 \( -name .git -o -name node_modules \) -prune \
-    -o -type d -path '*/.devenv/machine-plans' -print0)
+  done <"$found"
 
+  if ! find "$workspace" -maxdepth 7 \( -name .git -o -name node_modules \) -prune \
+    -o \( -type d \( -name .devenv -o -name .direnv \) -print0 -prune \) >"$found"; then
+    failed=1
+    note "some folders under the workspace could not be read, so the sweep may have missed projects"
+  fi
   while IFS= read -r -d '' dir; do
     project=${dir%/*}
-    [[ -z ${seen[$project]:-} ]] || continue
+    if [[ -n ${seen[$project]:-} ]]; then continue; fi
     seen[$project]=1
-    sweep_project "$project" || {
-      failed=1
-      note "sweep failed in ${project#"$workspace"/}"
-    }
-  done < <(find "$workspace" -maxdepth 7 \( -name .git -o -name node_modules \) -prune \
-    -o -type d \( -name .devenv -o -name .direnv \) -print0 | sort -z)
+    sweep_project "$project" || failed=1
+  done <"$found"
 
   printf '\n%s machine plans and %s projects %s.\n' "$removed_plans" "$cleared_projects" \
     "$( ((dry_run)) && echo 'would change' || echo 'changed')"
@@ -144,6 +196,6 @@ printf '# devenv roots sweep on %s at %s%s\n\n' "$(uname -n)" "$(date -u +%FT%TZ
 mv "$draft" "$report_dir/report.md"
 cat "$report_dir/report.md"
 if ((failed)); then
-  echo "devenv roots sweep failed, see the report" >&2
+  echo "devenv roots sweep could not check everything, see the report" >&2
   exit 1
 fi

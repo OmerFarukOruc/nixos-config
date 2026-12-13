@@ -296,7 +296,9 @@ days old and not the newest plan of any machine it holds. It also removes the
 store links under `.devenv` and `.direnv` (not `.devenv/state`) of a project
 whose files, git index and `HEAD` have not changed for 30 days and in which no
 process of omer runs; the next `direnv` or `devenv` entry evaluates the shell
-again, which can rebuild or download packages. The report is
+again, which can rebuild or download packages. A project that is only entered, with
+no file change, looks idle after 30 days. A folder the sweep cannot read counts as
+active, and the run fails so the marker shows it. The report is
 `/tmp/agents/devenv-roots-sweep/report.md`; `devenv-roots-sweep --dry-run`
 lists what a run would do, and `bash scripts/test-devenv-roots-sweep.sh` runs
 it on a throwaway workspace. A failed run leaves the same failure marker as

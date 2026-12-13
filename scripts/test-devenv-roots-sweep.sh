@@ -3,7 +3,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")/../home-manager/modules" && pwd)
 root=$(mktemp -d)
-trap 'rm -rf -- "$root"' EXIT
+trap 'chmod -R u+rwx -- "$root" 2>/dev/null; rm -rf -- "$root"' EXIT
 export WORKSPACE=$root/workspace REPORT_DIR=$root/report
 mkdir -p "$WORKSPACE"
 
@@ -36,6 +36,7 @@ git -C "$WORKSPACE/indexed" init -q
 touch "$WORKSPACE/indexed/.git/index"
 mkdir -p "$WORKSPACE/worktrees/repo/branch-a"
 project worktrees/repo/branch-a "$old"
+project 'odd [1] name' "$old"
 
 # Machine plans: an old plan that a newer plan of the same machine replaces, the
 # newest of two old plans, an old plan that is the only one for its machine, and
@@ -71,6 +72,8 @@ check 'active project keeps its links' test -L "$WORKSPACE/active/.devenv/gc/she
 check 'a project with a running process keeps its links' test -L "$WORKSPACE/busy/.devenv/gc/shell"
 check 'a recent git index keeps the links' test -L "$WORKSPACE/indexed/.devenv/gc/shell"
 check 'a worktree is swept like a project' test ! -L "$WORKSPACE/worktrees/repo/branch-a/.devenv/gc/shell"
+check 'a project name with spaces and glob characters is swept' test ! -L "$WORKSPACE/odd [1] name/.devenv/gc/shell"
+check 'its .devenv/state stays whatever the name' test -L "$WORKSPACE/odd [1] name/.devenv/state/linked"
 check 'an old plan with a newer plan for the machine goes' test ! -d "$plans/plan-ci-oldest"
 check 'the newer of two old plans stays' test -d "$plans/plan-obs-newer"
 check 'the older of two old plans goes' test ! -d "$plans/plan-obs-older"
@@ -83,5 +86,37 @@ wait "$busy_pid"
 check 'a project is swept once its process has ended' test ! -L "$WORKSPACE/busy/.devenv/gc/shell"
 "$here/devenv-roots-sweep.sh" >"$root/third.out"
 check 'a run with nothing left to do changes nothing' grep -q '^0 machine plans and 0 projects changed' "$root/third.out"
+
+# Scenario 2: inputs that must never lead to a deletion.
+export WORKSPACE=$root/workspace2
+mkdir -p "$WORKSPACE"
+project locked "$old"
+mkdir "$WORKSPACE/locked/src/private"
+echo x >"$WORKSPACE/locked/src/private/file"
+chmod 000 "$WORKSPACE/locked/src/private"
+project linked "$old"
+mv "$WORKSPACE/linked/.devenv" "$root/elsewhere"
+ln -s "$root/elsewhere" "$WORKSPACE/linked/.devenv"
+project proj '1 day ago'
+plans=$WORKSPACE/proj/.devenv/machine-plans
+plan plan-valid-old '30 days ago' ci
+plan plan-fake-new '10 days ago'
+touch "$plans/plan-fake-new/ci-1-system"
+mkdir "$plans/plan-dash"
+echo '{}' >"$plans/plan-dash/plan.json"
+ln -s /nix/store/dash "$plans/plan-dash/-system"
+touch -d '30 days ago' "$plans/plan-dash"
+plan plan-tie-a '20 days ago' obs
+plan plan-tie-b '20 days ago' obs
+
+rc=0
+"$here/devenv-roots-sweep.sh" >"$root/second.out" 2>"$root/second.err" || rc=$?
+check 'an unreadable folder fails the run' test "$rc" -eq 1
+check 'a project with an unreadable folder keeps its links' test -L "$WORKSPACE/locked/.devenv/gc/shell"
+check 'a symlinked .devenv is not followed' test -L "$root/elsewhere/gc/shell"
+check 'a plan with no machine symlink stays' test -d "$plans/plan-fake-new"
+check 'a regular file does not replace the only plan of a machine' test -d "$plans/plan-valid-old"
+check 'a plan named only -system stays and does not crash the run' test -d "$plans/plan-dash"
+check 'plans that tie for newest both stay' test -d "$plans/plan-tie-a" -a -d "$plans/plan-tie-b"
 
 exit "$fail"
