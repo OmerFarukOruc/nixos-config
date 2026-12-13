@@ -27,6 +27,7 @@ in
 
   home-manager.users.${user}.imports = [
     ../home-manager/modules/agents.nix
+    ../home-manager/modules/codex-roles.nix
     ../home-manager/modules/linear-coding-worker.nix
   ];
 }
