@@ -409,6 +409,8 @@ class Agents:
         current = self.core.checked(pane, pid)
         if current["labels"].get("claude-tools.process") != identity or session_of(current) != sid:
             raise Failed("Codex changed before launch confirmation")
+        if status(current) not in SETTLED:
+            return False
         self.core.bind_agent(current, pid)
         return True
 
@@ -495,13 +497,16 @@ def report_session(settings: Settings, kind: str, event: dict) -> bool:
                     return False
             labels = row["labels"]
             if kind == "codex":
-                bound = labels.get("claude-tools.process") == identity
-                first = bound and labels.get("claude-tools.session-hook") != identity
-                if codex_thread(pid) != sid or (first and labels.get("claude-tools.session") != sid):
-                    if bound:
+                try:
+                    locked = codex_thread(pid)
+                except CoreError:
+                    locked = None
+                if locked != sid:
+                    if labels.get("claude-tools.process") == identity:
                         core.execute("label", row["address"], "claude-tools.process=unverified",
                                      "claude-tools.session-hook=unverified", "--json")
-                    return False
+                    time.sleep(0.2)
+                    continue
             core.execute("label", row["address"], f"claude-tools.process={identity}",
                          f"claude-tools.session={sid}", f"claude-tools.kind={kind}",
                          f"claude-tools.session-hook={identity}", "--json")

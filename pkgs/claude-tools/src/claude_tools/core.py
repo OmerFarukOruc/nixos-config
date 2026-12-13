@@ -255,7 +255,7 @@ class Core:
                 raise CoreError("No verified launch for the foreground process")
         elif not session or labels.get("claude-tools.process") != process_id(pid):
             raise CoreError("No verified conversation for the foreground process")
-        self.targets[address] = (process_id(pid), session, row["labels"]["claude-tools.kind"])
+        self.targets.setdefault(address, (process_id(pid), session, labels["claude-tools.kind"]))
         return session_of(self.checked(address, pid))
 
     def checked(self, address: str, foreground: int | None = None) -> dict:

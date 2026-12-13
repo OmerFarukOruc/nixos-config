@@ -102,6 +102,8 @@ with patch("claude_tools.core.process_id", side_effect=lambda pid: f"boot:{pid}:
     labels.update({"claude-tools.process": "boot:12:2", "claude-tools.session": "first"})
     core.checked("t3", 12)
     labels["claude-tools.session"] = "second"
+    with TestCase().assertRaisesRegex(Failed, "conversation changed"):
+        core.bind_agent(shell, 12)
     try:
         core.checked("t3", 12)
     except Failed as exc:
@@ -438,10 +440,14 @@ def codex_start():
         labels["claude-tools.process"] = identity
         with patch("claude_tools.agents.session_of", side_effect=[None, sid]):
             assert agents.codex_ready("t1", args, sid)
+        agents.core.bind_agent.assert_called_once_with(row, pid)
         agents.core.execute.assert_called_once_with(
             "label", "t1", f"claude-tools.process={identity}", f"claude-tools.session={sid}", "--json")
         with TestCase().assertRaisesRegex(Failed, "another conversation"):
             agents.codex_ready("t1", args, None)
+        with patch("claude_tools.agents.session_of", side_effect=[None, "changed"]):
+            with TestCase().assertRaisesRegex(Failed, "launch confirmation"):
+                agents.codex_ready("t1", args, sid)
         agents.process.return_value = (pid, ["codex", "--no-daemon", "-s", "read-only"], {})
         with patch("claude_tools.agents.session_of", side_effect=[None, sid]):
             assert agents.codex_ready("t1", ["--no-daemon", "-s", "read-only"], None)
@@ -471,12 +477,16 @@ def codex_hook_conflict():
         patch("claude_tools.agents.process_id", return_value=tag),
         patch("claude_tools.agents.codex_thread", return_value="first") as thread,
     ):
-        for locked in ("first", "second"):
-            thread.return_value = locked
-            core.execute.reset_mock()
+        with patch("claude_tools.agents.time.monotonic", side_effect=[0, 1, 5]), patch("claude_tools.agents.time.sleep"):
             assert not report_session(settings, "codex", {"session_id": "second"})
-            core.execute.assert_called_once_with(
-                "label", "t1", "claude-tools.process=unverified", "claude-tools.session-hook=unverified", "--json")
+        core.execute.assert_called_once_with(
+            "label", "t1", "claude-tools.process=unverified", "claude-tools.session-hook=unverified", "--json")
+        thread.side_effect = [None, "second"]
+        core.live.return_value = row
+        with patch("claude_tools.agents.session_of", return_value="second"), patch("claude_tools.agents.time.sleep"):
+            assert report_session(settings, "codex", {"session_id": "second"})
+        core.execute.assert_called_with("label", "t1", f"claude-tools.process={tag}", "claude-tools.session=second",
+                                        "claude-tools.kind=codex", f"claude-tools.session-hook={tag}", "--json")
 
 
 codex_hook_conflict()
