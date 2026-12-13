@@ -42,20 +42,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.ref_name }}
         run: |
-          runs=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/validate.yml/runs" \
-            -f branch="$BRANCH" -f status=success -F per_page=100) || {
-            echo "::warning::The list of earlier runs is unavailable, so this run validates in full."
-            runs='{"workflow_runs":[]}'
+          # Successful runs of this branch that scripts/upgrade-condition.sh would accept.
+          successes() {
+            local runs
+            runs=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/validate.yml/runs" \
+              -f branch="$BRANCH" -f status=success -F per_page=100 "$@") || return 1
+            jq -c --arg branch "$BRANCH" '[.workflow_runs[] | select(
+              .head_branch == $branch and .conclusion == "success" and
+              .path == ".github/workflows/validate.yml" and
+              (.event == "push" or .event == "workflow_run" or .event == "workflow_dispatch"))]' <<<"$runs"
           }
-          successes=$(jq -c --arg branch "$BRANCH" '[.workflow_runs[] | select(
-            .head_branch == $branch and .conclusion == "success" and
-            .path == ".github/workflows/validate.yml" and
-            (.event == "push" or .event == "workflow_run" or .event == "workflow_dispatch"))]' <<<"$runs")
           validated=false vm=true base=
-          if jq -e --arg sha "$GITHUB_SHA" 'any(.[]; .head_sha == $sha)' <<<"$successes" >/dev/null; then
-            validated=true vm=false
+          if exact=$(successes -f head_sha="$GITHUB_SHA"); then
+            if [[ $(jq length <<<"$exact") -gt 0 ]]; then validated=true vm=false; fi
           else
-            base=$(jq -r '.[0].head_sha // empty' <<<"$successes")
+            echo "::warning::The list of runs for this commit is unavailable, so this run validates in full."
+          fi
+          if [[ $validated == false ]]; then
+            recent=$(successes) || recent='[]'
+            base=$(jq -r '.[0].head_sha // empty' <<<"$recent")
             mapfile -t paths < <(grep -vE '^(#|$)' ci/lifecycle-paths.txt)
             if [[ -n $base ]] && git fetch --quiet --no-tags --depth=1 origin "$base"; then
               rc=0

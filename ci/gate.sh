@@ -4,7 +4,8 @@
 # ci/private-scan.sh on them unless --no-private-scan is given, and ci/agents-checks.sh on the agents/ paths they
 # touch. Unless every path they touch is under agents/, named by no .nix file, and neither inside a skill folder nor a
 # Codex agent file that only one of the two revisions holds (home-manager/modules/agent-skills lists agents/skills and
-# home-manager/modules/agents.nix lists agents/codex/agents at evaluation), it then runs ci/checks.sh.
+# home-manager/modules/agents.nix lists agents/codex/agents at evaluation), it then runs ci/checks.sh. Before that it
+# runs the deploy-script VM test and the script tests whose paths changed, or all of them when no merge base exists.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -60,17 +61,24 @@ if ((${#agents[@]})); then
   fi
 fi
 
+# changed PATHSPEC...: whether the pushed commits touch a path. Without a merge
+# base, as in the fresh copy that scripts/check.sh makes, nothing shows what
+# changed, so every path counts as changed.
+changed() {
+  [[ -z $base ]] || ! git diff --quiet "$base" "$head" -- "$@"
+}
+
 # The local pre-push gate exercises changed deploy paths. The dependency
 # updater uses --no-private-scan and does not run the KVM test on its runner;
 # the validate workflow runs it on GitHub after the push.
 mapfile -t lifecycle < <(grep -vE '^(#|$)' ci/lifecycle-paths.txt)
-if $scan && [[ -n $base ]] && ! git diff --quiet "$base" "$head" -- "${lifecycle[@]}"; then
+if $scan && changed "${lifecycle[@]}"; then
   scripts/build.sh .#checks.x86_64-linux.deploy-script
   bash scripts/test-install-report.sh
   bash scripts/test-upgrade-policy.sh
 fi
 
-if [[ -n $base ]] && ! git diff --quiet "$base" "$head" -- machines/devbox/update-fixer.sh scripts/test-update-fixer.sh; then
+if changed machines/devbox/update-fixer.sh scripts/test-update-fixer.sh; then
   bash scripts/test-update-fixer.sh
 fi
 

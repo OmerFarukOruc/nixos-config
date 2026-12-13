@@ -26,11 +26,12 @@ before it exits (`maintenance.autoDetach=false`), because a detached
 maintenance process outlives the check and systemd logs it as a left-over
 process when the next step starts. The timer waits for a successful `validate.yml` run on
 the exact SHA. The host caches the last validated SHA in `eligible`. The
-workflow checks pushes, and checks the default branch after the update
+workflow checks the tip of each push, and checks the default branch after the update
 workflow because a push with its repository token does not start push jobs.
 A run for a SHA that already has a successful run ends without repeating the
-checks and counts as a successful run itself; a failed or cancelled run never
-counts, so the next run for that SHA validates in full.
+checks and counts as a successful run itself. A run for a SHA with no successful
+run validates in full, also after an earlier run of that SHA failed or was
+cancelled.
 This gate trusts the repository workflow and anyone who can edit it.
 
 `scripts/upgrade-lifecycle.sh` builds that pinned revision. It shares

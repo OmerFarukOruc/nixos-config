@@ -52,9 +52,10 @@ This guide uses these terms:
 
 A change reaches `main` only through the git hooks of `devenv.nix`, which
 direnv installs when it loads the devenv shell. GitHub does not block a push.
-The `validate` workflow (`.github/workflows/validate.yml`) then checks the
-pushed commit on a runner, and each host installs `main` only after a successful
-run on that exact commit ([Updater](workstations.md#updater)).
+The `validate` workflow (`.github/workflows/validate.yml`) then checks the tip
+of the push on a runner; the other commits of a multi-commit push get no run of
+their own. A host's hourly install of `main` waits for a successful run on that
+exact commit, and a manual `upgrade` does not wait ([Updater](workstations.md#updater)).
 
 | Hook | Runs | Took |
 | --- | --- | --- |
@@ -75,7 +76,9 @@ The `validate` workflow runs `ci/checks.sh`, `scripts/test-install-report.sh`,
 `deploy-script` VM test when the commit changes a path listed in
 `ci/lifecycle-paths.txt` ([Test deploy.sh in a VM](#test-deploysh-in-a-vm)). A
 run for a commit that already has a successful `validate` run, which a push
-followed by the `update` workflow's run produces, ends after a lookup of that run.
+followed by the `update` workflow's run produces, ends after a lookup of that
+run. A run for a commit without one validates in full, also when an earlier run
+of that commit failed or was cancelled.
 
 The hooks check the working tree. prek sets unstaged edits aside while a hook
 runs only when something is staged, and then the hooks check the staged tree.
@@ -691,7 +694,8 @@ scripts/build.sh .#checks.x86_64-linux.deploy-script
 ```
 
 `ci/gate.sh` runs it before a push that changes a path in
-`ci/lifecycle-paths.txt`, and the `validate` workflow runs it on GitHub for a
+`ci/lifecycle-paths.txt` or has no merge base to compare with, as in the copy
+that `scripts/check.sh` makes, and the `validate` workflow runs it on GitHub for a
 commit that changes one since the newest successful `validate` run of the same
 branch. It also runs when no such run exists, when the compared commit cannot
 be fetched, or when the list of earlier runs is unavailable. Standard hosted

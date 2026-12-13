@@ -1,5 +1,8 @@
 # Git pathspecs, one per line, of the files whose change needs the deploy-script VM test:
 # ci/gate.sh runs it before a push, and the validate workflow runs it on GitHub.
+# The workflow and this list are named so that a change to how the test is chosen runs it too.
+.github/workflows/validate.yml
+ci/lifecycle-paths.txt
 deploy.sh
 ci/deploy-script.nix
 ci/deploy-script/
@@ -7,6 +10,7 @@ nixosModules/auto-upgrade.nix
 nixosModules/deploy-host.nix
 nixosModules/upgrade-program.nix
 nixosModules/upgrade.nix
+scripts/core-work.py
 scripts/lib/deploy-target.sh
 scripts/lib/running-revision.sh
 scripts/upgrade-*.sh

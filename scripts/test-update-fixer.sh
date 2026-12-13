@@ -9,6 +9,8 @@ script=$(realpath "${1:-machines/devbox/update-fixer.sh}")
 briefs=$root/machines/devbox/update-fixer-briefs
 top=$(mktemp -d)
 trap 'rm -rf -- "$top"' EXIT
+# A git hook exports the caller's repository into the fixtures.
+unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 real_git=$(command -v git)
