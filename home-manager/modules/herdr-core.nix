@@ -28,10 +28,13 @@ let
       '';
 in
 {
+  home.activation.checkCoreUpgrade = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
+    run ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version} --check
+  '';
   home.activation.coreSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     run ${settings} "${config.xdg.configHome}/herdr-core/config.toml"
   '';
-  home.activation.reconcileCore = lib.hm.dag.entryAfter [ "coreSettings" ] ''
+  home.activation.reconcileCore = lib.hm.dag.entryBetween [ "reloadSystemd" ] [ "coreSettings" ] ''
     run ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version}
   '';
   systemd.user.services.herdr-core = {

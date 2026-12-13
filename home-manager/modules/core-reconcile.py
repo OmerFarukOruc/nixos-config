@@ -55,7 +55,7 @@ def selector(folder):
     return name
 
 
-def reconcile(folder, binary, target):
+def reconcile(folder, binary, target, check):
     name = selector(folder)
     path = folder.parent / "herdr-core" / (name + ".sock")
     if path.is_symlink() or not path.is_socket():
@@ -78,15 +78,22 @@ def reconcile(folder, binary, target):
         with conn.makefile("rb") as reader:
             hello = request(conn, reader, "hello")
             running_version = version(hello["version"])
-            if running_version > target:
-                raise Deferred("newer Core version")
             rows = request(conn, reader, "terminal.list")["terminals"]
             before = programs(rows)
-            if running_version == target and before:
-                raise Deferred("drain terminals before changing builds")
-            if any((r.get("status") or {}).get("state") in
-                   ("working", "blocked") for r in rows):
-                raise Deferred("active work")
+            active = any(
+                (r.get("status") or {}).get("state") in ("working", "blocked")
+                for r in rows if r["state"] != "finished" and
+                "/" not in r["address"]
+            )
+            if running_version > target or (
+                running_version == target and before
+            ) or active:
+                reason = "drain the managed session before changing builds"
+                if check:
+                    raise RuntimeError(f"{folder.name}: {reason}")
+                raise Deferred(reason)
+            if check:
+                return
             try:
                 if not request(conn, reader, "server.restart")["stopped"]:
                     raise RuntimeError("restart declined")
@@ -96,11 +103,12 @@ def reconcile(folder, binary, target):
                 raise RuntimeError("Cannot verify restart") from exc
     env = {k: v for k, v in os.environ.items() if not k.startswith("HC_")}
     env["HC_SESSION"] = name
-    subprocess.run(
-        [binary, "ls", "--json"], env=env, check=True, timeout=60,
-        capture_output=True
-    )
+    env["XDG_RUNTIME_DIR"] = str(folder.parent)
     try:
+        subprocess.run(
+            [binary, "ls", "--json"], env=env, check=True, timeout=60,
+            capture_output=True
+        )
         with socket.socket(socket.AF_UNIX) as updated:
             updated.settimeout(30)
             updated.connect(str(path))
@@ -132,9 +140,10 @@ def main():
         return
     binary = Path(sys.argv[1])
     target = version(sys.argv[2])
+    check = sys.argv[3:] == ["--check"]
     for folder in runtime.glob("hc-serve-????????"):
         try:
-            reconcile(folder, binary, target)
+            reconcile(folder, binary, target, check)
         except Deferred as exc:
             print(f"{folder.name}: skipped, {exc}", file=sys.stderr)
         except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:

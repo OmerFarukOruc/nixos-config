@@ -65,7 +65,7 @@ def inspect():
     servers = set()
     holders = set()
     parents = {}
-    terminal_groups = set()
+    terminal_groups = {}
     if base.exists():
         for path in base.iterdir():
             if re.fullmatch(r".+\.holder\.[0-9a-f]{8}\.sock", path.name):
@@ -81,7 +81,7 @@ def inspect():
                         group = Path(f"/proc/{pid}/cgroup").read_text().strip()
                         if "/session-terminals.slice/" not in group:
                             print("unchecked: Core terminal outside its scope")
-                        terminal_groups.add(group)
+                        terminal_groups[group] = pid
     for proc in Path("/proc").iterdir():
         if not proc.name.isdecimal():
             continue
@@ -93,11 +93,11 @@ def inspect():
                 print("active job scope")
                 return
             if ("/session-terminals.slice/" in group and
-                    group not in terminal_groups):
+                    terminal_groups.get(group) != int(proc.name)):
                 print("unchecked: terminal scope with surviving workers")
                 return
             comm = (proc / "comm").read_text().strip()
-            if comm != "herdr-core":
+            if comm not in ("herdr-core", "hc"):
                 continue
             args = (proc / "cmdline").read_bytes().split(b"\0")
             if args[1] == b"serve" and int(proc.name) not in servers:

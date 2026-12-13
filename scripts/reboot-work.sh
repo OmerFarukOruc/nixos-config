@@ -3,7 +3,7 @@ set -euo pipefail
 
 activating_units() {
   local out
-  out=$(timeout 10 systemctl --user -M "$1@" list-units --type=service --state=activating --no-legend --plain 2>/dev/null) || return
+  out=$(timeout 10 systemctl --user -M "$1@" list-units --type=service --state=activating,deactivating,reloading --no-legend --plain 2>/dev/null) || return
   awk 'NF && $4 != "auto-restart" {print $1}' <<<"$out" | sort
 }
 
@@ -15,16 +15,24 @@ running_work() {
   fi
   timeout 15 runuser -u "$user" -- env -i HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" \
     "${CORE_WORK:?}" || echo "unchecked: Core activity probe failed"
-  if ! out=$(timeout 10 systemctl --user -M sl-factory@ list-units --type=scope --state=active,activating --plain --no-legend 'factory-*.scope'); then
+  if ! out=$(timeout 10 systemctl --user -M sl-factory@ list-units --type=scope --state=active,activating,deactivating --plain --no-legend 'factory-*.scope'); then
     echo "unchecked: factory scopes"
   elif [[ -n $out ]]; then
     echo "active factory scopes"
   fi
-  if ! out=$(timeout 10 systemctl --user -M "$user@" list-jobs --no-legend --plain); then
-    echo "unchecked: user jobs"
-  elif [[ -n $out ]]; then
-    echo "pending user jobs"
-  fi
+  local account
+  for account in "$user" sl-factory; do
+    if ! out=$(timeout 10 systemctl --user -M "$account@" list-jobs --no-legend --plain); then
+      echo "unchecked: user jobs for $account"
+    elif [[ -n $out ]]; then
+      echo "pending user jobs for $account"
+    fi
+    if out=$(activating_units "$account"); then
+      awk 'NF {print "user unit " $1 " is running"}' <<<"$out"
+    else
+      echo "unchecked: user units for $account"
+    fi
+  done
   if ! out=$(ps -u "$uid" -o pid=,comm= | awk '$2 ~ /^\.?((claude|codex|opencode)(-wrapped|2-wrap)?|opencode-wrappe?)$/'); then
     echo "unchecked: agent process list"
     return
@@ -39,11 +47,6 @@ running_work() {
     fi
     ((shells == 0)) || echo "$comm pid $pid runs $shells shell commands"
   done <<<"$out"
-  if out=$(activating_units "$user"); then
-    awk 'NF {print "user unit " $1 " is running"}' <<<"$out"
-  else
-    echo "unchecked: user units, because the user manager of $user did not answer"
-  fi
   if out=$(timeout 10 busctl --json=short call org.freedesktop.login1 /org/freedesktop/login1 \
     org.freedesktop.login1.Manager ListInhibitors 2>/dev/null); then
     jq -r '.data[0][] | select((.[0] | split(":") | index("shutdown")) and (.[3] | startswith("block")))

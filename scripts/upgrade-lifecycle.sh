@@ -34,6 +34,14 @@ session() {
   runuser -u "${SESSION_USER:?}" -- "$BASH" -c "$(declare -f "$fn"); $fn \"\$@\"" session "$@"
 }
 
+render_present() {
+  local device
+  for device in /dev/dri/renderD*; do
+    [[ -e $device ]] && return 0
+  done
+  return 1
+}
+
 probe() {
   local unit
   local -a units
@@ -53,7 +61,7 @@ probe() {
     collector_ready || return 1
   fi
   if [[ -e $state/baseline/render ]]; then
-    compgen -G '/dev/dri/renderD*' >/dev/null || return 1
+    render_present || return 1
   fi
   if [[ -e $state/baseline/network ]]; then
     timeout 10 tailscale status --json | jq -e '.BackendState == "Running"' >/dev/null || return 1
@@ -113,7 +121,7 @@ baseline() {
   if cdi_ready; then touch "$state/baseline/cdi"; fi
   if ssh_ready; then touch "$state/baseline/ssh"; fi
   if collector_ready; then touch "$state/baseline/collector"; fi
-  if compgen -G '/dev/dri/renderD*' >/dev/null; then touch "$state/baseline/render"; fi
+  if render_present; then touch "$state/baseline/render"; fi
   if timeout 10 tailscale status --json 2>/dev/null | jq -e '.BackendState == "Running"' >/dev/null; then
     touch "$state/baseline/network"
   fi

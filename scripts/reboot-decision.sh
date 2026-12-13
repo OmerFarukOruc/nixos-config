@@ -42,7 +42,7 @@ postpone() {
       rm -f -- "$state/reboot-notice-failed"
     else
       touch "$state/reboot-notice-failed"
-      echo "reboot-check: notification failed, reconcile before retry" >&2
+      echo "reboot-check: notification failed, checking the episode again next run" >&2
     fi
   fi
 }
@@ -99,13 +99,20 @@ if ! exec 8</run/nixos-upgrade-start.lock || ! flock -n -x 8; then
   postpone "managed start or unavailable interlock"
   exit 0
 fi
-trap 'rm -f -- "$interlock"' EXIT
+release_start_guard() {
+  rm -f -- "$interlock"
+  exec 8<&-
+  trap - EXIT
+}
+trap release_start_guard EXIT
 echo "$boot" >"$interlock"
 if ! work=$("$REBOOT_WORK"); then
+  release_start_guard
   postpone "unchecked final probe"
   exit 0
 fi
 if [[ -n $work ]]; then
+  release_start_guard
   postpone "$work"
   exit 0
 fi
