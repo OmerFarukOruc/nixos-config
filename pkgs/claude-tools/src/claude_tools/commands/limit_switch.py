@@ -105,6 +105,10 @@ class Try:
     started: bool
 
 
+class RecoveryHalt(Failed):
+    """The whole scan must stop without advancing another task."""
+
+
 class PromptFailed(Failed):
     pass
 
@@ -325,7 +329,20 @@ class Switcher:
                 raise Failed("Agent has another outstanding action")
             self.core.report(live, "move-pending", session=session, turn=row["turn"])
 
+    def admit_followup(self, row: dict) -> None:
+        try:
+            self.check_recovery_owner(self.core.agents())
+            self.require_parent(row)
+        except Failed:
+            if row["labels"].get("claude-tools.owner"):
+                try:
+                    self.core.report(row, "question", notification="refused")
+                except Failed as exc:
+                    raise RecoveryHalt(str(exc)) from exc
+            raise
+
     def notify_move(self, row: dict, message: str) -> None:
+        self.admit_followup(row)
         try:
             target = row.get("name") or row["address"]
             self.agents.prompt_when_ready(row["address"], self.resume_message(target, message))
@@ -475,8 +492,7 @@ class Switcher:
             self.core.report(row, "question" if r.action == "question" else "active", run=uuid.uuid4().hex,
                              session=r.session, shell=process_id(row["pid"]), notification="none")
         if not manual and (waiting or r.action == "retry" or (r.last_state == "working" and r.action == "active")):
-            self.check_recovery_owner(self.core.agents())
-            self.require_parent(row)
+            self.admit_followup(row)
             current = self.core.checked(pane)
             self.core.report(current, "active", notification="pending", turn=current["turn"])
             try:
@@ -488,9 +504,12 @@ class Switcher:
         return pane
 
     def recovery_launch(self, row: dict) -> dict:
-        launch = self.core.launch(row)
+        try:
+            launch = self.core.launch(row)
+        except Failed as exc:
+            raise RecoveryHalt(str(exc)) from exc
         if launch.get("native_conflict"):
-            raise Failed(f"{row['address']}: recovery held pending review of conflicting resume ownership")
+            raise RecoveryHalt(f"{row['address']}: recovery held pending review of conflicting resume ownership")
         return launch
 
     def check_recovery_owner(self, live: list[dict]) -> None:
@@ -501,12 +520,15 @@ class Switcher:
             launch = self.recovery_launch(row)
             if launch["action"] in ("stopped", "finished"):
                 continue
-            if not row["pid"] or process_id(row["pid"]) == launch["shell"] or shell_ready(row):
-                continue
-            if session_of(row) or status(row) in ("working", "blocked", "idle", "done"):
-                self.core.report(row, launch["action"], native_conflict=True)
-                raise Failed(f"{row['address']}: unexpected agent after shell replacement, hold scanner and inspect")
-            raise Failed(f"{row['address']}: cannot verify replacement shell, no recovery input sent")
+            try:
+                if not row["pid"] or process_id(row["pid"]) == launch["shell"] or shell_ready(row):
+                    continue
+                if session_of(row) or status(row) in ("working", "blocked", "idle", "done"):
+                    self.core.report(row, launch["action"], native_conflict=True)
+                    raise Failed(f"{row['address']}: unexpected agent after shell replacement, hold scanner and inspect")
+                raise Failed(f"{row['address']}: cannot verify replacement shell, no recovery input sent")
+            except Failed as exc:
+                raise RecoveryHalt(str(exc)) from exc
 
     def restore(self, state: State, server: str, wait: bool = True) -> list[str]:
         failed, tries, live = [], self.load_tries(), self.core.agents()
@@ -560,6 +582,8 @@ class Switcher:
                 self.log(f"{name}: restored in {pane}")
                 tries.pop(r.owner, None)
                 self.save_tries(tries)
+            except RecoveryHalt:
+                raise
             except Failed as e:
                 tries = self.load_tries()
                 failed.append(name)
@@ -693,6 +717,8 @@ class Switcher:
             try:
                 local = local or read_accounts(self.settings.accounts_file).local
                 self.move_limited(a, hit, local)
+            except RecoveryHalt:
+                raise
             except Failed as e:
                 failed += 1
                 self.log(f"{name}: switch failed: {e}")
