@@ -400,11 +400,17 @@ class Agents:
         if (expected is None and "resume" in args) or (expected is not None and expected != sid):
             raise Failed("Codex opened another conversation")
         row = self.core.checked(pane, pid)
-        if (row["foreground"]["pid"] != pid or process_id(pid) != identity or status(row) not in SETTLED
+        if (row["foreground"]["pid"] != pid or process_id(pid) != identity
                 or row["labels"].get("claude-tools.kind") != "codex" or session_of(row) not in (None, sid)):
             raise Failed("Codex changed during startup")
+        if status(row) not in SETTLED:
+            return False
         self.core.execute("label", pane, f"claude-tools.process={identity}", f"claude-tools.session={sid}", "--json")
-        return session_of(self.core.checked(pane, pid)) == sid
+        current = self.core.checked(pane, pid)
+        if current["labels"].get("claude-tools.process") != identity or session_of(current) != sid:
+            raise Failed("Codex changed before launch confirmation")
+        self.core.bind_agent(current, pid)
+        return True
 
     @managed_start()
     def start_in_pane(self, pane: str, name: str, kind: str, env: str, args: list[str],
@@ -488,6 +494,8 @@ def report_session(settings: Settings, kind: str, event: dict) -> bool:
                 if parent != group or b"rotate" not in Path(f"/proc/{group}/cmdline").read_bytes().split(b"\0"):
                     return False
             labels = row["labels"]
+            if kind == "codex" and codex_thread(pid) != sid:
+                return False
             if (kind == "codex" and labels.get("claude-tools.process") == identity
                     and labels.get("claude-tools.session-hook") != identity and labels.get("claude-tools.session") != sid):
                 return False

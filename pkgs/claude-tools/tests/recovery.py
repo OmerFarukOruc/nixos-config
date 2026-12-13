@@ -371,7 +371,7 @@ def codex_start():
     import os
 
     from claude_tools.agents import Agents
-    from claude_tools.core import codex_thread
+    from claude_tools.core import codex_thread, process_id, session_of
 
     agents = Agents.__new__(Agents)
     agents.core = Mock()
@@ -382,6 +382,16 @@ def codex_start():
     labels = {"claude-tools.kind": "codex"}
     row = dict(foreground=dict(pid=pid), labels=labels, status=dict(state="idle"))
     agents.core.checked.return_value = row
+    with TestCase().assertRaisesRegex(Failed, "inspect Codex"):
+        codex_thread(-1)
+    identity = process_id(pid)
+    confirmed = dict(foreground=dict(pid=os.getpgid(pid)), labels={
+        "claude-tools.process": identity, "claude-tools.kind": "codex",
+        "claude-tools.session": sid, "claude-tools.session-hook": identity})
+    with patch("claude_tools.core.codex_thread", side_effect=[sid, "other", None]):
+        assert session_of(confirmed) == sid
+        assert session_of(confirmed) is None
+        assert session_of(confirmed) is None
     with TemporaryDirectory() as folder:
         locks = Path(folder) / "thread-writer-locks"
         locks.mkdir()
@@ -391,6 +401,10 @@ def codex_start():
             assert codex_thread(pid, Path(folder)) is None
             fcntl.flock(first, fcntl.LOCK_EX)
             assert codex_thread(pid, Path(folder)) == sid
+            alias = Path(folder) / "alias"
+            alias.mkdir()
+            (alias / "thread-writer-locks").symlink_to(locks)
+            assert codex_thread(pid, alias) == sid
             assert codex_thread(pid, locks) is None
             fcntl.flock(other, fcntl.LOCK_EX)
             with TestCase().assertRaisesRegex(Failed, "multiple"):
@@ -414,10 +428,14 @@ def codex_start():
         with TestCase().assertRaisesRegex(Failed, "changed"):
             agents.codex_ready("t1", args, sid)
         row["foreground"]["pid"] = pid
+        row["status"]["state"] = "working"
+        assert not agents.codex_ready("t1", args, sid)
+        row["status"]["state"] = "idle"
         thread.return_value = None
         assert not agents.codex_ready("t1", args, sid)
         agents.core.execute.assert_not_called()
         thread.return_value = sid
+        labels["claude-tools.process"] = identity
         with patch("claude_tools.agents.session_of", side_effect=[None, sid]):
             assert agents.codex_ready("t1", args, sid)
         agents.core.execute.assert_called_once()
