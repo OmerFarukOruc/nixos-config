@@ -173,6 +173,7 @@ wait_for 150 more_lines "$name finished a turn" "$before" || fail "the watcher d
 
 step 2 "an agent waiting at a question prints BLOCKED"
 blocked=$(lines_of "$name BLOCKED at a question or approval")
+finished=$(lines_of "$name finished a turn, now blocked")
 hc send --json "$name" "Use the AskUserQuestion tool to ask me one question, 'Continue?', with the options Yes and No. Do nothing else." >/dev/null
 wait_for 150 more_lines "$name BLOCKED at a question or approval" "$blocked" || fail "no BLOCKED line for the open question"
 rc=0
@@ -180,10 +181,10 @@ err=$("$tools" agent stop "$name" 2>&1) || rc=$?
 [[ "$rc" == 1 ]] || fail "agent stop of a blocked agent exited $rc, wanted 1"
 grep -q "is blocked" <<<"$err" || fail "no 'is blocked' in: $err"
 agent_listed "$name" || fail "the refused agent stop removed the blocked agent"
-finished=$(lines_of "$name finished a turn")
+# Core ends the working turn on the question. Dismissal may return straight to idle.
+wait_for 15 more_lines "$name finished a turn, now blocked" "$finished" || fail "no turn event for the open question"
 hc keys --json "$name" esc >/dev/null
 wait_ready "$name" 60 >/dev/null || fail "the agent did not settle after the question was dismissed"
-wait_for 15 more_lines "$name finished a turn" "$finished" || fail "no finished line after the question was dismissed"
 
 step 3 "after its pane moves to another workspace, the watcher still sees the next turn finish"
 old_pane=$(agent_pane)
