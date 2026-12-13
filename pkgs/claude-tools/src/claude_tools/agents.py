@@ -404,10 +404,13 @@ class Agents:
         if (expected is None and "resume" in args) or (expected is not None and expected != sid):
             raise Failed("Codex opened another conversation")
         row = self.core.checked(pane, pid)
+        labels = row["labels"]
         existing = session_of(row)
+        claimed = identity in (labels.get("claude-tools.process"), labels.get("claude-tools.session-hook"))
         if (row["foreground"]["pid"] != pid or process_id(pid) != identity
-                or row["labels"].get("claude-tools.session-hook") == f"unverified:{identity}"
-                or row["labels"].get("claude-tools.kind") != "codex" or existing not in (None, sid)):
+                or labels.get("claude-tools.session-hook") == f"unverified:{identity}"
+                or (claimed and existing != sid)
+                or labels.get("claude-tools.kind") != "codex" or existing not in (None, sid)):
             raise Failed("Codex changed during startup")
         if status(row) not in SETTLED:
             return False
@@ -521,7 +524,7 @@ def publish_session(core: Core, terminal: str, kind: str, pid: int, identity: st
                         and labels.get("claude-tools.session-hook") == identity
                         and labels.get("claude-tools.session") == writer):
                     return False
-                if labels.get("claude-tools.process") == identity:
+                if labels.get("claude-tools.session-hook") != f"unverified:{identity}":
                     core.execute("label", row["address"], "claude-tools.process=unverified",
                                  f"claude-tools.session-hook=unverified:{identity}", "--json")
                 return None
