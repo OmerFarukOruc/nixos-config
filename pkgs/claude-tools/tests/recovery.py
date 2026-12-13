@@ -385,7 +385,7 @@ def codex_start(state):
     import sys
 
     from claude_tools.agents import Agents
-    from claude_tools.core import codex_launch, codex_thread, process_id, session_of
+    from claude_tools.core import codex_launch, codex_thread, process_id, session_of, validated_launch
 
     agents = Agents.__new__(Agents)
     agents.core = Mock(socket=state / "trial.sock")
@@ -401,7 +401,9 @@ def codex_start(state):
     program = """
 import os, sys
 from claude_tools.core import register_codex
-register_codex()
+import fcntl
+fd = register_codex()
+assert fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDONLY
 os.execv(sys.executable, [sys.executable, "-c", "import sys; print('ready', flush=True); sys.stdin.readline()"])
 """
     with patch.dict(os.environ, XDG_RUNTIME_DIR=str(state), HC_TERMINAL_ID="t1", HC_TERMINAL_SOCKET="/socket",
@@ -414,7 +416,12 @@ os.execv(sys.executable, [sys.executable, "-c", "import sys; print('ready', flus
                             "CODEX_HOME": str(state), "OSC7577_TOKEN": "present"}
                 assert codex_launch(target) == expected
                 receipt = state / "claude-tools/codex" / f"{process_id(target)}.json"
+                assert receipt.stat().st_mode & 0o777 == 0o400
                 original = receipt.read_bytes()
+                receipt.chmod(0o600)
+                for bad in [[], {}, *(dict(expected, CODEX_HOME=v) for v in ("", "relative", None, [], "/home/\0"))]:
+                    with TestCase().assertRaisesRegex(Failed, "Invalid Codex launch"):
+                        validated_launch(bad)
                 for invalid in ("", "relative", None, [], "/another/home"):
                     receipt.write_text(json.dumps(dict(expected, CODEX_HOME=invalid)))
                     with TestCase().assertRaisesRegex(Failed, "Unverified Codex launch"):

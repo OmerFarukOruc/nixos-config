@@ -58,7 +58,7 @@ def receipt_range(data: bytes) -> tuple[int, int]:
     return start >> 2, (length >> 2) + 1
 
 
-def register_codex() -> None:
+def register_codex() -> int:
     pid = os.getpid()
     folder = codex_launches()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -73,11 +73,17 @@ def register_codex() -> None:
     data = json.dumps(env).encode()
     start, length = receipt_range(data)
     path = folder / f"{process_id(pid)}.json"
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, length, start)
-    if os.write(fd, data) != len(data):
-        raise CoreError("Incomplete Codex launch record")
+    output = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+    with os.fdopen(output, "wb") as stream:
+        stream.write(data)
+        info = os.fstat(output)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if not os.path.samestat(info, os.fstat(fd)):
+        os.close(fd)
+        raise CoreError("Codex launch record replaced")
+    fcntl.lockf(fd, fcntl.LOCK_SH | fcntl.LOCK_NB, length, start)
     os.set_inheritable(fd, True)
+    return fd
 
 
 def codex_launch(pid: int) -> dict[str, str]:
@@ -90,15 +96,21 @@ def codex_launch(pid: int) -> dict[str, str]:
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 65536:
                 raise CoreError("Invalid Codex launch file")
             data = receipt.read(65537)
+            if len(data) > 65536:
+                raise CoreError("Invalid Codex launch file")
             start, length = receipt_range(data)
             # struct flock on the x86_64 Linux hosts.
-            query = struct.pack("hhqqi", fcntl.F_RDLCK, os.SEEK_SET, start, length, 0)
-            owner = struct.unpack("hhqqi", fcntl.fcntl(fd, fcntl.F_GETLK, query))
-            if owner != (fcntl.F_WRLCK, os.SEEK_SET, start, length, pid) or process_id(pid) != identity:
+            query = struct.pack("hhqqi4x", fcntl.F_WRLCK, os.SEEK_SET, start, length, 0)
+            owner = struct.unpack("hhqqi4x", fcntl.fcntl(fd, fcntl.F_GETLK, query))
+            if owner != (fcntl.F_RDLCK, os.SEEK_SET, start, length, pid) or process_id(pid) != identity:
                 raise CoreError("Unverified Codex launch")
             env = json.loads(data)
     except (OSError, ValueError) as exc:
         raise CoreError("Cannot inspect Codex launch") from exc
+    return validated_launch(env)
+
+
+def validated_launch(env: object) -> dict[str, str]:
     required = ("CODEX_HOME", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET")
     if (not isinstance(env, dict)
             or any(not isinstance(env.get(k), str) or not env[k] or "\0" in env[k] for k in required)

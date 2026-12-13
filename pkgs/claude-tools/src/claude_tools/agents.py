@@ -238,9 +238,13 @@ class Agents:
                 env = codex_launch(int(p.name)) if kind == "codex" else environ(p)
                 argv = (p / "cmdline").read_bytes().decode().split("\0")[:-1]
             except CoreError:
-                if p.exists():
-                    raise
-                continue
+                try:
+                    state = (p / "stat").read_text().rsplit(")", 1)[1].split()[0]
+                except FileNotFoundError:
+                    continue
+                if state in ("Z", "X", "x"):
+                    continue
+                raise
             except OSError:
                 continue
             return int(p.name), argv, env

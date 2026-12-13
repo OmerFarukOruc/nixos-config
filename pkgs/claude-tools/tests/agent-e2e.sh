@@ -342,7 +342,7 @@ if [[ -n "$codex_ready" ]]; then
   CODEX_HOME="$cx_home" codex app-server daemon start >/dev/null
   wait_for 60 cx_server_pid >/dev/null || fail "no shared server"
   server_pid=$(cx_server_pid) || fail "shared server disappeared"
-  awk -v RS='\0' '/^HC_TERMINAL_(ID|SOCKET)=/ {found=1} END {if (found) exit 1}' "/proc/$server_pid/environ" ||
+  awk -v RS='\0' '/^HC_TERMINAL_(ID|SOCKET)=/ {found=1} END {if (found || NR == 0) exit 1}' "/proc/$server_pid/environ" ||
     fail "could not confirm shared server isolation"
   start_hand() {
     hc run --bg --no-parent --rm --cwd "$dir" --name "$1" --json -- env "CODEX_HOME=$cx_home" codex -s read-only -a never "Reply only OK." | jq -er .address
