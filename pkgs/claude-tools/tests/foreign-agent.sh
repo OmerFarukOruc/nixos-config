@@ -73,10 +73,30 @@ stop_foreign_agent() {
   remaining=$(foreign_pids) || return 1
   [[ -z $remaining ]] || return 1
   sudo -n -u sl-factory rm -rf -- "/run/user/$(id -u sl-factory)/${foreign_unit:?}" || return 1
-  hc get "$foreign_terminal" --json | jq -e --argjson pid "$foreign_sid" '.pid == $pid and .foreground.pid == $pid' >/dev/null || return 1
-  hc kill "$foreign_terminal" --json >/dev/null 2>&1 || true
-  hc ls --json | jq -e --arg id "$foreign_terminal" 'all(.terminals[]; .address != $id)' >/dev/null || return 1
-  foreign_terminal=
+  # The foreground sudo client can outlive the scope while the PTY returns to its shell.
+  local end=$((SECONDS + 10)) row
+  while ((SECONDS < end)); do
+    row=$(hc get "$foreign_terminal" --json) || return 1
+    jq -e --argjson pid "$foreign_sid" '.pid == $pid' <<<"$row" >/dev/null || return 1
+    if jq -e '.foreground.pid == .pid' <<<"$row" >/dev/null; then
+      # --rm may remove the row before kill can return its final snapshot.
+      row=$(hc kill "$foreign_terminal" --json 2>&1) || {
+        [[ $? == 3 ]] && jq -e '.error.kind == "not_found"' <<<"$row" >/dev/null || return 1
+      }
+      break
+    fi
+    sleep 0.2
+  done
+  while ((SECONDS < end)); do
+    row=$(hc ls --all --json) || return 1
+    if jq -e --arg id "$foreign_terminal" 'all(.terminals[]; .address != $id)' <<<"$row" >/dev/null; then
+      foreign_terminal=
+      return 0
+    fi
+    sleep 0.2
+  done
+  echo "foreign terminal did not drain" >&2
+  return 1
 }
 
 wait_screen() {
