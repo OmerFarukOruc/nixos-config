@@ -147,6 +147,10 @@
       url = "github:mattpocock/skills";
       flake = false;
     };
+    skills-flyer-carousel = {
+      url = "github:KyaniteHQ/flyer-carousel";
+      flake = false;
+    };
     skills-impeccable = {
       url = "github:pbakaus/impeccable";
       flake = false;

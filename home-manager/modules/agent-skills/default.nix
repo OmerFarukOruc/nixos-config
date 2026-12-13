@@ -52,6 +52,11 @@ let
       src = inputs.skills-archify;
       path = "archify";
     };
+    flyer-carousel = {
+      src = inputs.skills-flyer-carousel;
+      path = "skills/flyer-carousel";
+      plugin = true;
+    };
     impeccable = {
       src = inputs.skills-impeccable;
       path = ".agents/skills/impeccable";

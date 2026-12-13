@@ -631,6 +631,7 @@
         "skills-compound-engineering": "skills-compound-engineering",
         "skills-demolab": "skills-demolab",
         "skills-diagram-design": "skills-diagram-design",
+        "skills-flyer-carousel": "skills-flyer-carousel",
         "skills-gh-stack": "skills-gh-stack",
         "skills-grill-for-unknowns": "skills-grill-for-unknowns",
         "skills-herdr": "skills-herdr",
@@ -768,6 +769,22 @@
       "original": {
         "owner": "cathrynlavery",
         "repo": "diagram-design",
+        "type": "github"
+      }
+    },
+    "skills-flyer-carousel": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797177569,
+        "narHash": "sha256-4zuoZSuhTdQPvV1MS/3cebGYaMxgZQbch47AVKAgmLg=",
+        "owner": "KyaniteHQ",
+        "repo": "flyer-carousel",
+        "rev": "caa06fc07351bd9f099c92100e55dd08866b7daa",
+        "type": "github"
+      },
+      "original": {
+        "owner": "KyaniteHQ",
+        "repo": "flyer-carousel",
         "type": "github"
       }
     },
