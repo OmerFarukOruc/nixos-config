@@ -91,6 +91,7 @@ jobs:
           ci/checks.sh
           bash scripts/test-install-report.sh
           bash scripts/test-upgrade-policy.sh
+          bash scripts/test-update-fixer.sh
 
   deploy-vm:
     needs: plan

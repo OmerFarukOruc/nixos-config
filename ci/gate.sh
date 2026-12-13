@@ -70,6 +70,10 @@ if $scan && [[ -n $base ]] && ! git diff --quiet "$base" "$head" -- "${lifecycle
   bash scripts/test-upgrade-policy.sh
 fi
 
+if [[ -n $base ]] && ! git diff --quiet "$base" "$head" -- machines/devbox/update-fixer.sh scripts/test-update-fixer.sh; then
+  bash scripts/test-update-fixer.sh
+fi
+
 if command -v heavy >/dev/null; then
   exec heavy ci/checks.sh
 fi

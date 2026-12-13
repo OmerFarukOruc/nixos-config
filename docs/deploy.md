@@ -61,12 +61,6 @@ run on that exact commit ([Updater](workstations.md#updater)).
 | pre-commit | `nix fmt`; a file it rewrites stops the commit until a second `git add` | under 2 s of formatting on nixos-rog, as treefmt reports it (2026-11-01) |
 | pre-push | `ci/gate.sh` under `heavy` where it exists: the private-value scan and the `agents/` checks on the pushed commits ([agents/README.md](../agents/README.md#checks)), then `ci/checks.sh` on the working tree, which a push that changes only `agents/` skips | 153 s alone on nixos-rog with a 10.4 GiB peak (`ci/checks.sh` under `heavy`, 2026-11-13); it built no host's system. Before the job pool, the same checks took 389 s alone and 11 min 47 s beside the hourly install and another session's gate |
 
-The `validate` workflow runs `ci/checks.sh` and the two `scripts/test-*` policy
-tests, and the `deploy-script` VM test when the commit changes a path listed in
-`ci/lifecycle-paths.txt` ([Test deploy.sh in a VM](#test-deploysh-in-a-vm)). A
-run for a commit that already has a successful `validate` run, which a push
-followed by the `update` workflow's run produces, ends after a lookup of that run.
-
 Both times come from a test clone. The same checks run with one
 command, and `devenv tasks run ci` also builds every host's system with
 `ci/build-hosts.sh`:
@@ -75,6 +69,13 @@ command, and `devenv tasks run ci` also builds every host's system with
 devenv test
 devenv tasks run ci
 ```
+
+The `validate` workflow runs `ci/checks.sh`, `scripts/test-install-report.sh`,
+`scripts/test-upgrade-policy.sh` and `scripts/test-update-fixer.sh`, and the
+`deploy-script` VM test when the commit changes a path listed in
+`ci/lifecycle-paths.txt` ([Test deploy.sh in a VM](#test-deploysh-in-a-vm)). A
+run for a commit that already has a successful `validate` run, which a push
+followed by the `update` workflow's run produces, ends after a lookup of that run.
 
 The hooks check the working tree. prek sets unstaged edits aside while a hook
 runs only when something is staged, and then the hooks check the staged tree.
