@@ -1,3 +1,4 @@
+from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -109,14 +110,39 @@ with patch("claude_tools.core.process_id", side_effect=lambda pid: f"boot:{pid}:
         raise AssertionError("accepted a different conversation")
 
 
-def pending_move(after_start):
+def persisted(switcher, directory, agent, shell):
+    records = Core.__new__(Core)
+    records.state = directory
+    module.write_json(records.launch_path("child"), dict(address="t1", created_ms=3, task="child",
+                                                        action="active", shell=shell, run="r"))
+
+    def launch(item):
+        if item is agent:
+            return records.launch(item)
+        return dict(action="active", task="original", native_conflict=item is conflict)
+
+    switcher.core.launch.side_effect = launch
+    switcher.core.report = Mock(wraps=records.report)
+    return records
+
+
+def fail_refusal(records):
+    def record(item, action, **fields):
+        if fields.get("notification") == "refused":
+            raise Failed("cannot persist refusal")
+        return records.report(item, action, **fields)
+    return record
+
+
+def pending_move(reason):
     switcher = Switcher.__new__(Switcher)
     switcher.log = Mock()
     switcher.core = Mock()
     switcher.agents = Mock()
     switcher.resume_message = Mock(return_value="continue")
     switcher.agents.prompt_when_ready.side_effect = AssertionError("sent an unverified move")
-    switcher.agents.prompt_until_turn.side_effect = AssertionError("sent an unverified resume")
+    if reason in ("refused", "unwritable"):
+        switcher.agents.prompt_when_ready.side_effect = module.PromptRefused("not sent")
     switcher.settings = Mock()
     switcher.settings.home = Path("/unneeded")
     switcher.load_state = Mock(return_value=state)
@@ -124,24 +150,31 @@ def pending_move(after_start):
     switcher.restore = Mock(return_value=[])
     switcher.save = Mock()
     switcher.snapshot = Mock()
-    agent = dict(name="child", address="t1", pid=1, turn=4, status={"state": "idle"},
+    agent = dict(name="child", address="t1", created_ms=3, pid=1, turn=4, status={"state": "idle"},
                  labels={"claude-tools.owner": "child", "claude-tools.kind": "claude"})
     switcher.core.agents.return_value = [agent]
-    switcher.core.launch.side_effect = lambda a: dict(action="active", shell="existing", native_conflict=a is conflict)
-
-    switcher.core.live.return_value = switcher.core.checked.return_value = agent
+    coordinator = dict(labels={"claude-tools.owner": "original"})
+    if reason == "parent":
+        agent["labels"].update({"claude-tools.role": "reviewer", "claude-tools.parent": "coord",
+                                "claude-tools.parent-id": "original"})
+    switcher.core.live.side_effect = lambda name: coordinator if name == "coord" else agent
+    switcher.core.checked.return_value = agent
     switcher.core.bind_agent.return_value = "session"
     switcher.agents.process.return_value = (3, [], {})
     switcher.agents.claude_process.return_value = (3, ["claude"], "/current")
     switcher.resume_args = Mock(return_value=[])
 
     def conflict_appears(*args):
-        switcher.core.agents.return_value = [agent, conflict]
+        if reason == "parent":
+            coordinator["labels"].clear()
+        elif reason not in ("refused", "unwritable"):
+            switcher.core.agents.return_value = [agent, conflict]
         return "other"
 
     switcher.verify_session = Mock(side_effect=conflict_appears)
     accounts = SimpleNamespace(usable={"other": "/other"}, local={})
     with (
+        TemporaryDirectory() as folder,
         patch.object(module, "process_id", return_value="existing"),
         patch.object(module, "session_of", return_value="session"),
         patch.object(module, "recorded_limit", return_value=("limit", 1)),
@@ -149,24 +182,45 @@ def pending_move(after_start):
         patch.object(module, "account_of", return_value="current"),
         patch.object(module, "hold_limit", return_value=None),
         patch.object(module, "last_model", return_value=None),
-        patch.object(module, "next_account", return_value="other", side_effect=None if after_start else conflict_appears),
+        patch.object(module, "next_account", return_value="other", side_effect=conflict_appears if reason == "early" else None),
     ):
-        with TestCase().assertRaisesRegex(module.RecoveryHalt, "conflict"):
-            switcher.scan()
-    switcher.save.assert_not_called()
-    switcher.snapshot.assert_not_called()
-    switcher.agents.prompt_when_ready.assert_not_called()
-    if after_start:
+        records = persisted(switcher, Path(folder), agent, "existing")
+        if reason == "unwritable":
+            switcher.core.report.side_effect = fail_refusal(records)
+            with TestCase().assertRaisesRegex(module.RecoveryHalt, "cannot persist refusal"):
+                switcher.scan()
+            switcher.agents.prompt_when_ready.assert_called_once()
+            switcher.save.assert_not_called()
+            switcher.snapshot.assert_not_called()
+            return
+        if reason in ("early", "late"):
+            with TestCase().assertRaisesRegex(module.RecoveryHalt, "conflict"):
+                switcher.scan()
+            switcher.save.assert_not_called()
+            switcher.snapshot.assert_not_called()
+        else:
+            assert switcher.scan() == 1
+            switcher.snapshot.assert_called_once()
+        if reason == "early":
+            switcher.agents.exit_claude.assert_not_called()
+            switcher.core.report.assert_not_called()
+            switcher.agents.prompt_when_ready.assert_not_called()
+            return
+        saved = records.launch(agent)
+        assert saved["action"] == "question" and saved["notification"] == "refused"
+        switcher.core.agents.return_value = [agent]
+        coordinator["labels"]["claude-tools.owner"] = "original"
+        assert switcher.scan() == 0
         switcher.verify_session.assert_called_once_with("t1", "session")
         switcher.agents.start_claude.assert_called_once()
-        switcher.core.report.assert_called_with(agent, "question", notification="refused")
-    else:
-        switcher.agents.exit_claude.assert_not_called()
-        switcher.core.report.assert_not_called()
+        if reason in ("refused", "unwritable"):
+            switcher.agents.prompt_when_ready.assert_called_once()
+        else:
+            switcher.agents.prompt_when_ready.assert_not_called()
 
 
-pending_move(False)
-pending_move(True)
+for trigger in ("early", "late", "parent", "refused", "unwritable"):
+    pending_move(trigger)
 
 
 def parent_check():
@@ -190,18 +244,18 @@ def parent_check():
         switcher.require_parent(reviewer)
 
 
-def interrupted_restore(conflicting):
+def interrupted_restore(reason):
+    scenario = deepcopy(state)
+    child = scenario.agents["child"]
     switcher = Switcher.__new__(Switcher)
     switcher.core = Mock()
     switcher.log = Mock()
     switcher.agents = Mock()
     switcher.resume_message = Mock(return_value="continue")
-    switcher.agents.prompt_when_ready.side_effect = AssertionError("sent an unverified move")
     switcher.agents.prompt_until_turn.side_effect = AssertionError("sent an unverified resume")
-    switcher.core.agents.return_value = [row]
     switcher.core.live.return_value = dict(labels={"claude-tools.owner": "original"})
-    switcher.core.launch.side_effect = lambda a: dict(action="active", task="original", run="r", shell="old",
-                                                     native_conflict=a is conflict)
+    if reason in ("refused", "unwritable"):
+        switcher.agents.prompt_until_turn.side_effect = module.PromptRefused("not sent")
 
     child.named, child.agent_identity, child.lifetime = True, "proc", "a" * 32
     agent = dict(row, name="child", turn=4)
@@ -214,47 +268,72 @@ def interrupted_restore(conflicting):
     switcher.start_kind = Mock()
 
     def after_launch(*args):
-        if conflicting:
-            switcher.core.agents.return_value = [conflict]
-        else:
+        ready.return_value = False
+        session.side_effect = lambda a: child.session if a is agent else "parent-session"
+        if reason == "conflict":
+            switcher.core.agents.return_value = [agent, conflict]
+        elif reason == "parent":
             switcher.core.live.return_value = dict(labels={})
 
     switcher.verify_session = Mock(side_effect=after_launch)
     with (
         TemporaryDirectory() as folder,
         patch.object(module, "process_id", return_value="new"),
-        patch.object(module, "shell_ready", return_value=True),
-        patch.object(module, "session_of", side_effect=lambda a: None if a is agent else "parent-session"),
+        patch.object(module, "shell_ready", return_value=True) as ready,
+        patch.object(module, "session_of", side_effect=lambda a: None if a is agent else "parent-session") as session,
     ):
         switcher.state = Path(folder)
         (switcher.state / "lifetimes").mkdir()
         (switcher.state / "lifetimes" / child.lifetime).write_text("running")
-        records = Core.__new__(Core)
-        records.state = switcher.state
-        module.write_json(records.launch_path("child"), dict(address="t1", created_ms=3, task="child",
-                                                            action="active", shell="old", run="r"))
-        switcher.core.report = Mock(wraps=records.report)
-        if conflicting:
+        records = persisted(switcher, switcher.state, agent, "old")
+        if reason == "unwritable":
+            switcher.core.report.side_effect = fail_refusal(records)
+            with TestCase().assertRaisesRegex(module.RecoveryHalt, "cannot persist refusal"):
+                switcher.restore(scenario, "server")
+            switcher.agents.prompt_until_turn.assert_called_once()
+            assert switcher.load_tries()["child"].started
+            return
+        if reason == "conflict":
             with TestCase().assertRaisesRegex(module.RecoveryHalt, "conflict"):
-                switcher.restore(state, "server")
+                switcher.restore(scenario, "server")
         else:
-            assert switcher.restore(state, "server") == ["child"]
+            assert switcher.restore(scenario, "server") == ["child"]
         saved = records.launch(agent)
         assert saved["action"] == "question" and saved["notification"] == "refused"
+        assert saved["shell"] == "new" and saved["run"] != "r"
         assert switcher.load_tries()["child"].started
         switcher.core.agents.return_value = [agent]
         switcher.core.live.return_value = dict(labels={"claude-tools.owner": "original"})
-        assert switcher.restore(state, "server") == ["child"]
+        switcher.check_recovery_owner([agent])
+        assert switcher.restore(scenario, "server") == []
     switcher.start_kind.assert_called_once_with("t1", "child", child)
     switcher.verify_session.assert_called_once_with("t1", child.session)
-    switcher.core.report.assert_called_with(agent, "question", notification="refused")
-    switcher.agents.prompt_until_turn.assert_not_called()
+    if reason in ("refused", "unwritable"):
+        switcher.agents.prompt_until_turn.assert_called_once()
+    else:
+        switcher.agents.prompt_until_turn.assert_not_called()
 
 
 parent_check()
-interrupted_restore(True)
-interrupted_restore(False)
+for trigger in ("conflict", "parent", "refused", "unwritable"):
+    interrupted_restore(trigger)
 
+
+def claim_changed():
+    owner = Switcher.__new__(Switcher)
+    owner.core = Mock()
+    agent = dict(row, turn=2)
+    owner.core.agents.return_value = [agent]
+    owner.core.checked.return_value = agent
+    for changed in (dict(action="active", native_conflict=True), Failed("missing")):
+        owner.core.launch.side_effect = [dict(action="active", shell="current"), changed]
+        with patch.object(module, "process_id", return_value="current"), patch.object(module, "session_of", return_value="s"):
+            with TestCase().assertRaises(module.RecoveryHalt):
+                owner.claim_move(agent, 1, "s")
+        owner.core.report.assert_not_called()
+
+
+claim_changed()
 probe = Switcher.__new__(Switcher)
 probe.core = Mock()
 probe.core.launch.return_value = dict(action="active", shell="old")
