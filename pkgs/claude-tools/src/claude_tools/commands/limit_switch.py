@@ -292,7 +292,7 @@ class Switcher:
         return codex_args(argv, session, parse_help(text, CODEX_OPTION_LINE)[0])
 
     def wait_for_account(self, row: dict, dirs: dict, model: str | None) -> None:
-        launch = self.core.launch(row)
+        launch = self.recovery_launch(row)
         readings, holds = entries(self.settings), current_holds(self.settings)
         reasons = [blocker(readings.get(n) or {}, [h for h in holds if h.account == n], int(time.time()), model)
                    for n in dirs]
@@ -324,21 +324,24 @@ class Switcher:
                 or live["labels"].get("claude-tools.intent") == "stopped"):
             raise Failed("Session changed during account selection")
         if row["labels"].get("claude-tools.owner"):
-            launch = self.core.launch(live)
+            launch = self.recovery_launch(live)
             if launch["action"] not in ("active", "limited", "availability-unknown"):
                 raise Failed("Agent has another outstanding action")
             self.core.report(live, "move-pending", session=session, turn=row["turn"])
+
+    def refuse_followup(self, row: dict) -> None:
+        if row["labels"].get("claude-tools.owner"):
+            try:
+                self.core.report(row, "question", notification="refused")
+            except Failed as exc:
+                raise RecoveryHalt(str(exc)) from exc
 
     def admit_followup(self, row: dict) -> None:
         try:
             self.check_recovery_owner(self.core.agents())
             self.require_parent(row)
         except Failed:
-            if row["labels"].get("claude-tools.owner"):
-                try:
-                    self.core.report(row, "question", notification="refused")
-                except Failed as exc:
-                    raise RecoveryHalt(str(exc)) from exc
+            self.refuse_followup(row)
             raise
 
     def notify_move(self, row: dict, message: str) -> None:
@@ -347,8 +350,7 @@ class Switcher:
             target = row.get("name") or row["address"]
             self.agents.prompt_when_ready(row["address"], self.resume_message(target, message))
         except PromptRefused:
-            if row["labels"].get("claude-tools.owner"):
-                self.core.report(row, "question", notification="refused")
+            self.refuse_followup(row)
             raise
 
     def move_done(self, row: dict) -> None:
@@ -498,7 +500,7 @@ class Switcher:
             try:
                 self.agents.prompt_until_turn(pane, self.resume_message(name, resume_message(r, why, pane != r.pane)))
             except PromptRefused:
-                self.core.report(row, "question", notification="refused")
+                self.refuse_followup(row)
                 raise
             self.core.report(row, "active", notification="acknowledged")
         return pane
