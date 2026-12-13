@@ -482,16 +482,20 @@ class Switcher:
             self.core.report(row, "active", notification="acknowledged")
         return pane
 
+    def recovery_launch(self, row: dict) -> dict:
+        launch = self.core.launch(row)
+        if launch.get("native_conflict"):
+            raise Failed(f"{row['address']}: recovery held pending review of conflicting resume ownership")
+        return launch
+
     def check_recovery_owner(self, live: list[dict]) -> None:
         for row in live:
             labels = row["labels"]
             if not labels.get("claude-tools.owner") or factory(labels):
                 continue
-            launch = self.core.launch(row)
+            launch = self.recovery_launch(row)
             if launch["action"] in ("stopped", "finished"):
                 continue
-            if launch.get("native_conflict"):
-                raise Failed(f"{row['address']}: recovery held pending review of conflicting resume ownership")
             if not row["pid"] or process_id(row["pid"]) == launch["shell"] or shell_ready(row):
                 continue
             if session_of(row) or status(row) in ("working", "blocked", "idle", "done"):
@@ -517,14 +521,19 @@ class Switcher:
             if not row["pid"] or row["labels"].get("claude-tools.owner") != r.owner:
                 failed.append(name)
                 continue
-            launch = self.core.launch(row)
-            if launch.get("notification") == "pending" or launch.get("native_conflict"):
+            launch = self.recovery_launch(row)
+            if launch.get("notification") == "pending":
                 failed.append(name)
                 continue
             if launch["action"] != r.action or launch["run"] != r.run_id:
                 continue
             if r.parent_id:
-                parent_launch = self.core.launch(self.core.live(r.parent))
+                try:
+                    parent_row = self.core.live(r.parent)
+                except Failed:
+                    failed.append(name)
+                    continue
+                parent_launch = self.recovery_launch(parent_row)
                 if parent_launch["action"] != "active" or parent_launch["task"] != r.parent_id:
                     continue
             if process_id(row["pid"]) == r.shell:
@@ -646,7 +655,7 @@ class Switcher:
                     or factory(a["labels"])
                     or status(a) not in ("idle", "done", "error")):
                 continue
-            launch = self.core.launch(a)
+            launch = self.recovery_launch(a)
             if launch.get("notification") == "pending" or launch["action"] == "move-pending":
                 if (session_of(a) and launch.get("session") == session_of(a)
                         and a["turn"] == launch.get("turn", -2) + 1 and status(a) in ("idle", "done")):
