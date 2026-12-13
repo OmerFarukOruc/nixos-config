@@ -38,6 +38,11 @@
 
   nix.daemonCPUSchedPolicy = "batch";
 
+  # Rootless Podman holds the e2e containers that agent sessions run, and
+  # podman-desktop is installed. Without the CLI on PATH, the disk-cleanup
+  # survey cannot size ~/.local/share/containers.
+  virtualisation.podman.enable = true;
+
   zramSwap = {
     enable = true;
     algorithm = "zstd";
