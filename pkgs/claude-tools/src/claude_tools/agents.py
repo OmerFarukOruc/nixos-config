@@ -16,7 +16,7 @@ from claude_tools.composer import opencode_footer_agent
 from claude_tools.core import SETTLED, Core, codex_thread, managed_start, process_id, session_of, shell_ready, status
 from claude_tools.errors import CoreError, Failed, NoProcess
 from claude_tools.settings import Settings
-from claude_tools.store import append_event
+from claude_tools.store import append_event, locked
 
 CLAUDE = ("claude", ".claude-wrapped")
 CODEX = ("codex", ".codex-wrapped")
@@ -391,6 +391,10 @@ class Agents:
 
     def codex_ready(self, pane: str, args: list[str], expected: str | None) -> bool:
         pid, argv, _ = self.process("codex", pane)
+        with locked(self.core.socket.parent / f"codex-{pid}.lock"):
+            return self.confirm_codex(pane, pid, argv, args, expected)
+
+    def confirm_codex(self, pane: str, pid: int, argv: list[str], args: list[str], expected: str | None) -> bool:
         identity = process_id(pid)
         sid = codex_thread(pid)
         if not sid:
@@ -400,12 +404,15 @@ class Agents:
         if (expected is None and "resume" in args) or (expected is not None and expected != sid):
             raise Failed("Codex opened another conversation")
         row = self.core.checked(pane, pid)
+        existing = session_of(row)
         if (row["foreground"]["pid"] != pid or process_id(pid) != identity
-                or row["labels"].get("claude-tools.kind") != "codex" or session_of(row) not in (None, sid)):
+                or row["labels"].get("claude-tools.session-hook") == f"unverified:{identity}"
+                or row["labels"].get("claude-tools.kind") != "codex" or existing not in (None, sid)):
             raise Failed("Codex changed during startup")
         if status(row) not in SETTLED:
             return False
-        self.core.execute("label", pane, f"claude-tools.process={identity}", f"claude-tools.session={sid}", "--json")
+        if existing is None:
+            self.core.execute("label", pane, f"claude-tools.process={identity}", f"claude-tools.session={sid}", "--json")
         current = self.core.checked(pane, pid)
         if current["labels"].get("claude-tools.process") != identity or session_of(current) != sid:
             raise Failed("Codex changed before launch confirmation")
@@ -484,34 +491,43 @@ def report_session(settings: Settings, kind: str, event: dict) -> bool:
     identity = process_id(pid)
     deadline = time.monotonic() + 4
     while time.monotonic() < deadline:
-        row = next((r for r in core.records() if r["address"] == settings.terminal), None)
-        if not row or row["labels"].get("claude-tools.kind", kind) != kind:
-            return False
-        group = (row.get("foreground") or {}).get("pid")
-        if group and os.getpgid(pid) == group and process_id(pid) == identity:
-            if pid != group:
-                parent = int((proc / "stat").read_text().rsplit(")", 1)[1].split()[1])
-                if parent != group or b"rotate" not in Path(f"/proc/{group}/cmdline").read_bytes().split(b"\0"):
-                    return False
-            labels = row["labels"]
-            if kind == "codex":
-                try:
-                    locked = codex_thread(pid)
-                except CoreError:
-                    locked = None
-                if locked != sid:
-                    if (locked and labels.get("claude-tools.session-hook") == identity
-                            and labels.get("claude-tools.session") == locked):
-                        return False
-                    if labels.get("claude-tools.process") == identity:
-                        core.execute("label", row["address"], "claude-tools.process=unverified",
-                                     "claude-tools.session-hook=unverified", "--json")
-                    time.sleep(0.2)
-                    continue
-            core.execute("label", row["address"], f"claude-tools.process={identity}",
-                         f"claude-tools.session={sid}", f"claude-tools.kind={kind}",
-                         f"claude-tools.session-hook={identity}", "--json")
-            live = core.live(row["address"])
-            return session_of(live) == sid and live["labels"].get("claude-tools.process") == identity
+        with locked(core.socket.parent / f"{kind}-{pid}.lock"):
+            result = publish_session(core, settings.terminal, kind, pid, identity, sid)
+        if result is not None:
+            return result
         time.sleep(0.2)
     return False
+
+
+def publish_session(core: Core, terminal: str, kind: str, pid: int, identity: str, sid: str) -> bool | None:
+    proc = Path(f"/proc/{pid}")
+    row = next((r for r in core.records() if r["address"] == terminal), None)
+    if not row or row["labels"].get("claude-tools.kind", kind) != kind:
+        return False
+    group = (row.get("foreground") or {}).get("pid")
+    if group and os.getpgid(pid) == group and process_id(pid) == identity:
+        if pid != group:
+            parent = int((proc / "stat").read_text().rsplit(")", 1)[1].split()[1])
+            if parent != group or b"rotate" not in Path(f"/proc/{group}/cmdline").read_bytes().split(b"\0"):
+                return False
+        labels = row["labels"]
+        if kind == "codex":
+            try:
+                writer = codex_thread(pid)
+            except CoreError:
+                writer = None
+            if writer != sid:
+                if (writer and labels.get("claude-tools.process") == identity
+                        and labels.get("claude-tools.session-hook") == identity
+                        and labels.get("claude-tools.session") == writer):
+                    return False
+                if labels.get("claude-tools.process") == identity:
+                    core.execute("label", row["address"], "claude-tools.process=unverified",
+                                 f"claude-tools.session-hook=unverified:{identity}", "--json")
+                return None
+        core.execute("label", row["address"], f"claude-tools.process={identity}",
+                     f"claude-tools.session={sid}", f"claude-tools.kind={kind}",
+                     f"claude-tools.session-hook={identity}", "--json")
+        live = core.live(row["address"])
+        return session_of(live) == sid and live["labels"].get("claude-tools.process") == identity
+    return None

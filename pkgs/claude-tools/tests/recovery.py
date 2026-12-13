@@ -370,7 +370,15 @@ with TestCase().assertRaisesRegex(module.RecoveryHalt, "unconfirmed report"):
     probe.admit_followup(row)
 
 
-def codex_start():
+def assert_label_lock(state, pid):
+    import fcntl
+
+    with (state / f"codex-{pid}.lock").open() as lock:
+        with TestCase().assertRaises(BlockingIOError):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def codex_start(state):
     import fcntl
     import os
 
@@ -378,7 +386,7 @@ def codex_start():
     from claude_tools.core import codex_thread, process_id, session_of
 
     agents = Agents.__new__(Agents)
-    agents.core = Mock()
+    agents.core = Mock(socket=state / "trial.sock")
     sid = str(module.uuid.uuid4())
     pid = os.getpid()
     args = ["resume", sid, "-s", "read-only"]
@@ -386,6 +394,7 @@ def codex_start():
     labels = {"claude-tools.kind": "codex"}
     row = dict(foreground=dict(pid=pid), labels=labels, status=dict(state="idle"))
     agents.core.checked.return_value = row
+    agents.core.execute.side_effect = lambda *args: assert_label_lock(state, pid)
     with TestCase().assertRaisesRegex(Failed, "inspect Codex"):
         codex_thread(-1)
     identity = process_id(pid)
@@ -453,6 +462,17 @@ def codex_start():
         agents.core.checked.side_effect = None
         agents.core.execute.assert_called_once_with(
             "label", "t1", f"claude-tools.process={identity}", f"claude-tools.session={sid}", "--json")
+        agents.core.execute.reset_mock()
+        with patch("claude_tools.agents.session_of", return_value=sid):
+            assert agents.codex_ready("t1", args, sid)
+        agents.core.execute.assert_not_called()
+        labels["claude-tools.process"] = "unverified"
+        labels["claude-tools.session-hook"] = f"unverified:{identity}"
+        with TestCase().assertRaisesRegex(Failed, "changed"):
+            agents.codex_ready("t1", args, sid)
+        agents.core.execute.assert_not_called()
+        labels["claude-tools.process"] = identity
+        labels.pop("claude-tools.session-hook")
         with TestCase().assertRaisesRegex(Failed, "another conversation"):
             agents.codex_ready("t1", args, None)
         with patch("claude_tools.agents.session_of", side_effect=[None, "changed"]):
@@ -463,17 +483,17 @@ def codex_start():
             assert agents.codex_ready("t1", ["--no-daemon", "-s", "read-only"], None)
 
 
-codex_start()
+with TemporaryDirectory() as folder:
+    codex_start(Path(folder))
 
-def codex_hook_conflict():
+def codex_hook_conflict(state):
     from claude_tools.agents import report_session
 
     pid = 145
     tag = "boot:145:9"
-    core = Mock(socket=Path("/run/trial.sock"))
+    core = Mock(socket=state / "trial.sock")
     labels = {"claude-tools.process": tag, "claude-tools.session": "first", "claude-tools.kind": "codex"}
     row = dict(address="t1", labels=labels, foreground=dict(pid=pid))
-    core.records.return_value = [row]
     settings = SimpleNamespace(terminal="t1")
     with (
         patch("claude_tools.agents.Core", return_value=core),
@@ -481,7 +501,7 @@ def codex_hook_conflict():
         patch("claude_tools.agents.os.getppid", return_value=pid),
         patch("claude_tools.agents.os.getpgid", return_value=pid),
         patch("claude_tools.agents.os.getuid", return_value=123),
-        patch("pathlib.Path.stat", return_value=SimpleNamespace(st_uid=123)),
+        patch("pathlib.Path.stat", return_value=SimpleNamespace(st_uid=123, st_mode=0o40700)),
         patch("pathlib.Path.read_text", return_value="codex"),
         patch("pathlib.Path.read_bytes", return_value=b"codex\x00--no-daemon"),
         patch("claude_tools.agents.process_id", return_value=tag),
@@ -490,15 +510,21 @@ def codex_hook_conflict():
         from claude_tools.errors import CoreError
 
         def apply(op, address, *args):
+            assert_label_lock(state, pid)
             assert (op, address) == ("label", "t1")
             labels.update(arg.split("=", 1) for arg in args[:-1])
 
+        def records():
+            assert_label_lock(state, pid)
+            return [row]
+
+        core.records.side_effect = records
         core.execute.side_effect = apply
         core.live.return_value = row
         with patch("claude_tools.agents.time.monotonic", side_effect=[0, 1, 5]), patch("claude_tools.agents.time.sleep"):
             assert not report_session(settings, "codex", {"session_id": "second"})
         core.execute.assert_called_once_with(
-            "label", "t1", "claude-tools.process=unverified", "claude-tools.session-hook=unverified", "--json")
+            "label", "t1", "claude-tools.process=unverified", f"claude-tools.session-hook=unverified:{tag}", "--json")
         assert labels["claude-tools.process"] != tag
         core.execute.reset_mock()
         thread.side_effect = [CoreError("multiple"), None, "second"]
@@ -513,4 +539,17 @@ def codex_hook_conflict():
         assert labels["claude-tools.session"] == "second" and labels["claude-tools.process"] == tag
 
 
-codex_hook_conflict()
+        for evidence in (None, CoreError("multiple"), "third"):
+            labels.update({"claude-tools.process": tag, "claude-tools.session-hook": tag})
+            thread.side_effect = [evidence]
+            core.execute.reset_mock()
+            with patch("claude_tools.agents.time.monotonic", side_effect=[0, 1, 5]), patch("claude_tools.agents.time.sleep"):
+                assert not report_session(settings, "codex", {"session_id": "first"})
+            assert labels["claude-tools.process"] == "unverified"
+            assert labels["claude-tools.session-hook"] == f"unverified:{tag}"
+            assert labels["claude-tools.session"] == "second"
+            assert core.execute.call_count == 1
+
+
+with TemporaryDirectory() as folder:
+    codex_hook_conflict(Path(folder))
