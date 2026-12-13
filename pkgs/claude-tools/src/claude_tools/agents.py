@@ -239,10 +239,10 @@ class Agents:
                 argv = (p / "cmdline").read_bytes().decode().split("\0")[:-1]
             except CoreError:
                 try:
-                    state = (p / "stat").read_text().rsplit(")", 1)[1].split()[0]
+                    state = (p / "stat").read_bytes().rpartition(b")")[2].split()[:1]
                 except (FileNotFoundError, ProcessLookupError):
                     continue
-                if state in ("Z", "X", "x"):
+                if not state or state[0] in (b"Z", b"X", b"x"):
                     continue
                 raise
             except OSError:
