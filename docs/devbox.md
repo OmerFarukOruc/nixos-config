@@ -722,9 +722,9 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `~/Desktop/workspace`, and New Worktree puts the worktree beside its
   repository, in the same parent folder, as `<repo>-<name>`, outside the
   `worktrees/` layout. Threads get the Terminal, Desktop and Portal tabs
-  (`--remote-control-terminal`, `--desktop`, `--remote-control-portals`). Only
-  Omer, and the workspace members he shares the runner with, can open a runner
-  portal; it cannot be made public
+  (`--remote-control-terminal`, `--desktop`, `--remote-control-portals`).
+  `--share` lets every Amp workspace member run commands as `omer`, with
+  access to his files and logins. Runner portals stay within the workspace
   ([Runners](https://ampcode.com/docs/cli/runners)). `amp --help` does not
   list `--remote-control-portals`, but on 2026-11-11 `~/.amp/bin/amp --no-tui
   --runner-id probe --no-serve-cwd --remote-control-portals` started a runner,
