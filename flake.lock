@@ -679,11 +679,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1797050368,
-        "narHash": "sha256-eX3gsSc58dseX4m/rOQeq9fBk/pV85UTRQf3LCXwGxs=",
+        "lastModified": 1797213989,
+        "narHash": "sha256-IcRjwQOtiHBIsHJ0WZWdAonXV7Aoidf1egYkR/a4NO8=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "e49d268e89f10970039b2e14975a2da39720fa73",
+        "rev": "3383334ae2d443457af080e4f611e94c26cf12a6",
         "type": "github"
       },
       "original": {
@@ -695,11 +695,11 @@
     "skills-avoid-ai-writing": {
       "flake": false,
       "locked": {
-        "lastModified": 1797192061,
-        "narHash": "sha256-hc2EH4IFH9z5ADF/qvQwObeybGaUrINVjBSJtD2XK7U=",
+        "lastModified": 1797202337,
+        "narHash": "sha256-hCfYSQf/tAdg5sYpPfwrVGTxb+kGEUhRk91+ltXv5lo=",
         "owner": "conorbronsdon",
         "repo": "avoid-ai-writing",
-        "rev": "3637a2b3a02f32c5147967c1ab50e7dac7f5c843",
+        "rev": "9dec4d1b394303d75fc9281fd0fa132c8b8c7b5f",
         "type": "github"
       },
       "original": {
@@ -759,11 +759,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1797200216,
-        "narHash": "sha256-gnNzEqXkk4PEACpeQUHA1pS667AuWx16WNL1Ou6Ighk=",
+        "lastModified": 1797202963,
+        "narHash": "sha256-0VLRSilDg7ooAJ/SLAtjUYUOY2vL309ncTtw1hj2bOA=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "1f70cfad090dfd6807d4602c37fac10d5a6442b2",
+        "rev": "049fc8b58d4063bf6727c540805edfcf9fe1ad44",
         "type": "github"
       },
       "original": {
@@ -856,11 +856,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1797199999,
-        "narHash": "sha256-E4uU0UBMarMaCDupgcnPXADZfhxvPy0gc5rbw8P/VBQ=",
+        "lastModified": 1797211009,
+        "narHash": "sha256-I5I8oU1yox7kHycGDgtY6mHnhAjfI+9Iw61BgORLGsk=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "ddd7655cbc39e6d71925c083991369ffdd417c95",
+        "rev": "e009f2ec23b43ddc9ff975ec7cdf15aa17f904f4",
         "type": "github"
       },
       "original": {
