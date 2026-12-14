@@ -46,7 +46,7 @@ if [[ -n $base ]]; then
     if [[ -n $listed ]]; then
       git cat-file -e "$base:$listed" 2>/dev/null && git cat-file -e "$head:$listed" 2>/dev/null || nix=1
     fi
-  done < <(git -c core.quotePath=false log --no-renames --name-only -z --format= "$base..$head")
+  done < <(git -c core.quotePath=false log --diff-merges=first-parent --no-renames --name-only -z --format= "$base..$head")
   if $scan && [[ -n $(git rev-list -1 "$base..$head") ]]; then
     ci/private-scan.sh "$base" "$head"
   fi
