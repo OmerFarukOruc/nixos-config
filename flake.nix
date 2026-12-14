@@ -83,7 +83,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     pods = {
-      url = "github:superultrainc/pods/v1.0.7";
+      url = "github:superultrainc/pods/v1.0.8";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixpkgs-spotify.url = "github:nixos/nixpkgs/7fd4004d0511991fff3a0524856a9be09e28c5f0";

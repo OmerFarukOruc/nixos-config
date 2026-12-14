@@ -573,16 +573,16 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1797051791,
-        "narHash": "sha256-5NTnAmTV5OoAfyBhARQqLP1rHd3QmI4lFTDCR/POTHw=",
+        "lastModified": 1797257436,
+        "narHash": "sha256-mjXaWpZDsNfYJ6HX4ivopwV5QBvQypuxI1WxHKZzIYI=",
         "owner": "superultrainc",
         "repo": "pods",
-        "rev": "9a16b2a86ba54fc667b9471a0c6c074f000e6c83",
+        "rev": "d569ad66d9f4211411f2e10705414deb75a96eca",
         "type": "github"
       },
       "original": {
         "owner": "superultrainc",
-        "ref": "v1.0.7",
+        "ref": "v1.0.8",
         "repo": "pods",
         "type": "github"
       }
@@ -888,11 +888,11 @@
     "skills-mattpocock": {
       "flake": false,
       "locked": {
-        "lastModified": 1797195124,
-        "narHash": "sha256-TQ9u761p/w+030/ALl6zd4IPZ/LRiMHJ8NQYOMSLBE0=",
+        "lastModified": 1797266246,
+        "narHash": "sha256-XxZJxw/ZTwsyE2tGZcrIAKC0RB3VWcmFxRe2nCW5Bro=",
         "owner": "mattpocock",
         "repo": "skills",
-        "rev": "dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf",
+        "rev": "665a2d04a818b88e57e5f535f958794134857c25",
         "type": "github"
       },
       "original": {
@@ -904,11 +904,11 @@
     "skills-modern-web-guidance": {
       "flake": false,
       "locked": {
-        "lastModified": 1796655213,
-        "narHash": "sha256-CtrjFxqTNEYAeRV6H5crXE5QHb8bW0hM/hfuOIvH/DE=",
+        "lastModified": 1797260082,
+        "narHash": "sha256-lod8M7V4xZWiIxeiVGNwwAFh0QfYDr2OIhxNp9T9eRQ=",
         "owner": "GoogleChrome",
         "repo": "modern-web-guidance",
-        "rev": "583b65a74d801452949eee62242c1e432b804b1e",
+        "rev": "f86bda736bdb4cf7391e097b74adb0c2c8b700d0",
         "type": "github"
       },
       "original": {
@@ -936,11 +936,11 @@
     "skills-security-audit": {
       "flake": false,
       "locked": {
-        "lastModified": 1797258633,
-        "narHash": "sha256-0jn9EiFt9TP9//MZMGUwQX79sfbdHgWqZAkjslINUfM=",
+        "lastModified": 1797265797,
+        "narHash": "sha256-46gf8IbZfR0XI14T10kS0JvVvq2kNmKOjvA7LGnffiQ=",
         "owner": "cloudflare",
         "repo": "security-audit-skill",
-        "rev": "8ad392e5432fa6aee8ffeecc772ea2a44cf0ce28",
+        "rev": "9d03f14285c8fa364cc6a081b282e910aa4bea13",
         "type": "github"
       },
       "original": {
