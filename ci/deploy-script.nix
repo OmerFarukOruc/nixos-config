@@ -18,6 +18,12 @@ let
     serviceConfig.Type = "oneshot";
     inherit script;
   };
+  hourlyEnvironment = {
+    HOST = host;
+    SESSION_USER = user;
+    RECOVERY_UNITS = "sshd.service tailscaled.service";
+    SSH_PORT = "2222";
+  };
   sleeper = {
     wantedBy = [ "default.target" ];
     serviceConfig = {
@@ -27,12 +33,18 @@ let
     };
   };
 in
-{
+import ./upgrade-accept.nix { inherit inputs; }
+// {
   deploy-script = pkgs.testers.runNixOSTest {
     name = "deploy-script";
+    # A host without KVM runs this through emulation, several times slower.
+    globalTimeout = 7200;
 
     nodes.machine =
       { pkgs, ... }:
+      let
+        program = lib.getExe (import ../nixosModules/upgrade-program.nix { inherit pkgs; });
+      in
       {
         imports = [ ../nixosModules/deploy-host.nix ];
 
@@ -72,6 +84,15 @@ in
           pkgs.openssl
           pkgs.rsync
           pkgs.sbsigntool
+          (lib.hiPrio (
+            pkgs.writeShellScriptBin "tailscale" ''
+              if [ "$1" = status ]; then
+                echo '{"BackendState":"Running"}'
+                exit 0
+              fi
+              exit 1
+            ''
+          ))
         ];
         # devbox listens on 2222 only, so the probe must follow the configured port.
         services.openssh = {
@@ -79,6 +100,18 @@ in
           ports = [ 2222 ];
         };
         services.tailscale.enable = true;
+        # Every deploy checks the network: a default route and a tailnet that
+        # reports Running.
+        systemd.services.test-network = {
+          wantedBy = [ "multi-user.target" ];
+          after = [ "network.target" ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+          };
+          path = [ pkgs.iproute2 ];
+          script = "ip link set eth1 up && ip route replace default dev eth1";
+        };
         security.sudo.wheelNeedsPassword = false;
 
         users.users.${user} = {
@@ -106,27 +139,29 @@ in
           script = "test ! -e /run/deploy-test-restore-fails";
         };
 
-        systemd.services.hourly-test =
-          let
-            program = lib.getExe (import ../nixosModules/upgrade-program.nix { inherit pkgs; });
-          in
-          {
-            restartIfChanged = false;
-            environment = {
-              HOST = host;
-              SESSION_USER = user;
-              RECOVERY_UNITS = "sshd.service tailscaled.service";
-              SSH_PORT = "2222";
-              HOME = "/root";
-            };
-            serviceConfig = {
-              Type = "oneshot";
-              ExecStart = "${program} install";
-              ExecStopPost = "${program} recover";
-            };
+        # What auto-upgrade.nix installs for deploy.sh: the installer with the host's settings.
+        environment.etc."nixos-config-deploy/upgrade-lifecycle".source =
+          pkgs.writeShellScript "upgrade-lifecycle" ''
+            ${lib.concatMapAttrsStringSep "\n" (
+              name: value: "export ${name}=${lib.escapeShellArg value}"
+            ) hourlyEnvironment}
+            exec ${program} "$@"
+          '';
+        systemd.services.hourly-test = {
+          restartIfChanged = false;
+          environment = hourlyEnvironment // {
+            HOME = "/root";
           };
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = "${program} install";
+            ExecStopPost = "${program} recover";
+          };
+        };
         specialisation = lib.mapAttrs (_: configuration: { inherit configuration; }) {
           good = { };
+          good2.environment.etc.candidate.text = "good2";
+          good3.environment.etc.candidate.text = "good3";
           broken.systemd.services.sshd.preStart = lib.mkAfter "exit 1";
           restorefail.systemd.services = {
             sshd.preStart = lib.mkAfter "exit 1";
@@ -146,6 +181,19 @@ in
             script = ''
               systemctl --user -M ${user}@ kill --signal=KILL session-test.service ignored-test.service
             '';
+          };
+          sessionstop.systemd.services.session-stopper = {
+            wantedBy = [ "multi-user.target" ];
+            serviceConfig.Type = "oneshot";
+            script = "systemctl --user -M ${user}@ stop session-test.service";
+          };
+          sessiongone = {
+            systemd.user.services.session-test.enable = lib.mkForce false;
+            systemd.services.session-stopper = {
+              wantedBy = [ "multi-user.target" ];
+              serviceConfig.Type = "oneshot";
+              script = "systemctl --user -M ${user}@ stop session-test.service";
+            };
           };
           dropped.systemd.services.client-ender = {
             wantedBy = [ "multi-user.target" ];

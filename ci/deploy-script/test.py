@@ -53,9 +53,9 @@ def boot_default():
     return machine.succeed(f"readlink -f {profile}").strip()
 
 
-def assert_on_good(phase):
-    assert running() == systems["good"], f"{phase}: the good system does not run"
-    assert boot_default() == systems["good"], f"{phase}: the good system is not the boot default"
+def assert_on_good(phase, name="good"):
+    assert running() == systems[name], f"{phase}: the {name} system does not run"
+    assert boot_default() == systems[name], f"{phase}: the {name} system is not the boot default"
     machine.fail("systemctl is-active --quiet deploy-rollback.timer")
 
 
@@ -104,7 +104,7 @@ def hourly(name, success=False, hold=False):
     status, _ = machine.execute("systemctl start hourly-test.service")
     print(machine.succeed("journalctl -u hourly-test.service -n 18 -o cat"))
     assert (status == 0) == success, f"unexpected hourly result for {name}"
-    assert_on_good(f"hourly {name}")
+    assert_on_good(f"hourly {name}", name if success else "good")
     if hold:
         machine.succeed(f"test -s {upgrade}/transaction && grep -qx recovery-required {upgrade}/phase")
     else:
@@ -128,10 +128,33 @@ print("phase: hourly failed rollback")
 machine.succeed("touch /run/deploy-test-restore-fails")
 hourly("restorefail", hold=True)
 machine.succeed("unlink /run/deploy-test-restore-fails && systemctl start restore-blocker.service")
-machine.succeed(f"unlink {upgrade}/transaction")
+
+print("phase: the hold of an interrupted hourly install refuses a deploy and the next hourly run")
+publish("good")
+held = machine.succeed(f"cat {upgrade}/transaction")
+status, out = deploy("test")
+assert status == 83, f"a deploy over a held install gave exit {status}, not 83"
+assert "--recover" in out, "the refusal does not name the override"
+status, _ = machine.execute("systemctl start hourly-test.service")
+assert status != 0, "the hourly run ignored the hold"
+assert machine.succeed(f"cat {upgrade}/transaction") == held, "a refused run changed the held transaction"
+assert_on_good("refused under the hold")
+
+print("phase: deploy.sh --recover ends the hold with a checked switch")
+status, out = deploy("switch", options="--recover")
+assert status == 0, f"the recovery deploy gave exit {status}"
+machine.fail(f"test -e {upgrade}/transaction")
+machine.succeed(f"ls {upgrade}/recovered/*/transaction")
+assert_on_good("recovered")
+machine.succeed(f"grep -qx 'system={systems['good']}' {upgrade}/accepted")
+
 print("phase: hourly replacement")
-hourly("good", success=True)
+hourly("good2", success=True)
 machine.succeed(f"test -e {upgrade}/baseline/ssh")
+machine.succeed(f"grep -qx 'system={systems['good2']}' {upgrade}/accepted")
+publish("good")
+status, out = deploy("switch")
+assert status == 0, "the deploy back to the good system failed"
 
 print("phase: shutdown already scheduled")
 machine.succeed("shutdown -r +30")
@@ -181,6 +204,13 @@ machine.succeed("systemctl stop deploy-rollback.timer")
 machine.succeed("systemctl start restore-blocker.service")
 assert_on_good("restorefail")
 machine.wait_for_unit("sshd.service")
+# The failed restore left the deploy's transaction, so the host holds until a
+# deploy overrides it.
+machine.succeed(f"grep -q '^deploy:' {upgrade}/transaction")
+publish("good")
+status, out = deploy("switch", options="--recover")
+assert status == 0, f"the recovery deploy after a failed restore gave exit {status}"
+machine.fail(f"test -e {upgrade}/transaction")
 
 print("phase: a system that breaks a session service")
 publish("session")
@@ -191,6 +221,58 @@ assert "ignored-test" not in out, "the session check did not ignore ignored-test
 assert "THE ROLLBACK FAILED" not in out, "the deploy reported a working restore as failed"
 assert_on_good("session")
 machine.succeed(f"systemctl --user -M {USER}@ restart session-test.service ignored-test.service")
+
+print("phase: a system that stops a session service cleanly")
+publish("sessionstop")
+status, out = deploy("switch")
+assert status == 75, f"a cleanly stopped session service gave exit {status}, not 75"
+assert "These session services broke after the switch: session-test.service" in out
+assert_on_good("sessionstop")
+machine.succeed(f"systemctl --user -M {USER}@ restart session-test.service")
+
+print("phase: a system that removes a session service")
+publish("sessiongone")
+status, out = deploy("switch")
+assert status == 0, f"a removed session service gave exit {status}, not 0"
+publish("good")
+status, out = deploy("switch")
+assert status == 0, "the deploy back to the good system failed"
+machine.succeed(f"systemctl --user -M {USER}@ daemon-reload && systemctl --user -M {USER}@ restart session-test.service")
+
+print("phase: an hourly install with nobody logged in")
+uid = machine.succeed(f"id -u {USER}").strip()
+machine.succeed(f"loginctl disable-linger {USER} && systemctl stop user@{uid}.service user-runtime-dir@{uid}.service")
+machine.wait_until_fails(f"test -S /run/user/{uid}/bus")
+hourly("good3", success=True)
+machine.succeed(f"loginctl enable-linger {USER}")
+machine.wait_until_succeeds(f"systemctl --user -M {USER}@ is-active --quiet session-test.service ignored-test.service")
+
+print("phase: a host from before the accepted record starts with its running system accepted")
+machine.succeed(
+    f"rm {upgrade}/accepted /nix/var/nix/gcroots/upgrade-accepted"
+    f" && printf 'system=%s\\nrevision=%s\\n' {systems['good3']} $(cat {upgrade}/candidate) > {upgrade}/installed"
+)
+machine.succeed("systemctl start hourly-test.service")
+machine.succeed(f"grep -qx 'source=migration' {upgrade}/accepted && grep -qx 'system={systems['good3']}' {upgrade}/accepted")
+assert machine.succeed(f"cat {upgrade}/phase").strip() == "unchanged", "the migrated host installed main again"
+publish("good")
+status, out = deploy("switch")
+assert status == 0, "the deploy back to the good system failed"
+
+print("phase: a deploy records the running system as accepted before it stages a boot")
+machine.succeed(
+    f"rm {upgrade}/accepted /nix/var/nix/gcroots/upgrade-accepted"
+    f" && printf 'system=%s\\nrevision=0000000000000000000000000000000000000000\\n' {systems['good']} > {upgrade}/installed"
+)
+publish("good2")
+status, out = deploy("boot")
+assert status == 0, f"the boot deploy on a host without an accepted record gave exit {status}"
+machine.succeed(f"grep -qx 'source=migration' {upgrade}/accepted && grep -qx 'system={systems['good']}' {upgrade}/accepted")
+machine.succeed(f"grep -qx 'system={systems['good2']}' {upgrade}/pending")
+publish("good")
+status, out = deploy("switch")
+assert status == 0, "the deploy back to the good system failed"
+machine.fail(f"test -e {upgrade}/pending")
 
 print("phase: a system whose boot entries fail to install")
 menu = machine.succeed("cat /boot/limine/limine.conf")
@@ -276,4 +358,54 @@ machine.succeed("systemctl is-active --quiet deploy-rollback.timer")
 machine.succeed("systemctl stop lock-thief.service")
 machine.succeed("systemctl start deploy-rollback.service")
 machine.wait_until_succeeds(f"test \"$(readlink -f /run/current-system)\" = {systems['stalled']}", timeout=180)
+machine.wait_until_fails("systemctl is-active --quiet deploy-rollback.service", timeout=180)
 machine.succeed("systemctl stop deploy-rollback.timer")
+# A restore that succeeds ends the deploy's transaction; one that fails, here
+# because a unit of the restored system fails, leaves the host held.
+restored = machine.succeed("cat /run/deploy-rollback.status").split()[1] == "0"
+held = machine.execute(f"test -e {upgrade}/transaction")[0] == 0
+assert held != restored, f"restore status 0: {restored}, transaction left: {held}"
+publish("stalled")
+status, out = deploy("switch", options="--recover")
+assert status == 0, f"the recovery deploy after the stolen lock gave exit {status}"
+machine.fail(f"test -e {upgrade}/transaction")
+
+
+print("phase: a deploy records what it installs")
+machine.succeed(f"grep -qx 'system={systems['stalled']}' {upgrade}/accepted")
+accepted = machine.succeed(f"cat {upgrade}/accepted")
+publish("good2")
+status, out = deploy("test")
+assert status == 0, "the test deploy failed"
+assert machine.succeed(f"cat {upgrade}/accepted") == accepted, "a test deploy changed the accepted record"
+machine.fail(f"test -e {upgrade}/pending -o -e {upgrade}/transaction")
+# A boot deploy of the system the test deploy activated still waits for its boot check.
+status, out = deploy("boot")
+assert status == 0, "the boot deploy of the tested system failed"
+machine.succeed(f"grep -qx 'system={systems['good2']}' {upgrade}/pending")
+assert machine.succeed(f"cat {upgrade}/accepted") == accepted, "a boot deploy accepted a system that only ran a test"
+
+print("phase: only the deploy that owns the transaction writes boot entries")
+before = boot_default()
+status, out = machine.execute(
+    f"/etc/nixos-config-deploy/upgrade-lifecycle deploy-commit another-release {systems['good3']} 0000 '' boot 2>&1"
+)
+assert status == 85, f"a commit without the transaction gave exit {status}, not 85"
+assert boot_default() == before, "a commit without the transaction changed the boot default"
+publish("good3")
+status, out = deploy("boot")
+assert status == 0, "the boot deploy failed"
+assert boot_default() == systems["good3"]
+machine.succeed(f"grep -qx 'system={systems['good3']}' {upgrade}/pending")
+assert machine.succeed(f"cat {upgrade}/accepted") == accepted, "a boot deploy changed the accepted record"
+publish("broken")
+status, out = deploy("switch")
+assert status == 4, f"a system that breaks sshd gave exit {status}, not 4"
+machine.wait_for_unit("sshd.service")
+machine.fail(f"test -e {upgrade}/transaction")
+assert boot_default() == systems["good3"], "a failed switch moved the staged boot default"
+publish("good")
+status, out = deploy("switch")
+assert status == 0, "the deploy back to the good system failed"
+machine.succeed(f"grep -qx 'system={systems['good']}' {upgrade}/accepted")
+machine.fail(f"test -e {upgrade}/pending")
