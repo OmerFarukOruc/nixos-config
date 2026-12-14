@@ -117,6 +117,55 @@ limit. A PL1 above 25 W adds nothing. At 15 W, `balanced` ran the fan about
   `scripts/affected-hosts.sh --running` lists nixos-latitude while it runs a
   system that differs from `main`. A new kernel from a deploy becomes the boot
   default and runs after the next reboot, which the item below covers.
+- systemd-boot counts the tries of a new boot entry
+  (`boot.loader.systemd-boot.bootCounting` in `nixosModules/bootloader.nix`).
+  Only `nixos-upgrade-accept.service` marks an entry good, and the mark and
+  the acceptance are two decisions ([Updater](workstations.md#updater)).
+- Marking a boot good protects only its bootability. It needs the running
+  system to be the one that booted, and the local checks to pass: the access
+  units (sshd, tailscaled) and SSH on loopback on every boot, whatever the
+  accepted record names, and rendering and the GPU where the record names
+  them. Tailscale reaching its tailnet is no part of it. A boot whose running
+  system is another, such as after a `test` activation, is never marked, and
+  neither is any boot while an install or deploy that began in it runs. This covers a staged boot, a fallback, and a
+  boot of the accepted system from an entry that still counts tries, such as
+  the newer generation that making the fallback the default again writes.
+  Until such a boot of the accepted system or of a checked fallback is
+  marked, `/var/lib/nixos-upgrade/unmarked` holds both installers; if its
+  local checks fail, the host holds and reports it. Both installers also
+  hold while the entry systemd-boot counted for this boot of the accepted
+  system keeps its counter, so a mark that never happened holds even when
+  that record could not be written.
+- Acceptance needs the local checks, every check the accepted system passed
+  and the network, whatever the accepted record names. With
+  `offlineBoots`, which is on because the laptop often boots away from any
+  network, a staged system that boots without a route is marked good on its
+  local checks but stays staged, and both installers hold, until a route
+  exists and the check passes. With a route, a tailnet that is not up after
+  the first 15 minutes fails the check, and the host holds with the fallback
+  as usual. The timer checks again every 15 minutes, also once the entry is
+  marked good. The trade-off: a laptop that boots a new system away from any
+  network installs nothing more until it sees a network. An accepted record
+  written while the laptop was offline exempts no later boot from the network
+  check. Installs and deploys check the network whenever a route exists;
+  without one their live check skips it, so a deploy over the LAN to the
+  laptop while it has no default route does not roll back.
+- `systemd-bless-boot.service` stays masked, so a boot that merely reaches
+  `boot-complete.target` keeps its counter. After two tries that do not pass,
+  such as a kernel that panics, the loader boots the newest good entry, and
+  the boot check then holds the host
+  ([A held host](recovery.md#a-held-host)). Installing again a system whose
+  entry ran out of tries reuses that spent entry, because Nix reuses an
+  identical newest generation and the boot loader builder keeps its counter.
+  The builder writes `preferred <that entry>` and `default nixos-*` to
+  `loader.conf`; systemd-boot skips the spent preferred entry, and the
+  lifecycle cannot resolve the pattern, so the install exits 82 and the host
+  holds. Only an EFI `LoaderEntryDefault` (`bootctl set-default`) that names
+  the spent entry makes the loader start it, as systemd-boot starts a default
+  entry without tries left; then the install succeeds and the boot check
+  marks it. A new revision gets a fresh entry. A generation installed by hand,
+  outside `deploy.sh` and `upgrade`, is never marked good, so the loader
+  returns to the newest good entry after its two tries.
 - A reboot needs the password at nixos-latitude. Automatic login is off
   (`autoLogin` defaults to false in `machines/schema.nix`), so the greeter
   waits for a password and the niri session stays down until someone logs in.

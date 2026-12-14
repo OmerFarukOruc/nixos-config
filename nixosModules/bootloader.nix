@@ -193,6 +193,13 @@ in
       boot.loader.systemd-boot = {
         enable = true;
         configurationLimit = menuGenerationsLikeAngrrKeepLatest;
+        # Only nixos-upgrade-accept marks a boot entry good, after the boot
+        # passes its check, so after two failed tries the loader boots the
+        # newest good entry.
+        bootCounting = {
+          enable = true;
+          tries = 2;
+        };
       };
     })
 

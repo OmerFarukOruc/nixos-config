@@ -32,8 +32,16 @@ window_night() {
   fi
 }
 
+# A user without a running manager runs no user units. systemctl -M would
+# start a manager for that user, which the reboot then stops halfway.
+has_manager() {
+  local uid
+  uid=$(id -u "$1" 2>/dev/null) && [[ -S /run/user/$uid/bus ]]
+}
+
 activating_units() {
   local out
+  has_manager "$1" || return 0
   out=$(timeout 10 systemctl --user -M "$1@" list-units --type=service --state=activating --no-legend --plain 2>/dev/null) || return
   awk 'NF && $4 != "auto-restart" {print $1}' <<<"$out" | sort
 }

@@ -24,7 +24,12 @@
     SUBSYSTEM=="powercap", KERNEL=="intel-rapl-mmio:0", ACTION=="add", ATTR{constraint_0_power_limit_uw}="25000000"
   '';
 
-  oruc.autoUpgrade.enable = true;
+  oruc.autoUpgrade = {
+    enable = true;
+    # A laptop often boots away from any network.
+    offlineBoots = true;
+    rebootScript = ./upgrade-reboot.sh;
+  };
 
   home-manager.users.oruc.imports = [ ./home.nix ];
 
