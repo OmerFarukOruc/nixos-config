@@ -319,11 +319,11 @@
         "systems": "systems_2"
       },
       "locked": {
-        "lastModified": 1797151152,
-        "narHash": "sha256-UImoV5FV4aukterQMq4jKYE2kC90qw8UqGq39qScArc=",
+        "lastModified": 1797237067,
+        "narHash": "sha256-dmCAOMO3WN0O1I0+2/avADdnbEGOLUbAqL8GPfSUIRY=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "74eb504725e496cc94f6b8d9092ec09bda4a009e",
+        "rev": "92ed3c3ffc6ce4331415c5167b7f84068b9a4d46",
         "type": "github"
       },
       "original": {
@@ -378,11 +378,11 @@
         "nixpkgs": "nixpkgs_3"
       },
       "locked": {
-        "lastModified": 1797145849,
-        "narHash": "sha256-uwd6I8MvvfeJkV25SmemOYOtvr/hP6MgiF80Zs6dubg=",
+        "lastModified": 1797232957,
+        "narHash": "sha256-aVvBHSNFqc5Ggk5usLnYr8c6/yUx3BW1ckhZNSoGUcs=",
         "owner": "xddxdd",
         "repo": "nix-cachyos-kernel",
-        "rev": "6ee6809bdeb4bd0d6692c2f5cbb33f4846528edf",
+        "rev": "bd6bee82c917133a4992ed83e11306806a46a274",
         "type": "github"
       },
       "original": {
@@ -474,11 +474,11 @@
     },
     "nixpkgs_3": {
       "locked": {
-        "lastModified": 1797079148,
-        "narHash": "sha256-jDbozjjh6AYtBab0T/fz8mNDbT4oPb7V1wz3XIaxtk4=",
+        "lastModified": 1797167217,
+        "narHash": "sha256-SLqFLjIXIVGZqYQIufJX9RZ37xT6YQOW2HhmAkyE2RE=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "dbaa3cd017689b25b77c33159b6bed67818c92d3",
+        "rev": "3584e7fe41e00d8de92772dde2fd18ea69eb3696",
         "type": "github"
       },
       "original": {
@@ -506,11 +506,11 @@
     },
     "nodepkgs": {
       "locked": {
-        "lastModified": 1797167217,
-        "narHash": "sha256-SLqFLjIXIVGZqYQIufJX9RZ37xT6YQOW2HhmAkyE2RE=",
+        "lastModified": 1797223575,
+        "narHash": "sha256-kXjBohkbcz6aBCk43wU2CrCVwp7RJqLMkkSb2QxD/cQ=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "3584e7fe41e00d8de92772dde2fd18ea69eb3696",
+        "rev": "f56b7191d809249788d7f197f635b2526b860bca",
         "type": "github"
       },
       "original": {
@@ -727,11 +727,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1797150795,
-        "narHash": "sha256-OKRar/xdJfBAL4lJ/mYjxCvaduLBr/nndNBBi7LbZkc=",
+        "lastModified": 1797225811,
+        "narHash": "sha256-2SwG37eXs88x/QDXmCHdhQ5jmeVTUx7gI5IZqBWVEpU=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "b1c12a3758e9b5c183b6b2f51ce3cdbef73dcbe0",
+        "rev": "b2fe66d39290a23108a24b97ade6bfbfd746fce7",
         "type": "github"
       },
       "original": {
@@ -759,11 +759,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1797202963,
-        "narHash": "sha256-0VLRSilDg7ooAJ/SLAtjUYUOY2vL309ncTtw1hj2bOA=",
+        "lastModified": 1797236781,
+        "narHash": "sha256-FZzD6S61B0/1E5e9SVNTWs6yD2frB0ZrMtzNyKx1Zwc=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "049fc8b58d4063bf6727c540805edfcf9fe1ad44",
+        "rev": "b64e49e51b14eeb2bdf085f1f5e15e650581abe8",
         "type": "github"
       },
       "original": {
@@ -856,11 +856,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1797222178,
-        "narHash": "sha256-bpoyiHPnEcWx4lCwNbQCVYBnYYZT5Jofb5WvTcpL2T0=",
+        "lastModified": 1797236993,
+        "narHash": "sha256-I/L6ssCRAmCcyirIpbmnv76SK87DtDX3v+A9am+9hgs=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "31460a05b2a374c3838a32e3d5739a4dc679a8c7",
+        "rev": "f62fb69834780a3794a15656a1121ed51e915c05",
         "type": "github"
       },
       "original": {
@@ -920,11 +920,11 @@
     "skills-oh-my-opencode-slim": {
       "flake": false,
       "locked": {
-        "lastModified": 1797151419,
-        "narHash": "sha256-p0nH8Xd98iImeqXE+3xhDBwTzwEhxxxoqlIcDrsuHNI=",
+        "lastModified": 1797237182,
+        "narHash": "sha256-6Dmv8fPGLd/iQc5BT9wj5PpTigzogdqCRQ/gkuXUhO0=",
         "owner": "alvinunreal",
         "repo": "oh-my-opencode-slim",
-        "rev": "39bfb438932541e8979622645210b7fb052bdcec",
+        "rev": "1a4e0d21df2a3ebc7830b9218af3f8c623c05cc4",
         "type": "github"
       },
       "original": {
