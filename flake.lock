@@ -529,11 +529,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797187981,
-        "narHash": "sha256-K4VAJDNUGEFtqrarN0vYoBKJU9Fp058j7nW5qVMdzrY=",
+        "lastModified": 1797273963,
+        "narHash": "sha256-3Dmidua2s9TIK3s3KPqgClEgpk2yxJX/3nDbtM+xq3o=",
         "owner": "NotAShelf",
         "repo": "nvf",
-        "rev": "fc1f3024469d5e476c5f7662c93909d6af794e98",
+        "rev": "d9a575fc2465ee278242cc1a426a9bddb46cd66c",
         "type": "github"
       },
       "original": {
@@ -856,11 +856,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1797236993,
-        "narHash": "sha256-I/L6ssCRAmCcyirIpbmnv76SK87DtDX3v+A9am+9hgs=",
+        "lastModified": 1797280023,
+        "narHash": "sha256-UlfT9CZofAhnJCIUUW90NZl8a2cJk+YYMqtxaMKXfiA=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "f62fb69834780a3794a15656a1121ed51e915c05",
+        "rev": "a328db604d6a90b52baf19e1a9258dd468e479c1",
         "type": "github"
       },
       "original": {
@@ -936,11 +936,11 @@
     "skills-security-audit": {
       "flake": false,
       "locked": {
-        "lastModified": 1797270414,
-        "narHash": "sha256-uBGKnCaaj3KHla2WwJAmEdGISMqkv6c68U6cr88XG9E=",
+        "lastModified": 1797276261,
+        "narHash": "sha256-14RGArtvVX6ZtE+YpEN+wu9FQL/pxZdPv8xuzp6xU68=",
         "owner": "cloudflare",
         "repo": "security-audit-skill",
-        "rev": "3073158f7eae16e3854a3544a25e5b4aac12b95a",
+        "rev": "5852f9472931da430a06727b7943f26ac39fb08a",
         "type": "github"
       },
       "original": {
