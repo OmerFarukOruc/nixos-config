@@ -314,9 +314,12 @@ when the file changes.
 
 The box installs `main` every hour with `system.autoUpgrade`, as the PCs do
 ([Updater](workstations.md#updater)), and reboots at night when the new `main`
-changes the kernel, the initrd or the kernel modules. That install has none of
-deploy.sh's rollback, so a `main` that breaks sshd or Tailscale leaves only the
-provider's console. [Deploy to a server](deploy.md#deploy-to-a-server) has the
+changes the kernel, the initrd or the kernel modules. After that reboot,
+`nixos-upgrade-accept.service` checks the new boot against the accepted system
+([Updater](workstations.md#updater)). When sshd, the network or a unit the
+accepted system ran fails, it makes the accepted system the boot default again,
+holds the host and reboots into it once in the same night window. A system
+that never reaches userspace leaves only the provider's console. [Deploy to a server](deploy.md#deploy-to-a-server) has the
 reboot, the failure signal and the root login.
 
 A deploy from nixos-desktop or nixos-rog logs in as root, not as omer, because
@@ -1642,11 +1645,13 @@ off to a desktop's daemon stops as `inactive` and leaves both lists empty
   without `tailscale wait`. After a deploy, `ss -Hltn 'sport = :7297'` on the
   box and a `rex ls` from nixos-rog show that the listener answers
   ([Rex](#rex)).
-- **A unit that fails only at boot.** Nothing rolls back after the night
-  reboot ([Deploy to a server](deploy.md#deploy-to-a-server)).
-- **The night reboot.** No test reboots for a kernel change or checks the
-  window; the assertion in `nixosModules/auto-upgrade.nix` only ties the
-  window to the time zone.
+- **A unit that fails only at boot.** The `upgrade-boot-check` VM check
+  proves the fallback after a failed boot check on a UEFI Limine VM, not on
+  devbox's BIOS boot.
+- **The night reboot.** Only the fallback reboot of `upgrade-boot-check`
+  runs in a VM, at a clock set to 04:00. No test reboots for a kernel change;
+  the assertion in `nixosModules/auto-upgrade.nix` only ties the window to the
+  time zone.
 - **deploy.sh's own checks on devbox.** The `deploy-script` VM check runs the
   rollback, the session check's ignore list and the boot entries on a VM that
   deploys to itself ([Test deploy.sh in a VM](deploy.md#test-deploysh-in-a-vm)).

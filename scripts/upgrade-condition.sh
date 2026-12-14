@@ -5,20 +5,31 @@ state=/var/lib/nixos-upgrade
 repo=$state/repo.git
 home=${DEPLOY_HOME:?}
 deploy_state=$home/.local/state/nixos-config-deploy
-rm -f -- "$state/manual"
-if [[ -e $state/transaction || -e $state/committing ]]; then
-  rm -f -- "$state/now"
-  echo "An interrupted upgrade needs recovery. Check /var/lib/nixos-upgrade/transaction and docs/recovery.md."
-  # A crash may have prevented OnFailure from running. A failed condition
-  # (255) requests a report until the local outbox confirms the hold.
-  if [[ ! -e $state/hold-reported ]]; then
-    echo recovery-required >"$state/phase"
-    exit 255
+# shellcheck source=/dev/null
+. "${DEPLOY_LIB:?}"
+rm -f -- "$state/manual" "$state/recovering"
+recover=false
+if [[ -e $state/recover ]]; then
+  recover=true
+  rm -f -- "$state/recover"
+fi
+if held=$(upgrade_hold); then
+  if ! $recover; then
+    rm -f -- "$state/now"
+    echo "This host holds: $held. Run upgrade --recover, or deploy.sh --recover, after reading docs/recovery.md."
+    # A boot not yet checked resolves itself; anything else needs a report.
+    # A crash may have prevented OnFailure from running. A failed condition
+    # (255) requests a report until the local outbox confirms the hold.
+    if [[ $held != *"not checked yet"* && ! -e $state/hold-reported ]]; then
+      echo recovery-required >"$state/phase"
+      exit 255
+    fi
+    exit 1
   fi
-  exit 1
+  echo "Recovering although this host holds: $held"
 fi
 rm -f -- "$state/hold-reported" "$state/candidate" "$state/phase"
-now=false
+now=$recover
 if [[ -e $state/now ]]; then
   now=true
   rm -f -- "$state/now"
@@ -43,8 +54,10 @@ mountpoint -q /boot || skip "/boot is not mounted, so this run skips."
 free=$(df --output=avail -k /boot | tail -n 1)
 ((free >= 1048576)) || skip "/boot has $((free / 1024)) MiB free, below the 1 GiB a new kernel and initrd need, so this run skips."
 
-[[ -d $repo ]] || git clone --quiet --bare --single-branch --branch main "${REPOSITORY:?}" "$repo"
-git -c maintenance.autoDetach=false -C "$repo" fetch --quiet origin +main:main || skip "Fetching main failed, so this run skips; the next run tries again."
+# A power cut must not leave empty objects behind a fetched ref, or every later
+# evaluation of that revision fails.
+[[ -d $repo ]] || git -c core.fsync=committed clone --quiet --bare --single-branch --branch main "${REPOSITORY:?}" "$repo"
+git -c maintenance.autoDetach=false -c core.fsync=committed -C "$repo" fetch --quiet origin +main:main || skip "Fetching main failed, so this run skips; the next run tries again."
 main=$(git -C "$repo" rev-parse main)
 
 # A manual upgrade remains a recovery path during a GitHub Actions outage.
@@ -78,5 +91,6 @@ if ! $now && ((available < 10485760)); then
   skip "MemAvailable is $((available / 1024)) MiB, below the 10 GiB an evaluation of main needs, so this run skips."
 fi
 if $now; then echo "${INVOCATION_ID:?}" >"$state/manual"; fi
+if $recover; then echo "${INVOCATION_ID:?}" >"$state/recovering"; fi
 echo "$main" >"$state/candidate"
 echo "Installing main at ${main:0:12}."

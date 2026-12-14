@@ -1,5 +1,7 @@
 # Roll back or recover a host
 
+- [A held host](#a-held-host)
+- [A broken Nix Git cache](#a-broken-nix-git-cache)
 - [Roll back a running host](#roll-back-a-running-host)
 - [A host that does not boot](#a-host-that-does-not-boot)
 - [A generation the boot menu does not list](#a-generation-the-boot-menu-does-not-list)
@@ -25,10 +27,12 @@ none, so it stays until someone deletes it by hand
 
 nixos-latitude boots with systemd-boot, and nixos-rog, nixos-desktop and
 devbox boot with Limine (`bootloader` in `machines/inventory.nix`).
-systemd-boot boots the generation that `switch-to-configuration boot` made the
-default last. Limine always boots the newest generation of the system profile,
-whatever generation runs, so a generation stays only after
-[Keep a generation on a Limine host](#keep-a-generation-on-a-limine-host).
+Both boot the system whose boot entries were installed last, by
+`switch-to-configuration boot` or `switch`, whatever generation is newest.
+Limine's first entry, `NixOS`, points at that system and is the default
+(the `upgrade-boot-check` VM test shows it,
+[Test deploy.sh in a VM](deploy.md#test-deploysh-in-a-vm)); the
+`Generation <number>` entries below it list the profile.
 On nixos-desktop, read [Secure Boot](#secure-boot) before a rollback, because
 an older generation's install can write Limine unsigned.
 
@@ -39,18 +43,96 @@ it changes the system profile, and resumes it once `main` holds a fix. The mask 
 reboot. A missed run can start as soon as you resume the timer. [Updater](workstations.md#updater) has the pause, the wait for a
 running install, and the resume.
 
-An interrupted hourly transaction leaves `transaction` or `committing`
-in `/var/lib/nixos-upgrade`. Even `upgrade` waits for operator recovery.
-Pause the timer and inspect `phase`, `failed-phase`, `transaction` and the
-unit journal. The transaction lists the invocation, previous active system,
-candidate and previous profile. A remaining `committing` means the boot
-entries may disagree with the profile. Check the ESP before rebooting.
-Use the appropriate restore below. The GC root
-`/nix/var/nix/gcroots/upgrade-healthy` can still point to a usable closure
-after profile cleanup. It does not guarantee that a boot entry exists.
-After verifying the active system, access and boot default, archive both
-markers outside this directory before resuming the timer. A system that
-does not reach userspace still needs the boot menu or provider console.
+A host whose installers hold refuses the hourly install, `upgrade` and
+`deploy.sh` until you recover it ([A held host](#a-held-host)).
+
+## A held host
+
+The hourly install and `deploy.sh` share the records in
+`/var/lib/nixos-upgrade`. Any of these holds the host:
+
+- `transaction`: an install or a deploy was cut off between its activation and
+  its end. It lists the invocation, the previously active system, the candidate,
+  the previous profile, the folder of markers a `--recover` moved aside and
+  the boot it began in. While a hold remains and no install runs, it reads
+  `hold - - - -`, so a system from before the `hold` record also refuses to
+  install over it.
+- `committing`: a boot entry install was cut off, so the boot entries may
+  disagree with the profile. Check the ESP before a reboot.
+- `hold`: a staged system failed its boot check, booted something else, or a
+  deploy lost the result of its boot entry install. It names the `candidate`,
+  the `target` it fell back to, and in `fallback` how far that went:
+  `writing` (cut off), `installed` (the target is the verified boot default),
+  `loader` (the loader fell back by itself), `deferred`
+  (switch-to-configuration refused because an activation held its lock, before
+  it wrote anything; the next check writes it, from `writing` again; a
+  `writing` that fails after its rename is put back to the value before it,
+  or stays and holds when that fails too; either failure leaves `check` as
+  it was),
+  `failed` (the fallback install failed; the boot default is unknown). `check` says whether the target passed
+  its own check after it booted.
+- `accepted`, `pending` or `hold` that does not start with `version=1` or
+  lacks a field the installers need, such as the system of `accepted` or the
+  boot of `pending`. `upgrade-metrics` reports such a record as a hold too.
+- `pending` written in an earlier boot while `nixos-upgrade-accept.service`
+  has not checked this one yet, or `unmarked`, or a boot of the accepted
+  system whose counted entry (the file `LoaderBootCountPath` names or,
+  without that variable, the entry `LoaderEntrySelected` names) still has
+  its counter, which a deploy asks root about through `sudo -n`, holding
+  when it cannot: a boot that counts tries has not been marked good yet. These
+  holds end by themselves when the check passes, and are the only ones that
+  send no failure report.
+
+A boot check that finds `committing` exits 1 and neither marks the boot good
+nor accepts it, because the boot entries may not be the ones it would check.
+A failed check makes the fallback the boot default and reboots into it once:
+`hold` records `reboot=used` before the reboot, and only the boot in which the
+check failed can use it, so a later boot of the failed system does not reboot
+again. The fallback gets that reboot also when only its userspace differs.
+
+The installers print the hold. `upgrade` exits 1 and `deploy.sh` exits 83.
+`accepted` names the last system that passed a check and the GC root
+`/nix/var/nix/gcroots/upgrade-accepted` keeps it, but neither guarantees a
+boot entry. To recover:
+
+1. Read the records, `phase`, `failed-phase` and
+   `journalctl -u nixos-upgrade.service -u nixos-upgrade-accept.service`.
+2. Check the running system, access and the boot default
+   (`/boot/limine/limine.conf` or `/boot/loader/loader.conf`). A system that
+   does not reach userspace still needs the boot menu or provider console.
+3. When `main` holds a fix, install it over the hold with `upgrade --recover`
+   on the host, or `./deploy.sh --recover <host> switch`. Either moves the
+   markers, and a `pending` or `unmarked` record, into `/var/lib/nixos-upgrade/recovered/<time>-<pid>/` and then
+   installs as usual; `upgrade --recover` writes the boot entries again even
+   when the candidate is staged already. The markers stay until the new install's own
+   transaction is on disk, and they come back whenever that install ends
+   without writing boot entries, so a failed `--recover` leaves the same
+   hold.
+   To keep the current system instead, restore it with a
+   recipe below, then deploy it with `--recover`, or move the markers out of
+   `/var/lib/nixos-upgrade` by hand.
+
+## A broken Nix Git cache
+
+Nix keeps the Git repositories it fetches in `/root/.cache/nix/gitv3` and does
+not sync them to disk. A power cut while `upgrade` or the hourly install
+evaluates can leave empty objects there. Every later evaluation of that
+revision then fails with an error like this:
+
+```text
+error: getting Git object '<hash>': failed to parse loose object: invalid header
+```
+
+The folder is only a cache, so remove it on the host and install again:
+
+```sh
+sudo rm -rf /root/.cache/nix/gitv3
+upgrade
+```
+
+The next evaluation fetches the repository again. Once a build finishes, the
+lifecycle syncs the cache before it changes anything, so only a cut during
+evaluation leaves it broken.
 
 ## Roll back a running host
 
@@ -63,11 +145,8 @@ does not reach userspace still needs the boot menu or provider console.
    ssh -t nixos-latitude 'sudo nixos-rebuild switch --rollback'
    ```
 
-   On nixos-latitude, systemd-boot then boots that generation by default, as
-   long as the menu lists it. On a Limine host the rollback lasts only until
-   the next reboot; to keep it, follow
-   [Keep a generation on a Limine host](#keep-a-generation-on-a-limine-host).
-   On nixos-desktop, check both copies of Limine before the next restart
+   Both boot loaders then boot that generation by default. On nixos-desktop,
+   check both copies of Limine before the next restart
    ([Secure Boot](#secure-boot)).
 3. Resume the timer once `main` holds a fix.
 
@@ -81,15 +160,14 @@ does not reach userspace still needs the boot menu or provider console.
 3. As soon as it starts, pause `nixos-upgrade.timer`
    ([Updater](workstations.md#updater)). The missed hourly run starts soon after
    boot and would install the broken `main` again.
-4. Make the selected generation the next boot default. On nixos-latitude, run:
+4. Make the selected generation the next boot default:
 
    ```sh
    sudo /run/current-system/bin/switch-to-configuration boot
    ```
 
-   On a Limine host, follow
-   [Keep a generation on a Limine host](#keep-a-generation-on-a-limine-host)
-   from step 3.
+   On nixos-desktop, check both copies of Limine before the next restart
+   ([Secure Boot](#secure-boot)).
 5. Resume the timer once `main` holds a fix.
 
 After a kernel panic, a watchdog reset or an unexplained stop on
@@ -115,36 +193,30 @@ steps:
    sudo /nix/var/nix/profiles/system/bin/switch-to-configuration switch
    ```
 
-   The host now runs the picked generation. On a Limine host, a reboot boots
-   the newest generation again. To keep the picked generation there, follow
-   [Keep a generation on a Limine host](#keep-a-generation-on-a-limine-host)
-   from step 3. On nixos-desktop, check both copies of Limine before the next
+   The host now runs the picked generation, and both boot loaders boot it by
+   default. On nixos-desktop, check both copies of Limine before the next
    restart ([Secure Boot](#secure-boot)).
 
 3. Resume the timer once `main` holds a fix.
 
 ## Keep a generation on a Limine host
 
-Limine makes the newest generation of the system profile the default, so on
-nixos-rog, nixos-desktop and devbox a generation stays the default only after
-the newer ones are gone:
+Limine's default entry, `NixOS`, boots the system whose boot entries were
+installed last, so on nixos-rog, nixos-desktop and devbox a generation stays
+the default until the next install:
 
 1. Pause `nixos-upgrade.timer` and wait for a running install to end
    ([Updater](workstations.md#updater)). Otherwise the next install of `main`
-   makes a new newest generation, and Limine boots that one.
+   installs its own boot entries, and Limine boots that system.
 2. Boot that generation from the Limine menu (its `Generation <number>` entry,
    then `Default`), and check that the timer is still masked, or activate it
    with `switch-generation` and `switch-to-configuration switch` as
    [A generation the boot menu does not list](#a-generation-the-boot-menu-does-not-list)
    describes.
-3. Drop the newer generations and reinstall the boot entries. The running
-   system is the generation from step 2, so this command writes its boot
-   entries:
+3. Install the boot entries of the running system, the generation from
+   step 2, so that `NixOS` points at it:
 
    ```sh
-   sudo nix-env -p /nix/var/nix/profiles/system --list-generations
-   sudo nix-env -p /nix/var/nix/profiles/system --switch-generation <good>
-   sudo nix-env -p /nix/var/nix/profiles/system --delete-generations <newer...>
    sudo /run/current-system/bin/switch-to-configuration boot
    ```
 
@@ -483,11 +555,10 @@ screenshot in the final message, so Omer can follow what was done.
    entry and pick `Default`. With agent-browser, send keys to the console with
    `press ArrowDown` and `press Enter` after a click on the console canvas.
 4. Once SSH answers again, keep the box on that generation: pause
-   `nixos-upgrade.timer` and drop the newer generations as steps 2 and 3 of
+   `nixos-upgrade.timer` and install its boot entries as steps 1 and 3 of
    [Keep a generation on a Limine host](#keep-a-generation-on-a-limine-host)
-   show, because Limine always boots the
-   newest generation and the hourly install would build the broken `main`
-   again and reboot into it in the next night window.
+   show, because the hourly install would build the broken `main` again and
+   reboot into it in the next night window.
 5. Open an issue with the broken `main` commit, the screenshots' findings and
    the first error of `journalctl -b -1 -p err`, and tell Omer the timer stays
    paused until a fixed `main` lands.

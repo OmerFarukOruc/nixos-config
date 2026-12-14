@@ -23,6 +23,7 @@ let
       jq
       systemd
     ];
+    runtimeEnv.DEPLOY_LIB = "${../scripts/lib/deploy-target.sh}";
     text = builtins.readFile ../scripts/upgrade-metrics.sh;
   };
   observer = config.networking.hostName == "nixos-desktop";
@@ -33,14 +34,25 @@ let
       inetutils
       openssh
     ];
+    runtimeEnv.DEPLOY_LIB = "${../scripts/lib/deploy-target.sh}";
     text = builtins.readFile ../scripts/upgrade-dashboard.sh;
   };
+  # deploy.sh runs the candidate's copy from /etc, so the program carries the
+  # host's settings itself.
   lifecycle = lib.getExe (
     import ./upgrade-program.nix {
       inherit pkgs;
-      latitude = config.networking.hostName == "nixos-latitude";
+      environment =
+        hostEnvironment
+        // lib.optionalAttrs cfg.reboot { REBOOT_DECISION = lib.getExe decide; }
+        // lib.optionalAttrs (cfg.rebootScript != null) { REBOOT_SCRIPT = "${cfg.rebootScript}"; }
+        // lib.optionalAttrs bootCounting {
+          BLESS_BOOT = "${config.systemd.package}/lib/systemd/systemd-bless-boot";
+        };
     }
   );
+  bootCounting =
+    config.boot.loader.systemd-boot.enable && config.boot.loader.systemd-boot.bootCounting.enable;
   condition = pkgs.writeShellApplication {
     name = "nixos-upgrade-condition";
     runtimeInputs = with pkgs; [
@@ -55,6 +67,7 @@ let
       util-linux
       config.systemd.package
     ];
+    runtimeEnv.DEPLOY_LIB = "${../scripts/lib/deploy-target.sh}";
     text = builtins.readFile ../scripts/upgrade-condition.sh;
   };
   coreWork = pkgs.writers.writePython3 "core-work" { } (builtins.readFile ../scripts/core-work.py);
@@ -80,6 +93,7 @@ let
     runtimeInputs = with pkgs; [
       coreutils
       gnugrep
+      gnused
       util-linux
       config.systemd.package
     ];
@@ -137,6 +151,7 @@ let
     REBOOTS = lib.boolToString cfg.reboot;
     SESSION_USER = config.oruc.machine.user;
     SSH_PORT = toString (lib.head (config.services.openssh.ports ++ [ 22 ]));
+    OFFLINE_BOOTS = lib.boolToString cfg.offlineBoots;
   };
   reportEnvironment = hostEnvironment // {
     APP_ID_FILE = config.sops.secrets.install-reports-app-id.path;
@@ -150,6 +165,12 @@ in
     enable = lib.mkEnableOption "the hourly install of the newest main with system.autoUpgrade";
     reboot = lib.mkEnableOption "a night reboot when the new main changes the kernel, the initrd or the kernel modules (docs/deploy.md, Deploy to a server)";
     issueReports = lib.mkEnableOption "a GitHub issue for each revision of main that fails to install twice, posted as the GitHub App nixos-config-hosts (docs/workstations.md, Failures and notifications); nixosModules/install-reports.nix sets it with the App's secrets";
+    offlineBoots = lib.mkEnableOption "boots without a network: a staged system that boots with no default route waits for its network check instead of failing it, for a laptop (docs/recovery.md, A held host)";
+    rebootScript = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      description = "A script the hourly install runs after it staged a new kernel, initrd or kernel modules on a host with oruc.autoUpgrade.reboot, after the boot entries are written.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -167,6 +188,7 @@ in
     oruc.upgrade = {
       updater = "nixos-upgrade";
       nowFile = "${state}/now";
+      recoverFile = "${state}/recover";
     };
 
     systemd.tmpfiles.rules = [
@@ -186,6 +208,7 @@ in
 
     systemd.timers.nixos-upgrade.unitConfig.ConditionPathExists = maintenance;
     systemd.services.nixos-upgrade = {
+      after = [ "nixos-upgrade-accept.service" ];
       unitConfig.ConditionPathExists = maintenance;
       unitConfig.ConditionACPower = true;
       script = lib.mkForce ''
@@ -226,11 +249,11 @@ in
         ExecStartPost = pkgs.writeShellScript "nixos-upgrade-installed" (
           ''
             set -eu
-            if [[ $(<${state}/phase) == deferred ]]; then exit 0; fi
+            # Neither run installed anything, so the records of earlier runs stay.
+            case $(<${state}/phase) in deferred | unchanged) exit 0 ;; esac
             running=$(${pkgs.coreutils}/bin/readlink -f /run/current-system)
             if [[ $running -ef ${state}/built && $running == "$(${pkgs.coreutils}/bin/readlink -f /nix/var/nix/profiles/system)" ]]; then
-              printf 'system=%s\nrevision=%s\n' "$running" "$(<${state}/candidate)" >${state}/installed.new
-              ${pkgs.coreutils}/bin/mv ${state}/installed.new ${state}/installed
+              ${lifecycle} record-installed "$running" "$(<${state}/candidate)"
           ''
           + lib.optionalString cfg.issueReports (runReport "installed")
           + ''
@@ -240,6 +263,42 @@ in
           + lib.optionalString cfg.reboot "exec ${lib.getExe decide}"
         );
       };
+    };
+
+    environment.etc."nixos-config-deploy/upgrade-lifecycle".source = lifecycle;
+
+    # The check of each boot after a staged install, before anything chooses a
+    # new candidate. It needs no AC power, network fetch or evaluation. With
+    # boot counting, it is the only writer that marks a boot good, each time
+    # after a check of the running system that booted. systemd-bless-boot.service would
+    # mark any boot that reaches boot-complete.target, so it stays masked.
+    # Exit 2 (checking again later) is no unit failure, so an activation that
+    # starts this unit does not fail on it.
+    systemd.services.nixos-upgrade-accept = {
+      description = "Check a staged system after it boots";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "multi-user.target" ];
+      restartIfChanged = false;
+      environment = lib.optionalAttrs cfg.issueReports (
+        reportEnvironment // { INSTALL_REPORT = lib.getExe report; }
+      );
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${lifecycle} accept";
+        SuccessExitStatus = 2;
+        TimeoutStartSec = "15min";
+        StateDirectory = "nixos-upgrade";
+      };
+    };
+    systemd.services.systemd-bless-boot.enable = lib.mkIf bootCounting false;
+    # Every activation, deploy.sh test included, waits for a running boot
+    # check, so the check never sees the running system change under it.
+    system.activationScripts.nixosUpgradeWaitCheck.text = "${lifecycle} wait-check || true";
+    # Checks again a boot that lacked evidence, and lets a held reboot host
+    # reboot into its fallback in the night window.
+    systemd.timers.nixos-upgrade-accept = {
+      wantedBy = [ "timers.target" ];
+      timerConfig.OnCalendar = "*:0/15";
     };
 
     systemd.timers.upgrade-metrics = lib.mkIf config.oruc.telemetry.enable {

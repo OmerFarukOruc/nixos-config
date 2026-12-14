@@ -3,20 +3,24 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-Usage: ./deploy.sh [--allow-dirty] [--replace] HOST [switch|test|boot|prune]
+Usage: ./deploy.sh [--allow-dirty] [--replace] [--recover] HOST [switch|test|boot|prune]
 
 switch is the default action. Use --allow-dirty only for an intentional deploy
 of tracked modifications and non-ignored untracked files. Use --replace only
 after the owner of a running release agrees that this deploy may drop its files.
+Use --recover only after reading the hold that the deploy refused with exit 83
+(docs/recovery.md); it ends the hold.
 EOF
 }
 
 allow_dirty=false
 replace=false
+recover=false
 while [[ ${1:-} == --* ]]; do
   case $1 in
     --allow-dirty) allow_dirty=true ;;
     --replace) replace=true ;;
+    --recover) recover=true ;;
     *)
       usage
       exit 64
@@ -190,7 +194,8 @@ acquire_lock() {
       exec {lock_in}>&"${DEPLOY_LOCK[1]}" {lock_out}<&"${DEPLOY_LOCK[0]}"
       trap '' PIPE
       {
-        printf 'owner=%q\n' "$lock_owner"
+        printf 'owner=%q release=%q recover=%q\n' "$lock_owner" "$release_id" "$recover"
+        declare -f upgrade_hold record_valid
         cat <<'REMOTE'
 set -euo pipefail
 state_dir=$HOME/.local/state/nixos-config-deploy
@@ -207,13 +212,46 @@ if [[ -e /run/systemd/shutdown/scheduled ]]; then
   echo "a scheduled shutdown"
   exit 0
 fi
-case $(systemctl show -p ActiveState --value nixos-upgrade.service) in
-  activating | active | deactivating | reloading)
-    echo busy
-    echo "nixos-upgrade.service, which installs main"
+# A unit is idle only when systemd says so; a state it cannot read is busy.
+idle() {
+  local state
+  state=$(systemctl show -p ActiveState --value "$1") || return 1
+  [[ $state == inactive || $state == failed || (-n ${2:-} && $state == "$2") ]]
+}
+if ! idle nixos-upgrade.service; then
+  echo busy
+  echo "nixos-upgrade.service, which installs main"
+  exit 0
+fi
+# A deploy whose connection dropped keeps its activation and boot entry
+# install running; --recover waits for them too. Only the units this release
+# started, which carry its release as an argument, do not count.
+for unit in deploy-activate.service deploy-boot.service; do
+  idle "$unit" && continue
+  started=$(systemctl show -p ExecStart --value "$unit") || started=''
+  [[ $started != *" $release "* ]] || continue
+  echo busy
+  echo "$unit of an earlier deploy"
+  exit 0
+done
+# The boot check may be writing the fallback's boot entries; --recover waits
+# too. The check is a oneshot, so active only follows its exit.
+if ! idle nixos-upgrade-accept.service active; then
+  echo busy
+  echo "nixos-upgrade-accept.service, which checks this boot"
+  exit 0
+fi
+if held=$(upgrade_hold "deploy:$release"); then
+  if [[ $recover != true ]]; then
+    echo held
+    echo "$held"
     exit 0
-    ;;
-esac
+  fi
+  printf '%s since %s\n' "$owner" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$state_dir/deploy.owner"
+  echo locked-held
+  echo "$held"
+  exec cat >/dev/null
+fi
 printf '%s since %s\n' "$owner" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$state_dir/deploy.owner"
 echo locked
 exec cat >/dev/null
@@ -222,13 +260,22 @@ REMOTE
       trap - PIPE
       exec {lock_in}>&-
       IFS= read -r -t 60 -u "$lock_out" state || state=
-      if [[ $state == busy ]]; then
+      if [[ $state == busy || $state == held || $state == locked-held ]]; then
         IFS= read -r -t 5 -u "$lock_out" holder || holder=unknown
       fi
       exec {lock_out}<&-
     fi
     case $state in
       locked) return 0 ;;
+      locked-held)
+        printf 'Overriding the hold on %s with --recover: %s\n' "$host" "$holder" >&2
+        return 0
+        ;;
+      held)
+        printf 'The installers of %s hold: %s\n' "$host" "$holder" >&2
+        printf '%s\n' 'Nothing on the target changed. Read the hold and docs/recovery.md, then rerun with --recover to end it.' >&2
+        return 83
+        ;;
       busy)
         if [[ $holder == "$lock_owner since "* ]] && ((SECONDS < deadline)); then
           sleep 5
@@ -470,6 +517,28 @@ check_session() {
 new_system=
 previous_system=
 removed_packages=
+release_record=
+lifecycle=
+
+# The installer of the candidate keeps the records that deploy.sh and the
+# hourly install share (docs/deploy.md, What the deploy does).
+target_lifecycle() {
+  on_target "$new_system" <<'REMOTE'
+program=$1/etc/nixos-config-deploy/upgrade-lifecycle
+if [[ -x $program ]]; then printf '%s\n' "$program"; fi
+REMOTE
+}
+
+as_root() {
+  on_target "$@" <<'REMOTE'
+sudo "$@"
+REMOTE
+}
+
+abort_intent() {
+  [[ -z $lifecycle ]] || as_root "$lifecycle" deploy-abort "$release_id" ||
+    printf '%s\n' 'Could not clear the record of this deploy; the hourly install holds until it is gone.' >&2
+}
 
 build_candidate() {
   previous_system=$(target_system) || return $?
@@ -501,12 +570,14 @@ if command -v dix >/dev/null; then
 fi
 
 check_candidate "$new" "$action" "$host"
+printf 'record=%s\n' "$release_dir.source"
 printf '%s\n' "$new"
 REMOTE
     } | on_target "$host" "$release_relative" "$action"
   ) || return $?
   new_system=${output##*$'\n'}
   removed_packages=$(sed -n 's/^removed=//p' <<<"$output")
+  release_record=$(sed -n 's/^record=//p' <<<"$output")
 }
 
 poll_target() {
@@ -622,6 +693,30 @@ run_in_unit() {
   printf 'deploy-unit-result %s %s end\n' "$release" "$recorded"
 }
 
+# Activates the candidate in its unit on the target and, once that succeeded
+# and the candidate runs, adds it to the release record as its system= line,
+# so the hourly install finds a dirty or test deploy by it even when the
+# connection drops before the promotion. A build or a failed activation names
+# nothing, and a record that is missing, incomplete or cannot be written fails
+# the activation, which rolls it back. The candidate's lifecycle names it with
+# its number in the host's sequence (name_release); the boot entry install
+# names it in the target's transaction.
+activate_named() {
+  local new=$1 record=$2 lifecycle=${3:-} release=${4:-} PATH=$PATH:/run/current-system/sw/bin
+  activate "$new" && [[ /run/current-system -ef $new ]] || return
+  if [[ -n $lifecycle ]]; then
+    "$lifecycle" deploy-name "$release" "$new" "$record"
+    return
+  fi
+  if ! release_complete "$record" ||
+    ! { grep -qxF "system=$new" "$record" ||
+      printf 'boot_id=%s\nsystem=%s\n' "$(</proc/sys/kernel/random/boot_id)" "$new" >>"$record"; } ||
+    ! sync "$record"; then
+    printf 'Could not name %s in %s.\n' "$new" "$record" >&2
+    return 1
+  fi
+}
+
 # A Tailscale SSH session that a tailscaled restart hangs up can end with exit
 # status 1, so the transport's exit code cannot tell a failed unit from a
 # dropped connection; only the status the unit recorded can.
@@ -662,21 +757,26 @@ activate_with_rollback() {
 
   session_list=$(session_services) || {
     printf '%s\n' 'Could not list the session services before activation. Nothing on the target changed.' >&2
+    abort_intent
     return 1
   }
   [[ -z $session_list ]] || mapfile -t session <<<"$session_list"
   # AccuracySec defaults to one minute, which would delay the rollback.
+  # shellcheck disable=SC2016 # expanded on the target
   {
     declare -f recorded_unit
     cat <<'REMOTE'
-recorded_unit deploy-rollback "$1" "$2" --on-active="$3" --timer-property=AccuracySec=1s -- "$4"
+recorded_unit deploy-rollback "$1" "$2" --on-active="$3" --timer-property=AccuracySec=1s -- "$4" "$5" "$6"
 REMOTE
-  } | on_target "$release_id" "$(declare -f activate); activate \"\$@\"" "$rollback_seconds" "$previous_system" || {
-    printf '%s\n' 'The rollback timer could not be armed, so nothing was activated.' >&2
-    return 71
-  }
+  } | on_target "$release_id" "$(declare -f activate)"'; activate "$1" && { [[ -z $2 ]] || "$2" deploy-abort "$0" "$3" "$1"; }' \
+    "$rollback_seconds" "$previous_system" "$lifecycle" "$release_record" || {
+      printf '%s\n' 'The rollback timer could not be armed, so nothing was activated.' >&2
+      abort_intent
+      return 71
+    }
 
-  run_unit deploy-activate "$activation_seconds" "$(declare -f activate); activate \"\$@\"" "$new_system" ||
+  run_unit deploy-activate "$activation_seconds" "$(declare -f activate activate_named release_complete); activate_named \"\$@\"" \
+    "$new_system" "$release_record" "$lifecycle" "$release_id" ||
     activate_status=$?
   case $activate_status in
     "$unit_running")
@@ -705,6 +805,12 @@ REMOTE
     printf '%s\n' 'The desktop session broke. Restoring the previous system now.' >&2
     roll_back_now
     return 75
+  fi
+
+  if [[ -n $lifecycle ]] && ! as_root "$lifecycle" deploy-check "$release_id"; then
+    printf '%s\n' 'A required check, or one the accepted system passed, fails on the candidate. Restoring the previous system now.' >&2
+    roll_back_now
+    return 84
   fi
 }
 
@@ -801,11 +907,21 @@ install_boot_entries() {
   local install_status=0
   local restore=
   if [[ $action == switch ]]; then restore=$previous_system; fi
-  run_unit deploy-boot "$install_seconds" "$(declare -f activate install_entries); install_entries \"\$@\"" "$new_system" "$restore" ||
-    install_status=$?
+  if [[ -n $lifecycle ]]; then
+    # shellcheck disable=SC2016 # expanded by the unit
+    run_unit deploy-boot "$install_seconds" '"$1" deploy-commit "$0" "$2" "$3" "$4" "$5" "$6"' \
+      "$lifecycle" "$new_system" "$revision" "$restore" "$action" "$release_record" || install_status=$?
+  else
+    run_unit deploy-boot "$install_seconds" "$(declare -f activate install_boot install_entries); install_entries \"\$@\"" "$new_system" "$restore" ||
+      install_status=$?
+  fi
   case $install_status in
     0) return 0 ;;
     73 | 82) return "$install_status" ;;
+    85)
+      printf '%s\n' 'The boot entry install refused: this deploy no longer owns the transaction on the target, the target rebooted since the deploy began, its rollback timer is not recorded as stopped, or the host holds. Nothing on the boot loader changed.' >&2
+      return 85
+      ;;
     *)
       printf '%s\n' \
         'The boot entry install reported no result. The system profile and the boot default may point at the candidate or at the previous system.' \
@@ -818,14 +934,20 @@ install_boot_entries() {
 }
 
 promote_release() {
-  on_target "$release_relative" "$new_system" <<'REMOTE'
+  {
+    declare -f release_complete
+    cat <<'REMOTE'
 set -euo pipefail
 
 release_dir=$HOME/$1
 new=$2
 state_dir=$HOME/.local/state/nixos-config-deploy
 
-printf 'system=%s\n' "$new" >>"$release_dir.source"
+if ! release_complete "$release_dir.source"; then
+  printf 'The release record %s is missing or incomplete, so the release is not promoted.\n' "$release_dir.source" >&2
+  exit 1
+fi
+grep -qxF "system=$new" "$release_dir.source" || printf 'system=%s\n' "$new" >>"$release_dir.source"
 next_link=$state_dir/current.next.$$
 trap 'rm -f -- "$next_link"' EXIT
 ln -s -- "$release_dir" "$next_link"
@@ -833,6 +955,7 @@ mv -Tf -- "$next_link" "$state_dir/current"
 trap - EXIT
 printf 'Promoted release %s.\n' "$release_dir"
 REMOTE
+  } | on_target "$release_relative" "$new_system"
 }
 
 deploy() {
@@ -844,12 +967,42 @@ deploy() {
     'BEGIN { OFS = FS } $2 == "flake.lock" { $1 = lock } { print }' "$blobs" >"$blobs.final" || return $?
   "${rsync_cmd[@]}" "$blobs.final" "$release_target.blobs" || return $?
   ensure_lock || return $?
+  lifecycle=$(target_lifecycle) || return $?
+  if [[ $action != test && -n $lifecycle ]]; then
+    as_root "$lifecycle" deploy-intent "$release_id" "$new_system" "$revision" "$recover" || return $?
+  fi
   if [[ $action != boot ]]; then
     activate_with_rollback || return $?
     stop_rollback_timer_locked || return $?
+    if [[ $action == switch && -n $lifecycle ]]; then
+      as_root "$lifecycle" deploy-disarmed "$release_id" || {
+        printf '%s\n' 'Could not record the stopped rollback timer, so the candidate keeps running without becoming the boot default. Both installers hold until --recover.' >&2
+        return 1
+      }
+    fi
   fi
   if [[ $action != test ]]; then
-    install_boot_entries || return $?
+    local install_status=0
+    install_boot_entries || install_status=$?
+    if ((install_status == 76)) && [[ -n $lifecycle ]]; then
+      local outcome
+      if outcome=$(as_root "$lifecycle" deploy-hold "$release_id"); then
+        case $outcome in
+          committed)
+            printf 'The target records that the boot entry install of release %s completed.\n' "$release_id" >&2
+            install_status=0
+            ;;
+          ended)
+            printf 'The target records that the boot entry install of release %s ended without making the candidate the boot default, and restored what it changed.\n' "$release_id" >&2
+            install_status=73
+            ;;
+          *) printf 'Both installers of %s now hold until a deploy with --recover or upgrade --recover.\n' "$host" >&2 ;;
+        esac
+      else
+        printf 'Could not record a hold on %s; check it before anything else installs there.\n' "$host" >&2
+      fi
+    fi
+    ((install_status == 0)) || return "$install_status"
   fi
   promote_release
 }

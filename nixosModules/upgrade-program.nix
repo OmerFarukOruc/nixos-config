@@ -1,6 +1,6 @@
 {
   pkgs,
-  latitude ? false,
+  environment ? { },
 }:
 pkgs.writeShellApplication {
   name = "upgrade-lifecycle";
@@ -12,23 +12,15 @@ pkgs.writeShellApplication {
     gitMinimal
     gnugrep
     gnused
+    iproute2
     jq
     nix
     procps
     systemd
     util-linux
   ];
-  runtimeEnv =
-    pkgs.lib.optionalAttrs latitude {
-      REBOOT_SCRIPT = "${../machines/nixos-latitude/upgrade-reboot.sh}";
-    }
-    // {
-      DEPLOY_LIB = "${../scripts/lib/deploy-target.sh}";
-    };
-  text = builtins.readFile (
-    if latitude then
-      ../machines/nixos-latitude/upgrade-lifecycle.sh
-    else
-      ../scripts/upgrade-lifecycle.sh
-  );
+  runtimeEnv = environment // {
+    DEPLOY_LIB = "${../scripts/lib/deploy-target.sh}";
+  };
+  text = builtins.readFile ../scripts/upgrade-lifecycle.sh;
 }

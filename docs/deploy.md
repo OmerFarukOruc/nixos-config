@@ -73,7 +73,7 @@ devenv tasks run ci
 
 The `validate` workflow runs `ci/checks.sh`, `scripts/test-install-report.sh`,
 `scripts/test-upgrade-policy.sh` and `scripts/test-update-fixer.sh`, and the
-`deploy-script` VM test when the commit changes a path listed in
+upgrade VM tests when the commit changes a path listed in
 `ci/lifecycle-paths.txt` ([Test deploy.sh in a VM](#test-deploysh-in-a-vm)). A
 run for a commit that already has a successful `validate` run, which a push
 followed by the `update` workflow's run produces, ends after a lookup of that
@@ -447,10 +447,13 @@ checks need the history of `main`.
 
 **The reboot.** Devbox stages a system with a different kernel, initrd or kernel
 modules as the boot default. The current system stays active. The hourly
-installer records `awaiting-reboot` and exits successfully. A later run
-verifies the running system against the booted files. A matching build takes
-the usual test activation and health checks before committing boot entries.
-Before test activation the installer locks out new managed starts and checks
+installer records `awaiting-reboot` and exits successfully. After the reboot,
+`nixos-upgrade-accept.service` checks the staged system before the next run,
+and a failed check holds the host and makes the accepted system the boot
+default again ([Updater](workstations.md#updater)). A later run whose `main`
+builds the running, accepted system changes nothing (phase `unchanged`).
+Another build takes the usual test activation and health checks before
+committing boot entries. Before test activation the installer locks out new managed starts and checks
 for work. Busy or incomplete checks defer activation before a transaction
 begins. Only a running generation matching the boot default enters the
 installed ledger. An unchanged commit can still require a reboot. Check
@@ -507,7 +510,19 @@ profile and boot default. It activates nothing and has no rollback timer.
 The deploy runs these steps in order:
 
 1. It takes the deploy lock on the host. See
-   [One deploy at a time](#one-deploy-at-a-time).
+   [One deploy at a time](#one-deploy-at-a-time). Under the lock it refuses a
+   host whose installers hold (exit 83): an interrupted install, a staged
+   system that failed its boot check or has booted without one yet, or an
+   unreadable record ([A held host](recovery.md#a-held-host)). `--recover`
+   deploys over the hold. It copies the markers, and a staged system that has
+   not passed its boot check, to
+   `/var/lib/nixos-upgrade/recovered/` and removes them only once its own
+   transaction is on disk, and it puts them back when the deploy ends without
+   writing boot entries. It never overrides the lock, a running
+   `nixos-upgrade.service` or `nixos-upgrade-accept.service`, or a pending
+   rollback timer. Before the first record, it records the running system as
+   accepted when the host has no accepted record yet, as the hourly install
+   does.
 2. Before it uploads anything, it checks the running release and the
    boot-default release. See [Dirty trees and other checkouts](#dirty-trees-and-other-checkouts).
 3. It copies the source-controlled files to a new release, the candidate.
@@ -552,13 +567,21 @@ The deploy runs these steps in order:
 
     When the deploy cannot list the services, it stops before it arms the
     rollback timer.
-12. It arms the rollback timer for 420 seconds (exit 71 when it cannot).
+12. For `switch` and `boot`, it records the deploy in the target's installer
+    state as an install transaction, through the candidate's
+    `/etc/nixos-config-deploy/upgrade-lifecycle`, so a power cut leaves the
+    same hold an interrupted hourly install leaves. A candidate without that
+    file, built before the accepted record existed, skips this step and the
+    records of steps 15 and 17. Then it arms the rollback timer for 420
+    seconds (exit 71 when it cannot).
 13. It activates the candidate with `switch-to-configuration test` in a system
     service, so an SSH drop cannot interrupt the activation.
 14. It opens fresh SSH logins and checks that `sshd` and `tailscaled` are
     active.
 15. Twenty seconds after the SSH check, it checks the recorded user services.
-    The next list says what happens when this check fails.
+    Then it checks that the candidate keeps every capability of the accepted
+    system ([Updater](workstations.md#updater)), such as SSH or a unit that
+    ran. The next list says what happens when a check fails.
 16. It stops the rollback timer. It first takes the lock again when the
     connection that held it dropped, and the stop itself first checks on the
     target that this deploy holds the lock ([One deploy at a
@@ -569,7 +592,20 @@ The deploy runs these steps in order:
     When the candidate names boot loaders that must be signed
     (`oruc.deploy.signedBootLoaders`, which a `secureBoot` host sets to its
     two copies of Limine), the same service then checks each with
-    `sbverify`.
+    `sbverify`. The same service records the build as the accepted system
+    when it runs and its boot files match the booted ones, and otherwise as
+    pending, so `nixos-upgrade-accept.service` checks it after the next boot.
+    A `boot` deploy always records pending, because its build has not run a
+    boot yet. `test` changes no record. The service refuses (exit 85) unless
+    the deploy still owns the target's install transaction, the target
+    recorded the rollback timer as stopped and nothing holds the host. Every
+    write to the records, by either installer or the boot check, holds
+    `/var/lib/nixos-upgrade/lifecycle.lock`; activation runs outside it, and
+    a boot check that activation starts during an install or deploy of the
+    same boot writes nothing. A Limine install whose output
+    reports an error or a failed sync, or whose `limine bios-install` fails
+    (`nixosModules/bootloader.nix` makes its failure print an error), counts as a write with an unknown
+    result (exit 82): the deploy restores nothing and the host holds.
 18. After the whole deploy succeeds, it updates `current` and copies the
     target's `flake.lock` into this repository. Then it prints
     `Deployment completed from release <release>.`
@@ -597,6 +633,10 @@ When a step after the build fails, the deploy acts as follows:
   desktop shell or compositor while SSH still answers. It does not catch a
   service that its `ORUC_SHELL` condition keeps from starting; see the
   grey-screen paragraph under [Deploy](#deploy).
+- **A required check, or a capability of the accepted system, fails on the
+  candidate.** The required checks are the access units, SSH on loopback where
+  sshd runs and the network, whatever the accepted record names. The deploy
+  restores the previous system at once and exits 84.
 - **Activation fails.** The deploy restores the previous system at once. A
   unit that fails during activation (`switch-to-configuration` exit 4) counts
   as a failed activation.
@@ -640,13 +680,22 @@ When a step after the build fails, the deploy acts as follows:
   names as signed does not verify after the install. The deploy tries to set
   the profile and boot entries back to the previous generation. After
   `switch` it also restores the previously running system. Exit 73 means
-  these steps succeeded. Exit 82 means a restore failed. On a `secureBoot` host, check both
+  these steps succeeded. Exit 82 means the result is uncertain: a restore
+  failed, or the install or its check reported an error before any restore. On a `secureBoot` host, check both
   copies of Limine before a reboot ([Secure Boot](recovery.md#secure-boot)).
 - **The boot entry install returns no result**, for example because the SSH
   connection dropped. The deploy reconnects and polls for the exit status that
   the install unit records in `/run/deploy-boot.status`, until 300 seconds
   after it started the install. When no status arrives in time, or the unit ended without one, it
-  exits 76. Check the running system. No rollback timer is armed, and `journalctl -u deploy-boot.service` on the target shows how far
+  asks the target's lifecycle what became of the release. The lifecycle
+  records the owner and outcome of each transaction it ends: a release that
+  committed completes the deploy as usual, and one that ended without
+  committing exits 73. A commit whose `committing` marker is still there,
+  because the cut fell between the two, counts as unknown, and that marker
+  already holds the host. When the target cannot tell, the deploy exits 76 and
+  records a hold, because the profile and boot entries may name either
+  system. When a later deploy or install superseded the release, that run
+  decides, and this one exits 76 without a hold. Check the running system. No rollback timer is armed, and `journalctl -u deploy-boot.service` on the target shows how far
   the install got.
 
 For `switch`, the candidate becomes the boot default only after it passes the
@@ -674,13 +723,16 @@ such as 1.
 | 73 | The boot entry installation or signature check failed. | Previous default restored. After `switch`, previous running system restored too. |
 | 74 | The ESP lacks room for the new kernels and initrds plus 1 GiB. | ESP untouched. |
 | 75 | A recorded user service failed, waits to restart, or could not be queried. | Previous system restored, unless the output says `THE ROLLBACK FAILED`. |
-| 76 | The boot entry install reported no result, after a dropped connection or a unit that ended without one. | Unknown: the system profile and boot default point at the candidate or the previous system. Verify the running system. No rollback timer is armed. |
-| 77 | Another deploy holds the lock on the host, or `nixos-upgrade.service` is installing main there. | Unchanged, or, when the lock was lost during activation, the candidate until the rollback timer restores the previous system, at most 420 seconds after the deploy armed it. |
+| 76 | The boot entry install reported no result, after a dropped connection or a unit that ended without one, and the target could not tell its outcome. | Unknown: the system profile and boot default point at the candidate or the previous system. Verify the running system. No rollback timer is armed. |
+| 77 | Another deploy holds the lock on the host or its `deploy-activate.service` or `deploy-boot.service` still runs there (or their state cannot be read), `nixos-upgrade.service` is installing main there, or `nixos-upgrade-accept.service` is checking the boot. `--recover` waits for each of them too. | Unchanged, or, when the lock was lost during activation, the candidate until the rollback timer restores the previous system, at most 420 seconds after the deploy armed it. |
 | 78 | A running or boot-default release holds files that this checkout lacks. | Unchanged. |
 | 79 | `/boot` is not mounted. | Unchanged. |
 | 80 | The candidate's units hold an ordering cycle, so the next boot would not finish. | Unchanged. |
 | 81 | The firmware enforces Secure Boot, the running or boot-default system signs Limine, and the candidate does not. | Unchanged. |
-| 82 | A restore after a boot entry failure failed. | Check the active system, profile and boot entries before rebooting. |
+| 82 | The boot entries or the records are in an uncertain state: the boot loader install or its check reported an error, which can happen before any restore, a restore after a boot entry failure failed or left the loader on another system, or a record could not be written or removed. | Check the active system, profile and boot entries before rebooting. Both installers hold until `--recover`, except after a deploy of a candidate without `/etc/nixos-config-deploy/upgrade-lifecycle`, which records no hold, except where another deploy or install took over the transaction during the restore, where that run decides, and except when only the final sync of the state directory failed, after the transaction and the `committing` marker were removed. |
+| 83 | The host's installers hold: an interrupted install, a staged system that failed or has not yet passed its boot check, or an unreadable record. The output names the hold; `--recover` deploys over it ([A held host](recovery.md#a-held-host)). | Unchanged. |
+| 84 | After activation, a required check (access units, SSH, network) or a capability that the accepted system had fails on the candidate. | Previous system restored, unless the output says `THE ROLLBACK FAILED`. |
+| 85 | The boot entry install refused to start: this deploy no longer owns the target's install transaction (another deploy took it, or this deploy's rollback already ran and ended it), the target rebooted since the transaction began, the target does not record its rollback timer as stopped, or the host holds. | The boot entries are unchanged. The candidate runs until a rollback timer that is still armed restores the previous system; the timer may already have restored it and ended the transaction. Both installers hold until `--recover`, unless another deploy took over the transaction or the rollback ended it; then that run decides. |
 
 ## Test deploy.sh in a VM
 
@@ -715,9 +767,47 @@ which it then reads from the recorded status. In that last phase, the
 `client-ender` unit of the candidate ends the `systemd-run` clients, and the
 test reads from its journal that it ended at least one. The `restorefail`
 phase breaks `sshd` and makes the restore exit 4, and checks that the deploy
-prints `THE ROLLBACK FAILED` and leaves the rollback timer armed. Every
+prints `THE ROLLBACK FAILED` and leaves the rollback timer armed; the
+transaction it leaves then refuses a deploy (exit 83) and the hourly install,
+until `--recover` deploys over it. Further phases stop a session service on
+purpose, remove one, and run the hourly install with no user manager, and
+check what a `test`, `boot` and failed `switch` deploy record, that a deploy
+records the running system as accepted on a host without the record, and that
+a deploy that does not own the transaction writes no boot entry (exit 85). Every
 install in the VM signs Limine with a key that the test makes, and the
 `unsigned` candidate drops that step.
+
+Three more checks in `ci/upgrade-accept.nix` boot a VM from a disk image with
+its own boot loader, so a reboot and a power cut (the VM killed and started
+again) reach the boot entries the installers wrote. The `deploy-vm` job of
+the `validate` workflow runs all four VM tests, one job each, under the same
+rule as `deploy-script`; `ci/gate.sh` runs only `deploy-script` before a
+push:
+
+- `upgrade-boot-check` (Limine) shows that Limine boots the system installed
+  last, stages a system without `sshd` while `main` moves on, and checks the
+  hold, the fallback boot default, the night reboot into it and that it
+  happens once, a fallback that differs only in userspace, `--recover` by both
+  installers, a `--recover` that fails and keeps the hold, a `deploy.sh
+  --recover` that waits for a running boot check, a fallback that fails too,
+  `upgrade` when `main` is already accepted, a run with nothing to install,
+  and a boot check that has not run.
+- `upgrade-power-cut` (Limine) cuts the power during the live trial, during
+  the boot entry install and during the fallback's boot entry install, and
+  checks that the host holds and that no record names a system it did not
+  check.
+- `upgrade-boot-counting` (systemd-boot, as on nixos-latitude) checks that a
+  passed boot marks its entry good, that a boot whose check first finds no
+  evidence is marked good once a later check passes, that a boot without a
+  route is marked good on its local checks and stays staged until the network
+  passes, that a failed one makes the loader fall back, and that an entry that never reaches userspace falls
+  back after its two tries. It also keeps the accepted generation in the menu
+  below six newer generations, and cuts the power at each step between a boot
+  entry install and the accepted record.
+
+```sh
+scripts/build.sh .#checks.x86_64-linux.upgrade-boot-check
+```
 
 The check does not cover a deploy over SSH, a real SSH disconnect, a boot
 entry install that reports no result (exit 76), exits 71, 72, 74, 79 and 81,
@@ -838,9 +928,34 @@ names these facts:
 - the start time
 - `CLAUDE_CONFIG_DIR`, when an agent deployed it
 
-When the deploy promotes the release, it adds the system it built as a
-`system=` line. To see who deployed what a host runs, read the record whose
-`system=` line matches `readlink -f /run/current-system`.
+Once the deploy's own activation succeeded and the candidate runs, the
+activation unit on the target adds it as a `system=` line, and a boot entry
+install adds it inside the target's transaction before that settles; a
+record that is missing, lacks one of its revision, dirty flag, action and
+branch or holds one twice, or cannot be written fails the activation or holds
+the host, and the promotion refuses it too rather than write it again. So the hourly install finds a dirty
+or test deploy by it even when the deploy loses its connection before the
+promotion. A build or a failed activation adds nothing, so a deploy that
+builds the system another release runs and fails or stops before it
+activates leaves that release as the one that runs.
+
+The hourly install takes the record that named the running system last, its
+own `/var/lib/nixos-upgrade/installed` included. Each naming takes the next
+number of the host's sequence, `/var/lib/nixos-upgrade/sequence`, under the
+lifecycle lock, and writes it as the record's `sequence=` line, so a clock
+change cannot reorder two records. A record from before the sequence orders
+by modification time, before every numbered one, and a record that names the
+system already keeps its number. A test deploy's record counts only in the
+boot it ran in, its `boot_id=` line, and a release whose rollback restored
+the previous system gets a `retired=1` line and names nothing after it. The
+rollback writes it only once the previous system runs again, and a write that
+fails keeps the transaction, so the host holds. An activation that starts
+after the rollback timer already restored the previous system and retired the
+record, such as one delayed by a machine that suspended in between, names the
+candidate in that retired record, so the hourly install may replace that
+candidate later. To
+see who deployed what a host runs, read the record with the highest
+`sequence=` whose `system=` line matches `readlink -f /run/current-system`.
 
 A release that built also has `<release>.blobs` beside its record. It lists
 the Git blob of every uploaded file, the one `git add` would store, so a

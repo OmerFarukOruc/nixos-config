@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run from a workstation with the same SSH aliases as deploy.sh.
 set -euo pipefail
+# shellcheck source=/dev/null
+. "${DEPLOY_LIB:-$(dirname "$0")/lib/deploy-target.sh}"
 hosts=(nixos-desktop nixos-rog nixos-latitude devbox)
 case ${1:-} in
   --watch-devbox) hosts=(devbox) ;;
@@ -15,7 +17,9 @@ collect() {
   [[ $host != devbox ]] || login=root@devbox
   local -a command=(ssh -o BatchMode=yes -o ConnectTimeout=10 "$login" 'sudo -n bash -s')
   if [[ $(hostname) == "$host" ]]; then command=(sudo -n bash -s); fi
-  timeout 30 "${command[@]}" <<'REMOTE'
+  {
+    declare -f record_valid
+    cat <<'REMOTE'
 set -euo pipefail
 cd /var/lib/nixos-upgrade
 shopt -s nullglob
@@ -27,6 +31,13 @@ flag() { status="${status:+$status,}$1"; alert=true; }
 if [[ -e transaction || -e committing ]]; then
   [[ $(systemctl show -P ActiveState nixos-upgrade) == activating ]] || flag hold
 fi
+# A boot check hold, or a record the lifecycle cannot read, stops every install.
+held=false
+[[ ! -e hold ]] || held=true
+for record in accepted pending; do
+  if [[ -e $record ]] && ! record_valid "$record"; then held=true; fi
+done
+if $held && [[ $status != *hold* ]]; then flag hold; fi
 if [[ -e validation-wait ]] && ((now - $(stat -c %Y validation-wait) > 10800)); then flag validation; fi
 if [[ -e pending-boot ]] && ((now - $(stat -c %Y pending-boot) > 345600)); then flag reboot; fi
 if [[ -e failed ]]; then flag rejected; fi
@@ -57,6 +68,7 @@ fi
 printf ' %6s %s\n' "${#queue[@]}" "${status:-ok}"
 ! $alert
 REMOTE
+  } | timeout 30 "${command[@]}"
 }
 
 printf '%-16s %-12s %-19s %5s %6s %6s %7s %6s %6s %s\n' HOST REVISION EVENT OK UNDO SKIP LAST_S AGE QUEUE STATUS

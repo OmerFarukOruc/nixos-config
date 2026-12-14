@@ -74,12 +74,44 @@ if [[ -e $interlock ]]; then
   fi
 fi
 [[ ${1:-} != release ]] || exit 0
+# Under a hold the host reboots once, from the boot that failed its check,
+# into the fallback whose boot entries that check installed and verified,
+# even when the two share their boot files. The reboot is marked used before
+# it starts, so a host that boots the failed system again stays put. The boot
+# check passes its lifecycle as LIFECYCLE, which reads the loader's current
+# default; the reboot happens only while that is still the fallback, read
+# again right before the reboot is marked used.
+fallback_reboot=false
+loader_now() {
+  [[ -n ${LIFECYCLE:-} ]] && "$LIFECYCLE" loader-default
+}
+if [[ -e $state/hold ]]; then
+  field() { sed -n "s/^$1=//p" "$state/hold"; }
+  target=$(field target)
+  if [[ $(field fallback) != installed || -z $target || $(field boot_id) != "$boot" || $(field reboot) == used ||
+    $(readlink -e /nix/var/nix/profiles/system) != "$target" || $(loader_now) != "$target" ||
+    $(readlink -e /run/booted-system) == "$target" ]]; then
+    echo "reboot-check: the host holds (${state}/hold), so it does not reboot"
+    exit 0
+  fi
+  fallback_reboot=true
+fi
+
+# Marks the fallback reboot used, durably, before the reboot starts.
+use_fallback_reboot() {
+  { grep -v '^reboot=' "$state/hold" && echo reboot=used; } >"$state/hold.new" &&
+    sync "$state/hold.new" && mv -T "$state/hold.new" "$state/hold" && sync "$state"
+}
+
+reboot_needed() {
+  $fallback_reboot || pending
+}
 if [[ ! -f $state/boot-id || $(<"$state/boot-id") != "$boot" ]]; then
   reset_nights
   rm -f -- "$state/pending-system"
   echo "$boot" >"$state/boot-id"
 fi
-if pending; then
+if reboot_needed; then
   readlink -e /nix/var/nix/profiles/system >"$state/pending-system"
 else
   rc=$?
@@ -125,7 +157,15 @@ if [[ -n $work ]]; then
   exit 0
 fi
 [[ ! -e $state/maintenance && $(readlink -e /nix/var/nix/profiles/system) == "$(<"$state/pending-system")" ]] || exit 0
-in_window && pending || exit 0
+in_window && reboot_needed || exit 0
+if $fallback_reboot && [[ $(loader_now) != "$target" ]]; then
+  echo "reboot-check: the boot loader no longer starts the fallback $target, so it does not reboot"
+  exit 0
+fi
+if $fallback_reboot && ! use_fallback_reboot; then
+  echo "reboot-check: could not mark the fallback reboot used, so it does not reboot" >&2
+  exit 0
+fi
 trap - EXIT
 rc=0
 systemctl reboot --no-block || rc=$?

@@ -12,6 +12,27 @@ let
     config.services.angrr.settings.profile-policies.system.keep-latest-n;
 
   rawLoader = "${limine.package}/share/limine/BOOTX64.EFI";
+
+  # limine-install.py ignores the exit status of `limine bios-install`, which
+  # can fail without printing anything. This limine prints a line that the
+  # lifecycle reads as an uncertain boot loader install (exit 82), so a failed
+  # BIOS stage holds the host instead of letting it reboot.
+  limineCommand = pkgs.writeShellScript "limine" ''
+    status=0
+    ${lib.getExe' pkgs.limine "limine"} "$@" || status=$?
+    if ((status != 0)); then
+      echo "error: limine $1 failed with exit status $status" >&2
+    fi
+    exit "$status"
+  '';
+  limineReportingFailure = pkgs.symlinkJoin {
+    name = "limine-reporting-failure-${pkgs.limine.version}";
+    paths = [ pkgs.limine ];
+    postBuild = ''
+      rm "$out/bin/limine"
+      ln -s ${limineCommand} "$out/bin/limine"
+    '';
+  };
   esp = config.boot.loader.efi.efiSysMountPoint;
   loader = "${esp}/efi/limine/BOOTX64.EFI";
   fallbackLoader = "${esp}/efi/boot/BOOTX64.EFI";
@@ -184,6 +205,7 @@ in
         };
         biosSupport = biosDevice != null;
         biosDevice = lib.mkIf (biosDevice != null) biosDevice;
+        package = lib.mkIf (biosDevice != null) limineReportingFailure;
         maxGenerations = menuGenerationsLikeAngrrKeepLatest;
         style = {
           wallpapers = [ ];

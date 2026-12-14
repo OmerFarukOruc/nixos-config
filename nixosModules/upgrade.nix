@@ -5,7 +5,7 @@
   ...
 }:
 let
-  inherit (config.oruc.upgrade) updater nowFile;
+  inherit (config.oruc.upgrade) updater nowFile recoverFile;
 
   runUpdater = pkgs.writeShellApplication {
     name = "upgrade";
@@ -18,8 +18,11 @@ let
     text = ''
       unit=${updater}.service
       identifier=${updater}
-      if (($#)); then
-        echo "usage: upgrade" >&2
+      recover=false
+      if ${lib.boolToString (recoverFile != null)} && (($# == 1)) && [[ $1 == --recover ]]; then
+        recover=true
+      elif (($#)); then
+        echo "usage: upgrade${lib.optionalString (recoverFile != null) " [--recover]"}" >&2
         exit 2
       fi
       if ! ${config.systemd.package}/bin/systemd-ac-power; then
@@ -29,6 +32,9 @@ let
       sudo -v
       cursor=$(journalctl --show-cursor --lines 0 --no-pager | sed -n 's/^-- cursor: //p')
       ${lib.optionalString (nowFile != null) "sudo touch ${lib.escapeShellArg nowFile}"}
+      if $recover; then
+        sudo touch ${lib.escapeShellArg (toString recoverFile)}
+      fi
       journalctl --follow --after-cursor "$cursor" --output cat \
         _SYSTEMD_UNIT="$unit" SYSLOG_IDENTIFIER="$identifier" + _PID=1 UNIT="$unit" &
       follow=$!
@@ -64,6 +70,9 @@ let
         fi
       fi
       ${lib.optionalString (nowFile != null) "sudo rm -f ${lib.escapeShellArg nowFile}"}
+      if $recover; then
+        sudo rm -f ${lib.escapeShellArg (toString recoverFile)}
+      fi
       ${
         lib.optionalString (config.networking.hostName != "nixos-latitude") ''
           sudo journalctl --sync
@@ -129,6 +138,13 @@ in
     default = null;
     example = "/var/lib/nixos-upgrade/now";
     description = "A file that `upgrade` creates before it starts the updater, so that run skips the checks that only defer it.";
+  };
+
+  options.oruc.upgrade.recoverFile = lib.mkOption {
+    type = lib.types.nullOr lib.types.str;
+    default = null;
+    example = "/var/lib/nixos-upgrade/recover";
+    description = "A file that `upgrade --recover` creates before it starts the updater, so that run installs main over a hold (docs/recovery.md). With null, `upgrade` takes no option.";
   };
 
   options.oruc.upgrade.updater = lib.mkOption {

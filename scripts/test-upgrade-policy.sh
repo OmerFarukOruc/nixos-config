@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2329,SC2016,SC2034,SC2154 # The cases replace functions and variables of the lifecycle code under test, and write fake commands whose text must not expand here.
 # No host actions. Only a temporary Git repository and fake system commands.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -11,6 +12,10 @@ export RUNNING_REVISION_LIB=$work/revision
 sed -e "s|^state=.*|state=$work|" -e "s|/run/|$work/run/|g" \
   -e "s|/nix/var/nix/profiles/system|$work/intended|g" reboot-decision.sh >"$work/reboot"
 sed -e "s|^state=.*|state=$work|" -e "s|/proc/meminfo|$work/memory|" upgrade-condition.sh >"$work/condition"
+sed -e "s|/var/lib/nixos-upgrade|$work|" -e "s|/proc/sys/kernel/random/boot_id|$work/boot-id-now|" \
+  -e "s|/sys/firmware/efi/efivars|$work/no-efivars|" \
+  -e "s|/etc/nixos-config-deploy/upgrade-lifecycle|$work/no-lifecycle|" lib/deploy-target.sh >"$work/deploy-lib"
+export DEPLOY_LIB=$work/deploy-lib
 cd "$work"
 echo 'running_revision() { echo "unknown false switch main"; }; install_skip_cause() { return 1; }' >revision
 echo 'MemAvailable: 20480000 kB' >memory
@@ -55,7 +60,34 @@ test "$status" = 255
 touch hold-reported
 blocked
 test ! -e now
+touch recover
+bash condition
+grep -qx "$INVOCATION_ID" recovering
+test ! -e recover
+unlink candidate
+blocked
 unlink transaction
+printf 'version=1\nreason=boot-check-failed\n' >hold
+rm -f hold-reported
+status=0
+bash condition || status=$?
+test "$status" = 255
+touch hold-reported
+blocked
+unlink hold
+printf 'version=1\nsystem=/nix/store/0123456789abcdfghijklmnpqrsvwxyz-staged\nboot_id=staged\naccepted=\n' >pending
+echo later >boot-id-now
+rm -f hold-reported
+status=0
+bash condition || status=$?
+test "$status" = 1
+echo staged >boot-id-now
+touch now
+bash condition
+unlink candidate
+printf 'version=2\n' >pending
+blocked
+unlink pending
 touch now
 bash condition
 grep -qx "$INVOCATION_ID" manual
@@ -131,8 +163,51 @@ test ! -e scheduled
 test "$(wc -l <postponed-nights)" = 3
 test "$(wc -l <notices)" = 1
 unlink busy
-NIGHT=2026-12-15 bash reboot
+printf 'version=1\nfallback=failed\ntarget=%s\n' "$work/intended" >hold
+[[ $(NIGHT=2026-12-15 bash reboot) == *"the host holds"* ]]
+test ! -e scheduled
+this_boot=$(</proc/sys/kernel/random/boot_id)
+printf 'version=1\nfallback=installed\ntarget=%s\nboot_id=other\n' "$work/intended" >hold
+[[ $(NIGHT=2026-12-15 bash reboot) == *"the host holds"* ]]
+test ! -e scheduled
+printf 'version=1\nfallback=installed\ntarget=%s\nboot_id=%s\n' "$work/intended" "$this_boot" >hold
+# The lifecycle tells the decision what the loader starts now.
+printf '#!/usr/bin/env bash\n[[ $1 == loader-default ]] && cat %q\n' "$work/loader-now" >loader-lifecycle
+chmod +x loader-lifecycle
+# The loader no longer starts the fallback: no reboot.
+echo "$work/other" >loader-now
+[[ $(NIGHT=2026-12-15 LIFECYCLE=$work/loader-lifecycle bash reboot) == *"the host holds"* ]]
+test ! -e scheduled
+# The loader moves off the fallback after the decision first read it: no
+# reboot, and the fallback reboot stays unused.
+printf '#!/usr/bin/env bash\nif [[ -e %q ]]; then echo elsewhere; else touch %q; echo %q; fi\n' \
+  "$work/loader-read" "$work/loader-read" "$work/intended" >loader-moves
+chmod +x loader-moves
+[[ $(NIGHT=2026-12-15 LIFECYCLE=$work/loader-moves bash reboot) == *"no longer starts the fallback"* ]]
+test ! -e scheduled
+if grep -qx 'reboot=used' hold; then exit 1; fi
+echo "$work/intended" >loader-now
+NIGHT=2026-12-15 LIFECYCLE=$work/loader-lifecycle bash reboot
+grep -qx 'reboot=used' hold
 grep -qx 'reboot --no-block' scheduled
+# The fallback reboot is used up: the same boot does not reboot again.
+rm -f run/nixos-upgrade-reboot
+[[ $(NIGHT=2026-12-15 LIFECYCLE=$work/loader-lifecycle bash reboot) == *"the host holds"* ]]
+test "$(wc -l <scheduled)" = 1
+unlink hold
+rm scheduled
+# A fallback that shares its boot files with the failed system still reboots.
+mkdir userspace
+for part in kernel initrd kernel-modules; do ln -s "../run/booted-system/$part" "userspace/$part"; done
+mv intended kernelchange
+ln -s userspace intended
+printf 'version=1\nfallback=installed\ntarget=%s\nboot_id=%s\n' "$work/userspace" "$this_boot" >hold
+echo "$work/userspace" >loader-now
+NIGHT=2026-12-15 LIFECYCLE=$work/loader-lifecycle bash reboot
+grep -qx 'reboot --no-block' scheduled
+unlink hold
+unlink intended
+mv kernelchange intended
 test ! -e run/nixos-upgrade-reboot
 cp /proc/sys/kernel/random/boot_id run/nixos-upgrade-reboot
 bash reboot release
@@ -153,4 +228,1876 @@ export OTLP_PORT=4318
 sed "s|^cd /var/lib/nixos-upgrade|cd $work|" "$OLDPWD/upgrade-metrics.sh" >metrics
 bash metrics
 jq -e '.resourceMetrics[0].scopeMetrics[0].metrics | map({key:.name,value:.gauge.dataPoints[0].asInt}) | from_entries |
-  .["nixos.upgrade.last_install_seconds"]=="27" and .["nixos.upgrade.rollbacks"]=="1" and .["nixos.upgrade.queued_reports"]=="1" and length==7' payload
+  .["nixos.upgrade.last_install_seconds"]=="27" and .["nixos.upgrade.rollbacks"]=="1" and .["nixos.upgrade.queued_reports"]=="1" and
+  .["nixos.upgrade.recovery_hold"]=="0" and length==7' payload
+recovery_hold() {
+  bash metrics
+  jq -r '.resourceMetrics[0].scopeMetrics[0].metrics[] | select(.name=="nixos.upgrade.recovery_hold") | .gauge.dataPoints[0].asInt' payload
+}
+printf 'version=1\nfallback=failed\n' >hold
+test "$(recovery_hold)" = 1
+unlink hold
+printf 'version=2\n' >accepted
+test "$(recovery_hold)" = 1
+printf 'version=1\nsystem=/nix/store/x\n' >accepted
+test "$(recovery_hold)" = 1
+printf 'version=1\nsystem=/nix/store/0123456789abcdfghijklmnpqrsvwxyz-x\ncapabilities=ssh\n' >accepted
+: >pending
+test "$(recovery_hold)" = 1
+unlink pending
+test "$(recovery_hold)" = 0
+unlink accepted
+
+# The lifecycle's own functions, with its paths under the fixture and fake
+# commands, one case per rule. Each case runs alone, so one failure does not
+# hide the others.
+real_mv=$(command -v mv)
+real_grep=$(command -v grep)
+real_readlink=$(command -v readlink)
+mkdir -p upgrade roots profiles fakes run2 boot/loader/entries efivars pci etc
+sed -e "s|/var/lib/nixos-upgrade|$work/upgrade|" -e "s|/nix/var/nix/profiles/system|$work/profiles/system|g" \
+  -e "s|/proc/sys/kernel/random/boot_id|$work/boot-id-now|" -e "s|store='\^/nix/store/[^']*'|store='^/'|" \
+  -e "s|/sys/firmware/efi/efivars|$work/efivars|" -e "s|/run/booted-system|$work/run2/booted-system|g" \
+  -e "s|/boot/|$work/boot/|g" -e "s|/etc/nixos-config-deploy/upgrade-lifecycle|$work/no-lifecycle|" \
+  "$OLDPWD/lib/deploy-target.sh" >lifecycle-target
+grep -q "store='^/'" lifecycle-target
+sed -e "s|^state=.*|state=$work/upgrade|" -e "s|^profile=.*|profile=$work/profiles/system|" \
+  -e "s|^roots=.*|roots=$work/roots|" -e "s|/proc/sys/kernel/random/boot_id|$work/boot-id-now|" \
+  -e "s|/proc/uptime|$work/uptime|" -e "s|/run/booted-system|$work/run2/booted-system|g" \
+  -e "s|/run/current-system|$work/run2/current-system|g" -e "s|/boot/|$work/boot/|g" \
+  -e "s|/sys/firmware/efi/efivars|$work/efivars|" -e "s|/sys/bus/pci/devices|$work/pci|" \
+  -e "s|/etc/systemd/system/nvidia|$work/etc/nvidia|g" \
+  -e "s|^\. \"\\$.DEPLOY_LIB:?.\"|. $work/lifecycle-target|" -e '/^case \$1 in/,$d' \
+  -e 's|^  \[\[ $target == /nix/store/\* \]\]$|  [[ $target == /* ]]|' \
+  "$OLDPWD/upgrade-lifecycle.sh" >lifecycle
+grep -q "lifecycle-target" lifecycle
+deploy_script=$OLDPWD/../deploy.sh
+for name in a b; do
+  mkdir -p "sys/$name"
+  touch "sys/$name"/{kernel,initrd,kernel-modules}
+done
+store_a=/nix/store/aaaaaaaa-system-a
+store_b=/nix/store/bbbbbbbb-system-b
+failures=()
+export WORK=$work
+
+efivar() {
+  {
+    printf '\x06\x00\x00\x00'
+    printf '%s' "$2" | sed 's/./&\x00/g'
+    printf '\x00\x00'
+  } >"efivars/$1-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f"
+}
+
+# A fresh state directory: A accepted, B staged in an earlier boot and booted
+# from an entry that counts tries.
+fresh() {
+  if [[ -d boot ]]; then chmod 700 boot; fi
+  rm -rf upgrade roots profiles run2 boot efivars pci etc log
+  mkdir -p upgrade roots profiles run2 boot/loader/entries efivars pci etc
+  echo now >boot-id-now
+  echo 100.0 0 >uptime
+  efivar LoaderBootCountPath '\loader\entries\nixos-bbb+1-1.conf'
+  ln -s "$work/sys/b" run2/booted-system
+  ln -s "$work/sys/b" run2/current-system
+  printf 'version=1\nsystem=%s\ncapabilities=tailscaled.service ssh\n' "$work/sys/a" >upgrade/accepted
+  printf 'version=1\nsystem=%s\nboot_id=earlier\naccepted=%s\nsource=hourly\nrevision=r\n' "$work/sys/b" "$work/sys/a" >upgrade/pending
+  cat >fakes/bless <<'SH'
+#!/usr/bin/env bash
+case $1 in
+  status) echo indeterminate ;;
+  good)
+    echo "good while accepted=$(sed -n 's/^system=//p' "$WORK/upgrade/accepted")" >>"$WORK/log"
+    [[ ! -e $WORK/bless-fails ]]
+    ;;
+esac
+SH
+  chmod +x fakes/bless
+  cat >fakes/bless-file <<'SH'
+#!/usr/bin/env bash
+[[ $1 == status ]] || exit 1
+if [[ -e $WORK/boot/loader/entries/nixos-bbb+1-1.conf ]]; then echo indeterminate; else echo good; fi
+SH
+  chmod +x fakes/bless-file
+  rm -f bless-fails
+}
+
+# Runs a case in a subshell with the lifecycle loaded; a failing command ends it.
+run_case() {
+  local name=$1 status=0
+  shift
+  set +e
+  (
+    set -e
+    export BLESS_BOOT=$work/fakes/bless RECOVERY_UNITS=tailscaled.service INVOCATION_ID=attempt
+    # shellcheck source=/dev/null
+    . ./lifecycle
+    set -e
+    capabilities() { echo tailscaled.service; }
+    make_default() {
+      echo "make_default $1" >>"$WORK/log"; return 1
+    }
+    report_failure() { :; }
+    "$@"
+  )
+  status=$?
+  set -e
+  if ((status != 0)); then
+    echo "FAILED: $name" >&2
+    failures+=("$name")
+  fi
+}
+
+# C1: a failed rename or sync of a record fails the boot entry install.
+commit_failing() {
+  install_entries() { ln -sfnT "$1" "$WORK/profiles/system"; }
+  loader_default() { readlink -f "$WORK/profiles/system"; }
+  cat >fakes/mv <<SH
+#!/usr/bin/env bash
+for last; do :; done
+[[ \$last != */upgrade/accepted ]] || exit 1
+exec $real_mv "\$@"
+SH
+  chmod +x fakes/mv
+  rm upgrade/accepted upgrade/pending
+  local status=0
+  PATH=$WORK/fakes:$PATH commit_boot "$WORK/sys/b" hourly r || status=$?
+  rm fakes/mv
+  test "$status" != 0
+  test ! -e upgrade/accepted
+}
+fresh
+run_case "a failed rename of the accepted record fails the commit" commit_failing
+commit_unsynced() {
+  install_entries() { ln -sfnT "$1" "$WORK/profiles/system"; }
+  loader_default() { readlink -f "$WORK/profiles/system"; }
+  printf '#!/usr/bin/env bash\nexit 1\n' >fakes/sync
+  chmod +x fakes/sync
+  rm upgrade/accepted upgrade/pending
+  local status=0
+  PATH=$WORK/fakes:$PATH commit_boot "$WORK/sys/b" hourly r || status=$?
+  rm fakes/sync
+  test "$status" != 0
+}
+fresh
+run_case "a failed sync of a record fails the commit" commit_unsynced
+
+# C2: a leftover committing marker holds without a check, a loader write or a
+# mark of the boot; a leftover transaction alone still lets the boot be checked.
+committing_left() {
+  check_capabilities() { echo checked >>"$WORK/log"; }
+  touch upgrade/committing
+  local status=0
+  accept || status=$?
+  test "$status" = 1
+  test ! -e log
+  grep -q "system=$WORK/sys/a" upgrade/accepted
+}
+fresh
+run_case "a leftover committing marker neither checks nor marks the boot" committing_left
+transaction_left() {
+  check_capabilities() { echo checked >>"$WORK/log"; }
+  echo "other $WORK/sys/a $WORK/sys/b $WORK/sys/a" >upgrade/transaction
+  accept
+  grep -qx checked log
+  grep -q "system=$WORK/sys/b" upgrade/accepted
+}
+fresh
+run_case "a leftover transaction alone still checks the boot" transaction_left
+
+# C3: the boot is marked good before it is accepted, and a failed mark keeps
+# the staged record for the next check.
+bless_first() {
+  check_capabilities() { :; }
+  accept
+  grep -qx "good while accepted=$WORK/sys/a" log
+  grep -q "system=$WORK/sys/b" upgrade/accepted
+  test ! -e upgrade/pending
+}
+fresh
+run_case "the boot is marked good before it is accepted" bless_first
+bless_fails() {
+  check_capabilities() { :; }
+  touch "$WORK/bless-fails"
+  local status=0
+  accept || status=$?
+  test "$status" = 2
+  grep -q "system=$WORK/sys/a" upgrade/accepted
+  test -e upgrade/pending
+}
+fresh
+run_case "a failed mark of the boot keeps it staged" bless_fails
+
+# C4: only the deploy that owns the transaction, with its rollback timer
+# recorded as stopped, writes boot entries.
+commit_unowned() {
+  commit_boot() { echo committed >>"$WORK/log"; }
+  local status=0
+  deploy_step commit release-1 /nix/store/x r "" switch || status=$?
+  test "$status" = 85
+  echo "deploy:release-2 a b c - now" >upgrade/transaction
+  status=0
+  deploy_step commit release-1 /nix/store/x r "" switch || status=$?
+  test "$status" = 85
+  echo "deploy:release-1 a b c - now" >upgrade/transaction
+  status=0
+  deploy_step commit release-1 /nix/store/x r "" switch || status=$?
+  test "$status" = 85
+  test ! -e log
+  echo release-1 >upgrade/disarmed
+  deploy_step commit release-1 /nix/store/x r "" switch
+  grep -qx committed log
+}
+fresh
+run_case "a deploy commits only with its own transaction and a stopped timer" commit_unowned
+
+# C5 is in the reboot-decision cases above.
+
+# C6: an entry whose tries ran out is not the default, and the EFI default
+# entry takes precedence over loader.conf.
+loader_choice() {
+  printf 'timeout 0\npreferred nixos-aaa.conf\ndefault nixos-*\n' >boot/loader/loader.conf
+  printf 'title A\noptions init=%s/init\n' "$store_a" >boot/loader/entries/nixos-aaa+0-2.conf
+  printf 'title B\noptions init=%s/init\n' "$store_b" >boot/loader/entries/nixos-bbb.conf
+  test -z "$(loader_default)"
+  mv boot/loader/entries/nixos-aaa+0-2.conf boot/loader/entries/nixos-aaa+1-1.conf
+  test "$(loader_default)" = "$store_a"
+  {
+    printf '\x06\x00\x00\x00'
+    printf 'nixos-bbb.conf' | sed 's/./&\x00/g'
+    printf '\x00\x00'
+  } \
+    >efivars/LoaderEntryDefault-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+  test "$(loader_default)" = "$store_a"
+}
+fresh
+run_case "the loader default skips a spent preferred entry" loader_choice
+
+# C7: a Limine install that exits 0 but reports a failed BIOS stage or sync
+# is uncertain, and nothing writes to the boot files again.
+uncertain_install() {
+  mkdir -p sys/n/bin sys/n/sw/bin sys/p/bin
+  printf '#!/usr/bin/env bash\necho "error: Could not determine the size of the device."\necho "Install failed, undoing work..."\n' \
+    >sys/n/bin/switch-to-configuration
+  printf '#!/usr/bin/env bash\necho restored >>"%s/log"\n' "$WORK" >sys/p/bin/switch-to-configuration
+  cat >sys/n/sw/bin/nix-env <<'SH'
+#!/usr/bin/env bash
+profile=$2
+target=$4
+n=$(( $(ls -d "$profile"-*-link 2>/dev/null | wc -l) + 1 ))
+ln -sfnT "$target" "$profile-$n-link"
+ln -sfnT "${profile##*/}-$n-link" "$profile"
+SH
+  chmod +x sys/n/bin/switch-to-configuration sys/p/bin/switch-to-configuration sys/n/sw/bin/nix-env
+  ln -sf "$real_grep" sys/n/sw/bin/grep
+  ln -sf "$(command -v bash)" sys/n/sw/bin/bash
+  ln -sf "$(command -v ls)" sys/n/sw/bin/ls
+  ln -sf "$(command -v wc)" sys/n/sw/bin/wc
+  ln -sf "$(command -v ln)" sys/n/sw/bin/ln
+  ln -sf "$real_readlink" sys/n/sw/bin/readlink
+  ln -sfnT "$WORK/sys/p" profiles/system-1-link
+  ln -sfnT system-1-link profiles/system
+  local status=0
+  install_entries "$WORK/sys/n" || status=$?
+  test "$status" = 82
+  test ! -e log
+}
+fresh
+run_case "a boot loader install that reports an error is uncertain" uncertain_install
+
+# C9: a boot deploy only stages, even of the system that already runs.
+boot_only_stages() {
+  newest_generation() { :; }
+  install_entries() { ln -sfnT "$1" "$WORK/profiles/system"; }
+  loader_default() { readlink -f "$WORK/profiles/system"; }
+  rm upgrade/pending
+  touch upgrade/disarmed
+  echo "deploy:release-1 a b c - now" >upgrade/transaction
+  deploy_step commit release-1 "$WORK/sys/b" r "" boot
+  grep -q "system=$WORK/sys/b" upgrade/pending
+  grep -q "system=$WORK/sys/a" upgrade/accepted
+}
+fresh
+run_case "a boot deploy of the running system only stages it" boot_only_stages
+
+# C10: a failed boot check also leaves the marker that the installer from
+# before the hold record reads, and the hold names itself first.
+legacy_marker() {
+  check_capabilities() {
+    echo ssh; return 1
+  }
+  local status=0
+  accept || status=$?
+  test "$status" = 1
+  read -r owner _ <upgrade/transaction
+  test "$owner" = hold
+  grep -q '^reason=boot-check-failed' upgrade/hold
+  [[ $(upgrade_hold) == "a failed boot check holds the host"* ]]
+}
+fresh
+run_case "a failed boot check leaves the marker older installers read" legacy_marker
+
+# C11: what counts as missing evidence, as not applying, and as failing.
+evidence() {
+  eval "$(declare -f check_capabilities | sed '1s/check_capabilities/check_now/')"
+  check_capabilities() { check_now "$1" 0; }
+  printf '#!/usr/bin/env bash\necho "{\\"BackendState\\":\\"Starting\\"}"\n' >fakes/tailscale
+  printf '#!/usr/bin/env bash\n[[ $1 != -4 || ! -e %s/route ]] || echo "default via 192.0.2.1 dev eth0"\n' "$WORK" >fakes/ip
+  chmod +x fakes/tailscale fakes/ip
+  export PATH=$WORK/fakes:$PATH
+  local status
+  touch route
+  status=0
+  check_capabilities network >/dev/null || status=$?
+  test "$status" = 2
+  echo 2000.0 0 >uptime
+  status=0
+  check_capabilities network >/dev/null || status=$?
+  test "$status" = 1
+  rm route
+  status=0
+  check_capabilities network >/dev/null || status=$?
+  test "$status" = 1
+  # Only the boot check of a laptop that often boots away from any network
+  # waits for a route; its install or deploy check skips the network.
+  OFFLINE_BOOTS=true check_capabilities network >/dev/null
+  status=0
+  boot_probe=true OFFLINE_BOOTS=true check_capabilities network >/dev/null || status=$?
+  test "$status" = 2
+  status=0
+  check_capabilities "gpu cdi" >/dev/null || status=$?
+  test "$status" = 0
+  mkdir -p pci/0000:01:00.0
+  echo 0x10de >pci/0000:01:00.0/vendor
+  status=0
+  capability cdi || status=$?
+  test "$status" = 1
+  printf 'version=1\nsystem=%s\ncapabilities=network\n' "$WORK/sys/a" >upgrade/accepted
+  status=0
+  OFFLINE_BOOTS=true deploy_step check release-1 || status=$?
+  test "$status" = 1
+  rm fakes/tailscale fakes/ip
+}
+fresh
+run_case "missing evidence, hardware modes and slow services are told apart" evidence
+
+# C12: an override keeps the host held at every step and puts the hold back
+# when it does not commit.
+override_restores() {
+  printf 'version=1\nreason=boot-check-failed\ncandidate=b\ntarget=a\nfallback=installed\ncheck=passed\nboot_id=x\n' >upgrade/hold
+  echo "hold - - - -" >upgrade/transaction
+  begin_transaction attempt "$WORK/sys/a" "$WORK/sys/b" "$WORK/sys/a" true
+  test ! -e upgrade/hold
+  read -r owner _ _ _ archive _ <upgrade/transaction
+  test "$owner" = attempt
+  test -e "$archive/hold"
+  end_transaction
+  grep -q '^reason=boot-check-failed' upgrade/hold
+  read -r owner _ <upgrade/transaction
+  test "$owner" = hold
+}
+fresh
+run_case "an override that does not commit puts the hold back" override_restores
+
+# C15: an accepted record without its checks is no record to act on.
+incomplete_record() {
+  printf 'version=1\nsystem=%s\n' "$WORK/sys/a" >upgrade/accepted
+  rm upgrade/pending
+  [[ $(upgrade_hold) == *"accepted is unreadable or incomplete"* ]]
+  local status=0
+  accept || status=$?
+  test "$status" = 1
+}
+fresh
+run_case "an accepted record without its checks holds" incomplete_record
+
+# Review round 2: a boot check during a live transaction writes nothing; a
+# deploy commits nothing under a hold; an override also moves a stale staged
+# record aside; a hold that remains keeps the marker older installers read.
+live_transaction_waits() {
+  ln -sfnT "$WORK/sys/a" run2/booted-system
+  echo "deploy:release-1 $WORK/sys/a $WORK/sys/b $WORK/sys/a - now" >upgrade/transaction
+  local status=0
+  accept || status=$?
+  test "$status" = 2
+  test ! -e upgrade/hold
+  test -e upgrade/pending
+  test ! -e log
+}
+fresh
+run_case "a boot check during a live install or deploy writes nothing" live_transaction_waits
+commit_refuses_hold() {
+  commit_boot() { echo committed >>"$WORK/log"; }
+  printf 'version=1\nreason=fallback-boot\ncandidate=b\ntarget=a\nfallback=loader\ncheck=none\nboot_id=now\n' >upgrade/hold
+  echo "deploy:release-1 a b c - now" >upgrade/transaction
+  echo release-1 >upgrade/disarmed
+  local status=0
+  deploy_step commit release-1 /nix/store/x r "" switch || status=$?
+  test "$status" = 85
+  test ! -e upgrade/committing
+  test ! -e log
+  read -r owner _ <upgrade/transaction
+  test "$owner" = deploy:release-1
+}
+fresh
+run_case "a deploy writes no boot entries while the host holds" commit_refuses_hold
+override_moves_pending() {
+  ln -sfnT "$WORK/sys/b" profiles/system
+  loader_default() { echo "$WORK/sys/b"; }
+  printf 'version=1\nreason=deploy-boot-unknown\ncandidate=b\ntarget=a\nfallback=none\ncheck=none\nboot_id=earlier\n' >upgrade/hold
+  echo "hold - - - -" >upgrade/transaction
+  begin_transaction attempt "$WORK/sys/a" "$WORK/sys/b" "$WORK/sys/a" true
+  test ! -e upgrade/pending
+  test ! -e upgrade/hold
+  end_transaction
+  grep -q 'boot_id=earlier' upgrade/pending
+  grep -q '^reason=deploy-boot-unknown' upgrade/hold
+}
+fresh
+run_case "an override moves a stale staged record aside and puts it back" override_moves_pending
+hold_keeps_marker() {
+  printf 'version=1\nreason=fallback-boot\ncandidate=b\ntarget=a\nfallback=loader\ncheck=none\nboot_id=now\n' >upgrade/hold
+  echo "attempt $WORK/sys/a $WORK/sys/b $WORK/sys/a - now" >upgrade/transaction
+  end_transaction
+  read -r owner _ <upgrade/transaction
+  test "$owner" = hold
+}
+fresh
+run_case "a hold that remains keeps the marker for older installers" hold_keeps_marker
+
+# Review round 2: every exit of a recovery that does not commit brings the
+# hold it overrode back.
+recover_restores_hold() {
+  printf 'version=1\nreason=boot-check-failed\ncandidate=b\ntarget=a\nfallback=installed\ncheck=passed\nboot_id=x\n' >upgrade/hold
+  echo "hold - - - -" >upgrade/transaction
+  echo boot >upgrade/phase
+  begin_transaction attempt "$WORK/sys/a" "$WORK/sys/b" "$WORK/sys/a" true
+  touch upgrade/committing
+  local status=0
+  recover || status=$?
+  test "$status" = 1
+  grep -q '^reason=boot-check-failed' upgrade/hold
+  rm upgrade/hold upgrade/committing
+  ln -sfnT "$WORK/sys/b" profiles/system
+  status=0
+  recover || status=$?
+  test "$status" = 1
+  grep -q '^reason=boot-check-failed' upgrade/hold
+}
+fresh
+run_case "a recovery that does not commit brings the hold back" recover_restores_hold
+
+# Review round 2: a deploy commit whose cleanup fails does not report success.
+commit_cleanup_fails() {
+  commit_boot() { :; }
+  echo "deploy:release-1 a b c - now" >upgrade/transaction
+  echo release-1 >upgrade/disarmed
+  cat >fakes/rm <<SH
+#!/usr/bin/env bash
+for arg; do [[ \$arg != */upgrade/transaction ]] || exit 1; done
+exec $(command -v rm) "\$@"
+SH
+  chmod +x fakes/rm
+  local status=0
+  PATH=$WORK/fakes:$PATH deploy_step commit release-1 /nix/store/x r "" switch || status=$?
+  rm fakes/rm
+  test "$status" != 0
+}
+fresh
+run_case "a deploy commit whose cleanup fails reports it" commit_cleanup_fails
+
+# Review round 2: a record with a blank or malformed line is unreadable.
+malformed_record() {
+  printf 'version=1\n\nsystem=%s\ncapabilities=ssh\n' "$WORK/sys/a" >upgrade/accepted
+  if record_valid accepted; then return 1; fi
+  printf 'version=1\nsystem=%s\ngarbage\ncapabilities=ssh\n' "$WORK/sys/a" >upgrade/accepted
+  if record_valid accepted; then return 1; fi
+  printf 'version=1\nsystem=%s\ncapabilities=ssh' "$WORK/sys/a" >upgrade/accepted
+  record_valid accepted
+}
+fresh
+run_case "a record with a blank or malformed line is unreadable" malformed_record
+
+# Review round 2: Limine's own errors name the program first, and a failed
+# BIOS stage install reports only its exit status through the wrapper.
+limine_errors() {
+  mkdir -p sys/m/bin
+  printf '#!/usr/bin/env bash\necho "/nix/store/x-limine/bin/limine: error: \`/dev/vda\`: No such file or directory"\n' >sys/m/bin/switch-to-configuration
+  chmod +x sys/m/bin/switch-to-configuration
+  local status=0
+  install_boot "$WORK/sys/m" || status=$?
+  test "$status" = 82
+}
+fresh
+run_case "a boot loader install whose Limine names itself in an error is uncertain" limine_errors
+
+# Review round 2: a unit that is inactive fails its check (systemctl
+# is-active exits 3 for it, which is no hardware mode), and a network passes
+# only with a default route and Tailscale running.
+inactive_unit_fails() {
+  printf '#!/usr/bin/env bash\nexit 3\n' >fakes/systemctl
+  chmod +x fakes/systemctl
+  local status=0
+  PATH=$WORK/fakes:$PATH capability sshd.service || status=$?
+  rm fakes/systemctl
+  test "$status" = 1
+}
+fresh
+run_case "an inactive unit fails its check" inactive_unit_fails
+network_needs_route() {
+  printf '#!/usr/bin/env bash\necho "{\\"BackendState\\":\\"Running\\"}"\n' >fakes/tailscale
+  cat >fakes/ip <<SH
+#!/usr/bin/env bash
+[[ ! -e $WORK/ip-fails ]] || exit 1
+[[ ! -e $WORK/route\$1 ]] || echo "default via 192.0.2.1 dev eth0"
+exit 0
+SH
+  chmod +x fakes/tailscale fakes/ip
+  local status=0
+  PATH=$WORK/fakes:$PATH capability network || status=$?
+  test "$status" = 4
+  # A live check of an offline host skips the network; its boot waits for it.
+  status=0
+  OFFLINE_BOOTS=true PATH=$WORK/fakes:$PATH capability network || status=$?
+  test "$status" = 3
+  status=0
+  boot_probe=true OFFLINE_BOOTS=true PATH=$WORK/fakes:$PATH capability network || status=$?
+  test "$status" = 2
+  if [[ -d /proc/sys/net/ipv6 ]]; then
+    touch route-6
+    PATH=$WORK/fakes:$PATH capability network
+    rm route-6
+  fi
+  touch route-4
+  PATH=$WORK/fakes:$PATH capability network
+  touch ip-fails
+  status=0
+  boot_probe=true OFFLINE_BOOTS=true PATH=$WORK/fakes:$PATH capability network || status=$?
+  test "$status" = 1
+  rm fakes/tailscale fakes/ip route-4 ip-fails
+}
+fresh
+run_case "Tailscale running without a default route is no network, which an offline host's live check skips" network_needs_route
+
+# Review round 2: the boot counts as good only once systemd-bless-boot says
+# so; a status it cannot read or an entry with no tries left is marked again.
+bless_states() {
+  local state_now
+  for state_now in dirty bad indeterminate; do
+    printf '#!/usr/bin/env bash\ncase $1 in status) echo %s ;; good) echo good >>"%s/log" ;; esac\n' "$state_now" "$WORK" >fakes/bless2
+    chmod +x fakes/bless2
+    BLESS_BOOT=$WORK/fakes/bless2 bless_boot
+  done
+  test "$(grep -c good log)" = 3
+  printf '#!/usr/bin/env bash\ncase $1 in status) exit 1 ;; good) echo good >>"%s/log" ;; esac\n' "$WORK" >fakes/bless2
+  local status=0
+  BLESS_BOOT=$WORK/fakes/bless2 bless_boot || status=$?
+  test "$status" != 0
+  printf '#!/usr/bin/env bash\ncase $1 in status) echo clean ;; good) exit 1 ;; esac\n' >fakes/bless2
+  BLESS_BOOT=$WORK/fakes/bless2 bless_boot
+}
+fresh
+run_case "a boot counts as good only once systemd-bless-boot says so" bless_states
+
+# Review round 2: systemd-boot's order: one-shot, EFI preferred and
+# loader.conf preferred while they have tries, then EFI default and
+# loader.conf default even with none.
+loader_order() {
+  local store_c=/nix/store/cccccccc-system-c store_d=/nix/store/dddddddd-system-d
+  printf 'timeout 0\npreferred nixos-aaa.conf\ndefault nixos-ddd.conf\n' >boot/loader/loader.conf
+  printf 'title A\noptions init=%s/init\n' "$store_a" >boot/loader/entries/nixos-aaa+1-1.conf
+  printf 'title B\noptions init=%s/init\n' "$store_b" >boot/loader/entries/nixos-bbb.conf
+  printf 'title C\noptions init=%s/init\n' "$store_c" >boot/loader/entries/nixos-ccc+0-2.conf
+  printf 'title D\noptions init=%s/init\n' "$store_d" >boot/loader/entries/nixos-ddd+0-2.conf
+  efivar LoaderEntryDefault nixos-bbb.conf
+  test "$(loader_default)" = "$store_a"
+  efivar LoaderEntryPreferred nixos-bbb.conf
+  test "$(loader_default)" = "$store_b"
+  efivar LoaderEntryPreferred nixos-ccc.conf
+  test "$(loader_default)" = "$store_a"
+  mv boot/loader/entries/nixos-aaa+1-1.conf boot/loader/entries/nixos-aaa+0-2.conf
+  test "$(loader_default)" = "$store_b"
+  rm efivars/LoaderEntryDefault-*
+  test "$(loader_default)" = "$store_d"
+  efivar LoaderEntryOneShot nixos-ccc.conf
+  test "$(loader_default)" = "$store_c"
+}
+fresh
+run_case "the loader default follows systemd-boot's order" loader_order
+
+# Review round 2: a delayed hold from a deploy that lost the transaction does
+# not name another deploy's candidate; a restore that leaves the loader on
+# another system is uncertain.
+hold_from_other_deploy() {
+  echo "deploy:release-2 a candidate-2 c - now" >upgrade/transaction
+  local status=0
+  deploy_step hold release-1 || status=$?
+  test "$status" = 85
+  test ! -e upgrade/hold
+  read -r owner _ <upgrade/transaction
+  test "$owner" = deploy:release-2
+}
+fresh
+run_case "a delayed hold leaves another deploy's transaction alone" hold_from_other_deploy
+restore_unverified() {
+  newest_generation() { :; }
+  install_entries() {
+    ln -sfnT "$WORK/sys/a" "$WORK/profiles/system"; return 73
+  }
+  loader_default() { echo "$WORK/sys/b"; }
+  local status=0
+  commit_boot "$WORK/sys/b" hourly r || status=$?
+  test "$status" = 82
+}
+fresh
+run_case "a restore that leaves the loader on another system is uncertain" restore_unverified
+
+# Review round 2: a staged record over another accepted system, or with a
+# repeated field, is no record to act on.
+inconsistent_records() {
+  record_valid pending
+  printf 'version=1\nsystem=%s\ncapabilities=ssh\n' "$WORK/sys/b" >upgrade/accepted
+  record_valid pending
+  printf 'version=1\nsystem=/elsewhere\ncapabilities=ssh\n' >upgrade/accepted
+  if record_valid pending; then return 1; fi
+  printf 'version=1\nsystem=%s\nsystem=/elsewhere\ncapabilities=ssh\n' "$WORK/sys/a" >upgrade/accepted
+  if record_valid accepted; then return 1; fi
+}
+fresh
+run_case "a staged record over another accepted system or a repeated field is unreadable" inconsistent_records
+
+# Review round 2: a deploy whose boot entries fall back restores the running
+# system outside the lock, so the boot check that activation starts can run.
+restore_outside_lock() {
+  commit_boot() { return 73; }
+  activate() {
+    if flock -n "$WORK/upgrade/lifecycle.lock" true; then echo unlocked >>"$WORK/log"; fi
+    ln -sfnT "$1" "$WORK/run2/current-system"
+  }
+  echo "deploy:release-1 a b c - now" >upgrade/transaction
+  echo release-1 >upgrade/disarmed
+  local status=0
+  deploy_step commit release-1 "$WORK/sys/b" r "$WORK/sys/a" switch || status=$?
+  test "$status" = 73
+  grep -qx unlocked log
+  test ! -e upgrade/transaction
+}
+fresh
+run_case "a deploy restores the running system outside the lock" restore_outside_lock
+
+# Review round 2: deploy.sh sends a candidate without the lifecycle every
+# function its boot entry install calls.
+legacy_install_functions() {
+  local names
+  names=$(grep -o 'declare -f activate[a-z_ ]*install_entries' "$deploy_script" | sed 's/^declare -f //')
+  mkdir -p sys/n2/bin sys/n2/sw/bin
+  printf '#!/usr/bin/env bash\nexit 0\n' >sys/n2/bin/switch-to-configuration
+  printf '#!/usr/bin/env bash\nln -sfnT "$4" "$2-2-link"\nln -sfnT "${2##*/}-2-link" "$2"\n' >sys/n2/sw/bin/nix-env
+  chmod +x sys/n2/bin/switch-to-configuration sys/n2/sw/bin/nix-env
+  local tool
+  for tool in bash grep readlink ln; do ln -sf "$(command -v "$tool")" "sys/n2/sw/bin/$tool"; done
+  ln -sfnT "$WORK/sys/a" profiles/system-1-link
+  ln -sfnT system-1-link profiles/system
+  # shellcheck disable=SC2086 # one name per word
+  # Only the functions deploy.sh sends, as in the unit on the target.
+  env -i PATH="$WORK/sys/n2/sw/bin" "$(command -v bash)" -c "$(declare -f $names); install_entries \"\$0\"" "$WORK/sys/n2"
+}
+fresh
+run_case "a deploy to a candidate without the lifecycle sends every function its install calls" legacy_install_functions
+
+# Review round 4: what marks a boot good. Only this check marks it, and only
+# a boot that passed, a fallback that passed, or a boot of the accepted
+# system. A host without counted entries, such as one that boots BIOS, has
+# nothing to mark, and systemd-bless-boot refuses it.
+bios_accepts() {
+  check_capabilities() { :; }
+  unset BLESS_BOOT
+  rm -f efivars/*
+  printf '#!/usr/bin/env bash\necho "Not booted with EFI, skipping." >&2\nexit 1\n' >fakes/bless
+  accept
+  grep -q "system=$WORK/sys/b" upgrade/accepted
+  test ! -e upgrade/pending
+}
+fresh
+run_case "a boot without counted entries is accepted without systemd-bless-boot" bios_accepts
+unstaged_boot_unmarked() {
+  check_capabilities() { echo checked >>"$WORK/log"; }
+  mkdir -p upgrade/recovered/1
+  mv upgrade/pending upgrade/recovered/1/
+  echo "deploy:release-1 $WORK/sys/b c $WORK/sys/b $WORK/upgrade/recovered/1 earlier" >upgrade/transaction
+  accept
+  test ! -e log
+  ln -sfnT "$WORK/sys/a" run2/booted-system
+  ln -sfnT "$WORK/sys/a" run2/current-system
+  accept
+  grep -qx "good while accepted=$WORK/sys/a" log
+}
+fresh
+run_case "a boot whose staged record an override moved aside is not marked, the accepted system's is" unstaged_boot_unmarked
+cut_publication() {
+  check_capabilities() {
+    echo failed; return 1
+  }
+  printf 'version=1\nsystem=%s\ncapabilities=tailscaled.service ssh\n' "$WORK/sys/b" >upgrade/accepted
+  printf 'version=1\nsystem=%s\nboot_id=earlier\naccepted=/nix/store/xxxxxxxx-elsewhere\nsource=hourly\nrevision=r\n' "$WORK/sys/b" >upgrade/pending
+  local status=0
+  accept || status=$?
+  test "$status" = 1
+  test ! -e upgrade/pending
+  grep -qx 'fallback=failed' upgrade/hold
+  if grep -qs 'good\|make_default' log; then return 1; fi
+  rm upgrade/hold upgrade/transaction
+  printf 'version=1\nsystem=%s\nboot_id=earlier\naccepted=/nix/store/xxxxxxxx-elsewhere\nsource=hourly\nrevision=r\n' "$WORK/sys/b" >upgrade/pending
+  ln -sfnT "$WORK/sys/a" run2/booted-system
+  status=0
+  accept || status=$?
+  test "$status" = 1
+  grep -qx "target=$WORK/sys/b" upgrade/hold
+  if grep -qs 'good\|make_default' log; then return 1; fi
+}
+fresh
+run_case "a staged accepted system is checked like any other, and nothing else takes over" cut_publication
+obsolete_pending_dropped() {
+  loader_default() { readlink -f "$WORK/profiles/system"; }
+  ln -sfnT "$WORK/sys/a" profiles/system
+  begin_transaction attempt "$WORK/sys/a" c "$WORK/sys/b" true
+  test ! -e upgrade/pending
+  end_transaction
+  test ! -e upgrade/pending
+  ln -sfnT "$WORK/sys/b" profiles/system
+  printf 'version=1\nsystem=%s\nboot_id=earlier\naccepted=%s\nsource=hourly\nrevision=r\n' "$WORK/sys/b" "$WORK/sys/a" >upgrade/pending
+  begin_transaction attempt "$WORK/sys/a" c "$WORK/sys/b" true
+  end_transaction
+  grep -q "system=$WORK/sys/b" upgrade/pending
+}
+fresh
+run_case "an override puts a staged record back only while it is the boot default" obsolete_pending_dropped
+commit_stale_boot() {
+  commit_boot() { echo committed >>"$WORK/log"; }
+  echo "deploy:release-1 a b c - earlier" >upgrade/transaction
+  echo release-1 >upgrade/disarmed
+  local status=0
+  deploy_step commit release-1 /nix/store/x r "" switch || status=$?
+  test "$status" = 85
+  test ! -e log
+}
+fresh
+run_case "a deploy whose transaction began before the last boot writes no boot entries" commit_stale_boot
+duplicate_version() {
+  printf 'version=1\nversion=2\nsystem=%s\ncapabilities=ssh\n' "$WORK/sys/a" >upgrade/accepted
+  if record_valid accepted; then return 1; fi
+}
+fresh
+run_case "a record with a second version line is unreadable" duplicate_version
+trial_keeps_capabilities() {
+  record() { :; }
+  wait_ready() { :; }
+  activate() { ln -sfnT "$1" "$WORK/run2/current-system"; }
+  check_capabilities() {
+    echo network; return 1
+  }
+  mkdir -p upgrade/baseline
+  : >upgrade/baseline/session
+  local status=0
+  trial "$WORK/sys/b" 2>/dev/null || status=$?
+  test "$status" != 0
+  check_capabilities() { :; }
+  trial "$WORK/sys/b"
+}
+fresh
+run_case "an hourly trial keeps every check the accepted system passed" trial_keeps_capabilities
+loader_unread() {
+  mkdir -p boot/limine
+  printf 'timeout: 0\ndefault_entry: 2\n\n/NixOS\n  kernel_path: x\n  cmdline: init=%s/init\n' "$store_a" >boot/limine/limine.conf
+  test -z "$(loader_default)"
+  sed -i 's/default_entry: 2/default_entry: 1/' boot/limine/limine.conf
+  test "$(loader_default)" = "$store_a"
+  rm -r boot/limine
+  printf 'timeout 0\ndefault nixos-bbb\n' >boot/loader/loader.conf
+  printf 'title B\noptions init=%s/init\n' "$store_b" >boot/loader/entries/nixos-bbb.conf
+  test -z "$(loader_default)"
+  efivar LoaderEntryDefault nixos-bbb
+  test -z "$(loader_default)"
+  efivar LoaderEntryDefault nixos-bbb.conf
+  test "$(loader_default)" = "$store_b"
+}
+fresh
+run_case "a loader choice this does not read, or an id without .conf, gives no default" loader_unread
+failed_restore_other_owner() {
+  commit_boot() { return 73; }
+  mkdir -p upgrade/recovered/2
+  printf 'version=1\nreason=deploy-boot-unknown\n' >upgrade/recovered/2/hold
+  activate() {
+    echo "deploy:release-2 a b c $WORK/upgrade/recovered/2 now" >"$WORK/upgrade/transaction"; return 1
+  }
+  echo "deploy:release-1 a b c - now" >upgrade/transaction
+  echo release-1 >upgrade/disarmed
+  local status=0
+  deploy_step commit release-1 "$WORK/sys/b" r "$WORK/sys/a" switch || status=$?
+  test "$status" = 82
+  test ! -e upgrade/hold
+  read -r owner _ <upgrade/transaction
+  test "$owner" = deploy:release-2
+}
+fresh
+run_case "a failed restore leaves a transaction another run took to it" failed_restore_other_owner
+
+# Review round 5.
+fallback_generation_marked() {
+  check_capabilities() { echo checked >>"$WORK/log"; }
+  rm upgrade/pending
+  printf 'version=1\nreason=fallback-boot\ncandidate=c\ntarget=%s\nattempt=used\nfallback=loader\ncheck=passed\nboot_id=earlier\n' "$WORK/sys/b" >upgrade/hold
+  accept
+  grep -qx checked log
+  grep -q "^good while" log
+}
+fresh
+run_case "each counted boot of a checked fallback is checked and marked good" fallback_generation_marked
+unknown_loader_keeps_pending() {
+  loader_default() { :; }
+  ln -sfnT "$WORK/sys/b" profiles/system
+  begin_transaction attempt "$WORK/sys/a" c "$WORK/sys/b" true
+  test ! -e upgrade/pending
+  end_transaction
+  grep -q "system=$WORK/sys/b" upgrade/pending
+}
+fresh
+run_case "an override keeps a staged record while the loader default is unknown" unknown_loader_keeps_pending
+other_system_runs() {
+  check_capabilities() { echo checked >>"$WORK/log"; }
+  ln -sfnT "$WORK/sys/a" run2/current-system
+  local status=0
+  accept || status=$?
+  test "$status" = 2
+  test ! -e log
+  grep -q "system=$WORK/sys/a" upgrade/accepted
+  grep -q "system=$WORK/sys/b" upgrade/pending
+}
+fresh
+run_case "a boot whose running system is another is not checked" other_system_runs
+loader_overrides() {
+  mkdir -p boot/limine
+  printf 'timeout: 0\ndefault_entry: 1\nremember_last_entry: no\n\n/NixOS\n  cmdline: init=%s/init\n' "$store_a" >boot/limine/limine.conf
+  test "$(loader_default)" = "$store_a"
+  efivar LoaderEntryOneShot 'NixOS'
+  test -z "$(loader_default)"
+  rm efivars/LoaderEntryOneShot-*
+  sed -i 's/default_entry: 1/default_entry: 1 Recovery/' boot/limine/limine.conf
+  test -z "$(loader_default)"
+  sed -i '/default_entry/d' boot/limine/limine.conf
+  test "$(loader_default)" = "$store_a"
+  efivar LoaderEntryDefault 'NixOS'
+  test -z "$(loader_default)"
+  rm -r boot/limine efivars/LoaderEntryDefault-*
+  printf 'timeout 0\ndefault nixos-bbb.conf\n' >boot/loader/loader.conf
+  printf 'title A\noptions init=%s/init\n' "$store_a" >boot/loader/entries/nixos-aaa+1-1.conf
+  printf 'title B\noptions init=%s/init\n' "$store_b" >boot/loader/entries/nixos-bbb.conf
+  test "$(loader_default)" = "$store_b"
+  efivar LoaderEntryOneShot NIXOS-AAA.CONF
+  test "$(loader_default)" = "$store_a"
+}
+fresh
+run_case "a loader override this does not resolve gives no default, and ids fold case" loader_overrides
+admission_writers() {
+  local remote
+  remote=$(awk '/declare -f upgrade_hold record_valid/ { found = 1; next } found && /<<.REMOTE.$/ { on = 1; next } on && /^REMOTE$/ { exit } on { print }' "$deploy_script")
+  grep -q 'deploy-boot.service' <<<"$remote"
+  mkdir -p home bin2
+  cat >bin2/systemctl <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  "show -p ActiveState --value deploy-boot.service") [[ ! -e "$WORK/query-fails" ]] || exit 1; echo active ;;
+  "show -p ExecStart --value deploy-boot.service") echo "{ argv[]=/bin/bash -c script \$(cat "$WORK/unit-release") /nix/store/x ; }" ;;
+  "show -p ActiveState --value "*) echo inactive ;;
+esac
+SH
+  chmod +x bin2/systemctl
+  echo release-2 >unit-release
+  local out
+  out=$(printf 'owner=me release=release-1 recover=true retake=true\nupgrade_hold() { return 1; }\n%s\n' "$remote" |
+    HOME=$WORK/home PATH=$WORK/bin2:$PATH bash 2>&1) || true
+  [[ $out == busy* ]]
+  echo release-1 >unit-release
+  out=$(printf 'owner=me release=release-1 recover=true retake=true\nupgrade_hold() { return 1; }\n%s\n' "$remote" |
+    HOME=$WORK/home PATH=$WORK/bin2:$PATH bash 2>&1) || true
+  [[ $out == locked* ]]
+}
+admission_unknown_state() {
+  touch query-fails
+  admission_writers_busy
+}
+fresh
+run_case "a lock taken again waits for another deploy's boot writer" admission_writers
+superseded_hold() {
+  printf 'owner=deploy:release-2\noutcome=committed\n' >upgrade/settled
+  local status=0
+  deploy_step hold release-1 || status=$?
+  test "$status" = 85
+  test ! -e upgrade/hold
+}
+fresh
+run_case "a delayed hold after the transaction ended records nothing" superseded_hold
+publish_keeps_checked() {
+  check_capabilities() { :; }
+  accept
+  grep -qx "capabilities=tailscaled.service ssh network" upgrade/accepted
+  grep -q "system=$WORK/sys/b" upgrade/accepted
+}
+fresh
+run_case "an acceptance keeps the checks that passed" publish_keeps_checked
+counted_without_path() {
+  check_capabilities() { :; }
+  rm efivars/LoaderBootCountPath-*
+  efivar LoaderEntrySelected nixos-bbb.conf
+  printf 'title B\noptions init=%s/init\n' "$WORK/sys/b" >boot/loader/entries/nixos-bbb+1-1.conf
+  local status=0
+  accept || status=$?
+  test "$status" = 2
+  grep -q "system=$WORK/sys/b" upgrade/pending
+  mv boot/loader/entries/nixos-bbb+1-1.conf boot/loader/entries/nixos-bbb.conf
+  accept
+  grep -q "system=$WORK/sys/b" upgrade/accepted
+}
+fresh
+run_case "a counted entry without LoaderBootCountPath is not taken as marked" counted_without_path
+
+# Review round 6.
+admission_writers_busy() {
+  local remote out
+  remote=$(awk '/declare -f upgrade_hold record_valid/ { found = 1; next } found && /<<.REMOTE.$/ { on = 1; next } on && /^REMOTE$/ { exit } on { print }' "$deploy_script")
+  mkdir -p home bin2
+  cat >bin2/systemctl <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  "show -p ActiveState --value deploy-boot.service") [[ ! -e "$WORK/query-fails" ]] || exit 1; echo inactive ;;
+  "show -p ActiveState --value "*) echo inactive ;;
+esac
+SH
+  chmod +x bin2/systemctl
+  out=$(printf 'owner=me release=release-1 recover=true retake=true\nupgrade_hold() { return 1; }\n%s\n' "$remote" |
+    HOME=$WORK/home PATH=$WORK/bin2:$PATH bash 2>&1) || true
+  [[ $out == busy* ]]
+}
+fresh
+run_case "writer admission counts a state it cannot read as busy" admission_unknown_state
+offline_boot_passes() {
+  printf '#!/usr/bin/env bash\n[[ $1 != -4 || ! -e %s/route ]] || echo "default via 192.0.2.1 dev eth0"\n' "$WORK" >fakes/ip
+  printf '#!/usr/bin/env bash\n[[ -e %s/route ]] && echo "{\\"BackendState\\":\\"Running\\"}"\nexit 0\n' "$WORK" >fakes/tailscale
+  chmod +x fakes/ip fakes/tailscale
+  printf 'version=1\nsystem=%s\ncapabilities=tailscaled.service network\nrevision=ra\n' "$WORK/sys/a" >upgrade/accepted
+  systemctl() { [[ $1 == is-active ]]; }
+  local status=0
+  OFFLINE_BOOTS=true PATH=$WORK/fakes:$PATH accept || status=$?
+  test "$status" = 2
+  grep -qx "good while accepted=$WORK/sys/a" log
+  grep -q "system=$WORK/sys/a" upgrade/accepted
+  grep -q "system=$WORK/sys/b" upgrade/pending
+  [[ $(upgrade_hold) == *"not checked yet"* ]]
+  touch route
+  OFFLINE_BOOTS=true PATH=$WORK/fakes:$PATH accept
+  grep -q "system=$WORK/sys/b" upgrade/accepted
+  grep -qx "capabilities=tailscaled.service network" upgrade/accepted
+  test ! -e upgrade/pending
+}
+fresh
+run_case "a staged boot without a route is marked good on local checks and stays staged until the network passes" offline_boot_passes
+accepted_boot_waits_marked() {
+  check_capabilities() {
+    echo "$1" >>"$WORK/checked"
+    [[ " $1 " != *" network "* ]] || {
+      echo network; return 2
+    }
+  }
+  printf 'version=1\nsystem=%s\ncapabilities=tailscaled.service ssh network\n' "$WORK/sys/a" >upgrade/accepted
+  rm upgrade/pending
+  ln -sfnT "$WORK/sys/a" run2/booted-system
+  ln -sfnT "$WORK/sys/a" run2/current-system
+  accept
+  grep -qx "tailscaled.service ssh" checked
+  grep -q "^good while" log
+  test ! -e upgrade/hold
+  test ! -e upgrade/unmarked
+}
+fresh
+run_case "a counted boot of the accepted system is marked good on its local checks alone" accepted_boot_waits_marked
+accepted_boot_fails_holds() {
+  check_capabilities() {
+    echo ssh; return 1
+  }
+  report_failure() { echo "report $revision" >>"$WORK/log"; }
+  printf 'version=1\nsystem=%s\ncapabilities=tailscaled.service ssh\nrevision=ra\n' "$WORK/sys/a" >upgrade/accepted
+  rm upgrade/pending
+  ln -sfnT "$WORK/sys/a" run2/booted-system
+  ln -sfnT "$WORK/sys/a" run2/current-system
+  local status=0
+  accept || status=$?
+  test "$status" = 1
+  grep -qx 'fallback=failed' upgrade/hold
+  grep -qx "candidate=$WORK/sys/a" upgrade/hold
+  [[ $(upgrade_hold) == *"boot check"* ]]
+  grep -qx "report ra" log
+  if grep -qs "^good while" log; then return 1; fi
+}
+fresh
+run_case "a counted boot of the accepted system that fails holds the host" accepted_boot_fails_holds
+passed_fallback_fails_holds() {
+  check_capabilities() {
+    echo ssh; return 1
+  }
+  rm upgrade/pending
+  printf 'version=1\nreason=fallback-boot\ncandidate=c\ntarget=%s\nattempt=used\nfallback=loader\ncheck=passed\nboot_id=earlier\n' "$WORK/sys/b" >upgrade/hold
+  local status=0
+  accept || status=$?
+  test "$status" = 1
+  grep -qx 'check=failed' upgrade/hold
+}
+fresh
+run_case "a counted boot of a checked fallback that fails records it" passed_fallback_fails_holds
+switched_during_check() {
+  check_capabilities() { ln -sfnT "$WORK/sys/a" "$WORK/run2/current-system"; }
+  local status=0
+  accept || status=$?
+  test "$status" = 2
+  if grep -qs "^good while" log; then return 1; fi
+  grep -q "system=$WORK/sys/b" upgrade/pending
+  grep -q "system=$WORK/sys/a" upgrade/accepted
+}
+fresh
+run_case "a runtime switch during the check marks and publishes nothing" switched_during_check
+activation_waits() {
+  touch upgrade/lifecycle.lock
+  (
+    exec 9>upgrade/lifecycle.lock
+    flock 9
+    touch locked
+    sleep 3
+  ) &
+  local holder=$! started waited
+  until [[ -e locked ]]; do sleep 0.1; done
+  started=${EPOCHREALTIME/./}
+  WAIT_CHECK_SECONDS=20 wait_check
+  waited=$(((${EPOCHREALTIME/./} - started) / 1000))
+  wait "$holder"
+  ((waited >= 2000))
+}
+fresh
+run_case "an activation waits for a running boot check" activation_waits
+lost_result_outcome() {
+  commit_boot() { :; }
+  echo "deploy:release-1 a b c - now" >upgrade/transaction
+  echo release-1 >upgrade/disarmed
+  deploy_step commit release-1 /nix/store/x r "" switch
+  unlock
+  test "$(deploy_step hold release-1)" = committed
+  test ! -e upgrade/hold
+  printf 'owner=deploy:release-1\noutcome=ended\n' >upgrade/settled
+  echo "hold - - - -" >upgrade/transaction
+  test "$(deploy_step hold release-1)" = ended
+  rm upgrade/settled upgrade/transaction
+  test "$(deploy_step hold release-1)" = held
+  grep -q '^reason=deploy-boot-unknown' upgrade/hold
+}
+fresh
+run_case "a deploy whose result was lost learns its committed outcome, or holds when unknown" lost_result_outcome
+sysfail_unchanged() {
+  printf 'timeout 0\ndefault nixos-bbb.conf\n' >boot/loader/loader.conf
+  printf 'title B\noptions init=%s/init\n' "$store_b" >boot/loader/entries/nixos-bbb.conf
+  printf 'title B2\noptions init=%s/init\n' "$store_b" >boot/loader/entries/nixos-bb2.conf
+  efivar LoaderEntrySysFail nixos-gone.conf
+  test "$(loader_default)" = "$store_b"
+  efivar LoaderEntrySysFail nixos-bb2.conf
+  test "$(loader_default)" = "$store_b"
+  printf 'title A\noptions init=%s/init\n' "$store_a" >boot/loader/entries/nixos-aaa.conf
+  efivar LoaderEntrySysFail nixos-aaa.conf
+  test "$(loader_default)" = "$store_b"
+}
+fresh
+run_case "a LoaderEntrySysFail entry changes nothing, as systemd-boot 262 selects the default first" sysfail_unchanged
+malformed_pending_restored() {
+  printf 'version=1\nboot_id=earlier\n' >upgrade/pending
+  begin_transaction attempt "$WORK/sys/a" c "$WORK/sys/b" true
+  test ! -e upgrade/pending
+  end_transaction
+  grep -qx 'boot_id=earlier' upgrade/pending
+  printf 'version=1\nsystem=%s\nboot_id=earlier\naccepted=%s\nsource=hourly\nrevision=r\n' "$WORK/sys/b" "$WORK/sys/a" >upgrade/pending
+  loader_default() { :; }
+  begin_transaction attempt "$WORK/sys/a" c "$WORK/sys/b" true
+  end_transaction
+  grep -q "system=$WORK/sys/b" upgrade/pending
+  # A record that is not valid comes back unchanged even where the profile
+  # names another system.
+  ln -sfnT "$WORK/sys/a" profiles/system
+  local text
+  for text in "system=relative" "system=$WORK/sys/b
+system=$WORK/sys/a"; do
+    printf 'version=1\n%s\nboot_id=earlier\naccepted=%s\n' "$text" "$WORK/sys/a" >upgrade/pending
+    cp upgrade/pending pending-before
+    begin_transaction attempt "$WORK/sys/a" c "$WORK/sys/b" true
+    test ! -e upgrade/pending
+    end_transaction
+    cmp upgrade/pending pending-before
+  done
+}
+fresh
+run_case "an override puts back an unreadable staged record, and one it cannot place" malformed_pending_restored
+limine_exact_default() {
+  mkdir -p boot/limine
+  printf 'timeout: 0\ndefault_entry: Recovery: 1\n\n/NixOS\n  cmdline: init=%s/init\n' "$store_a" >boot/limine/limine.conf
+  test -z "$(loader_default)"
+}
+fresh
+run_case "a Limine default_entry other than exactly 1 gives no default" limine_exact_default
+
+# Review round 7.
+identity_never_marks() {
+  check_capabilities() { echo checked >>"$WORK/log"; }
+  rm upgrade/pending
+  ln -sfnT "$WORK/sys/a" run2/booted-system
+  ln -sfnT "$WORK/sys/b" run2/current-system
+  local status=0
+  accept || status=$?
+  test "$status" = 2
+  if grep -qs "^good while" log; then return 1; fi
+  grep -q "system=$WORK/sys/a" upgrade/unmarked
+  [[ $(upgrade_hold) == *"not checked yet"* ]]
+  ln -sfnT "$WORK/sys/b" run2/booted-system
+  ln -sfnT "$WORK/sys/a" run2/current-system
+  rm upgrade/unmarked
+  printf 'version=1\nreason=fallback-boot\ncandidate=c\ntarget=%s\nattempt=used\nfallback=loader\ncheck=passed\nboot_id=earlier\n' "$WORK/sys/b" >upgrade/hold
+  status=0
+  accept || status=$?
+  test "$status" = 2
+  if grep -qs "^good while" log; then return 1; fi
+  test ! -e upgrade/hold || grep -qx 'check=passed' upgrade/hold
+}
+fresh
+run_case "a boot whose running system is another is never marked good" identity_never_marks
+failed_mark_holds() {
+  check_capabilities() { :; }
+  rm upgrade/pending
+  ln -sfnT "$WORK/sys/a" run2/booted-system
+  ln -sfnT "$WORK/sys/a" run2/current-system
+  touch bless-fails
+  local status=0
+  accept || status=$?
+  test "$status" = 2
+  [[ $(upgrade_hold) == *"not checked yet"* ]]
+  rm bless-fails
+  accept
+  test ! -e upgrade/unmarked
+  printf '#!/usr/bin/env bash\necho good\n' >fakes/bless
+  if upgrade_hold; then return 1; fi
+  write_record unmarked "system=$WORK/sys/a" boot_id=earlier
+  accept
+  test ! -e upgrade/unmarked
+}
+fresh
+run_case "a counted boot holds both installers until it is marked good" failed_mark_holds
+switch_lock_defers() {
+  check_capabilities() {
+    echo ssh; return 1
+  }
+  make_default() {
+    echo "make_default $1" >>"$WORK/log"
+    [[ -e $WORK/switch-free ]] || return 75
+  }
+  local status=0
+  accept || status=$?
+  test "$status" = 1
+  grep -qx 'fallback=deferred' upgrade/hold
+  grep -qx 'attempt=used' upgrade/hold
+  touch switch-free
+  status=0
+  accept || status=$?
+  test "$status" = 1
+  grep -qx 'fallback=installed' upgrade/hold
+  test "$(grep -c "make_default $WORK/sys/a" log)" = 2
+}
+fresh
+run_case "a fallback install that meets an activation's switch lock is written on the next check" switch_lock_defers
+settle_failure_holds() {
+  commit_boot() { :; }
+  cat >fakes/mv <<SH
+#!/usr/bin/env bash
+for last; do :; done
+[[ \$last != */upgrade/settled ]] || exit 1
+exec $real_mv "\$@"
+SH
+  chmod +x fakes/mv
+  echo "deploy:release-1 a b c - now" >upgrade/transaction
+  echo release-1 >upgrade/disarmed
+  local status=0
+  PATH=$WORK/fakes:$PATH deploy_step commit release-1 /nix/store/x r "" switch || status=$?
+  unlock
+  test "$status" = 82
+  test -e upgrade/committing
+  mkdir -p sys/a/bin
+  printf '#!/usr/bin/env bash\necho switched >>"%s/log"\n' "$WORK" >sys/a/bin/switch-to-configuration
+  chmod +x sys/a/bin/switch-to-configuration
+  echo "attempt $WORK/sys/a $WORK/sys/b $WORK/sys/a - now" >upgrade/transaction
+  touch upgrade/phase
+  status=0
+  PATH=$WORK/fakes:$PATH finish_commit || status=$?
+  test "$status" != 0
+  test -e upgrade/committing
+  status=0
+  recover || status=$?
+  rm fakes/mv
+  test "$status" = 1
+  if grep -qs switched log; then return 1; fi
+  grep -qx recovery-required upgrade/phase
+}
+fresh
+run_case "a commit whose settled record fails keeps committing, so nothing rolls back" settle_failure_holds
+deploy_hold_entry() {
+  sed -e "s|^state=.*|state=$WORK/upgrade|" -e "s|^profile=.*|profile=$WORK/profiles/system|" \
+    -e "s|^roots=.*|roots=$WORK/roots|" -e "s|/proc/sys/kernel/random/boot_id|$WORK/boot-id-now|" \
+    -e "s|^\. \"\\$.DEPLOY_LIB:?.\"|. $WORK/lifecycle-target|" "$OLDPWD/upgrade-lifecycle.sh" >lifecycle-entry
+  local out status=0
+  out=$(bash lifecycle-entry deploy-hold release-9) || status=$?
+  test "$status" = 0
+  test "$out" = held
+  grep -q '^reason=deploy-boot-unknown' upgrade/hold
+}
+fresh
+run_case "a lost result with no settled record holds through the command itself" deploy_hold_entry
+release_names_system() {
+  local remote out
+  remote=$(awk '/declare -f check_candidate check_esp_space/ { found = 1; next } found && /<<.REMOTE.$/ { on = 1; next } on && /^REMOTE$/ { exit } on { print }' "$deploy_script")
+  local releases=.local/state/nixos-config-deploy/releases
+  mkdir -p "home/$releases/rel1" "home/$releases/rel2" bin3
+  # A test deploy from a dirty tree runs B; a clean switch then builds B again
+  # and fails or loses its connection before its activation succeeds.
+  printf 'revision=abc\ndirty=true\naction=test\nbranch=work\nboot_id=now\nsystem=%s\n' "$WORK/sys/b" >"home/$releases/rel1.source"
+  printf 'revision=def\ndirty=false\naction=switch\nbranch=main\n' >"home/$releases/rel2.source"
+  touch -d '-2 minutes' "home/$releases/rel1.source"
+  printf '#!/usr/bin/env bash\necho %s\n' "$WORK/sys/b" >bin3/nix
+  printf '#!/usr/bin/env bash\nexec "$@"\n' >bin3/heavy
+  printf '#!/usr/bin/env bash\nexit 0\n' >bin3/dix
+  chmod +x bin3/nix bin3/heavy bin3/dix
+  out=$(printf 'check_candidate() { :; }\n%s\n' "$remote" | HOME=$WORK/home PATH=$WORK/bin3:$PATH bash -s host "$releases/rel2" switch)
+  test "${out##*$'\n'}" = "$WORK/sys/b"
+  sed -e "s|/run/current-system|$WORK/run2/current-system|" -e "s|/var/lib/nixos-upgrade|$WORK/upgrade|" \
+    -e "s|/proc/sys/kernel/random/boot_id|$WORK/boot-id-now|" "$OLDPWD/lib/running-revision.sh" >running-revision
+  # shellcheck source=/dev/null
+  . ./running-revision
+  test "$(HOME=$WORK/home running_revision)" = "abc true test work"
+  local record
+  record=$(sed -n 's/^record=//p' <<<"$out")
+  test "$record" = "$WORK/home/$releases/rel2.source"
+  eval "$(sed -n '/^activate_named() {/,/^}/p' "$deploy_script" |
+    sed -e "s|/run/current-system|$WORK/run2/current-system|" -e "s|/proc/sys/kernel/random/boot_id|$WORK/boot-id-now|")"
+  # A failed activation names nothing, even with B already running.
+  activate() { return 1; }
+  local status=0
+  activate_named "$WORK/sys/b" "$record" || status=$?
+  test "$status" = 1
+  if grep -q '^system=' "$record"; then return 1; fi
+  test "$(HOME=$WORK/home running_revision)" = "abc true test work"
+  # A record that cannot be written fails the activation.
+  activate() { :; }
+  status=0
+  activate_named "$WORK/sys/b" "$WORK/missing/rel.source" 2>/dev/null || status=$?
+  test "$status" = 1
+  # A record without its revision or action is refused.
+  printf 'dirty=false\n' >"home/$releases/rel3.source"
+  status=0
+  activate_named "$WORK/sys/b" "$WORK/home/$releases/rel3.source" 2>/dev/null || status=$?
+  test "$status" = 1
+  test "$(cat "home/$releases/rel3.source")" = dirty=false
+  activate_named "$WORK/sys/b" "$record"
+  grep -qx "system=$WORK/sys/b" "$record"
+  grep -qx boot_id=now "$record"
+  test "$(HOME=$WORK/home running_revision)" = "def false switch main"
+  # The installed record and a release record order by when each named B.
+  touch -d '-1 minute' "$record"
+  printf 'system=%s\nrevision=ghi\n' "$WORK/sys/b" >upgrade/installed
+  test "$(HOME=$WORK/home running_revision)" = "ghi false switch main"
+  touch -d '-2 minutes' upgrade/installed
+  test "$(HOME=$WORK/home running_revision)" = "def false switch main"
+}
+fresh
+run_case "a release names its system on the target only once its own activation succeeded, and the newest naming wins" release_names_system
+commit_names_release() {
+  commit_boot() { :; }
+  echo "deploy:release-1 a b c - now" >upgrade/transaction
+  echo release-1 >upgrade/disarmed
+  printf 'revision=r\ndirty=false\naction=boot\nbranch=main\n' >rel.source
+  deploy_step commit release-1 "$WORK/sys/b" r "" boot "$WORK/rel.source"
+  unlock
+  grep -qx "system=$WORK/sys/b" rel.source
+  grep -qx outcome=committed upgrade/settled
+  # A failed naming write keeps the transaction and the committing marker.
+  rm upgrade/settled
+  echo "deploy:release-2 a b c - now" >upgrade/transaction
+  local status=0
+  deploy_step commit release-2 "$WORK/sys/b" r "" boot "$WORK/missing/rel.source" 2>/dev/null || status=$?
+  unlock
+  test "$status" = 82
+  test -e upgrade/committing
+  grep -q '^deploy:release-2 ' upgrade/transaction
+  test ! -e upgrade/settled
+}
+fresh
+run_case "a boot entry install names its release before the transaction settles, and holds when it cannot" commit_names_release
+
+# Review round 8.
+required_checks() {
+  rm -f checked
+  check_capabilities() { echo "$1" >>"$WORK/checked"; }
+  local RECOVERY_UNITS="tailscaled.service sshd.service"
+  # An accepted record from a boot without SSH or a network marks and
+  # accepts nothing without them.
+  printf 'version=1\nsystem=%s\ncapabilities=tailscaled.service\n' "$WORK/sys/a" >upgrade/accepted
+  accept
+  grep -q "system=$WORK/sys/b" upgrade/accepted
+  test "$(sed -n 1p checked)" = "tailscaled.service sshd.service ssh"
+  test "$(sed -n 2p checked)" = "tailscaled.service sshd.service ssh network"
+  grep -qx "capabilities=tailscaled.service sshd.service ssh network" upgrade/accepted
+  # The fallback's own check needs the network too.
+  rm checked
+  printf 'version=1\nsystem=%s\ncapabilities=tailscaled.service\n' "$WORK/sys/a" >upgrade/accepted
+  printf 'version=1\nreason=fallback-boot\ncandidate=c\ntarget=%s\nattempt=used\nfallback=installed\ncheck=none\nboot_id=earlier\n' "$WORK/sys/b" >upgrade/hold
+  accept
+  grep -qx 'check=passed' upgrade/hold
+  test "$(sed -n 2p checked)" = "tailscaled.service sshd.service ssh network"
+  # The accepted system's counted boot needs SSH whatever its record names.
+  rm checked upgrade/hold
+  ln -sfnT "$WORK/sys/a" run2/booted-system
+  ln -sfnT "$WORK/sys/a" run2/current-system
+  accept
+  test "$(cat checked)" = "tailscaled.service sshd.service ssh"
+}
+fresh
+run_case "a boot needs SSH where sshd runs, and its acceptance the network, whatever the accepted record names" required_checks
+deferred_writes_first() {
+  rm upgrade/pending
+  printf 'version=1\nreason=boot-check-failed\ncandidate=%s\ntarget=%s\nattempt=used\nfallback=deferred\ncheck=none\nboot_id=earlier\n' "$WORK/sys/b" "$WORK/sys/a" >upgrade/hold
+  make_default() {
+    grep '^fallback=' "$WORK/upgrade/hold" >>"$WORK/log"
+    [[ ! -e $WORK/switch-busy ]] || return 75
+    return 1
+  }
+  touch switch-busy
+  local status=0
+  accept || status=$?
+  test "$status" = 1
+  test "$(cat log)" = fallback=writing
+  grep -qx 'fallback=deferred' upgrade/hold
+  # A write that fails for any other reason is no contention.
+  rm switch-busy
+  status=0
+  accept || status=$?
+  test "$status" = 1
+  test "$(sed -n 2p log)" = fallback=writing
+  grep -qx 'fallback=failed' upgrade/hold
+  # A cut in the write leaves writing, which holds as interrupted.
+  sed -i 's/^fallback=.*/fallback=writing/' upgrade/hold
+  status=0
+  accept || status=$?
+  test "$status" = 1
+  grep -qx 'fallback=interrupted' upgrade/hold
+  test "$(wc -l <log)" = 2
+}
+fresh
+run_case "a deferred fallback records each boot entry write before it starts, and only contention defers it again" deferred_writes_first
+loader_fallback_writes_first() {
+  check_capabilities() { :; }
+  rm upgrade/pending
+  printf 'version=1\nreason=fallback-boot\ncandidate=c\ntarget=%s\nattempt=used\nfallback=loader\ncheck=none\nboot_id=now\n' "$WORK/sys/b" >upgrade/hold
+  make_default() {
+    grep '^fallback=' "$WORK/upgrade/hold" >>"$WORK/log"
+    [[ ! -e $WORK/switch-busy ]] || return 75
+  }
+  touch switch-busy
+  local status=0
+  accept || status=$?
+  test "$status" = 2
+  grep -qx 'fallback=loader' upgrade/hold
+  rm switch-busy
+  accept
+  test "$(grep '^fallback=' log | paste -sd ' ')" = "fallback=writing fallback=writing"
+  # The fallback the loader chose stays loader, so the night decision does
+  # not reboot the host into the system it already runs.
+  grep -qx 'fallback=loader' upgrade/hold
+  grep -qx 'check=passed' upgrade/hold
+}
+fresh
+run_case "a fallback the loader chose is made the boot default from writing and stays loader" loader_fallback_writes_first
+unmarked_unwritten_holds() {
+  check_capabilities() { :; }
+  cat >fakes/mv <<SH
+#!/usr/bin/env bash
+for last; do :; done
+[[ \$last != */upgrade/unmarked ]] || exit 1
+exec $real_mv "\$@"
+SH
+  chmod +x fakes/mv
+  rm upgrade/pending
+  ln -sfnT "$WORK/sys/a" run2/booted-system
+  ln -sfnT "$WORK/sys/a" run2/current-system
+  local status=0
+  PATH=$WORK/fakes:$PATH accept || status=$?
+  unlock
+  test "$status" = 1
+  if grep -qs "^good while" log; then return 1; fi
+  # The counted entry keeps its name until it is marked good, and holds.
+  touch boot/loader/entries/nixos-bbb+1-1.conf
+  [[ $(BLESS_BOOT=$WORK/fakes/bless-file upgrade_hold) == *"not checked yet"* ]]
+  rm boot/loader/entries/nixos-bbb+1-1.conf
+  if BLESS_BOOT=$WORK/fakes/bless-file upgrade_hold; then return 1; fi
+  touch boot/loader/entries/nixos-bbb+1-1.conf
+  # An older record stays until the new one is written.
+  write_record unmarked "system=$WORK/sys/a" boot_id=earlier
+  status=0
+  PATH=$WORK/fakes:$PATH accept || status=$?
+  unlock
+  test "$status" = 1
+  grep -qx boot_id=earlier upgrade/unmarked
+  rm fakes/mv
+  accept
+  test ! -e upgrade/unmarked
+}
+fresh
+run_case "a counted boot whose unmarked record cannot be written fails its check and holds" unmarked_unwritten_holds
+live_transaction_no_mark() {
+  check_capabilities() { :; }
+  rm upgrade/pending
+  ln -sfnT "$WORK/sys/a" run2/booted-system
+  echo "attempt $WORK/sys/a $WORK/sys/b $WORK/sys/a - now" >upgrade/transaction
+  local status=0
+  accept || status=$?
+  test "$status" = 2
+  test ! -e upgrade/unmarked
+  # A commit retires the mark of a system it replaced as accepted.
+  write_record unmarked "system=$WORK/sys/a" boot_id=now
+  printf 'version=1\nsystem=%s\ncapabilities=tailscaled.service\n' "$WORK/sys/b" >upgrade/accepted
+  finish_commit
+  test ! -e upgrade/unmarked
+  write_record unmarked "system=$WORK/sys/b" boot_id=now
+  echo "attempt $WORK/sys/a $WORK/sys/b $WORK/sys/a - now" >upgrade/transaction
+  finish_commit
+  test -e upgrade/unmarked
+}
+fresh
+run_case "a boot check during a live transaction marks nothing, and a commit retires a replaced system's mark" live_transaction_no_mark
+recovery_rewrites_staged() {
+  cat >fakes/nix <<SH
+#!/usr/bin/env bash
+if [[ \$1 == build ]]; then ln -sfnT "$WORK/sys/b" "$WORK/upgrade/built"; fi
+echo "$WORK/sys/b"
+SH
+  mkdir -p sys/b/bin
+  printf '#!/usr/bin/env bash\n' >sys/b/bin/switch-to-configuration
+  chmod +x fakes/nix sys/b/bin/switch-to-configuration
+  ln -sfnT "$WORK/sys/b" profiles/system
+  sed -i 's/^boot_id=.*/boot_id=now/' upgrade/pending
+  check_candidate() { :; }
+  baseline() { :; }
+  boot_matches() { return 1; }
+  pin() {
+    echo "pin $1" >>"$WORK/log"
+    exit 9
+  }
+  local status=0
+  (HOST=h REBOOTS=true revision=r PATH=$WORK/fakes:$PATH install) || status=$?
+  test "$status" = 0
+  grep -qx awaiting-reboot upgrade/phase
+  echo attempt >upgrade/recovering
+  status=0
+  (HOST=h REBOOTS=true revision=r PATH=$WORK/fakes:$PATH install) || status=$?
+  test "$status" = 9
+  grep -qx 'pin previous' log
+}
+fresh
+run_case "a recovery writes the boot entries again over a staged install" recovery_rewrites_staged
+lock_refusal_from_output() {
+  mkdir -p sys/a/bin
+  local out status
+  for out in 'Could not acquire lock' 'Could not acquire lock - Resource temporarily unavailable' 'error: install failed'; do
+    printf '#!/usr/bin/env bash\necho %q\nexit 11\n' "$out" >sys/a/bin/switch-to-configuration
+    chmod +x sys/a/bin/switch-to-configuration
+    status=0
+    install_boot "$WORK/sys/a" >/dev/null || status=$?
+    echo "$status" >>statuses
+  done
+  printf '#!/usr/bin/env bash\necho "error: install failed"\n' >sys/a/bin/switch-to-configuration
+  status=0
+  install_boot "$WORK/sys/a" >/dev/null 2>&1 || status=$?
+  echo "$status" >>statuses
+  test "$(paste -sd ' ' statuses)" = "75 1 1 82"
+  eval "$(sed -n '/^make_default() {/,/^}/p' lifecycle)"
+  newest_generation() { :; }
+  local code
+  for code in 75 82 1; do
+    install_boot() { return "$code"; }
+    out=0
+    make_default "$WORK/sys/a" || out=$?
+    echo "$out" >>made
+  done
+  test "$(paste -sd ' ' made)" = "75 1 1"
+}
+fresh
+run_case "only switch-to-configuration's own lock refusal defers a boot entry install" lock_refusal_from_output
+full_store_paths() {
+  # shellcheck source=/dev/null
+  . "$WORK/deploy-lib"
+  local name=0123456789abcdfghijklmnpqrsvwxyz path
+  printf 'version=1\nsystem=/nix/store/%s-nixos-system-a\ncapabilities=ssh\n' "$name" >accepted
+  record_valid accepted
+  for path in /nix/store/b "/nix/store/$name" "/nix/store/${name/0/e}-system" "/nix/store/$name-a/b"; do
+    printf 'version=1\nsystem=%s\ncapabilities=ssh\n' "$path" >accepted
+    if record_valid accepted; then return 1; fi
+  done
+  rm accepted
+}
+fresh
+run_case "a record names a whole store path" full_store_paths
+restore_exact() {
+  printf 'version=1\nboot_id=earlier\n\n' >upgrade/pending
+  printf 'version=1\nreason=r\n\n' >upgrade/hold
+  cp upgrade/pending pending-before
+  cp upgrade/hold hold-before
+  begin_transaction attempt "$WORK/sys/a" c "$WORK/sys/b" true
+  test ! -e upgrade/pending
+  end_transaction
+  cmp upgrade/pending pending-before
+  cmp upgrade/hold hold-before
+}
+fresh
+run_case "an override puts back each record byte for byte" restore_exact
+committing_not_committed() {
+  printf 'owner=deploy:release-1\noutcome=committed\n' >upgrade/settled
+  touch upgrade/committing
+  test "$(deploy_step hold release-1)" = held
+  rm upgrade/committing
+  test "$(deploy_step hold release-1)" = committed
+}
+fresh
+run_case "a lost result whose committing marker remains is held, not committed" committing_not_committed
+
+# Review round 9.
+live_acceptance_required() {
+  rm -f checked
+  check_capabilities() { echo "$1" >>"$WORK/checked"; }
+  local RECOVERY_UNITS="tailscaled.service sshd.service"
+  rm upgrade/accepted upgrade/pending
+  keeps_capabilities
+  printf 'version=1\nsystem=%s\ncapabilities=tailscaled.service\n' "$WORK/sys/a" >upgrade/accepted
+  keeps_capabilities
+  test "$(wc -l <checked)" = 2
+  test "$(sed -n 1p checked)" = "tailscaled.service sshd.service ssh network"
+  test "$(sed -n 2p checked)" = "tailscaled.service sshd.service ssh network"
+  check_capabilities() {
+    echo network; return 1
+  }
+  local status=0
+  keeps_capabilities 2>/dev/null || status=$?
+  test "$status" = 1
+  # A live acceptance records the required checks with the accepted ones.
+  check_capabilities() { :; }
+  newest_generation() { :; }
+  install_entries() { ln -sfnT "$1" "$WORK/profiles/system"; }
+  loader_default() { echo "$WORK/sys/b"; }
+  boot_matches() { :; }
+  commit_boot "$WORK/sys/b" deploy r
+  grep -qx "capabilities=tailscaled.service sshd.service ssh network" upgrade/accepted
+}
+fresh
+run_case "a live switch, deploy or trial needs SSH and the network whatever the accepted record names" live_acceptance_required
+intent_write_keeps_pending() {
+  check_capabilities() { :; }
+  rm upgrade/pending
+  printf 'version=1\nreason=fallback-boot\ncandidate=c\ntarget=%s\nattempt=used\nfallback=loader\ncheck=none\nboot_id=now\n' "$WORK/sys/b" >upgrade/hold
+  cat >fakes/mv <<SH
+#!/usr/bin/env bash
+for last; do :; done
+[[ \$last != */upgrade/hold ]] || ! $real_grep -q '^fallback=writing' "\$2" || exit 1
+exec $real_mv "\$@"
+SH
+  chmod +x fakes/mv
+  make_default() { echo "make_default $1" >>"$WORK/log"; }
+  local status=0
+  PATH=$WORK/fakes:$PATH accept || status=$?
+  unlock
+  test "$status" = 2
+  grep -qx 'check=none' upgrade/hold
+  grep -qx 'fallback=loader' upgrade/hold
+  if grep -qs make_default log; then return 1; fi
+  rm fakes/mv
+  accept
+  grep -qx 'check=passed' upgrade/hold
+  grep -qs "make_default $WORK/sys/b" log
+}
+fresh
+run_case "a fallback install whose intent cannot be recorded stays pending" intent_write_keeps_pending
+unresolved_pending_kept() {
+  printf 'version=1\nsystem=%s\nboot_id=earlier\naccepted=%s\nsource=hourly\nrevision=r\n' "$WORK/sys/gone" "$WORK/sys/a" >upgrade/pending
+  cp upgrade/pending pending-before
+  ln -sfnT "$WORK/sys/a" profiles/system
+  begin_transaction attempt "$WORK/sys/a" c "$WORK/sys/b" true
+  test ! -e upgrade/pending
+  end_transaction
+  cmp upgrade/pending pending-before
+}
+fresh
+run_case "an override puts back a staged record whose system does not exist" unresolved_pending_kept
+
+# Review round 10.
+admission_as_user() {
+  {
+    cat lifecycle
+    sed -n '/^case \$1 in/,$p' "$OLDPWD/upgrade-lifecycle.sh"
+  } >lifecycle-program
+  sed -e "s|/var/lib/nixos-upgrade|$WORK/upgrade|" -e "s|/proc/sys/kernel/random/boot_id|$WORK/boot-id-now|" \
+    -e "s|/sys/firmware/efi/efivars|$WORK/efivars|" -e "s|/run/booted-system|$WORK/run2/booted-system|g" \
+    -e "s|/boot/|$WORK/boot/|g" -e "s|/etc/nixos-config-deploy/upgrade-lifecycle|$WORK/lifecycle-program|" \
+    -e "s|store='\^/nix/store/[^']*'|store='^/'|" "$OLDPWD/lib/deploy-target.sh" >admission-lib
+  grep -q "store='^/'" admission-lib
+  mkdir -p sudo-bin
+  # Only root reads the ESP; this sudo lets the program it runs read it.
+  cat >sudo-bin/sudo <<'SH'
+#!/usr/bin/env bash
+[[ $1 == -n && ! -e $WORK/sudo-fails ]] || exit 1
+shift
+chmod 700 "$WORK/boot"
+status=0
+"$@" || status=$?
+chmod 000 "$WORK/boot"
+exit "$status"
+SH
+  chmod +x lifecycle-program sudo-bin/sudo
+  local entries=boot/loader/entries counter=$WORK/fakes/bless-file
+  admission() { BLESS_BOOT=$counter PATH=$WORK/sudo-bin:$PATH bash -c '. "$1"; upgrade_hold' _ "$WORK/admission-lib"; }
+  rm upgrade/pending
+  ln -sfnT "$WORK/sys/a" run2/booted-system
+  touch "$entries/nixos-bbb+1-1.conf"
+  chmod 000 boot
+  [[ $(admission) == *"not checked yet"* ]]
+  # Marking renames the entry and leaves LoaderBootCountPath as it was.
+  chmod 700 boot
+  mv "$entries/nixos-bbb+1-1.conf" "$entries/nixos-bbb.conf"
+  chmod 000 boot
+  if admission; then return 1; fi
+  touch sudo-fails
+  [[ $(admission) == *"not checked yet"* ]]
+  rm sudo-fails
+  # Without LoaderBootCountPath the entry systemd-boot selected decides.
+  chmod 700 boot
+  rm efivars/LoaderBootCountPath-*
+  efivar LoaderEntrySelected nixos-bbb.conf
+  mv "$entries/nixos-bbb.conf" "$entries/nixos-bbb+1-1.conf"
+  chmod 000 boot
+  [[ $(admission) == *"not checked yet"* ]]
+  # A host whose loader counts no tries never holds on it.
+  counter=
+  if admission; then return 1; fi
+  counter=$WORK/fakes/bless-file
+  chmod 700 boot
+  mv "$entries/nixos-bbb+1-1.conf" "$entries/nixos-bbb.conf"
+  if admission; then return 1; fi
+  # A running lifecycle from before boot-marked exits 64 and counts no boots;
+  # any other failure holds.
+  printf '#!/usr/bin/env bash\nexit 64\n' >lifecycle-program
+  if admission; then return 1; fi
+  printf '#!/usr/bin/env bash\nexit 1\n' >lifecycle-program
+  [[ $(admission) == *"not checked yet"* ]]
+}
+fresh
+run_case "a deploy user who cannot read the ESP is admitted once the boot is marked good, and held while it counts" admission_as_user
+provenance_order() {
+  local releases=home/.local/state/nixos-config-deploy/releases status=0
+  mkdir -p "$releases"
+  sed -e "s|/run/current-system|$WORK/run2/current-system|" -e "s|/var/lib/nixos-upgrade|$WORK/upgrade|" \
+    -e "s|/proc/sys/kernel/random/boot_id|$WORK/boot-id-now|" "$OLDPWD/lib/running-revision.sh" >running-revision
+  # shellcheck source=/dev/null
+  . ./running-revision
+  # A release record that is missing or incomplete is refused.
+  deploy_step name rel-1 "$WORK/sys/b" "$WORK/$releases/gone.source" 2>/dev/null || status=$?
+  unlock
+  test "$status" = 1
+  test ! -e "$releases/gone.source"
+  printf 'dirty=true\n' >"$releases/partial.source"
+  status=0
+  deploy_step name rel-1 "$WORK/sys/b" "$WORK/$releases/partial.source" 2>/dev/null || status=$?
+  unlock
+  test "$status" = 1
+  test "$(cat "$releases/partial.source")" = dirty=true
+  # Each naming takes the next number of the host's sequence, whatever the
+  # clock says.
+  printf 'revision=abc\ndirty=true\naction=switch\nbranch=work\n' >"$releases/rel1.source"
+  deploy_step name rel-1 "$WORK/sys/b" "$WORK/$releases/rel1.source"
+  unlock
+  grep -qx sequence=1 "$releases/rel1.source"
+  test "$(HOME=$WORK/home running_revision)" = "abc true switch work"
+  write_installed "$WORK/sys/b" def
+  touch -d '-1 hour' upgrade/installed
+  test "$(HOME=$WORK/home running_revision)" = "def false switch main"
+  printf 'revision=ghi\ndirty=true\naction=test\nbranch=work\n' >"$releases/rel2.source"
+  deploy_step name rel-2 "$WORK/sys/b" "$WORK/$releases/rel2.source"
+  unlock
+  touch -d '-2 hours' "$releases/rel2.source"
+  test "$(HOME=$WORK/home running_revision)" = "ghi true test work"
+  # A test deploy names nothing after a reboot, and a release nothing once
+  # its rollback restored the previous system.
+  echo later >boot-id-now
+  test "$(HOME=$WORK/home running_revision)" = "def false switch main"
+  echo now >boot-id-now
+  deploy_step abort rel-2 "$WORK/$releases/rel2.source" "$WORK/sys/b"
+  unlock
+  test "$(HOME=$WORK/home running_revision)" = "def false switch main"
+}
+fresh
+run_case "the host's sequence orders the records that name the running system, and a rolled back or earlier-boot test names nothing" provenance_order
+intent_sync_restored() {
+  check_capabilities() { :; }
+  rm upgrade/pending
+  printf 'version=1\nreason=fallback-boot\ncandidate=c\ntarget=%s\nattempt=used\nfallback=loader\ncheck=none\nboot_id=now\n' "$WORK/sys/b" >upgrade/hold
+  local real_sync status=0
+  real_sync=$(command -v sync)
+  cat >fakes/sync <<SH
+#!/usr/bin/env bash
+[[ \$1 != $WORK/upgrade ]] || ! $real_grep -q '^fallback=writing' $WORK/upgrade/hold || exit 1
+exec $real_sync "\$@"
+SH
+  chmod +x fakes/sync
+  make_default() { echo "make_default $1" >>"$WORK/log"; }
+  PATH=$WORK/fakes:$PATH accept 2>/dev/null || status=$?
+  unlock
+  test "$status" = 2
+  grep -qx 'fallback=loader' upgrade/hold
+  grep -qx 'check=none' upgrade/hold
+  if grep -qs make_default log; then return 1; fi
+  # When the previous value cannot be put back either, the host holds.
+  cat >fakes/mv <<SH
+#!/usr/bin/env bash
+for last; do :; done
+[[ \$last != */upgrade/hold ]] || $real_grep -q '^fallback=writing' "\$2" || exit 1
+exec $real_mv "\$@"
+SH
+  chmod +x fakes/mv
+  status=0
+  PATH=$WORK/fakes:$PATH accept 2>/dev/null || status=$?
+  unlock
+  test "$status" = 1
+  grep -qx 'fallback=writing' upgrade/hold
+  grep -qx 'check=none' upgrade/hold
+  if grep -qs make_default log; then return 1; fi
+  # A put-back whose directory sync fails holds too, and checks nothing.
+  rm fakes/mv
+  sed -i 's/^fallback=.*/fallback=loader/' upgrade/hold
+  touch sync-fails
+  cat >fakes/sync <<SH
+#!/usr/bin/env bash
+[[ \$1 != $WORK/upgrade || ! -e $WORK/sync-fails ]] || exit 1
+exec $real_sync "\$@"
+SH
+  status=0
+  PATH=$WORK/fakes:$PATH accept 2>/dev/null || status=$?
+  unlock
+  test "$status" = 1
+  grep -qx 'check=none' upgrade/hold
+  if grep -qs make_default log; then return 1; fi
+  if grep -qs '^good while' log; then return 1; fi
+  rm fakes/sync sync-fails
+}
+fresh
+run_case "a fallback intent whose directory sync fails puts the previous value back, or holds without a check" intent_sync_restored
+
+# Review round 11.
+offline_trial() {
+  check_capabilities() { :; }
+  activate() { ln -sfnT "$1" "$WORK/run2/current-system"; }
+  systemctl() { [[ $1 == is-active ]]; }
+  mkdir -p upgrade/baseline
+  touch upgrade/baseline/tailscaled.service upgrade/baseline/network upgrade/baseline/session
+  printf '#!/usr/bin/env bash\necho "{\\"BackendState\\":\\"Starting\\"}"\n' >fakes/tailscale
+  printf '#!/usr/bin/env bash\nexit 0\n' >fakes/ip
+  chmod +x fakes/tailscale fakes/ip
+  # An offline host whose route went away with the activation keeps the trial.
+  OFFLINE_BOOTS=true PATH=$WORK/fakes:$PATH trial "$WORK/sys/a"
+  OFFLINE_BOOTS=true PATH=$WORK/fakes:$PATH probe restore
+  # Any other host still needs the tailnet it had.
+  if PATH=$WORK/fakes:$PATH probe restore; then return 1; fi
+  rm fakes/tailscale fakes/ip
+}
+fresh
+run_case "an offline host's trial and restore do not need the tailnet without a route" offline_trial
+retire_needs_restore() {
+  local releases=home/.local/state/nixos-config-deploy/releases status=0
+  mkdir -p "$releases"
+  printf 'revision=r\ndirty=true\naction=switch\nbranch=work\nsystem=%s\n' "$WORK/sys/b" >"$releases/rel.source"
+  echo "deploy:rel-1 $WORK/sys/a $WORK/sys/b $WORK/sys/a - now" >upgrade/transaction
+  # The rollback retires its release only once the previous system runs.
+  deploy_step abort rel-1 "$WORK/$releases/rel.source" "$WORK/sys/a" 2>/dev/null || status=$?
+  unlock
+  test "$status" = 1
+  test -e upgrade/transaction
+  if grep -q '^retired=' "$releases/rel.source"; then return 1; fi
+  # A retirement that cannot be written keeps the transaction, which holds.
+  ln -sfnT "$WORK/sys/a" run2/current-system
+  mkdir "$releases/dir.source"
+  status=0
+  deploy_step abort rel-1 "$WORK/$releases/dir.source" "$WORK/sys/a" 2>/dev/null || status=$?
+  unlock
+  test "$status" = 1
+  test -e upgrade/transaction
+  [[ $(upgrade_hold) == *"interrupted install"* ]]
+  deploy_step abort rel-1 "$WORK/$releases/rel.source" "$WORK/sys/a"
+  unlock
+  grep -qx retired=1 "$releases/rel.source"
+  test ! -e upgrade/transaction
+}
+fresh
+run_case "a rollback retires its release only once the previous system runs, and holds when it cannot" retire_needs_restore
+installed_before_report() {
+  check_capabilities() { :; }
+  printf '#!/usr/bin/env bash\necho "report $1" >>%s/log\n' "$WORK" >fakes/report
+  chmod +x fakes/report
+  write_installed() { return 1; }
+  local status=0
+  INSTALL_REPORT=$WORK/fakes/report accept 2>/dev/null || status=$?
+  unlock
+  test "$status" = 2
+  test -e upgrade/pending
+  if grep -qs '^report' log; then return 1; fi
+  unset -f write_installed
+  eval "$(sed -n '/^write_installed() {/,/^}/p' lifecycle)"
+  INSTALL_REPORT=$WORK/fakes/report accept
+  grep -qx 'report installed' log
+  grep -qx "system=$WORK/sys/b" upgrade/installed
+  grep -qx "system=$WORK/sys/b" upgrade/accepted
+}
+fresh
+run_case "an install whose record cannot be written stays staged and reports nothing" installed_before_report
+complete_release() {
+  local releases=home/.local/state/nixos-config-deploy/releases status=0
+  mkdir -p "$releases"
+  # Without dirty= the hourly condition would read the wrong fields.
+  printf 'revision=r\naction=switch\nbranch=main\n' >"$releases/rel.source"
+  deploy_step name rel-1 "$WORK/sys/b" "$WORK/$releases/rel.source" 2>/dev/null || status=$?
+  unlock
+  test "$status" = 1
+  if grep -q '^system=' "$releases/rel.source"; then return 1; fi
+  printf 'revision=r\ndirty=false\ndirty=true\naction=switch\nbranch=main\n' >"$releases/twice.source"
+  status=0
+  deploy_step name rel-1 "$WORK/sys/b" "$WORK/$releases/twice.source" 2>/dev/null || status=$?
+  unlock
+  test "$status" = 1
+  # Promotion recreates no record.
+  local remote
+  remote=$(awk '/declare -f release_complete/ { found = 1; next } found && /<<.REMOTE.$/ { on = 1; next } on && /^REMOTE$/ { exit } on { print }' "$deploy_script")
+  mkdir -p home/.local/state/nixos-config-deploy/releases/gone
+  status=0
+  printf '%s\n%s\n' "$(declare -f release_complete)" "$remote" |
+    HOME=$WORK/home bash -s .local/state/nixos-config-deploy/releases/gone "$WORK/sys/b" 2>/dev/null || status=$?
+  test "$status" = 1
+  test ! -e "$releases/gone.source"
+}
+fresh
+run_case "a release record without every field the hourly install reads is neither named nor promoted" complete_release
+
+if ((${#failures[@]})); then
+  printf 'failed: %s\n' "${failures[@]}" >&2
+  exit 1
+fi

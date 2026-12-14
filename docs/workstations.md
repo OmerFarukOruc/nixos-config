@@ -40,15 +40,52 @@ preflight, test activation, session checks and boot installation with
 trial it checks access services and repeats working baseline probes for
 local SSH, Tailscale, Secret Service, the collector, rendering devices and
 NVIDIA enumeration. With the NVIDIA CDI generator enabled, it also
-requires a working generator and a nonempty device list. Only the manual deploy checks SSH from outside.
+requires a working generator and a nonempty device list. The trial then
+checks the access units, SSH on loopback, the network and every capability
+the accepted system passed, as a deploy does. Only the manual deploy checks SSH from outside.
 An unsuccessful trial triggers a local restore in `ExecStopPost`. A failed
-restore or interrupted boot write blocks the next attempt. See
-[Recovery](recovery.md). PCs never reboot automatically. When the NVIDIA module is loaded, a
+restore or interrupted boot write holds the host. See
+[Recovery](recovery.md#a-held-host).
+
+`/var/lib/nixos-upgrade/accepted` names the accepted system: the last system
+that passed a check on this host, with the capabilities it passed (units that
+ran, SSH, network, rendering, NVIDIA and CDI). A switch that passes its trial
+becomes accepted at once. A system staged for the next boot is recorded in
+`pending` with the boot it was staged in. After it boots,
+`nixos-upgrade-accept.service` checks it locally, before any new install,
+against the access units, SSH on loopback where sshd runs, the network and
+every other capability the accepted system passed: it needs no network fetch,
+evaluation or AC power. A pass makes it accepted, and the record keeps every
+capability the system accepted before it passed. A failure writes `hold`, makes
+the accepted system the boot default again, verifies the boot entry and
+reports the failure; devbox then reboots into it in its night window, once,
+and a PC boots it at its next restart. When the evidence is not there yet, such
+as a tailnet that is not up yet, the check runs again every 15 minutes, and
+until then installs wait. Each capability passes, fails, does not apply or
+is not ready yet. NVIDIA and CDI do not apply on a host without an NVIDIA
+device, and with one, a missing CDI generator fails. The network is not ready
+while Tailscale is not running or the host has no IPv4 or IPv6 default route;
+in the first 15 minutes after boot that only waits, and later it fails. On a
+host with `oruc.autoUpgrade.offlineBoots` (nixos-latitude), a boot with no
+route waits for one as long as it takes, and the system stays staged until
+then. Its installs and deploys check the network whenever a route exists;
+without one their live check skips it, so a deploy over the LAN does not roll
+back. On every other host a live check without a route fails. A check that is
+not ready never accepts the system. On nixos-latitude, systemd-boot counts
+the tries of a new entry, and a boot is marked good on its local checks alone
+([nixos-latitude.md](nixos-latitude.md#operation)). A boot entry install of the
+fallback that switch-to-configuration refuses, because an activation holds
+its lock, is written on the next check instead. A boot of the accepted
+system from an entry that counts tries holds both installers until that
+entry is marked good. Only root reads the ESP, so a deploy asks the running
+system's lifecycle through `sudo -n`, and holds when it gets no answer. The accepted
+system stays the newest generation below a staged one, and the GC root
+`/nix/var/nix/gcroots/upgrade-accepted` keeps its closure. PCs never reboot automatically. When the NVIDIA module is loaded, a
 change to the booted kernel, modules or initrd stages the boot default and
 waits for a manual reboot to avoid mixing driver versions. Devbox stages
 changed boot files for its [night window](deploy.md#deploy-to-a-server).
-A successful run whose running system is the boot default writes the system
-and the commit to
+A successful run whose running system is the boot default, or the boot check
+of a staged system, writes the system and the commit to
 `/var/lib/nixos-upgrade/installed`, which `scripts/lib/running-revision.sh`
 reads, so `scripts/affected-hosts.sh --running` can tell a host that is behind.
 `flake.lock` on `main` moves every 2 hours
@@ -68,6 +105,12 @@ The service skips a run, without a failure, when:
   `main` lacks, such as a branch deployed for a proof, so the hour does not
   undo it;
 - this revision of `main` failed a second time less than six hours ago, or awaits validation;
+- `main` builds the accepted system, which runs and is the boot default
+  already (phase `unchanged`); this keeps the `failed`, `retry`, `rejected` and
+  `installed` records as they were, and `upgrade` takes the full install path
+  instead;
+- the host holds, or a staged system has booted and is not checked yet
+  ([A held host](recovery.md#a-held-host));
 - MemAvailable is below 10 GiB, because an evaluation of `main` took 6.9 GiB
   (journal, 2026-10-23) and two at once filled swap on 2026-10-31.
 
@@ -78,7 +121,9 @@ a command every host has). It starts `nixos-upgrade.service`, prints its log
 while it runs and exits with the run's status, or 1 when the run skipped. A
 switch that re-executes systemd makes `systemctl start` print "D-Bus
 connection terminated while waiting for jobs."; `upgrade` then takes the run's
-result from the journal. Its run ignores the last three skip reasons above, including validation. A recovery hold always applies. From nixos-desktop:
+result from the journal. Its run ignores the skips for a deploy the hour would undo, a failed revision,
+validation and memory. A hold applies unless you run `upgrade --recover` after reading
+[A held host](recovery.md#a-held-host). From nixos-desktop:
 
 ```sh
 ssh -t nixos-rog upgrade
@@ -154,7 +199,8 @@ an update changes its derivation.
 Run `scripts/upgrade-dashboard.sh` on a workstation for the latest recorded
 event, completed installs (including staged boots), rollbacks, skips, last
 successful duration in seconds, event age in minutes and pending reports.
-It returns nonzero for unreadable hosts, holds, disabled timers, stale events
+It returns nonzero for unreadable hosts, holds ([A held
+host](recovery.md#a-held-host)), disabled timers, stale events
 or delivery delayed over 30 minutes. Three hours awaiting validation or
 four days awaiting reboot also raise an alert. The desktop user timer checks devbox
 every 15 minutes and notifies once after two consecutive failures. This

@@ -1,8 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# A user without a running manager runs no user units. systemctl -M would
+# start a manager for that user, which the activation or reboot after the
+# probe then stops halfway.
+has_manager() {
+  local uid
+  uid=$(id -u "$1" 2>/dev/null) && [[ -S /run/user/$uid/bus ]]
+}
+
 activating_units() {
   local out
+  has_manager "$1" || return 0
   out=$(timeout 10 systemctl --user -M "$1@" list-units --type=service --state=activating,deactivating,reloading --no-legend --plain 2>/dev/null) || return
   awk 'NF && $4 != "auto-restart" {print $1}' <<<"$out" | sort
 }
@@ -15,13 +24,16 @@ running_work() {
   fi
   timeout 15 runuser -u "$user" -- env -i HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" \
     "${CORE_WORK:?}" || echo "unchecked: Core activity probe failed"
-  if ! out=$(timeout 10 systemctl --user -M sl-factory@ list-units --type=scope --state=active,activating,deactivating --plain --no-legend 'factory-*.scope'); then
+  if ! has_manager sl-factory; then
+    :
+  elif ! out=$(timeout 10 systemctl --user -M sl-factory@ list-units --type=scope --state=active,activating,deactivating --plain --no-legend 'factory-*.scope'); then
     echo "unchecked: factory scopes"
   elif [[ -n $out ]]; then
     echo "active factory scopes"
   fi
   local account
   for account in "$user" sl-factory; do
+    has_manager "$account" || continue
     if ! out=$(timeout 10 systemctl --user -M "$account@" list-jobs --no-legend --plain); then
       echo "unchecked: user jobs for $account"
     elif [[ -n $out ]]; then

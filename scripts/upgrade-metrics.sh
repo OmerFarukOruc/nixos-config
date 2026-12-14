@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 # Send numeric gauges only to this host's existing collector. No identifiers or logs.
 set -euo pipefail
+# shellcheck source=/dev/null
+. "${DEPLOY_LIB:?}"
 cd /var/lib/nixos-upgrade
 shopt -s nullglob
 queue=(outbox/*.json outbox/*.rejected)
 hold=0
 if [[ -e committing || -e transaction ]] && [[ $(systemctl show -P ActiveState nixos-upgrade) != activating ]]; then hold=1; fi
+# A boot check hold, or a record the lifecycle cannot read, stops every install.
+[[ ! -e hold ]] || hold=1
+for record in accepted pending; do
+  if [[ -e $record ]] && ! record_valid "$record"; then hold=1; fi
+done
 awk '
   $3 == "evaluation" { start[$4]=$1 }
   $3 == "healthy" { healthy=$1 }
