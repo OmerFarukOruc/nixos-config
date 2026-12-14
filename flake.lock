@@ -759,11 +759,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1797243822,
-        "narHash": "sha256-TFDT7Eyc7DQbrE8JY1HyOmfphNxZ1zMVQfVC4pueRJQ=",
+        "lastModified": 1797245232,
+        "narHash": "sha256-uAOSZi8sLMkOwhrhsfOuXdZTPmQTXkxQhJEvS65Ojv8=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "6edd1a96299b213b03c474ecdea61b2321d0b635",
+        "rev": "649625125295c9befca4151a6c06838d2f735fd4",
         "type": "github"
       },
       "original": {
@@ -775,11 +775,11 @@
     "skills-flyer-carousel": {
       "flake": false,
       "locked": {
-        "lastModified": 1797197679,
-        "narHash": "sha256-Z2MpcTs53abn2ifZXVAlvgVJ1CoF8RfJ7t3qgdkfCVU=",
+        "lastModified": 1797249143,
+        "narHash": "sha256-lvRRgSK/cejz/N82IPfOlzX7K2TQXlORs5Kpts8JOVI=",
         "owner": "KyaniteHQ",
         "repo": "flyer-carousel",
-        "rev": "6b198f30528ab11b03154e8b05e9fd8c6407e590",
+        "rev": "9f803d387da03c19e7d01dcb3a717b7d481f196f",
         "type": "github"
       },
       "original": {
@@ -936,11 +936,11 @@
     "skills-security-audit": {
       "flake": false,
       "locked": {
-        "lastModified": 1796849374,
-        "narHash": "sha256-aruBfxcPaPqbQvc4b80a+5+ZWjoXQpQSZVLpSP8vQ3E=",
+        "lastModified": 1797250052,
+        "narHash": "sha256-mbj3TGrg3NDql0Y3PtY2VOE1gfS5CUBH5nHuHBnOUew=",
         "owner": "cloudflare",
         "repo": "security-audit-skill",
-        "rev": "b76cf16b6b6b9d386f37ca15dbc8b4d292c9a7f6",
+        "rev": "101fdc420091c8d97acd1fbacfbea4a6815c02b2",
         "type": "github"
       },
       "original": {
