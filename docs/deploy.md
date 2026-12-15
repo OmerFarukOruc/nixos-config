@@ -211,7 +211,8 @@ job per host (check 4) and one job that runs checks 5 to 9 in order.
    activate with on throwaway hybrid keys in user mode, and runs
    `ci/private-scan.sh` with `.gitleaks.toml` on throwaway commits (the scan
    `ci/gate.sh` runs locally in the pre-push hook and `devenv test`; the
-   workflows skip it), so a
+   workflows skip it, and so does `scripts/check.sh`, whose fresh copy has no
+   merge base), so a
    `sops-nix` move whose installer no longer reads hybrid keys, or a gitleaks
    move that stops catching a hybrid identity, fails here.
 6. `box browser feature`: evaluates the box browser of devbox, nixos-rog and

@@ -63,7 +63,7 @@ installed=$root/current
 install() {
   local file=$work/$1.yaml key=$2 mode=${3:-off} age_file='' ssh_paths='[]'
   if [[ $key == ssh ]]; then
-    ssh_paths=$(jq -cn --arg path "$work/keys/ssh" '[$path]')
+    ssh_paths=$(jq -cn --arg path "$work/keys/ssh" '[$path]') || fail "cannot write the SSH key list for $1.yaml"
   else
     age_file=$work/keys/$key
   fi
@@ -87,10 +87,13 @@ install() {
     useTmpfs: false,
     userMode: true,
     logging: {keyImport: false, secretChanges: false}
-  }' >"$work/manifest.json"
-  # The mode of a written secret passes through the umask, and activation runs
-  # with 022.
-  (umask 022 && sops-install-secrets -ignore-passwd -check-mode="$mode" "$work/manifest.json") >"$work/install.log" 2>&1
+  }' >"$work/manifest.json" || fail "cannot write the manifest for $1.yaml"
+  # The installer's own status goes to install_status, so the caller checks it
+  # outside any condition. The mode of a written secret passes through the
+  # umask, and activation runs with 022.
+  install_status=0
+  (umask 022 && sops-install-secrets -ignore-passwd -check-mode="$mode" "$work/manifest.json") >"$work/install.log" 2>&1 ||
+    install_status=$?
 }
 
 # holds VALUE MOMENT: the installed files hold VALUE byte for byte, with their
@@ -109,7 +112,8 @@ holds() {
 installs() {
   local previous
   previous=$(readlink "$installed" || true)
-  install "$1" "$2" || fail "the $2 key does not install $1.yaml: $(<"$work/install.log")"
+  install "$1" "$2"
+  ((install_status == 0)) || fail "the $2 key does not install $1.yaml: $(<"$work/install.log")"
   [[ $previous != "$(readlink "$installed")" ]] || fail "the $2 key made no new generation from $1.yaml"
   holds "$3" "the $2 key installed $1.yaml"
 }
@@ -119,7 +123,8 @@ installs() {
 refuses() {
   local previous
   previous=$(readlink "$installed")
-  if install "$1" "$2"; then fail "the $2 key installs $1.yaml"; fi
+  install "$1" "$2"
+  ((install_status != 0)) || fail "the $2 key installs $1.yaml"
   grep -qF 'Error getting data key: 0 successful groups required, got 0' "$work/install.log" ||
     fail "the $2 key fails on $1.yaml for another cause: $(<"$work/install.log")"
   [[ $previous == "$(readlink "$installed")" ]] || fail "a refused install of $1.yaml with the $2 key moved the current generation"
@@ -170,8 +175,10 @@ echo "hybrid-secrets: sops-install-secrets installs hybrid and SSH plus hybrid f
 
 # The build-time validation of sops-nix (validateSopsFiles) reads a hybrid
 # file and still fails on a key the file lacks.
-install final stranger sopsfile || fail "check-mode sopsfile refuses a hybrid file: $(<"$work/install.log")"
-if KEY_NAME=MISSING install final stranger sopsfile; then fail "check-mode sopsfile passes a key the file lacks"; fi
+install final stranger sopsfile
+((install_status == 0)) || fail "check-mode sopsfile refuses a hybrid file: $(<"$work/install.log")"
+KEY_NAME=MISSING install final stranger sopsfile
+((install_status != 0)) || fail "check-mode sopsfile passes a key the file lacks"
 grep -qF 'MISSING' "$work/install.log" || fail "check-mode sopsfile fails for another cause: $(<"$work/install.log")"
 echo "hybrid-secrets: check-mode sopsfile reads a hybrid file and still names a missing key"
 
@@ -287,7 +294,13 @@ passed "a hybrid recipient in .sops.yaml"
 
 mkdir -p "$repo/secrets"
 jq -n --arg key "$id_hybrid" '{IDENTITY: $key}' |
-  sops encrypt --age "$hybrid" --filename-override s.yaml --input-type json --output-type yaml >"$repo/secrets/s.yaml"
+  sops encrypt --age "$hybrid" --filename-override s.yaml --input-type json --output-type yaml >"$repo/secrets/s.yaml" ||
+  fail "cannot write the sops file of the negative control"
+# The file must give the identity back exactly, so it is a real one that the
+# scan has to pass, not an empty or broken file.
+got=$(SOPS_AGE_KEY_FILE=$work/keys/hybrid sops decrypt --extract '["IDENTITY"]' "$repo/secrets/s.yaml") ||
+  fail "the sops file of the negative control does not decrypt"
+[[ $got == "$id_hybrid" ]] || fail "the sops file of the negative control does not hold the synthetic identity"
 status=0
 grep -qF -- "$id_hybrid" "$repo/secrets/s.yaml" || status=$?
 ((status == 1)) || fail "the sops file of the negative control holds its identity in the clear, or grep failed (exit $status)"

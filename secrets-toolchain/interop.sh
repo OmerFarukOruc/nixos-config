@@ -430,23 +430,22 @@ reads "age_key_file in the provider URI" bare secretspec get --provider "sops://
 reads "age_key_cmd in the provider URI" bare secretspec get --provider "sops://secrets/{project}/{profile}.yaml?age_key_cmd=cat%20$key_file" TOKEN
 leak=$(grep '^AGE-SECRET-KEY-PQ-1' ../hybrid.key)
 unrelated_leak=$(grep '^AGE-SECRET-KEY-PQ-1' ../unrelated.key)
-# Both dotenv files hold a decoy line first and age_key second, with the
-# values swapped: credentials.env has the working key as age_key, decoy.env as
-# decoy. An alias that took the first value, or any value but age_key, would
-# read decoy.env and be refused on credentials.env.
-printf 'decoy=%s\nage_key=%s\n' "$unrelated_leak" "$leak" >credentials.env
-printf 'decoy=%s\nage_key=%s\n' "$leak" "$unrelated_leak" >decoy.env
-cat >>secretspec.toml <<'EOF'
-
-[providers.vault]
-uri = "sops://secrets/{project}/{profile}.yaml"
-credentials = { age_key = "dotenv://credentials.env" }
-
-[providers.decoyvault]
-uri = "sops://secrets/{project}/{profile}.yaml"
-credentials = { age_key = "dotenv://decoy.env" }
-EOF
-reads "an age_key credential of a provider alias" bare secretspec get --provider vault TOKEN
+# Four dotenv files for the shorthand alias credential, each with age_key and
+# one decoy line. The working key is age_key first and last, beside a
+# different wrong decoy each time, and the wrong key is age_key first and
+# last, with the working key as the decoy. Only an alias that reads age_key
+# and nothing else passes all four, whatever the order of the lines.
+age-keygen -o ../decoy.key 2>/dev/null
+decoy_leak=$(grep '^AGE-SECRET-KEY-PQ-1' ../decoy.key)
+printf 'age_key=%s\ndecoy=%s\n' "$leak" "$unrelated_leak" >good-first.env
+printf 'decoy=%s\nage_key=%s\n' "$decoy_leak" "$leak" >good-last.env
+printf 'age_key=%s\ndecoy=%s\n' "$unrelated_leak" "$leak" >wrong-first.env
+printf 'decoy=%s\nage_key=%s\n' "$leak" "$decoy_leak" >wrong-last.env
+for name in good-first good-last wrong-first wrong-last; do
+  printf '\n[providers.%s]\nuri = "sops://secrets/{project}/{profile}.yaml"\ncredentials = { age_key = "dotenv://%s.env" }\n' "$name" "$name" >>secretspec.toml
+done
+reads "an age_key credential, first in its dotenv file" bare secretspec get --provider good-first TOKEN
+reads "an age_key credential, last in its dotenv file" bare secretspec get --provider good-last TOKEN
 bare SOPS_AGE_KEY_FILE="$key_file" secretspec get --provider repo IDENTITY >get.key || die "secretspec does not read IDENTITY through the sops provider"
 same ../hybrid.key get.key || die "the sops provider changes a multiline identity"
 token=$(bare SOPS_AGE_KEY_FILE="$key_file" secretspec get --provider repo --profile other TOKEN) || die "secretspec does not read the other profile through the sops provider"
@@ -460,9 +459,11 @@ refused 'Failed to get the data key' bare SOPS_AGE_KEY_FILE="$work/unrelated.key
   die "the sops provider does not refuse an unrelated identity for want of the data key: $(tail -n 3 refused.err)"
 refused 'Failed to get the data key' bare SOPS_AGE_KEY_FILE="$key_file" secretspec get --provider "$unrelated_uri" TOKEN ||
   die "age_key_file in the URI does not replace SOPS_AGE_KEY_FILE from the environment: $(tail -n 3 refused.err)"
-refused 'Failed to get the data key' bare secretspec get --provider decoyvault TOKEN ||
-  die "an alias credential reads with a value other than age_key of its dotenv file: $(tail -n 3 refused.err)"
-refused 'Failed to get the data key' bare SOPS_AGE_KEY="$hybrid_identity" secretspec get --provider decoyvault TOKEN ||
+for name in wrong-first wrong-last; do
+  refused 'Failed to get the data key' bare secretspec get --provider "$name" TOKEN ||
+    die "the $name alias reads with a value other than age_key of its dotenv file: $(tail -n 3 refused.err)"
+done
+refused 'Failed to get the data key' bare SOPS_AGE_KEY="$hybrid_identity" secretspec get --provider wrong-last TOKEN ||
   die "an age_key credential does not replace SOPS_AGE_KEY from the environment: $(tail -n 3 refused.err)"
 ok "the sops provider refuses no identity and an unrelated one, an alias credential reads age_key alone, and a URI key file or an alias credential replaces the same variable from the environment"
 
@@ -510,10 +511,10 @@ for written in default/TOKEN default/IDENTITY other/TOKEN chained/TOKEN; do
 done
 # shellcheck disable=SC2016 # $sops is a jq variable
 {
-  audited 12 '.action == "get" and .outcome == "found" and (.provider // "" | startswith($sops))' "reads through the sops provider"
+  audited 13 '.action == "get" and .outcome == "found" and (.provider // "" | startswith($sops))' "reads through the sops provider"
   audited 3 '.action == "get" and .outcome == "found" and (.provider // "" | startswith($sops + "?age_key_file="))' "reads with a key file in the URI"
   audited 1 '.action == "get" and .outcome == "found" and (.provider // "" | startswith($sops + "?age_key_cmd="))' "reads with a key command in the URI"
-  audited 6 '.action == "get" and .outcome == "error" and .profile == "default" and .key == "TOKEN"' "refused reads"
+  audited 7 '.action == "get" and .outcome == "error" and .profile == "default" and .key == "TOKEN"' "refused reads"
   audited 1 '.action == "get" and .outcome == "found" and .profile == "chained" and .provider == "env"' "the chained fallback to env"
   audited 1 '.action == "get" and .outcome == "found" and .profile == "chained" and (.provider // "" | startswith($sops))' "the chained read through sops"
   audited 1 '.action == "run" and .outcome == "started" and (.keys | index("TOKEN"))' "the final run"
@@ -531,7 +532,7 @@ absent() {
 }
 for file in "${stores[@]}" "$audit"; do
   [[ -s $file ]] || die "$file is missing or empty, so a search of it proves nothing"
-  for value in sops-token other-token chained-token env-token "$leak" "$unrelated_leak"; do
+  for value in sops-token other-token chained-token env-token "$leak" "$unrelated_leak" "$decoy_leak"; do
     absent "$value" "$file"
   done
 done

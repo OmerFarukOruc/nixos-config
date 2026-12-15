@@ -109,8 +109,8 @@ It checks that:
   `SOPS_AGE_KEY_FILE`, `SOPS_AGE_KEY`, `SOPS_AGE_KEY_CMD`, the default
   `keys.txt`, `age_key_file` and `age_key_cmd` in the provider URI, and an
   `age_key` credential of a provider alias, which reads the `age_key` of its
-  dotenv file and is refused when that key is wrong although a working key
-  sits beside it under another name. It keeps a multiline identity byte
+  dotenv file, first or last, and is refused when that key is wrong although
+  a working key sits beside it under another name. It keeps a multiline identity byte
   for byte, keeps profiles apart and injects through `run`. It refuses no
   identity and an unrelated one. A key file in the URI replaces
   `SOPS_AGE_KEY_FILE` from the environment, and an alias credential replaces
