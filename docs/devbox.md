@@ -1497,6 +1497,13 @@ watches the slices of omer's user manager, and
 `~/.local/state/oom-snapshots/` when pressure rises
 ([Out of memory](recovery.md#out-of-memory)). `/tmp` stays on the disk, loses
 files untouched for 7 days, and keeps `/tmp/tmux-*`, `/tmp/.X11-unix` and `/tmp/.ICE-unix`.
+Under `/tmp/agents`, where agents keep scratch folders, only the modification
+time counts (`mM:7d`): a file goes 7 days after its last write, however often
+it is read, because one recursive `grep` over the folder used to refresh every
+access time and nothing expired. A file copied with an old modification time,
+such as one from `tar -x` or `cp -p`, can go the next night. What must last
+longer belongs under `~/`; a process that holds `flock` on a folder keeps
+tmpfiles out of it for that long.
 
 ## Boot test in a VM
 

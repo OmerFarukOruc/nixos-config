@@ -245,6 +245,9 @@ in
   # /tmp stays on the disk and loses files nobody touched for 7 days, except
   # the sockets of tmux and the X servers, which stay while their owners run.
   # The file sorts before systemd's tmp.conf, so its age wins.
+  # /tmp/agents ages by modification time alone ("mM:"): a recursive grep by one
+  # agent refreshed every access time there and kept 44 GiB past its 7 days.
+  # tmpfiles skips a folder while a process holds a flock on it.
   systemd.tmpfiles.settings.omer-tmp = {
     "/tmp".q = {
       mode = "1777";
@@ -256,7 +259,7 @@ in
       mode = "1733";
       user = config.oruc.machine.user;
       group = config.oruc.machine.user;
-      age = "7d";
+      age = "mM:7d";
     };
     "/tmp/agents"."a+".argument = "default:other::---";
     "/tmp/tmux-*".x = { };
