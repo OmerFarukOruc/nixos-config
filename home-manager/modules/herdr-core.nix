@@ -37,10 +37,10 @@ in
 
   config = {
     oruc.coreCheck = pkgs.writeShellScript "core-check" ''
+      ${settings} "''${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core/config.toml" --check || exit
       exec ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version} --check
     '';
     home.activation.checkCoreUpgrade = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
-      run ${settings} "${config.xdg.configHome}/herdr-core/config.toml" --check
       run ${config.oruc.coreCheck}
     '';
     home.activation.coreSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

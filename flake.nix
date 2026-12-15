@@ -227,6 +227,7 @@
           inherit inputs;
           host = inventory.nixosConfigurations.nixos-rog;
         }
+        // import ./ci/core-check.nix { inherit (inventory) nixosConfigurations; }
         // import ./ci/patches.nix {
           inherit (inventory) nixosConfigurations;
           inherit (inputs) update-canary;

@@ -171,21 +171,31 @@ check_candidate() (
 # user who does not exist yet runs no Core.
 check_core() (
   set -uo pipefail
-  local check user uid out status=0
+  local check user entry uid home out caller lookup status=0
   local -a run
+  caller=$(id -u) || exit 1
   for check in "$1"/etc/nixos-config-deploy/core-check/*; do
     [[ -e $check ]] || continue
     user=${check##*/}
-    uid=$(id -u "$user" 2>/dev/null) || continue
-    run=(timeout 120 env -i XDG_RUNTIME_DIR="/run/user/$uid" "$check")
-    if ((EUID == 0)); then
-      run=(runuser -u "$user" -- "${run[@]}")
-    elif ((EUID != uid)); then
-      printf '%s: the Core check cannot run as %s\n' "$user" "$(id -un)"
+    lookup=0
+    entry=$(timeout 10 getent passwd "$user") || lookup=$?
+    if ((lookup == 2)); then
+      continue
+    elif ((lookup != 0)); then
+      printf '%s: the account lookup failed with exit %s\n' "$user" "$lookup"
       status=1
       continue
     fi
-    if ! out=$("${run[@]}" 2>&1); then
+    IFS=: read -r _ _ uid _ _ home _ <<<"$entry"
+    run=(env -i HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" "$check")
+    if ((caller == 0)); then
+      run=(runuser -u "$user" -- "${run[@]}")
+    elif ((caller != uid)); then
+      printf '%s: the Core check cannot run as user %s\n' "$user" "$caller"
+      status=1
+      continue
+    fi
+    if ! out=$(timeout -k 5 120 "${run[@]}" 2>&1); then
       printf '%s: %s\n' "$user" "${out:-the Core check failed}"
       status=1
     fi

@@ -7,6 +7,7 @@ pkgs.writeShellApplication {
   runtimeInputs = with pkgs; [
     coreutils
     curl
+    getent
     openssh
     gawk
     gitMinimal
