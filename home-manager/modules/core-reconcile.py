@@ -6,6 +6,7 @@ import socket
 import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -56,15 +57,36 @@ def environment(pid):
     )
 
 
-def running_execs(env, name):
+def starting_execs(env, name):
     state = env.get(b"XDG_STATE_HOME") or (
         env.get(b"HOME") or os.fsencode(Path.home())
     ) + b"/.local/state"
-    tokens = Path(os.fsdecode(state)) / "herdr-core" / name / "execs"
+    notes = Path(os.fsdecode(state)) / "herdr-core" / name / "execs"
     try:
-        return any(tokens.iterdir())
+        found = list(notes.iterdir())
     except FileNotFoundError:
         return False
+    for note in found:
+        try:
+            if abs(time.time() - note.lstat().st_mtime) < 60:
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
+def running_execs(server):
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdecimal():
+            continue
+        try:
+            parent = (proc / "stat").read_text().rsplit(")", 1)[1].split()[1]
+            if (int(parent) == server and
+                    "/app-jobs.slice/" in (proc / "cgroup").read_text()):
+                return True
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    return False
 
 
 def client_socket(env):
@@ -142,8 +164,8 @@ def reconcile(folder, binary, target, check):
                     (r.get("status") or {}).get("state") in
                     ("working", "blocked")
                     for r in rows
-                ) or running_execs(environment(pid), name) or (
-                    connection_work(path)
+                ) or starting_execs(environment(pid), name) or (
+                    running_execs(pid) or connection_work(path)
                 )
             except (OSError, ValueError, KeyError, TypeError, IndexError,
                     AttributeError, Deferred) as exc:

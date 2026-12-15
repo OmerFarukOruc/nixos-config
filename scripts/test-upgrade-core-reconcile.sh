@@ -36,10 +36,16 @@ cp "${py[0]}" "$work/new/herdr-core"
 export PYTHONHOME=${py[1]} PYTHONPATH=${py[2]}
 
 cat >"$work/core.py" <<'CORE'
-import json, os, socket, sys, time
+import json, os, socket, subprocess, sys, time
 
 path, version, rows, stop = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), sys.argv[4]
 deadline = time.time() + 60
+job = os.path.join(os.path.dirname(stop), "job")
+if os.path.exists(job):
+    with open(job) as f:
+        child = subprocess.Popen(json.load(f), stdin=subprocess.DEVNULL)
+    with open(job + "-pid", "w") as f:
+        f.write(f"{child.pid}\n")
 with socket.socket(socket.AF_UNIX) as server:
     server.bind(path)
     server.listen(4)
@@ -124,10 +130,19 @@ start_old() {
     "$work/old/herdr-core" "$work/core.py" "$sock" "$1" "$2" "$work/stop")
   "${run[@]}" "${args[@]}"
   for _ in $(seq 200); do
-    [[ -S $sock ]] && return
+    [[ -S $sock ]] && break
     sleep 0.05
   done
-  echo "not ok - the fake Core never listened" >&2
+  [[ -S $sock ]] || {
+    echo "not ok - the fake Core never listened" >&2
+    exit 1
+  }
+  [[ -e $work/job ]] || return 0
+  for _ in $(seq 200); do
+    [[ -e $work/job-pid ]] && grep -q "$(<"$work/job-slice")" "/proc/$(<"$work/job-pid")/cgroup" && return
+    sleep 0.05
+  done
+  echo "not ok - the fake Core's job never started" >&2
   exit 1
 }
 
@@ -155,7 +170,13 @@ stop_cores() {
       done
     done <"$work/new/pid"
   fi
-  rm -f "$work/new/pid" "$sock"
+  if [[ -e $work/job-pid ]]; then
+    for _ in $(seq 200); do
+      [[ -e /proc/$(<"$work/job-pid") ]] || break
+      sleep 0.05
+    done
+  fi
+  rm -f "$work/new/pid" "$sock" "$work/job-pid"
 }
 
 # ready PID: waits until PID runs the Core build's copy of Python.
@@ -245,32 +266,60 @@ run_case "a local terminal that is not live is still unresolved" \
 # A restart drops every connection to the Core, and Core ends an exec or a
 # put whose connection goes, here or on the machine it runs on. The fake
 # client is the Core build's copy of Python running the file "exec", so its
-# command line reads herdr-core exec.
+# command line reads herdr-core exec. Core notes each exec before it starts the
+# program, then runs the program as its own child in a scope under
+# app-jobs.slice; the fake Core starts such a child when $work/job holds its
+# command line.
 mkdir -p "$work/client" "$work/state/herdr-core/default/execs"
 printf '%s\n' 'import os, time' 'deadline = time.time() + 120' \
   'while not any(map(os.path.exists, ("../stop-clients", "../stop-fixtures"))) and time.time() < deadline:' \
   '    time.sleep(0.05)' >"$work/client/exec"
-# start_client SESSION: starts an hc exec client of SESSION and sets client.
+printf '%s\n' 'import os, sys, time' 'deadline = time.time() + 60' \
+  'while not any(map(os.path.exists, sys.argv[1:])) and time.time() < deadline:' \
+  '    time.sleep(0.05)' >"$work/client/job"
+# start_client VAR=VALUE...: starts an hc exec client whose Core variables are
+# only these, and sets client.
 start_client() {
-  (cd "$work/client" && exec env HC_SESSION="$1" XDG_RUNTIME_DIR="$work/run" "$work/new/herdr-core" exec) &
+  (cd "$work/client" && exec env -u HC_SOCKET -u HC_SESSION -u XDG_RUNTIME_DIR "$@" "$work/new/herdr-core" exec) &
   client=$!
   ready "$client"
 }
-touch "$work/state/herdr-core/default/execs/0123456789abcdef"
-run_case "an exec that this Core runs needs a drain" \
+stop_client() {
+  : >"$work/stop-clients"
+  wait "$client" || true
+  rm "$work/stop-clients"
+}
+# start_job SLICE COMMAND...: makes the next fake Core start COMMAND, which
+# runs the job file, and wait until it runs in SLICE.
+start_job() {
+  echo "$1" >"$work/job-slice"
+  shift
+  jq -nc '$ARGS.positional' --args -- "$@" "$work/new/herdr-core" "$work/client/job" "$work/stop" "$work/stop-fixtures" >"$work/job"
+}
+note=$work/state/herdr-core/default/execs/12345-0123456789abcdef
+touch "$note"
+run_case "an exec that this Core is starting needs a drain" \
   check 0.1.22 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
-rm "$work/state/herdr-core/default/execs/0123456789abcdef"
-start_client default
+touch -d '-5 minutes' "$note"
+run_case "an exec noted minutes ago with no program running has ended" \
+  check 0.1.22 "$remote,$local_idle" "" 0 ""
+start_job "/$unit.service"
+run_case "a child of this Core outside the job slice is not an exec" \
+  check 0.1.22 "$remote,$local_idle" "" 0 ""
+if [[ ${run[0]} == systemd-run ]]; then
+  start_job /app-jobs.slice/ systemd-run --user --scope --quiet --collect --slice=app-jobs.slice --
+  run_case "an exec whose program this Core still runs needs a drain" \
+    check 0.1.22 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
+fi
+rm "$note" "$work/job" "$work/job-slice"
+start_client HC_SESSION=default XDG_RUNTIME_DIR="$work/run"
 run_case "an hc exec through this Core needs a drain" \
   check 0.1.22 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
-: >"$work/stop-clients"
-wait "$client" || true
-rm "$work/stop-clients"
-start_client other
+stop_client
+start_client HC_SESSION=other XDG_RUNTIME_DIR="$work/run"
 run_case "an hc exec through another session's Core leaves this one alone" \
   check 0.1.22 "$remote,$local_idle" "" 0 ""
-: >"$work/stop-clients"
-wait "$client" || true
+stop_client
 
 # What the reconciler finds before it reaches a server's terminals: a check
 # that cannot inspect a server refuses, while the activation step skips it.

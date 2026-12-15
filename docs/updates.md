@@ -380,9 +380,12 @@ terminals out.
 An exec or a put is different: Core ends one when the connection that asked
 for it goes, on the other machine too, so a restart here would end an
 `hc exec --on devbox` that runs through this Core. Home Manager counts as work
-to drain every exec this Core runs, which Core notes under
-`$XDG_STATE_HOME/herdr-core/<session>/execs`, and every `hc exec` or `hc put`
-client of the session. It cannot see a program that sends `machine.exec` over
+to drain every exec this Core runs, a child of the Core in a scope under
+`app-jobs.slice`, every exec that Core noted under
+`$XDG_STATE_HOME/herdr-core/<session>/execs` in the last minute and may
+still be starting, and every `hc exec` or `hc put` client of the session.
+An older note whose program is gone is left over from a request that ended
+before its program started, so it does not hold activation. It cannot see a program that sends `machine.exec` over
 the socket itself. The updater's work probe needs no such rule: Core runs each
 exec in a job scope, which defers the reboot.
 The check before writing settings also refuses a session it cannot inspect,
