@@ -94,8 +94,8 @@ It checks that:
 - Each provider reads only its own source. The dotenv file, the CI
   environment and a dotenv file decrypted by `sops` each hold a different
   token, and the first two different identities. With the dotenv file moved
-  aside, the dotenv provider finds no token although the environment has one,
-  and the `env` provider finds none without the variable. The `env`
+  aside, the dotenv provider finds no token although the environment has one.
+  With the file back, the `env` provider finds none without the variable. The `env`
   provider, which a CI runner fills, resolves the CI token and identity byte for
   byte through `secretspec get`, which prints what the provider resolved
   rather than what a child inherits. `check` passes with the values set and

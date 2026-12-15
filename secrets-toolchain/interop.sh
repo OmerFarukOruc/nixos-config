@@ -318,12 +318,13 @@ refused 'requires a reason' env -u SECRETSPEC_REASON secretspec get --provider d
   die "secretspec does not refuse a read without a reason although require_reason is set: $(head -n 3 refused.err)"
 ok "secretspec get, set and run keep a multiline identity byte for byte; require_reason refuses a read without a reason"
 
-# With the dotenv file moved aside, no provider may find its values: the
-# dotenv provider must not fall back to the environment, and the env provider
-# must not fall back to a file.
+# With the dotenv file moved aside, the dotenv provider must not fall back to
+# the environment. With the file back, the env provider must not fall back to
+# it.
 mv .env dotenv.saved
 refused "Secret 'TOKEN' not found" ci secretspec get --provider dotenv://.env TOKEN ||
   die "the dotenv provider resolves TOKEN without its file: $(head -n 3 refused.err)"
+mv dotenv.saved .env
 refused "Secret 'TOKEN' not found" env -u TOKEN -u IDENTITY secretspec get --provider env TOKEN ||
   die "the env provider resolves TOKEN without the variable: $(head -n 3 refused.err)"
 
