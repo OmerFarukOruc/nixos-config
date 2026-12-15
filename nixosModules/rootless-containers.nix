@@ -1,7 +1,5 @@
 { config, pkgs, ... }:
 {
-  nixpkgs.overlays = [ (import ../overlays/rootlesskit.nix) ];
-
   # Rootless Docker picks the host port of a published container from the
   # ip_local_port_range of RootlessKit's network namespace, which is the kernel
   # default 32768-60999 (Documentation/networking/ip-sysctl.rst), and RootlessKit

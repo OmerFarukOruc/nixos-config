@@ -473,10 +473,8 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
 - Docker is the NixOS `virtualisation.docker.rootless` unit. The socket is
   `$XDG_RUNTIME_DIR/docker.sock`, and `DOCKER_HOST` points at it in omer's
   shells. The daemon settings are the builder's garbage collection at 80 GB.
-  `overlays/rootlesskit.nix` moves RootlessKit from 2.x to 3.3.0, the version
-  Docker 29.9.1 ships, until nixpkgs has 3.0.0 or later. With 2.x, a
-  connection to a published port could make the kernel kill dockerd and its
-  containers. Docker picks the host port of a published container from
+  RootlessKit must be 3.0.0 or later: with 2.x, a connection to a published
+  port could make the kernel kill dockerd and its containers. Docker picks the host port of a published container from
   32768-60999, and RootlessKit binds it on the host, where an outbound
   connection could already hold it. So `net.ipv4.ip_local_port_range` of the
   host is 61000-65535, which leaves 4536 ports per destination address and
