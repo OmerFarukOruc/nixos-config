@@ -138,7 +138,9 @@ grep -qF 'MISSING' "$work/install.log" || fail "check-mode sopsfile fails for an
 echo "hybrid-secrets: check-mode sopsfile reads a hybrid file and still names a missing key"
 
 # A throwaway repository that holds ci/private-scan.sh and .gitleaks.toml where
-# this one does, so the scan finds the config the way a push does.
+# this one does, so the scan finds the config the way a push does. Each step
+# fails on its own: none runs where a caller's condition would turn off
+# errexit.
 repo=$work/repo
 mkdir -p "$repo/ci"
 cp "${PRIVATE_SCAN:?}" "$repo/ci/private-scan.sh"
@@ -146,82 +148,111 @@ cp "${GITLEAKS_CONFIG_FILE:?}" "$repo/.gitleaks.toml"
 printf 'synthetic-private-value-in-no-commit\n' >"$work/private-values"
 export AGENTS_PRIVATE_VALUES=$work/private-values
 git() { command git -C "$repo" -c user.name=check -c user.email=check@example.invalid -c commit.gpgsign=false "$@"; }
-git init -q -b main
-git add -A
-git commit -q -m base
-base=$(git rev-parse HEAD)
+git init -q -b main || fail "cannot create the throwaway repository"
+git add -A || fail "cannot stage the throwaway repository's base"
+git commit -q -m base || fail "cannot commit the throwaway repository's base"
+base=$(git rev-parse HEAD) || fail "cannot read the throwaway repository's base"
 
-identity() { grep '^AGE-SECRET-KEY-' "$work/keys/$1"; }
+identity() {
+  grep '^AGE-SECRET-KEY-' "$work/keys/$1" || fail "the $1 key file holds no identity"
+}
+id_hybrid=$(identity hybrid)
+id_stranger=$(identity stranger)
+id_classic=$(identity classic)
 
-# findings JQ: JQ applied to the gitleaks report on base..HEAD.
-findings() {
+# commit WHAT: commits every file added since base.
+commit() {
+  git add -A || fail "cannot stage $1"
+  git commit -q -m "$1" || fail "cannot commit $1"
+}
+
+# report WHAT: a new gitleaks report on base..HEAD with the repository's
+# config in report.json. A report left from an earlier case never counts.
+report=$work/report.json
+gitleaks_report() {
+  local status=0
+  rm -f -- "$report"
   gitleaks git --no-banner --redact --log-level error --exit-code 0 --config "$repo/.gitleaks.toml" \
-    --log-opts="$base..HEAD" --report-format json --report-path "$work/report.json" "$repo"
-  jq -r "$1" "$work/report.json"
+    --log-opts="$base..HEAD" --report-format json --report-path "$report" "$repo" || status=$?
+  ((status == 0)) || fail "gitleaks cannot scan $1 (exit $status)"
+  [[ -s $report ]] || fail "gitleaks wrote no report for $1"
+  jq -e 'type == "array"' "$report" >/dev/null || fail "the gitleaks report for $1 is not a JSON array"
 }
 
-# scan WHAT: commits what is staged and runs ci/private-scan.sh on base..HEAD.
-# rules then lists the gitleaks rules that fire, one per line.
+# scan WHAT: commits, reports and runs ci/private-scan.sh on base..HEAD. Then
+# rules lists the gitleaks rules that fire, one per line, and scan_status holds
+# the scan's exit status.
 scan() {
-  git commit -q -m "$1"
-  rules=$(findings '[.[].RuleID] | unique | .[]')
-  (cd "$repo" && bash ci/private-scan.sh "$base" HEAD) >"$work/scan.log" 2>&1
+  commit "$1"
+  gitleaks_report "$1"
+  rules=$(jq -r '[.[].RuleID] | unique | .[]' "$report") || fail "cannot read the rules in the report for $1"
+  scan_status=0
+  (cd "$repo" && bash ci/private-scan.sh "$base" HEAD) >"$work/scan.log" 2>&1 || scan_status=$?
 }
-reset() { git reset -q --hard "$base"; }
 
-# refused RULE WHAT: the scan refuses the staged files, and RULE fires. Another
-# rule may fire too: generic-api-key flags the "# public key:" line of a whole
-# age-keygen output.
+reset() {
+  git reset -q --hard "$base" || fail "cannot reset the throwaway repository"
+  git clean -q -f -d || fail "cannot clean the throwaway repository"
+  [[ $(git rev-parse HEAD) == "$base" ]] || fail "the throwaway repository did not return to its base"
+}
+
+# refused RULE WHAT: the scan refuses the new files because gitleaks found a
+# token, and RULE fires. Another rule may fire too: generic-api-key flags the
+# "# public key:" line of a whole age-keygen output.
 refused() {
-  if scan "$2"; then fail "private-scan passes $2"; fi
+  scan "$2"
+  ((scan_status == 1)) || fail "private-scan exits $scan_status on $2, not 1: $(<"$work/scan.log")"
   grep -qF 'gitleaks found a token' "$work/scan.log" || fail "private-scan refuses $2 for another cause: $(<"$work/scan.log")"
   grep -qxF -- "$1" <<<"$rules" || fail "gitleaks flags $2 with the rules \"$rules\", not $1"
   reset
 }
-# passed WHAT: the scan passes the staged files, and no rule fires.
+# passed WHAT: the scan passes the new files, and no rule fires.
 passed() {
-  scan "$1" || fail "private-scan refuses $1: $(<"$work/scan.log")"
+  scan "$1"
+  ((scan_status == 0)) || fail "private-scan exits $scan_status on $1: $(<"$work/scan.log")"
   [[ -z $rules ]] || fail "gitleaks flags $1 with $rules"
   reset
 }
 
 mkdir -p "$repo/notes"
-identity hybrid >"$repo/notes/backup.txt"
-git add -A
+printf '%s\n' "$id_hybrid" >"$repo/notes/backup.txt"
 refused age-hybrid-secret-key "a hybrid identity in a renamed file"
 
 cp "$work/keys/hybrid" "$repo/keys.txt"
-git add -A
 refused age-hybrid-secret-key "the whole output of age-keygen"
 
-printf 'service:\n  identity: %s\n  key: |\n    # created: 2026-01-01\n    %s\n' "$(identity hybrid)" "$(identity stranger)" >"$repo/config.yaml"
-git add -A
+printf 'service:\n  identity: %s\n  key: |\n    # created: 2026-01-01\n    %s\n' "$id_hybrid" "$id_stranger" >"$repo/config.yaml"
 refused age-hybrid-secret-key "hybrid identities as YAML values"
 
 mkdir -p "$repo/notes"
-for i in $(seq 1 16); do age-keygen 2>/dev/null | grep '^AGE-SECRET-KEY-PQ-1' >"$repo/notes/key-$i.txt"; done
-git add -A
-if scan "16 hybrid identities"; then fail "private-scan passes 16 hybrid identities"; fi
-found=$(findings '[.[].File] | unique | length')
-[[ $found == 16 ]] || fail "gitleaks finds $found of 16 hybrid identities"
-reset
+for i in $(seq 1 16); do
+  age-keygen -o "$work/keys/many-$i" 2>/dev/null
+  id_many=$(identity "many-$i")
+  printf '%s\n' "$id_many" >"$repo/notes/key-$i.txt"
+done
+refused age-hybrid-secret-key "16 hybrid identities"
+# reset left the report of that case in place; read it, not a new one.
+found=$(jq -r '[.[] | select(.RuleID == "age-hybrid-secret-key") | .File] | unique | join(" ")' "$report") ||
+  fail "cannot read the files in the report of 16 hybrid identities"
+expected=$(for i in $(seq 1 16); do printf 'notes/key-%s.txt\n' "$i"; done | LC_ALL=C sort | paste -sd ' ')
+[[ $found == "$expected" ]] || fail "age-hybrid-secret-key flags \"$found\", not each of the 16 files"
 
-identity classic >"$repo/classic.txt"
-git add -A
+printf '%s\n' "$id_classic" >"$repo/classic.txt"
 refused age-secret-key "a classic identity, which the default rules catch"
 
+# Negative controls: each holds what a scan must not mistake for an identity.
 printf 'creation_rules:\n  - path_regex: secrets/.*\\.yaml$\n    key_groups:\n      - age:\n          - %s\n' "$hybrid" >"$repo/.sops.yaml"
-git add -A
 passed "a hybrid recipient in .sops.yaml"
 
 mkdir -p "$repo/secrets"
-jq -n --arg key "$(identity hybrid)" '{IDENTITY: $key}' |
+jq -n --arg key "$id_hybrid" '{IDENTITY: $key}' |
   sops encrypt --age "$hybrid" --filename-override s.yaml --input-type json --output-type yaml >"$repo/secrets/s.yaml"
-git add -A
+status=0
+grep -qF -- "$id_hybrid" "$repo/secrets/s.yaml" || status=$?
+((status == 1)) || fail "the sops file of the negative control holds its identity in the clear, or grep failed (exit $status)"
 passed "a sops file that holds a hybrid identity"
 
 printf 'A hybrid identity starts with AGE-SECRET-KEY-PQ-1 and holds 58 more characters.\n' >"$repo/README.md"
-git add -A
 passed "prose that names the identity format"
 echo "hybrid-secrets: private-scan refuses hybrid and classic identities and passes recipients, sops files and prose"
 

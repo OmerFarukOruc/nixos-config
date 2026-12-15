@@ -1,5 +1,7 @@
-# gitleaks reads this file from the repository root, so ci/private-scan.sh
-# applies it to every push. It keeps the default rules and adds what they miss.
+# gitleaks reads this file from the repository root. ci/private-scan.sh applies
+# it in the local pre-push hook (ci/gate.sh); the update and validate workflows
+# run without that scan, so no gitleaks scan of pushed commits runs on GitHub.
+# It keeps the default rules and adds what they miss.
 [extend]
 useDefault = true
 

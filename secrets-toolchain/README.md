@@ -104,20 +104,25 @@ It checks that:
   environment.
 - SecretSpec's `sops` provider, in the layout
   `sops://secrets/{project}/{profile}.yaml` with recipients from a `.sops.yaml`
-  beside `secretspec.toml`, writes one file per profile to the hybrid
-  recipient alone. Neither that file nor SecretSpec's audit log holds a value
-  in the clear. It reads with each identity source on its own:
+  beside `secretspec.toml`, writes one file per profile (three here) to the
+  hybrid recipient alone. It reads with each identity source on its own:
   `SOPS_AGE_KEY_FILE`, `SOPS_AGE_KEY`, `SOPS_AGE_KEY_CMD`, the default
   `keys.txt`, `age_key_file` and `age_key_cmd` in the provider URI, and an
   `age_key` credential of a provider alias. It keeps a multiline identity byte
   for byte, keeps profiles apart and injects through `run`. It refuses no
   identity and an unrelated one. A key file in the URI replaces
   `SOPS_AGE_KEY_FILE` from the environment, and an alias credential replaces
-  `SOPS_AGE_KEY`.
+  `SOPS_AGE_KEY`. After its last call, SecretSpec's audit log holds a new
+  record of each write per profile, of the reads through the sops provider,
+  the refusals, the fallback to `env` and the final `run`, and no value of any
+  profile or identity is in the clear in the three files or the audit log. A
+  search that cannot read a file fails the check rather than passing as a
+  clean result.
 - Two behaviours a consumer must allow for, which the check records so that a
   change shows: sops tries every identity source it finds, so a key file in
   the URI does not stop `SOPS_AGE_KEY` or the default `keys.txt` from
-  decrypting; and a secret whose `providers` list names `env` after a `sops`
+  decrypting (the check reads with an unrelated URI key and each of those,
+  then is refused once the `keys.txt` is gone); and a secret whose `providers` list names `env` after a `sops`
   provider takes the `env` value when sops fails, with only a warning. A
   caller that must read with one identity alone clears the other sources, and
   a secret that must fail without its key names no fallback.
