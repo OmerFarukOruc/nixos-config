@@ -113,7 +113,7 @@ host_job() {
 
 other_job() {
   step "flake checks" nix build "${NIX_OPTS[@]}" --no-link --no-write-lock-file \
-    .#checks.x86_64-linux.{scheme-catalogue,theme-contrast,patches} &&
+    .#checks.x86_64-linux.{scheme-catalogue,secrets-toolchain,theme-contrast,patches} &&
     step "box browser feature" box_browser &&
     step "server record" server_record &&
     step "VM tests" vm_tests &&

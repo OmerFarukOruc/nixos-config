@@ -78,7 +78,14 @@ overlay edits it after the build (GE-Proton's `proton` script), so a move
 after which an edit no longer applies stays out. `prepare-update.sh inputs`
 builds the same check before the gate does, so when a patch no longer applies,
 only the input that holds the patched source stays where it is
-([Update by hand](#update-by-hand), step 2). Any other move that evaluates but fails to build
+([Update by hand](#update-by-hand), step 2). The gate also builds the
+`secrets-toolchain` check ([Check before you deploy](deploy.md#check-before-you-deploy)),
+which `prepare-update.sh` does not run and holds nothing back for. A nixpkgs
+move that fails it, such as one that brings an `age` older than 1.4.0 or a
+`sops` or `secretspec` that no longer reads hybrid keys, fails the gate, so the
+whole inputs move stays out of `main` and the run opens or comments on
+`update: a move stays out of main`. Pin the tool or fix the check by hand
+before inputs move again. Any other move that evaluates but fails to build
 reaches the hosts, which keep their system, try it once more at the next
 hourly run, then show "Update failed" and open a GitHub issue
 ([Failures and notifications](workstations.md#failures-and-notifications)).

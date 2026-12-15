@@ -198,7 +198,12 @@ job per host (check 4) and one job that runs checks 5 to 9 in order.
    source. The `patches` check fails when an overlay in `overlays/` patches
    a package it does not list, so
    a nixpkgs move after which a patch no longer applies fails without a build
-   of the whole system.
+   of the whole system. The `secrets-toolchain` check (`ci/secrets-toolchain.nix`)
+   runs `secrets-toolchain-interop` on the dev shell's `age`, `sops` and
+   `secretspec` with `ci/server-boot/secrets.yaml` as a fixture, so a
+   nixpkgs move after which `age-keygen` no longer makes hybrid keys, or sops
+   or secretspec no longer works with them, fails here
+   ([Secrets toolchain](../secrets-toolchain/README.md)).
 6. `box browser feature`: evaluates the box browser of devbox, nixos-rog and
    nixos-desktop (`ci/box-browser.nix`), to check its units, the display's
    command line and where each keeps its passwords

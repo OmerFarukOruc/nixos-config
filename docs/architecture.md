@@ -731,6 +731,12 @@ links `~/.ssh/config` to the decrypted file, because its host names, addresses
 and users are private.
 [Secrets](nixos-rog.md#secrets) says how to edit a file.
 
+The dev shell's `age`, `age-keygen`, `sops` and `secretspec` come from
+`secrets-toolchain/`, which other repositories import too. Its check proves
+that `age-keygen` makes hybrid post-quantum keys by default and that sops and
+secretspec work with them; `ci/checks.sh` runs it as the flake check
+`secrets-toolchain` ([Secrets toolchain](../secrets-toolchain/README.md)).
+
 ## Home Manager
 
 `nixosModules/home-manager.nix` integrates Home Manager and loads

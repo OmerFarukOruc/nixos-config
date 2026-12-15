@@ -218,6 +218,7 @@
           inherit (inventory) nixosConfigurations;
         }
         // import ./ci/scheme-catalogue.nix { inherit inputs; }
+        // import ./ci/secrets-toolchain.nix { inherit inputs; }
         // import ./ci/theme-contrast.nix {
           inherit inputs;
           host = inventory.nixosConfigurations.nixos-rog;
