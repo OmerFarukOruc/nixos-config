@@ -14,15 +14,27 @@ shopt -s inherit_errexit
 work=$PWD/work
 export HOME=$work/home XDG_RUNTIME_DIR=$work/run
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$work/keys"
-for name in "${!SOPS_@}" "${!AGE_@}"; do
+for name in "${!SOPS_@}" "${!AGE_@}" "${!SECRETSPEC_@}" "${!GIT_@}"; do
   unset "$name"
 done
+# No git config but the one each command passes.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 umask 077
 
 fail() {
   echo "hybrid-secrets: $*" >&2
   exit 1
 }
+
+# Each tool must be the one under test: age and sops from the toolchain,
+# sops-install-secrets from the hosts' sops.package.
+for tool in age age-keygen age-inspect sops; do
+  path=$(command -v "$tool") || fail "$tool is not on PATH"
+  [[ $(readlink -f -- "$path") == "$(readlink -f -- "${TOOLCHAIN:?}/bin/$tool")" ]] || fail "$tool resolves to $path, not to the toolchain's"
+done
+path=$(command -v sops-install-secrets) || fail "sops-install-secrets is not on PATH"
+[[ $(readlink -f -- "$path") == "$(readlink -f -- "${INSTALLER:?}/bin/sops-install-secrets")" ]] ||
+  fail "sops-install-secrets resolves to $path, not to the hosts' one"
 
 age-keygen -o "$work/keys/hybrid" 2>/dev/null
 age-keygen -o "$work/keys/stranger" 2>/dev/null
@@ -114,8 +126,33 @@ refuses() {
   holds "$3" "the $2 key was refused on $1.yaml"
 }
 
+# stanzas FILE: the age-inspect stanza type and post-quantum flag of each
+# copy of the data key in FILE.yaml, one per line, sorted.
+stanzas() {
+  local count i lines=() out
+  count=$(yq -p yaml '.sops.age | length' "$work/$1.yaml") || fail "cannot read the recipients of $1.yaml"
+  [[ $count =~ ^[1-9][0-9]*$ ]] || fail "$1.yaml has no age recipient"
+  for ((i = 0; i < count; i++)); do
+    yq -p yaml ".sops.age[$i].enc" "$work/$1.yaml" >"$work/stanza.age" || fail "cannot read stanza $i of $1.yaml"
+    out=$(age-inspect --json "$work/stanza.age" | jq -er '"\(.stanza_types | join(",")) \(.postquantum)"') ||
+      fail "age-inspect cannot read stanza $i of $1.yaml"
+    lines+=("$out")
+  done
+  printf '%s\n' "${lines[@]}" | LC_ALL=C sort
+}
+
+# fixture NAME EXPECTED: the data key of NAME.yaml is wrapped in exactly the
+# stanzas EXPECTED lists, so an installer that reads it reads that kind.
+fixture() {
+  local got
+  got=$(stanzas "$1")
+  [[ $got == "$2" ]] || fail "$1.yaml wraps its data key as \"$got\", not as \"$2\""
+}
+
 encrypt mixed mixed-value "$ssh" "$hybrid"
 encrypt final final-value "$hybrid"
+fixture mixed $'X25519 no\nmlkem768x25519 yes'
+fixture final 'mlkem768x25519 yes'
 installs mixed ssh mixed-value
 installs mixed hybrid mixed-value
 refuses mixed stranger mixed-value
@@ -126,6 +163,7 @@ refuses final classic final-value
 # sops rotate --rm-age is how a host key leaves a shared file.
 cp "$work/mixed.yaml" "$work/rotated.yaml"
 SOPS_AGE_KEY_FILE=$work/keys/hybrid sops rotate -i --rm-age "$ssh" "$work/rotated.yaml"
+fixture rotated 'mlkem768x25519 yes'
 installs rotated hybrid mixed-value
 refuses rotated ssh mixed-value
 echo "hybrid-secrets: sops-install-secrets installs hybrid and SSH plus hybrid files and keeps the installed generation when a key is refused"
@@ -216,13 +254,16 @@ passed() {
 
 mkdir -p "$repo/notes"
 printf '%s\n' "$id_hybrid" >"$repo/notes/backup.txt"
-refused age-hybrid-secret-key "a hybrid identity in a renamed file"
+refused age-hybrid-secret-key "a hybrid identity in a file whose name hides it"
 
 cp "$work/keys/hybrid" "$repo/keys.txt"
 refused age-hybrid-secret-key "the whole output of age-keygen"
 
 printf 'service:\n  identity: %s\n  key: |\n    # created: 2026-01-01\n    %s\n' "$id_hybrid" "$id_stranger" >"$repo/config.yaml"
 refused age-hybrid-secret-key "hybrid identities as YAML values"
+both=$(jq '[.[] | select(.RuleID == "age-hybrid-secret-key" and .File == "config.yaml")] | length' "$report") ||
+  fail "cannot read the report of the YAML values"
+[[ $both == 2 ]] || fail "age-hybrid-secret-key flags $both of the 2 identities in config.yaml"
 
 mkdir -p "$repo/notes"
 for i in $(seq 1 16); do

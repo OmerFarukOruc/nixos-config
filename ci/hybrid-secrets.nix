@@ -17,7 +17,10 @@ in
           pkgs.jq
           pkgs.openssh
           pkgs.ssh-to-age
+          pkgs.yq-go
         ];
+        TOOLCHAIN = toolchain.package;
+        INSTALLER = host.config.sops.package;
         GITLEAKS_CONFIG_FILE = ../.gitleaks.toml;
         PRIVATE_SCAN = ./private-scan.sh;
       }
