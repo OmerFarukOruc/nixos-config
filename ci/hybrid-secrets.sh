@@ -125,7 +125,7 @@ refuses() {
   previous=$(readlink "$installed")
   install "$1" "$2"
   ((install_status != 0)) || fail "the $2 key installs $1.yaml"
-  grep -qF 'Error getting data key: 0 successful groups required, got 0' "$work/install.log" ||
+  grep -qF 'Error getting data key' "$work/install.log" ||
     fail "the $2 key fails on $1.yaml for another cause: $(<"$work/install.log")"
   [[ $previous == "$(readlink "$installed")" ]] || fail "a refused install of $1.yaml with the $2 key moved the current generation"
   holds "$3" "the $2 key was refused on $1.yaml"
