@@ -210,7 +210,8 @@ job per host (check 4) and one job that runs checks 5 to 9 in order.
    (`ci/hybrid-secrets.sh`) runs the `sops-install-secrets` that the hosts
    activate with on throwaway hybrid keys in user mode, and runs
    `ci/private-scan.sh` with `.gitleaks.toml` on throwaway commits (the scan
-   only the local pre-push hook runs; the workflows skip it), so a
+   `ci/gate.sh` runs locally in the pre-push hook and `devenv test`; the
+   workflows skip it), so a
    `sops-nix` move whose installer no longer reads hybrid keys, or a gitleaks
    move that stops catching a hybrid identity, fails here.
 6. `box browser feature`: evaluates the box browser of devbox, nixos-rog and

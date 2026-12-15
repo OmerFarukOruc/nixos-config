@@ -430,11 +430,12 @@ reads "age_key_file in the provider URI" bare secretspec get --provider "sops://
 reads "age_key_cmd in the provider URI" bare secretspec get --provider "sops://secrets/{project}/{profile}.yaml?age_key_cmd=cat%20$key_file" TOKEN
 leak=$(grep '^AGE-SECRET-KEY-PQ-1' ../hybrid.key)
 unrelated_leak=$(grep '^AGE-SECRET-KEY-PQ-1' ../unrelated.key)
-# credentials.env holds the working key alone. decoy.env holds an unrelated
-# age_key beside the working key under another name, so an alias that reads
-# any value but age_key would pass where it must be refused.
-printf 'age_key=%s\n' "$leak" >credentials.env
-printf 'age_key=%s\ndecoy=%s\n' "$unrelated_leak" "$leak" >decoy.env
+# Both dotenv files hold a decoy line first and age_key second, with the
+# values swapped: credentials.env has the working key as age_key, decoy.env as
+# decoy. An alias that took the first value, or any value but age_key, would
+# read decoy.env and be refused on credentials.env.
+printf 'decoy=%s\nage_key=%s\n' "$unrelated_leak" "$leak" >credentials.env
+printf 'decoy=%s\nage_key=%s\n' "$leak" "$unrelated_leak" >decoy.env
 cat >>secretspec.toml <<'EOF'
 
 [providers.vault]
@@ -444,10 +445,6 @@ credentials = { age_key = "dotenv://credentials.env" }
 [providers.decoyvault]
 uri = "sops://secrets/{project}/{profile}.yaml"
 credentials = { age_key = "dotenv://decoy.env" }
-
-[providers.wrongvault]
-uri = "sops://secrets/{project}/{profile}.yaml"
-credentials = { age_key = { provider = "dotenv://decoy.env", ref = { item = "age_key" } } }
 EOF
 reads "an age_key credential of a provider alias" bare secretspec get --provider vault TOKEN
 bare SOPS_AGE_KEY_FILE="$key_file" secretspec get --provider repo IDENTITY >get.key || die "secretspec does not read IDENTITY through the sops provider"
@@ -465,7 +462,7 @@ refused 'Failed to get the data key' bare SOPS_AGE_KEY_FILE="$key_file" secretsp
   die "age_key_file in the URI does not replace SOPS_AGE_KEY_FILE from the environment: $(tail -n 3 refused.err)"
 refused 'Failed to get the data key' bare secretspec get --provider decoyvault TOKEN ||
   die "an alias credential reads with a value other than age_key of its dotenv file: $(tail -n 3 refused.err)"
-refused 'Failed to get the data key' bare SOPS_AGE_KEY="$hybrid_identity" secretspec get --provider wrongvault TOKEN ||
+refused 'Failed to get the data key' bare SOPS_AGE_KEY="$hybrid_identity" secretspec get --provider decoyvault TOKEN ||
   die "an age_key credential does not replace SOPS_AGE_KEY from the environment: $(tail -n 3 refused.err)"
 ok "the sops provider refuses no identity and an unrelated one, an alias credential reads age_key alone, and a URI key file or an alias credential replaces the same variable from the environment"
 
