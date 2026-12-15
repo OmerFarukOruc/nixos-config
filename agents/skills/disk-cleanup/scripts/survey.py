@@ -39,6 +39,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from agent_rows import agent_groups, describe_work_folders, transcript_rows
 from classify import (
     build_rows,
     date_tmp,
@@ -82,7 +83,7 @@ def main() -> int:
     with ThreadPoolExecutor(max_workers=8) as pool:
         side = [pool.submit(side_rows, label, f) for label, f in (
             ("Docker", dock.source), ("Podman", pod.source), ("Nix store", nix_rows),
-            ("Nix roots", nix_root_rows),
+            ("Nix roots", nix_root_rows), ("Transcripts", transcript_rows),
             ("Boot", boot_rows), ("Brave", brave_rows))]
         header = pool.submit(pool_line, dock.root, pod.root)
         others = [f"/home/{u}" for u in os.listdir("/home") if f"/home/{u}" != HOME]
@@ -96,11 +97,12 @@ def main() -> int:
         rows = build_rows(sizes, stale_files) | {r.path: r for r in root_rows}
         note_sqlite(sizes, rows)
         split_trash(rows, sizes)
+        describe_work_folders(rows)
         leaves = leave_paths(rows.values(), root, pod_root)
         stale, empties = areas.result()
         orphans = worktree_rows(rows)
         taken = [p for g in orphans for p in g.members]
-        groups = junk_rows(rows, stale, list(empties), found, leaves, taken) + trash_rows() + orphans
+        groups = junk_rows(rows, stale, list(empties), found, leaves, taken) + trash_rows() + orphans + agent_groups()
         cands = [r for r in rows.values() if r.kind == "delete"]
         tmp = [r for r in rows.values()
                if r.kind == "look" and os.path.dirname(r.path) in TMP_DIRS]

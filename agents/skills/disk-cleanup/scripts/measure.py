@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 from config import (
     AREAS,
+    BACKUP_DIR,
     CLAUDE_TMP,
     DELETE,
     DELETE_BY_COMMAND,
@@ -323,6 +324,8 @@ def name_walk(prune: set[str]) -> tuple[dict[str, dict[str, int]], dict[str, str
                 if e.name == "__pycache__":
                     if (b := _pycache(e.path)) is not None:
                         found["group:pycache"][e.path] = b
+                elif BACKUP_DIR.fullmatch(e.name) and now - st.st_ctime >= JUNK["group:backups"].window:
+                    found["group:backups"][e.path] = walk_tree(e.path).alloc
                 elif e.name != "node_modules" and depth < NAME_SEARCH_DEPTH:
                     stack.append((e.path, depth + 1))
                 continue

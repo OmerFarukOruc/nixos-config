@@ -1,6 +1,6 @@
 ---
 name: disk-cleanup
-description: "Proposes what to delete, what to look at, and what to leave on this host, each with a measured size: caches, finished agent scratch folders in /tmp/agents and /tmp, leftover worktree folders, unused container images and build cache, and Nix store roots. Deletes what Omer names and investigates a look row he asks about."
+description: "Proposes what to delete, what to look at, and what to leave on this host, each with a measured size: caches, finished agent scratch folders in /tmp/agents and /tmp, leftover worktree folders, empty session folders, old tool versions and logs, agent work folders and copied logins, unused container images and build cache, stopped work containers, transcript stores by age, and Nix store roots. Deletes what Omer names and investigates a look row he asks about."
 disable-model-invocation: true
 ---
 
@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Build a disk-reclaim **proposal** for this host: three lists (delete, look, and leave), then one question. Deleting waits for a later message that names what to delete.
 
-`scripts/survey.py` is the command; each module beside it opens with a docstring that says what it owns. `scripts/tables.json`, merged with this host's overlay `${XDG_STATE_HOME:-~/.local/state}/disk-cleanup/tables.<hostname>.json`, and `own_class` in `classify.py` are the class list, so a class change is an edit there. A person edits `tables.json`, which every host shares; only `learn.py` writes the overlay, and the overlay stays on its host. [references/choices.md](references/choices.md) holds the measurements and choices behind each window and path set. `remove.py` owns the delete checks, in the order its docstring lists, and `holders.py` owns the process check both scripts use.
+`scripts/survey.py` is the command; each module beside it opens with a docstring that says what it owns. `scripts/tables.json`, merged with this host's overlay `${XDG_STATE_HOME:-~/.local/state}/disk-cleanup/tables.<hostname>.json`, and `own_class` in `classify.py` are the class list, so a class change is an edit there. A person edits `tables.json`, which every host shares; only `learn.py` writes the overlay, and the overlay stays on its host. `agent_rows.py` owns the classes agents leave outside `/tmp`, and `tables.json` lists their paths: `old_versions`, `old_logs`, `leftovers`, `transcripts`, `work_containers`, and `snapshot_images`. [references/choices.md](references/choices.md) holds the measurements and choices behind each window and path set. `remove.py` owns the delete checks, in the order its docstring lists, and `holders.py` owns the process check both scripts use.
 
 ## 1. Survey
 
@@ -53,7 +53,7 @@ python3 ~/.claude/skills/disk-cleanup/scripts/remove.py --all
 python3 ~/.claude/skills/disk-cleanup/scripts/remove.py PATH...
 ```
 
-A PATH is a row's path, a group such as `group:stale-cache`, or one entry from a group's full list, such as a path, a Docker or Podman image reference, a volume name, or a container name. A Docker look row, such as a local build, an untagged image a live session named, or a young volume, and a Podman look row, such as a young image or a named volume, goes only by hand after Omer checks its evidence. A look row whose reason includes "Trash when named" goes to the Trash, and a later survey's `~/.local/share/Trash` row frees its space. A stale `/tmp` folder goes to the Trash too, and a survey 7 days later offers it as `group:tmp-trash`.
+A PATH is a row's path, a group such as `group:stale-cache`, or one entry from a group's full list, such as a path, a Docker or Podman image reference, a volume name, or a container name. A Docker look row, such as a local build, a snapshot image, a stopped work container, an untagged image a live session named, or a young volume, and a Podman look row, such as a young image or a named volume, goes only by hand after Omer checks its evidence. So does a file in `group:login-copies`, and the capture output of an agent work folder, which goes by a file list as [references/look-rows.md](references/look-rows.md) describes. A look row whose reason includes "Trash when named" goes to the Trash, and a later survey's `~/.local/share/Trash` row frees its space. A stale `/tmp` folder goes to the Trash too, and a survey 7 days later offers it as `group:tmp-trash`.
 
 The script takes its rows from the latest survey, so when this session has not run the survey, run step 1 first. `--dry-run` runs the checks and removes nothing. Exit 1 means a check or the removal kept a path; the table names the cause, and the path stays.
 

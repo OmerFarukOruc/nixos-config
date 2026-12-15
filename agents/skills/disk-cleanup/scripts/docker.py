@@ -13,7 +13,7 @@ from collections.abc import Callable
 from typing import NamedTuple
 
 from activity import session_mentions
-from config import FLOOR, RECENT, SCAN
+from config import FLOOR, RECENT, SCAN, SNAPSHOT_IMAGES, WORK_CONTAINERS
 from holders import inside
 from layers import LayerIndex, group_rows, shares
 from measure import du_size
@@ -199,6 +199,7 @@ def image_rows(root: str) -> list[Row]:
             builds.append((ref, i))
     named = session_mentions([*untagged, *(ref for ref, _ in builds)])
     old = {ref: i["Id"] for ref, i in untagged.items() if ref not in named}
+    newer = newer_snapshots(builds)
     try:
         index = layer_index(root, images)
         unused = [*pulled.values(), *(i["Id"] for i in untagged.values()), *(i["Id"] for _, i in builds)]
@@ -214,7 +215,8 @@ def image_rows(root: str) -> list[Row]:
                  f"untagged image made {day(i['Created'])}; no container uses it; {named[ref]}",
                  alloc=look_parts[i["Id"]])
              for ref, i in untagged.items() if ref in named]
-    rows += [Row(f"Docker image `{ref}`", "look", build_evidence(ref, i, named.get(ref)), alloc=look_parts[i["Id"]])
+    rows += [Row(f"Docker image `{ref}`", "look", build_evidence(ref, i, named.get(ref), newer.get(ref)),
+                 alloc=look_parts[i["Id"]])
              for ref, i in builds]
     return rows
 
@@ -237,11 +239,35 @@ def created(volume: dict) -> float:
     return datetime.datetime.fromisoformat(volume["CreatedAt"]).timestamp()
 
 
-def build_evidence(ref: str, image: dict, named: str | None) -> str:
-    """What decides whether a local build can go, for Omer to check by hand."""
+def snapshot_project(ref: str) -> str | None:
+    """The project a snapshot image belongs to, from a name such as `snap-<project>-<hash>:latest`, else None."""
+    name = ref.partition(":")[0].partition("@")[0]
+    if not name.startswith(tuple(SNAPSHOT_IMAGES)) or "-" not in name.partition("-")[2]:
+        return None
+    return name.partition("-")[2].rpartition("-")[0]
+
+
+def newer_snapshots(builds: list[tuple[str, dict]]) -> dict[str, int]:
+    """For each snapshot image, how many snapshots of the same project were made after it."""
+    made = {ref: (snapshot_project(ref), i["Created"]) for ref, i in builds if snapshot_project(ref)}
+    return {ref: sum(1 for p, t in made.values() if p == project and t > at) for ref, (project, at) in made.items()}
+
+
+def build_evidence(ref: str, image: dict, named: str | None, newer: int | None = None) -> str:
+    """What decides whether a local build can go, for Omer to check by hand.
+
+    A work container starts from its project's newest snapshot image and
+    from the base image when none is left, so an older snapshot serves only a
+    container that still exists, and `docker rmi` refuses an image a container uses.
+    """
     labels = image.get("Labels") or {}
     tag = ref.rpartition(":")[2] if "@" not in ref else ""
-    if project := labels.get("com.docker.compose.project"):
+    if newer is not None:
+        kind = next(v for k, v in SNAPSHOT_IMAGES.items() if ref.startswith(k))
+        source = (f"{kind}; {newer} newer snapshot{'s' * (newer != 1)} of its project exist{'s' * (newer == 1)}, "
+                  "so nothing new starts from it" if newer else
+                  f"{kind}, the newest of its project; without it the next one starts from the base image")
+    elif project := labels.get("com.docker.compose.project"):
         source = f"compose project `{project}` service `{labels.get('com.docker.compose.service')}` rebuilds it"
     elif re.fullmatch(r"[0-9a-f]{7,40}", tag):
         source = f"its tag is commit `{tag[:8]}`; it can go when that commit is on `origin`"
@@ -349,16 +375,31 @@ def container_rows() -> list[Row]:
 
 
 def stopped_container_rows() -> list[Row]:
-    """Containers that exited RECENT or longer ago, as one delete group.
+    """Containers that exited RECENT or longer ago, as one delete group, and work containers as a look group.
 
     `docker rm` takes the container's own layer, the files it wrote outside
-    its volumes; its volumes stay.
+    its volumes; its volumes stay. A work container (WORK_CONTAINERS, by name
+    prefix) keeps a repository checkout in that layer, so it never goes on
+    delete: on devbox on 15-12-2026, 6 of 35 exited Amp orbs held a dirty
+    tree, a stash, or up to 19 unpushed commits.
     """
-    exited = {c["Names"]: si_bytes(c["Size"]) for c in docker_df()["Containers"] or [] if c["State"] == "exited"}
-    if not exited:
-        return []
-    old = {n: exited[n] for n, done in finished(list(exited)).items() if n in exited and time.time() - done >= RECENT}
-    return container_group_rows("docker", old)
+    stopped = {c["Names"]: si_bytes(c["Size"]) for c in docker_df()["Containers"] or []
+               if c["State"] in ("exited", "paused", "created")}
+    work = {n: b for n, b in stopped.items() if n.startswith(tuple(WORK_CONTAINERS))}
+    exited = {c["Names"]: stopped[c["Names"]] for c in docker_df()["Containers"] or []
+              if c["State"] == "exited" and c["Names"] not in work}
+    rows = []
+    if exited:
+        old = {n: exited[n] for n, done in finished(list(exited)).items()
+               if n in exited and time.time() - done >= RECENT}
+        rows += container_group_rows("docker", old)
+    if work:
+        kinds = " or ".join(sorted({v for k, v in WORK_CONTAINERS.items() if any(n.startswith(k) for n in work)}))
+        rows.append(Row("group:docker-work-containers", "look",
+                        f"stopped containers that each hold a checkout ({kinds}), which can carry uncommitted or "
+                        "unpushed work; check the git state inside each, then `docker rm` by hand",
+                        how="docker-container", members=work, alloc=sum(work.values())))
+    return rows
 
 
 def finished(names: list[str]) -> dict[str, float]:

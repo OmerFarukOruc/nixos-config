@@ -3,8 +3,11 @@
 references/choices.md holds the reason for each window and path set.
 """
 
+import functools
 import os
 import re
+import shlex
+import subprocess
 import tempfile
 from typing import NamedTuple
 
@@ -17,7 +20,11 @@ SCAN = [HOME, "/tmp", "/var/tmp"]
 CLAUDE_TMP = f"/tmp/claude-{os.getuid()}"
 AGENTS_TMP = "/tmp/agents"
 TMP_DIRS = ("/tmp", "/var/tmp", CLAUDE_TMP, AGENTS_TMP)
-GROUP_DIRS = {HOME, *TMP_DIRS} | {
+HANDOFFS = f"{HOME}/handoffs"
+AGENT_RUNS = f"{HOME}/agent-runs"
+AGENT_REPORTS = f"{HOME}/agent-reports"
+WORK_FOLDERS = (HANDOFFS, AGENT_RUNS, AGENT_REPORTS)
+GROUP_DIRS = {HOME, *TMP_DIRS, *WORK_FOLDERS} | {
     f"{HOME}/{d}"
     for d in (".cache", ".config", ".local", ".local/share", ".local/state",
               "Desktop", "Desktop/workspace", "Documents")
@@ -36,6 +43,10 @@ class BuildOutput(NamedTuple):
 BUILD_OUTPUT = {
     "node_modules": BuildOutput("package.json", "the project's install command, such as `pnpm install`", RECENT),
     "target": BuildOutput("Cargo.toml", "the next `cargo build`", 0),
+    ".next": BuildOutput("package.json", "the next `next build` or `next dev`", RECENT),
+    "test-results": BuildOutput("package.json", "the next Playwright run", RECENT),
+    "playwright-report": BuildOutput("package.json", "the next Playwright run", RECENT),
+    ".venv": BuildOutput("pyproject.toml", "the project's install command, such as `uv sync`", RECENT),
 }
 
 
@@ -44,13 +55,46 @@ class Area(NamedTuple):
     why: str
 
 
-# The tmpfiles ages are the `q` lines of tmp.conf in `systemd-tmpfiles --cat-config`.
+@functools.cache
+def tmpfiles_rules() -> dict[str, str]:
+    """Each path's age in `systemd-tmpfiles --cat-config`; the first line for a path wins, as in tmpfiles."""
+    try:
+        out = subprocess.run(["systemd-tmpfiles", "--cat-config"], capture_output=True, text=True, timeout=30,
+                             check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    rules: dict[str, str] = {}
+    for line in out.splitlines():
+        try:
+            fields = shlex.split(line, comments=True)
+        except ValueError:
+            continue
+        if len(fields) >= 6 and fields[0].rstrip("!+-=~^") in ("q", "Q", "d", "D", "v", "e") and fields[5] != "-":
+            rules.setdefault(fields[1], fields[5])
+    return rules
+
+
+def tmpfiles_why(path: str) -> str:
+    """When tmpfiles deletes an entry of path, from the rule for path or the nearest folder above it.
+
+    An age such as `mM:7d` counts the modification time alone, so reading a file does not keep it.
+    """
+    rules = tmpfiles_rules()
+    while path not in rules and path != "/":
+        path = os.path.dirname(path)
+    if path not in rules:
+        return "tmpfiles deletes it when its age rule says"
+    by, _, age = rules[path].rpartition(":")
+    age = re.sub(r"(\d+)d$", r"\1 days", age)
+    return f"tmpfiles deletes it {age} after its last {'write' if by and set(by) <= set('mM') else 'use'}"
+
+
 AREAS = {
     f"{HOME}/.cache": Area(STALE, "an app rebuilds its cache"),
-    "/tmp": Area(RECENT, "tmpfiles deletes it after 10 days"),
-    "/var/tmp": Area(RECENT, "tmpfiles deletes it after 30 days"),
-    CLAUDE_TMP: Area(RECENT, "tmpfiles deletes it after 10 days"),
-    AGENTS_TMP: Area(RECENT, "tmpfiles deletes it after 10 days"),
+    "/tmp": Area(RECENT, tmpfiles_why("/tmp")),
+    "/var/tmp": Area(RECENT, tmpfiles_why("/var/tmp")),
+    CLAUDE_TMP: Area(RECENT, tmpfiles_why(CLAUDE_TMP)),
+    AGENTS_TMP: Area(RECENT, tmpfiles_why(AGENTS_TMP)),
 }
 TRASH_SUFFIX = "Trash when named"
 TRASH_DIR = f"{HOME}/.local/share/Trash"
@@ -78,6 +122,17 @@ JUNK = {
     "group:orphan-worktrees": Junk("delete", RECENT, "worktree-rm",
                                    "worktree folders no `git worktree list` names that hold only tool caches; "
                                    "`wt switch --create` makes the folder again"),
+    "group:agent-empty-dirs": Junk("delete", RECENT, "rmdir",
+                                   "empty folders of ended Claude Code sessions and empty worktree parents; "
+                                   "the tool makes each again when it needs it"),
+    "group:old-versions": Junk("delete", RECENT, "rm",
+                               "tool versions older than the newest 2 that no process runs"),
+    "group:old-logs": Junk("delete", 7 * 86400, "rm", "log files unchanged 7+ days; they do not come back"),
+    "group:agent-leftovers": Junk("delete", 7 * 86400, "rm",
+                                  "installer copies and temp files of ended processes, unchanged 7+ days"),
+    "group:login-copies": Junk("look", 0, "rm",
+                               "copies of a tool's login file in an agent's run folder; each stays valid as long as "
+                               "the login does; delete it by hand once no run reads it"),
     "group:swap": Junk("look", 0, "trash", f"editor swap files; one can hold unsaved text; {TRASH_SUFFIX}"),
     "group:backups": Junk("look", 0, "trash", f"`*~` and `*.bak` backups; {TRASH_SUFFIX}"),
 }
@@ -86,12 +141,12 @@ GROUP_BY_NAME = {
     re.compile(r"\..+\.sw[nop]|#.+#"): "group:swap",
     re.compile(r".+~|.+\.bak"): "group:backups",
 }
+# A tool's data folder copied aside before an upgrade, such as `opencode.bak-20261028`.
+BACKUP_DIR = re.compile(r".+\.bak(?:[-.]\d{6,}.*)?")
 NAME_SEARCH_DEPTH = 12
 UNFINISHED_DEPTH = 3
 BACKUP_HOME = re.compile(re.escape(f"{HOME}/backups/") + r"(?:[^/]+/)*?home/(.+)")
 USER_DIRS = [f"{HOME}/Downloads", f"{HOME}/Documents", f"{HOME}/Desktop"]
-HANDOFFS = f"{HOME}/handoffs"
-AGENT_RUNS = f"{HOME}/agent-runs"
 PLAN_NAME = re.compile(r"(?i).*(tasks|plan|brief|handoff|queue|work-order).*\.md")
 DOC_MAX = 2 * 2**20
 WORKSPACE = f"{HOME}/Desktop/workspace"
@@ -108,3 +163,12 @@ GIT_DIR = {"HEAD", "objects", "refs"}
 TABLES = load_tables()
 DELETE, DELETE_BY_COMMAND, LEAVE = TABLES["delete"], TABLES["delete_by_command"], TABLES["leave"]
 BACKUP_DELETE, BACKUP_TRASH = TABLES["backup_delete"], TABLES["backup_trash"]
+OLD_VERSIONS, OLD_LOGS, LEFTOVERS = TABLES["old_versions"], TABLES["old_logs"], TABLES["leftovers"]
+TRANSCRIPTS = TABLES["transcripts"]
+WORK_CONTAINERS, SNAPSHOT_IMAGES = TABLES["work_containers"], TABLES["snapshot_images"]
+KEEP_VERSIONS = 2
+SESSION_DIRS = ("session-env", "tasks")
+LOGIN_FILES = {"auth.json", ".credentials.json"}
+LOGIN_DEPTH = 5
+CAPTURE = {".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".pdf", ".zip", ".trace", ".network", ".har",
+           ".webm", ".mp4"}

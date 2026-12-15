@@ -72,6 +72,30 @@
     ".local/share/docker": "rootless Docker images, build cache, and volumes; a pull or build brings the images back, volume data does not come back",
     ".local/share/containers": "Podman images and volumes; a pull brings the images back, volume data does not come back"
   },
+  "old_versions": {
+    "~/.impeccable/bin": "Impeccable downloads an engine again on connect"
+  },
+  "old_logs": {
+    "~/.config/.wrangler/logs": "Wrangler's run logs; they do not come back"
+  },
+  "leftovers": {
+    "~/.amp.installer-*": "Amp's installer downloads it again",
+    "~/.claude.json.tmp.*": "a temp file of a Claude Code process that ended",
+    "~/.claude*/.claude.json.tmp.*": "a temp file of a Claude Code process that ended"
+  },
+  "transcripts": {
+    "~/.claude/projects": "Claude Code",
+    "~/.codex/sessions": "Codex",
+    "~/.codex/archived_sessions": "Codex archive",
+    "~/.gemini/antigravity-cli/conversations": "Antigravity",
+    "~/.gemini/antigravity-cli/brain": "Antigravity brain"
+  },
+  "work_containers": {
+    "amp-": "an Amp orb"
+  },
+  "snapshot_images": {
+    "snap-": "an Amp orb snapshot"
+  },
   "inode_metadata": {
     "btrfs": 704
   }
