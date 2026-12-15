@@ -541,7 +541,9 @@ publish_accepted() {
     write_record accepted "system=$system" "capabilities=$caps" "source=$source" \
       "revision=$rev" "time=$(date +%s)" &&
     drop_record pending &&
-    rm -f "$roots/upgrade-pending" "$state/pending-boot" "$state/postponed-nights"
+    rm -f "$roots/upgrade-pending" "$state/pending-boot" "$state/postponed-nights" || return 1
+  note_lag || echo "upgrade: could not record the lag behind the newest validated main" >&2 || true
+  return 0
 }
 
 publish_pending() {
@@ -645,6 +647,10 @@ reboot_into_fallback() {
 accept() {
   local booted candidate target caps detail result source
   lock
+  # The timer runs this every 15 minutes, so the lag also notices a running
+  # system that changed without an acceptance, such as an older generation
+  # booted by hand.
+  note_lag || echo "boot check: could not record the lag behind the newest validated main" >&2 || true
   # The record of a mark that an earlier boot never finished has nothing left
   # to mark once this boot no longer counts; while it counts, the record stays
   # until mark_checked replaces it.
@@ -1079,6 +1085,29 @@ recover() {
   return 1
 }
 
+# Records in newest since when this host has lacked the output of the newest
+# validated main (behind_since), for upgrade_lag: 0 while that output is both
+# the accepted and the running system, so a trial or a staged boot of it still
+# counts as behind. An evaluation passes the output, its revision and its time;
+# any other caller keeps those and updates behind_since after the accepted or
+# running system changed. A new output keeps the time the host fell behind.
+note_lag() {
+  local target=${1:-} rev=${2:-} evaluated=${3:-} since
+  if [[ -z $target ]]; then
+    [[ -e $state/newest ]] || return 0
+    target=$(get newest target) && rev=$(get newest revision) && evaluated=$(get newest time) || return 1
+  fi
+  since=$(get newest behind_since)
+  if [[ $target == "$(get accepted system)" && /run/current-system -ef $target ]]; then
+    since=0
+  elif ! [[ $since =~ ^[1-9][0-9]*$ ]]; then
+    since=$(date +%s)
+  fi
+  [[ ! -e $state/newest || $evaluated != "$(get newest time)" || $target != "$(get newest target)" ||
+    $since != "$(get newest behind_since)" ]] || return 0
+  write_record newest "time=$evaluated" "revision=$rev" "target=$target" "behind_since=$since"
+}
+
 # A host whose records all agree with the running system, as the installer
 # before them left it, starts with that system accepted. Any doubt leaves the
 # record absent, and the next install takes the full path once.
@@ -1112,6 +1141,13 @@ install() {
   target=$(nix eval --raw --no-write-lock-file --apply builtins.toString "$ref")
   [[ $target == /nix/store/* ]]
   echo "$target" >"$state/target"
+  # Telemetry only: a run of a main without a validation, such as a manual
+  # upgrade, records nothing, and a lock that stays busy or fails skips the
+  # record and never stops the install.
+  if [[ -f $state/eligible && $(<"$state/eligible") == "$revision" ]]; then
+    (flock -w 10 9 && note_lag "$target" "$revision" "$(date +%s)") 9>"$state/lifecycle.lock" ||
+      echo "upgrade: could not record the output of the newest validated main" >&2 || true
+  fi
   if [[ ! -e $state/manual && -s $state/rejected ]] && read -r when rejected <"$state/rejected" &&
     [[ $target == "$rejected" ]] && (($(date +%s) - when < 21600)); then
     record deferred

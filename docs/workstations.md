@@ -200,18 +200,90 @@ an update changes its derivation.
 
 Run `scripts/upgrade-dashboard.sh` on a workstation for the latest recorded
 event, completed installs (including staged boots), rollbacks, skips, last
-successful duration in seconds, event age in minutes and pending reports.
+successful duration in seconds, event age in minutes, lag in minutes
+(`lag_seconds` below) and pending reports.
 It returns nonzero for unreadable hosts, holds ([A held
 host](recovery.md#a-held-host)), disabled timers, stale events
 or delivery delayed over 30 minutes. Three hours awaiting validation or
 four days awaiting reboot also raise an alert. The desktop user timer checks devbox
 every 15 minutes and notifies once after two consecutive failures. This
 depends on a working desktop session. An offline laptop can be expected.
-Hosts with telemetry enabled send seven numeric `nixos.upgrade.*` gauges to
-the existing local collector every five minutes. Check the timestamps of
-the last event and last healthy install, install duration, rollbacks, skips,
-queued reports and recovery hold. Zero indicates no recorded sample for a
-timestamp or duration. Delivery runs independently of activation.
+Hosts with telemetry enabled (`oruc.telemetry.enable`, only devbox) run
+`upgrade-metrics.timer` every five minutes. It sends nine integer gauges
+through the local collector to SigNoz, with the resource attribute
+`host.name` set to the host's name, such as `devbox`. Each run sends all
+nine, so a missing gauge means the export stopped: the host is down, the
+collector cannot deliver, or `upgrade-metrics.service` fails
+(`journalctl -u upgrade-metrics`). The service runs only once
+`/var/lib/nixos-upgrade/events` exists. Delivery runs independently of
+activation. A SigNoz threshold rule compares the latest value of a gauge, so
+the gauges an alert needs are ages, not timestamps. The suggested thresholds
+are first guesses for devbox, from the reasons below the table.
+
+| Gauge | Unit | Meaning | Suggested alert |
+| --- | --- | --- | --- |
+| `nixos.upgrade.lag_seconds` | seconds | How long this host has lacked the output of the newest validated `main` as its accepted and running system; 0 while it is both | above 259200 (72 hours) |
+| `nixos.upgrade.evaluation_age_seconds` | seconds | Time since the hourly install last evaluated a validated `main`; before its first such evaluation, time since the host's enrollment, the first export that found none (`/var/lib/nixos-upgrade/enrolled`, written once) | above 43200 (12 hours) |
+| `nixos.upgrade.recovery_hold` | 0 or 1 | 1 while anything holds both installers, as `upgrade_hold` in `scripts/lib/deploy-target.sh` decides ([A held host](recovery.md#a-held-host)), including a staged boot not checked yet and a boot not marked good yet; the `transaction` and `committing` marker of a running hourly install do not count, a running deploy's do | 1 for 30 minutes |
+| any of the nine, missing | | The export stopped | missing for 30 minutes |
+| `nixos.upgrade.last_event_timestamp` | Unix seconds | Time of the last line in `events` | none |
+| `nixos.upgrade.last_healthy_timestamp` | Unix seconds | Time of the last install that ended `healthy`, or of a staged system that passed its boot check (`accepted`); 0 when there is none | none |
+| `nixos.upgrade.last_install_seconds` | seconds | From `evaluation` to `healthy` or `awaiting-reboot` in the last run that reached either; 0 when there is none | none |
+| `nixos.upgrade.rollbacks` | count | Verified restores after a failed trial (`rolled-back`) in all of `events`; a boot check's fallback holds the host, so `recovery_hold` reports it | none |
+| `nixos.upgrade.skips` | count | Runs that skipped or deferred, in all of `events` | none |
+| `nixos.upgrade.queued_reports` | count | Install reports waiting in `outbox`, including set-aside `.rejected` files | none |
+
+`lag_seconds` compares outputs, not commits. Each run that evaluates a
+validated `main`, whose SHA `upgrade-condition.sh` wrote to `eligible`,
+records in `/var/lib/nixos-upgrade/newest`, before it builds, defers or
+stops: the system that `main` builds for this host (`target`), the
+evaluation time (`time`) and `behind_since`. `behind_since` is 0 while that
+output is both the accepted and the running system, so a trial or a staged
+boot of it still counts as behind. Otherwise it holds the time the host fell
+behind: a new output keeps it, so a stream of commits does not reset the lag,
+and a commit that leaves this host's output as it was adds none. Besides each
+evaluation, every acceptance (a switch, a deploy or the boot check of a staged
+system) updates `behind_since`, so the lag ends when the output is accepted
+and starts again when another system is. The boot check's timer updates it
+every 15 minutes as well, which catches a running system that changed without
+an acceptance, such as an older generation booted by hand. The gauge is the
+time now minus `behind_since`, and 0 whenever the output is both accepted and
+running. The record survives reboots, and a run that defers still writes it,
+so the lag goes on through devbox's deferrals while agents work and its wait
+for the night window. It starts at the first hourly evaluation after
+validation, up to about 70 minutes after the validation ends. The record is
+telemetry: when its lock stays busy for 10 seconds or fails, the run skips it
+and goes on. A manual `upgrade` of a `main` without a successful validation
+records nothing. Neither does a run that skips before its evaluation, such as
+one that waits for validation, a hold, a host that runs a test deploy, low
+memory or a `main` marked failed; `evaluation_age_seconds` rises instead.
+
+The thresholds come from these observations:
+
+- `lag_seconds`: devbox deferred every hourly run from 2026-12-13 21:07 to
+  2026-12-15 11:07 local time, about 38 hours, while agents worked, until a
+  deploy replaced its system (`/var/lib/nixos-upgrade/events`). A new
+  kernel staged at the end of such a stretch then waits for the next 03:00
+  to 07:00 window, up to about 16 hours more, and its boot check after that.
+  The two together come to about 54 hours on a healthy devbox, so 72 hours
+  stays quiet for them and reports a third day.
+- `evaluation_age_seconds`: a host that installs evaluates every hour, with
+  up to 10 minutes of random delay. The longest wait on a healthy host
+  follows a `main` whose second install fails: the run can take up to its
+  3-hour `TimeoutStartSec` after the evaluation, the host then skips that
+  `main` for six hours, and the next timer run starts up to 70 minutes later,
+  about 10 hours 10 minutes in all. 12 hours is above that. When `main` has
+  no successful validation for that long, every host stops evaluating, and the
+  dashboard's `validation` flag names that cause. Until its first
+  successful evaluation of a validated `main`, a host counts from its
+  enrollment, which no failed evaluation or skip moves, so a host that never
+  evaluates successfully reaches the threshold 12 hours after enrollment.
+- `recovery_hold`: a deploy keeps its `transaction` from its activation to
+  its boot entry install, and a staged boot holds until its boot check passes,
+  which waits up to 15 minutes for the network after boot. 30 minutes lets
+  either end first; how long a deploy's part takes is not measured.
+- A missing gauge: the export runs every five minutes, so 30 minutes is six
+  missed exports.
 
 `/var/lib/nixos-upgrade/events` records epoch seconds, revision, phase and
 systemd invocation ID. Follow a failure with

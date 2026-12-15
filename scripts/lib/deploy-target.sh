@@ -270,3 +270,39 @@ record_valid() {
     *) return 1 ;;
   esac
 }
+
+# Whether the installers hold, as upgrade_hold says, for an observer such as
+# upgrade-metrics: the transaction and committing marker of a running hourly
+# install are its own, so they hold nothing while it runs.
+observed_hold() {
+  local state=/var/lib/nixos-upgrade owner='' reason
+  if [[ $(systemctl show -P ActiveState nixos-upgrade) == activating ]]; then
+    owner=$(systemctl show -P InvocationID nixos-upgrade)
+  fi
+  reason=$(upgrade_hold "$owner") || return 1
+  if [[ -n $owner && $reason == *"/committing,"* && -e $state/transaction ]] &&
+    [[ $(awk '{ print $1; exit }' "$state/transaction") == "$owner" ]]; then
+    return 1
+  fi
+  printf '%s\n' "$reason"
+}
+
+# Seconds that this host has lacked the output of the newest validated main the
+# hourly install evaluated, at the time $1 with the running system $2, from the
+# newest record (note_lag), or 0. The output that is both the accepted and the
+# running system is no lag, whatever the record says.
+upgrade_lag() {
+  local state=/var/lib/nixos-upgrade since='' target='' accepted=''
+  if [[ -r $state/newest ]]; then
+    since=$(sed -n 's/^behind_since=//p' "$state/newest" | head -n 1)
+    target=$(sed -n 's/^target=//p' "$state/newest" | head -n 1)
+  fi
+  [[ ! -r $state/accepted ]] || accepted=$(sed -n 's/^system=//p' "$state/accepted" | head -n 1)
+  if [[ -n $target && $target == "$accepted" && $target == "$2" ]]; then
+    echo 0
+  elif [[ $since =~ ^[1-9][0-9]*$ ]] && (($1 > since)); then
+    echo $(($1 - since))
+  else
+    echo 0
+  fi
+}

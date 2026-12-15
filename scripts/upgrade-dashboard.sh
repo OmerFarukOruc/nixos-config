@@ -18,7 +18,7 @@ collect() {
   local -a command=(ssh -o BatchMode=yes -o ConnectTimeout=10 "$login" 'sudo -n bash -s')
   if [[ $(hostname) == "$host" ]]; then command=(sudo -n bash -s); fi
   {
-    declare -f record_valid
+    declare -f record_valid upgrade_hold observed_hold upgrade_lag
     cat <<'REMOTE'
 set -euo pipefail
 cd /var/lib/nixos-upgrade
@@ -28,16 +28,7 @@ now=$(date +%s)
 alert=false
 status=
 flag() { status="${status:+$status,}$1"; alert=true; }
-if [[ -e transaction || -e committing ]]; then
-  [[ $(systemctl show -P ActiveState nixos-upgrade) == activating ]] || flag hold
-fi
-# A boot check hold, or a record the lifecycle cannot read, stops every install.
-held=false
-[[ ! -e hold ]] || held=true
-for record in accepted pending; do
-  if [[ -e $record ]] && ! record_valid "$record"; then held=true; fi
-done
-if $held && [[ $status != *hold* ]]; then flag hold; fi
+if observed_hold >/dev/null; then flag hold; fi
 if [[ -e validation-wait ]] && ((now - $(stat -c %Y validation-wait) > 10800)); then flag validation; fi
 if [[ -e pending-boot ]] && ((now - $(stat -c %Y pending-boot) > 345600)); then flag reboot; fi
 if [[ -e failed ]]; then flag rejected; fi
@@ -65,13 +56,13 @@ else
   printf "%-12s %-19s %5s %6s %6s %7s %6s" - - - - - - -
   flag no-events
 fi
-printf ' %6s %s\n' "${#queue[@]}" "${status:-ok}"
+printf ' %6sm %6s %s\n' "$(($(upgrade_lag "$now" "$(readlink -f /run/current-system)") / 60))" "${#queue[@]}" "${status:-ok}"
 ! $alert
 REMOTE
   } | timeout 30 "${command[@]}"
 }
 
-printf '%-16s %-12s %-19s %5s %6s %6s %7s %6s %6s %s\n' HOST REVISION EVENT OK UNDO SKIP LAST_S AGE QUEUE STATUS
+printf '%-16s %-12s %-19s %5s %6s %6s %7s %6s %7s %6s %s\n' HOST REVISION EVENT OK UNDO SKIP LAST_S AGE LAG QUEUE STATUS
 result=0
 for host in "${hosts[@]}"; do
   printf '%-16s ' "$host"

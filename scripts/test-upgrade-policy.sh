@@ -230,22 +230,56 @@ ln -s run/booted-system intended
 bash reboot
 test ! -e postponed-nights
 
-# Capture the OTLP request without reaching a collector.
-printf '100 abc evaluation trial\n127 abc healthy trial\n150 def rolled-back retry\n' >events
+# Capture the OTLP request without reaching a collector. A staged system that
+# passed its boot check counts as a healthy install. A boot check's fallback
+# is no restore it verified, so it counts as no rollback; it holds the host.
+printf '100 abc evaluation trial\n127 abc healthy trial\n150 def rolled-back retry\n160 ghi accepted check\n170 jkl fallback check\n' >events
 mkdir outbox
 touch outbox/pending.json
 printf '#!/usr/bin/env bash\ncat >payload\necho "{}"\n' >curl
-printf '#!/usr/bin/env bash\necho 1234000000000\n' >./date
+echo 2000 >clock
+printf '#!/usr/bin/env bash\ncat %q\n' "$work/clock" >./date
+# The hourly install last evaluated a validated main at 1500, and this host has
+# lacked that output since 200.
+newest_output=/nix/store/0123456789abcdfghijklmnpqrsvwxyz-newest
+printf 'version=1\ntime=1500\nrevision=r\ntarget=%s\nbehind_since=200\n' "$newest_output" >newest
 export OTLP_PORT=4318
-sed "s|^cd /var/lib/nixos-upgrade|cd $work|" "$OLDPWD/upgrade-metrics.sh" >metrics
+sed -e "s|^cd /var/lib/nixos-upgrade|cd $work|" -e "s|/run/current-system|$work/current-system|" "$OLDPWD/upgrade-metrics.sh" >metrics
+ln -s /nix/store/0123456789abcdfghijklmnpqrsvwxyz-older current-system
+rm -f payload
 bash metrics
 jq -e '.resourceMetrics[0].scopeMetrics[0].metrics | map({key:.name,value:.gauge.dataPoints[0].asInt}) | from_entries |
-  .["nixos.upgrade.last_install_seconds"]=="27" and .["nixos.upgrade.rollbacks"]=="1" and .["nixos.upgrade.queued_reports"]=="1" and
-  .["nixos.upgrade.recovery_hold"]=="0" and length==7' payload
-recovery_hold() {
-  bash metrics
-  jq -r '.resourceMetrics[0].scopeMetrics[0].metrics[] | select(.name=="nixos.upgrade.recovery_hold") | .gauge.dataPoints[0].asInt' payload
+  .["nixos.upgrade.last_healthy_timestamp"]=="160" and .["nixos.upgrade.last_install_seconds"]=="27" and
+  .["nixos.upgrade.rollbacks"]=="1" and .["nixos.upgrade.queued_reports"]=="1" and .["nixos.upgrade.recovery_hold"]=="0" and
+  .["nixos.upgrade.lag_seconds"]=="1800" and .["nixos.upgrade.evaluation_age_seconds"]=="500" and length==9' payload
+gauge() {
+  rm -f payload
+  bash metrics || return 1
+  jq -r --arg name "nixos.upgrade.$1" '.resourceMetrics[0].scopeMetrics[0].metrics[] | select(.name==$name) | .gauge.dataPoints[0].asInt' payload
 }
+recovery_hold() { gauge recovery_hold; }
+# The lag ends only while that output is both accepted and running.
+printf 'version=1\nsystem=%s\ncapabilities=ssh\n' "$newest_output" >accepted
+test "$(gauge lag_seconds)" = 1800
+ln -sfn "$newest_output" current-system
+test "$(gauge lag_seconds)" = 0
+unlink accepted
+# Before its first record, a host counts from its enrollment, the first export
+# that found no record. An attempt that fails its evaluation does not move it,
+# and neither do skips.
+mv newest newest-kept
+cp events events-kept
+printf '2050 abc evaluation trial-2\n2060 abc failed-evaluation trial-2\n' >>events
+test "$(gauge evaluation_age_seconds)" = 0
+echo 2600 >clock
+test "$(gauge evaluation_age_seconds)" = 600
+test "$(gauge lag_seconds)" = 0
+printf '2700 abc skipped-validation x\n' >events
+test "$(gauge evaluation_age_seconds)" = 600
+echo 2000 >clock
+mv events-kept events
+mv newest-kept newest
+test "$(gauge evaluation_age_seconds)" = 500
 printf 'version=1\nfallback=failed\n' >hold
 test "$(recovery_hold)" = 1
 unlink hold
@@ -258,7 +292,47 @@ printf 'version=1\nsystem=/nix/store/0123456789abcdfghijklmnpqrsvwxyz-x\ncapabil
 test "$(recovery_hold)" = 1
 unlink pending
 test "$(recovery_hold)" = 0
+# A boot staged in an earlier boot and not checked yet, and a boot not marked
+# good yet, hold the installers and so the gauge; a system staged in this boot
+# does not.
+echo now >boot-id-now
+printf 'version=1\nsystem=/nix/store/0123456789abcdfghijklmnpqrsvwxyz-staged\nboot_id=earlier\naccepted=/nix/store/0123456789abcdfghijklmnpqrsvwxyz-x\n' >pending
+test "$(recovery_hold)" = 1
+sed -i 's/^boot_id=.*/boot_id=now/' pending
+test "$(recovery_hold)" = 0
+unlink pending
+printf 'version=1\nsystem=/nix/store/0123456789abcdfghijklmnpqrsvwxyz-x\nboot_id=now\n' >unmarked
+test "$(recovery_hold)" = 1
+unlink unmarked
+# A running install's own transaction and committing marker hold nothing;
+# another owner's do.
+mv systemctl systemctl-kept
+printf '#!/usr/bin/env bash\ncase $* in *ActiveState*) echo activating ;; *InvocationID*) echo run-1 ;; esac\n' >systemctl
+chmod +x systemctl
+echo "run-1 a b c - now" >transaction
+touch committing
+test "$(recovery_hold)" = 0
+echo "run-0 a b c - now" >transaction
+test "$(recovery_hold)" = 1
+rm transaction committing
+mv systemctl-kept systemctl
 unlink accepted
+
+# The dashboard shows the same lag, holds and rollbacks.
+sed "s|/var/lib/nixos-upgrade|$work|" "$OLDPWD/upgrade-dashboard.sh" >dashboard
+mkdir dashboard-bin
+printf '#!/usr/bin/env bash\necho devbox\n' >dashboard-bin/hostname
+printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' >dashboard-bin/sudo
+chmod +x dashboard-bin/hostname dashboard-bin/sudo
+dashboard_column() {
+  awk -v name="$1" 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == name) column = i } NR == 2 && column { print $column }' <<<"$(PATH=$work/dashboard-bin:$PATH bash dashboard --watch-devbox || true)"
+}
+test "$(dashboard_column LAG)" = 30m
+test "$(dashboard_column UNDO)" = 1
+[[ $(dashboard_column STATUS) != *hold* ]]
+printf 'version=1\nsystem=/nix/store/0123456789abcdfghijklmnpqrsvwxyz-staged\nboot_id=earlier\naccepted=\n' >pending
+[[ $(dashboard_column STATUS) == *hold* ]]
+unlink pending
 
 # The lifecycle's own functions, with its paths under the fixture and fake
 # commands, one case per rule. Each case runs alone, so one failure does not
@@ -2140,6 +2214,176 @@ complete_release() {
 }
 fresh
 run_case "a release record without every field the hourly install reads is neither named nor promoted" complete_release
+
+# The lag record (note_lag). Each evaluation of a validated main records its
+# output, also when the run then defers. The time the host fell behind
+# outlasts new outputs and commits that keep the output, and ends only while
+# the newest output is both the accepted and the running system.
+lag_setup() {
+  date() { echo "$clock"; }
+  mkdir -p sys/c sys/d sys/e
+  cat >fakes/nix <<SH
+#!/usr/bin/env bash
+[[ \$1 != build ]] || exit 1
+cat "$WORK/evaluates"
+SH
+  chmod +x fakes/nix
+  rm upgrade/pending
+  evaluate() {
+    clock=$1
+    echo "$3" >evaluates
+    # The output failed before, so the run defers it right after the evaluation.
+    echo "$((clock - 10)) $3" >upgrade/rejected
+    (HOST=h revision=$2 PATH=$WORK/fakes:$PATH install)
+    grep -qx deferred upgrade/phase
+  }
+  # A switch, a deploy or a boot check accepts a system that runs.
+  switch_to() {
+    clock=$1
+    ln -sfnT "$WORK/sys/$2" run2/current-system
+    publish_accepted "$WORK/sys/$2" deploy r
+  }
+}
+lag_record() {
+  local clock
+  lag_setup
+  echo r1 >upgrade/eligible
+  evaluate 100 r1 "$WORK/sys/c"
+  grep -qx behind_since=100 upgrade/newest
+  test "$(upgrade_lag 160 "$WORK/sys/b")" = 60
+  echo r2 >upgrade/eligible
+  evaluate 200 r2 "$WORK/sys/d"
+  grep -qx behind_since=100 upgrade/newest
+  grep -qx "target=$WORK/sys/d" upgrade/newest
+  switch_to 300 d
+  grep -qx behind_since=0 upgrade/newest
+  grep -qx time=200 upgrade/newest
+  test "$(upgrade_lag 310 "$WORK/sys/d")" = 0
+  # A new output starts a lag, and a commit that keeps the output changes nothing.
+  echo r3 >upgrade/eligible
+  evaluate 500 r3 "$WORK/sys/e"
+  echo r4 >upgrade/eligible
+  evaluate 600 r4 "$WORK/sys/e"
+  grep -qx behind_since=500 upgrade/newest
+  test "$(upgrade_lag 700 "$WORK/sys/d")" = 200
+}
+fresh
+run_case "the lag runs from the first evaluation whose output the host lacks until it has the newest output" lag_record
+lag_after_acceptance() {
+  local clock
+  lag_setup
+  echo r1 >upgrade/eligible
+  evaluate 100 r1 "$WORK/sys/c"
+  # A deploy of the newest output ends a long lag, and a later deploy of
+  # another system starts a new one instead of bringing the old one back.
+  switch_to 176000 c
+  test "$(upgrade_lag 176010 "$WORK/sys/c")" = 0
+  switch_to 176020 d
+  test "$(upgrade_lag 176030 "$WORK/sys/d")" = 10
+  # Moving away from the newest output starts the lag at once.
+  switch_to 176100 c
+  switch_to 176200 e
+  test "$(upgrade_lag 176250 "$WORK/sys/e")" = 50
+  # A lag record that cannot be written leaves the acceptance as it was, even
+  # when its warning cannot be printed.
+  mkdir upgrade/newest.new
+  switch_to 176300 c 2>&-
+  grep -qx "system=$WORK/sys/c" upgrade/accepted
+  rmdir upgrade/newest.new
+}
+fresh
+run_case "a change of the accepted system starts or ends the lag at once" lag_after_acceptance
+lag_running_system() {
+  local clock
+  lag_setup
+  echo r1 >upgrade/eligible
+  switch_to 100 c
+  evaluate 200 r1 "$WORK/sys/c"
+  grep -qx behind_since=0 upgrade/newest
+  # An older generation booted by hand runs while the newest output stays
+  # accepted: the boot check, which its timer runs every 15 minutes, starts
+  # the lag.
+  ln -sfnT "$WORK/sys/a" run2/current-system
+  test "$(upgrade_lag 250 "$WORK/sys/a")" = 0
+  clock=300
+  accept || true
+  unlock
+  grep -qx behind_since=300 upgrade/newest
+  test "$(upgrade_lag 400 "$WORK/sys/a")" = 100
+  # A trial, or a staged boot, of the newest output that is not accepted yet
+  # is still behind.
+  printf 'version=1\nsystem=%s\ncapabilities=tailscaled.service\n' "$WORK/sys/a" >upgrade/accepted
+  ln -sfnT "$WORK/sys/c" run2/current-system
+  clock=500
+  accept || true
+  unlock
+  grep -qx behind_since=300 upgrade/newest
+  test "$(upgrade_lag 600 "$WORK/sys/c")" = 300
+  switch_to 700 c
+  test "$(upgrade_lag 800 "$WORK/sys/c")" = 0
+}
+fresh
+run_case "the lag counts until the newest output is the running system as well as the accepted one" lag_running_system
+lag_lock_optional() {
+  local clock real_flock start
+  lag_setup
+  echo r1 >upgrade/eligible
+  real_flock=$(command -v flock)
+  # An hourly install whose own lock works; only the record's acquisition
+  # (flock -w) fails, and the run goes on to its deferral.
+  mkdir -p flock-fails
+  cat >flock-fails/flock <<SH
+#!/usr/bin/env bash
+echo "flock \$*" >>"$WORK/log"
+[[ \$1 != -w ]] || exit 1
+exec $real_flock "\$@"
+SH
+  chmod +x flock-fails/flock
+  PATH=$WORK/flock-fails:$PATH evaluate 100 r1 "$WORK/sys/c" 2>/dev/null
+  grep -qx 'flock 9' log
+  grep -qx 'flock -w 10 9' log
+  test ! -e upgrade/newest
+  # Only the record's acquisition meets a lock that another process holds for
+  # 15 seconds, and gives it up sooner.
+  cat >flock-fails/flock <<SH
+#!/usr/bin/env bash
+if [[ \$1 == -w ]]; then
+  lock=\$(readlink /proc/self/fd/9)
+  $real_flock "\$lock" sleep 15 &
+  until ! $real_flock -n "\$lock" true; do sleep 0.1; done
+fi
+exec $real_flock "\$@"
+SH
+  start=$SECONDS
+  PATH=$WORK/flock-fails:$PATH evaluate 200 r1 "$WORK/sys/c" 2>/dev/null
+  ((SECONDS - start < 14))
+  test ! -e upgrade/newest
+  "$real_flock" upgrade/lifecycle.lock true
+}
+fresh
+run_case "a failed or busy lock skips the lag record and never stops the install" lag_lock_optional
+lag_manual_unvalidated() {
+  local clock status=0
+  lag_setup
+  echo r1 >upgrade/eligible
+  evaluate 100 r1 "$WORK/sys/c"
+  cp upgrade/newest newest-before
+  # A manual upgrade of a main without a validation evaluates a new output,
+  # takes the full path and fails its build.
+  echo attempt >upgrade/manual
+  clock=200
+  echo "$WORK/sys/d" >evaluates
+  # Under ||, errexit would not end the run at its failed build.
+  set +e
+  (set -e && HOST=h revision=r2 PATH=$WORK/fakes:$PATH install) 2>/dev/null
+  status=$?
+  set -e
+  test "$status" != 0
+  grep -qx build upgrade/phase
+  cmp upgrade/newest newest-before
+}
+fresh
+run_case "a manual upgrade of a main without a validation keeps the lag record" lag_manual_unvalidated
 
 if ((${#failures[@]})); then
   printf 'failed: %s\n' "${failures[@]}" >&2
