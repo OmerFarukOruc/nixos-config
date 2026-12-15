@@ -206,7 +206,12 @@ job per host (check 4) and one job that runs checks 5 to 9 in order.
    ([Secrets toolchain](../secrets-toolchain/README.md)). The dev shell builds
    the same toolchain from the nixpkgs that `devenv.lock` pins, which moves
    separately (`devenv update`), so the two can differ; `devenv tasks run
-   secrets:interop` checks the shell's tools.
+   secrets:interop` checks the shell's tools. The `hybrid-secrets` check
+   (`ci/hybrid-secrets.sh`) runs the `sops-install-secrets` that the hosts
+   activate with on throwaway hybrid keys in user mode, and runs
+   `ci/private-scan.sh` with `.gitleaks.toml` on throwaway commits, so a
+   `sops-nix` move whose installer no longer reads hybrid keys, or a gitleaks
+   move that stops catching a hybrid identity, fails here.
 6. `box browser feature`: evaluates the box browser of devbox, nixos-rog and
    nixos-desktop (`ci/box-browser.nix`), to check its units, the display's
    command line and where each keeps its passwords

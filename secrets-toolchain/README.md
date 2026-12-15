@@ -102,6 +102,25 @@ It checks that:
   fails naming the token when it is missing. The dotenv file from `sops` gives
   its own token and no identity, although the CI values are in the
   environment.
+- SecretSpec's `sops` provider, in the layout
+  `sops://secrets/{project}/{profile}.yaml` with recipients from a `.sops.yaml`
+  beside `secretspec.toml`, writes one file per profile to the hybrid
+  recipient alone. Neither that file nor SecretSpec's audit log holds a value
+  in the clear. It reads with each identity source on its own:
+  `SOPS_AGE_KEY_FILE`, `SOPS_AGE_KEY`, `SOPS_AGE_KEY_CMD`, the default
+  `keys.txt`, `age_key_file` and `age_key_cmd` in the provider URI, and an
+  `age_key` credential of a provider alias. It keeps a multiline identity byte
+  for byte, keeps profiles apart and injects through `run`. It refuses no
+  identity and an unrelated one. A key file in the URI replaces
+  `SOPS_AGE_KEY_FILE` from the environment, and an alias credential replaces
+  `SOPS_AGE_KEY`.
+- Two behaviours a consumer must allow for, which the check records so that a
+  change shows: sops tries every identity source it finds, so a key file in
+  the URI does not stop `SOPS_AGE_KEY` or the default `keys.txt` from
+  decrypting; and a secret whose `providers` list names `env` after a `sops`
+  provider takes the `env` value when sops fails, with only a warning. A
+  caller that must read with one identity alone clears the other sources, and
+  a secret that must fail without its key names no fallback.
 
 In this repository the dev shell puts `package` and `secrets-toolchain-interop`
 on `PATH`, built from the nixpkgs that `devenv.lock` pins, and `devenv tasks
@@ -112,5 +131,9 @@ pins and runs the check with the synthetic secrets of
 move separately, so their tools can differ.
 
 The check does not cover sops-nix's `sops-install-secrets`, which decrypts at
-activation with the age library sops-nix pins, nor a real key, host or CI
-secret store.
+activation with the age library sops-nix pins; this repository's flake check
+`hybrid-secrets` (`ci/hybrid-secrets.sh`) runs the hosts' own one in user
+mode. Nor does it cover a real key, host or CI secret store, or SecretSpec's
+`age://` provider: in 0.22.0 that provider refuses an identity file that
+holds a native hybrid identity (`identity file contains non-identity data`),
+and reads a hybrid recipient only through `age-plugin-pq`.

@@ -219,6 +219,10 @@
         }
         // import ./ci/scheme-catalogue.nix { inherit inputs; }
         // import ./ci/secrets-toolchain.nix { inherit inputs; }
+        // import ./ci/hybrid-secrets.nix {
+          inherit inputs;
+          host = box;
+        }
         // import ./ci/theme-contrast.nix {
           inherit inputs;
           host = inventory.nixosConfigurations.nixos-rog;

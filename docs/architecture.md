@@ -739,6 +739,14 @@ secretspec work with them. `ci/checks.sh` runs it as the flake check
 `devenv tasks run secrets:interop` on the dev shell's, which `devenv.lock`
 pins ([Secrets toolchain](../secrets-toolchain/README.md)).
 
+The flake check `hybrid-secrets` (`ci/hybrid-secrets.sh`) covers what the
+toolchain cannot: the hosts' own `sops-install-secrets`, from the `sops-nix`
+input, installs files encrypted to a hybrid key alone and to a hybrid key next
+to an SSH host key, and a refused install keeps the installed generation. It
+also proves that `ci/private-scan.sh` refuses a push that adds a hybrid
+identity. gitleaks' default rules miss that form (`AGE-SECRET-KEY-PQ-1...`),
+so `.gitleaks.toml` adds a rule for it.
+
 ## Home Manager
 
 `nixosModules/home-manager.nix` integrates Home Manager and loads

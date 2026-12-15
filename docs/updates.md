@@ -79,10 +79,12 @@ after which an edit no longer applies stays out. `prepare-update.sh inputs`
 builds the same check before the gate does, so when a patch no longer applies,
 only the input that holds the patched source stays where it is
 ([Update by hand](#update-by-hand), step 2). The gate also builds the
-`secrets-toolchain` check ([Check before you deploy](deploy.md#check-before-you-deploy)),
+`secrets-toolchain` and `hybrid-secrets` checks ([Check before you deploy](deploy.md#check-before-you-deploy)),
 which `prepare-update.sh` does not run and holds nothing back for. A nixpkgs
-move that fails it, such as one that brings an `age` older than 1.4.0 or a
-`sops` or `secretspec` that no longer reads hybrid keys, fails the gate, so the
+or `sops-nix` move that fails them, such as one that brings an `age` older
+than 1.4.0, a `sops`, `secretspec` or `sops-install-secrets` that no longer
+reads hybrid keys, or a gitleaks that no longer catches a hybrid identity,
+fails the gate, so the
 whole inputs move stays out of `main` and the run opens or comments on
 `update: a move stays out of main`. Pin the tool or fix the check by hand
 before inputs move again. Any other move that evaluates but fails to build

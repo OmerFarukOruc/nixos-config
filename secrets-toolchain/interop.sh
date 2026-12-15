@@ -349,4 +349,124 @@ jq -e '.TOKEN == "synthetic-token" and .IDENTITY == null' <<<"$exported" >/dev/n
 cd "$work"
 ok "each provider resolves only its own source: the env provider the CI values, a dotenv file from sops its own, and neither falls back to another; check names a missing value"
 
+# SecretSpec's sops provider in the layout a consumer uses: one file per
+# project and profile under secrets/, whose recipients come from the .sops.yaml
+# next to secretspec.toml. secretspec runs the sops on PATH and hands it the
+# identity through sops' own variables, so each identity source sops reads is
+# checked here, alone, through secretspec.
+mkdir "$work/spec-sops"
+cd "$work/spec-sops"
+printf 'creation_rules:\n  - path_regex: ^secrets/.*\\.yaml$\n    key_groups:\n      - age:\n          - %s\n' "$hybrid" >.sops.yaml
+yq -e '.creation_rules[0].path_regex == "^secrets/.*\\.yaml$"' .sops.yaml >/dev/null || die "cannot write the .sops.yaml of the sops provider check"
+cat >secretspec.toml <<'EOF'
+[project]
+name = "interop-sops"
+revision = "1.0"
+require_reason = true
+
+[providers]
+repo = "sops://secrets/{project}/{profile}.yaml"
+
+[profiles.default]
+TOKEN = { description = "synthetic token" }
+IDENTITY = { description = "synthetic multiline age identity", required = false }
+
+[profiles.other]
+TOKEN = { description = "synthetic token of another profile" }
+
+[profiles.chained]
+TOKEN = { description = "synthetic token with an env fallback", providers = ["repo", "env"] }
+EOF
+# bare COMMAND...: runs COMMAND with no identity and no secret value in its
+# environment.
+bare() {
+  env -u SOPS_AGE_KEY -u SOPS_AGE_KEY_FILE -u SOPS_AGE_KEY_CMD -u TOKEN -u IDENTITY "$@"
+}
+bare SOPS_AGE_KEY_FILE=../hybrid.key secretspec set --provider repo TOKEN sops-token >/dev/null 2>&1
+bare SOPS_AGE_KEY_FILE=../hybrid.key secretspec set --provider repo --from-file ../hybrid.key IDENTITY >/dev/null 2>&1
+bare SOPS_AGE_KEY_FILE=../hybrid.key secretspec set --provider repo --profile other TOKEN other-token >/dev/null 2>&1
+bare SOPS_AGE_KEY_FILE=../hybrid.key secretspec set --provider repo --profile chained TOKEN chained-token >/dev/null 2>&1
+store=secrets/interop-sops/default.yaml
+[[ -s $store && -s secrets/interop-sops/other.yaml ]] || die "the sops provider did not write one file per profile under secrets/"
+got=$(recipients "$work/spec-sops/$store") || die "cannot read the recipients of the file the sops provider wrote"
+[[ $got == "$hybrid yes mlkem768x25519" ]] || die "the sops provider wrote its file to recipients other than the hybrid key of .sops.yaml alone"
+# The values reach no file in the clear: neither the encrypted store nor the
+# audit log that secretspec keeps of each access.
+audit=$XDG_STATE_HOME/secretspec/audit.log
+[[ -s $audit ]] || die "secretspec keeps no audit log at $audit"
+leak=$(grep '^AGE-SECRET-KEY-PQ-1' ../hybrid.key)
+for file in "$store" secrets/interop-sops/other.yaml "$audit"; do
+  for value in sops-token other-token "$leak"; do
+    ! grep -qF -- "$value" "$file" || die "${file##*/} holds a secret value in the clear"
+  done
+done
+ok "the sops provider writes one file per profile to the hybrid recipient of .sops.yaml, and no value reaches that file or the audit log in the clear"
+
+# reads SOURCE COMMAND...: COMMAND, a secretspec get of TOKEN, prints
+# sops-token.
+reads() {
+  local source=$1 token
+  shift
+  token=$("$@" 2>refused.err) || die "secretspec does not read TOKEN through the sops provider with $source: $(tail -n 3 refused.err)"
+  [[ $token == sops-token ]] || die "secretspec reads TOKEN through the sops provider with $source as \"$token\""
+}
+key_file=$work/hybrid.key
+reads SOPS_AGE_KEY_FILE bare SOPS_AGE_KEY_FILE="$key_file" secretspec get --provider repo TOKEN
+reads SOPS_AGE_KEY bare SOPS_AGE_KEY="$hybrid_identity" secretspec get --provider repo TOKEN
+reads SOPS_AGE_KEY_CMD bare SOPS_AGE_KEY_CMD="cat $key_file" secretspec get --provider repo TOKEN
+mkdir -p "$XDG_CONFIG_HOME/sops/age"
+cp "$key_file" "$XDG_CONFIG_HOME/sops/age/keys.txt"
+reads "the default keys.txt" bare secretspec get --provider repo TOKEN
+rm "$XDG_CONFIG_HOME/sops/age/keys.txt"
+reads "age_key_file in the provider URI" bare secretspec get --provider "sops://secrets/{project}/{profile}.yaml?age_key_file=$key_file" TOKEN
+reads "age_key_cmd in the provider URI" bare secretspec get --provider "sops://secrets/{project}/{profile}.yaml?age_key_cmd=cat%20$key_file" TOKEN
+printf 'age_key=%s\nwrong_key=%s\n' "$leak" "$(grep '^AGE-SECRET-KEY-PQ-1' ../unrelated.key)" >credentials.env
+cat >>secretspec.toml <<'EOF'
+
+[providers.vault]
+uri = "sops://secrets/{project}/{profile}.yaml"
+credentials = { age_key = "dotenv://credentials.env" }
+
+[providers.wrongvault]
+uri = "sops://secrets/{project}/{profile}.yaml"
+credentials = { age_key = { provider = "dotenv://credentials.env", ref = { item = "wrong_key" } } }
+EOF
+reads "an age_key credential of a provider alias" bare secretspec get --provider vault TOKEN
+bare SOPS_AGE_KEY_FILE="$key_file" secretspec get --provider repo IDENTITY >get.key || die "secretspec does not read IDENTITY through the sops provider"
+same ../hybrid.key get.key || die "the sops provider changes a multiline identity"
+token=$(bare SOPS_AGE_KEY_FILE="$key_file" secretspec get --provider repo --profile other TOKEN) || die "secretspec does not read the other profile through the sops provider"
+[[ $token == other-token ]] || die "the sops provider reads TOKEN of the other profile as \"$token\""
+# shellcheck disable=SC2016 # the child shell expands the variable
+bare SOPS_AGE_KEY_FILE="$key_file" secretspec run --provider repo -- sh -c 'printf "%s" "$TOKEN" >run.token'
+[[ $(<run.token) == sops-token ]] || die "secretspec run does not inject TOKEN from the sops provider"
+ok "the sops provider reads with SOPS_AGE_KEY_FILE, SOPS_AGE_KEY, SOPS_AGE_KEY_CMD, the default keys.txt, age_key_file and age_key_cmd in the URI and an alias credential, keeps a multiline identity, keeps profiles apart and injects through run"
+
+refused 'Failed to get the data key' bare secretspec get --provider repo TOKEN ||
+  die "the sops provider reads TOKEN without an identity: $(tail -n 3 refused.err)"
+refused 'Failed to get the data key' bare SOPS_AGE_KEY_FILE="$work/unrelated.key" secretspec get --provider repo TOKEN ||
+  die "the sops provider does not refuse an unrelated identity for want of the data key: $(tail -n 3 refused.err)"
+refused 'Failed to get the data key' bare SOPS_AGE_KEY_FILE="$key_file" secretspec get --provider "sops://secrets/{project}/{profile}.yaml?age_key_file=$work/unrelated.key" TOKEN ||
+  die "age_key_file in the URI does not replace SOPS_AGE_KEY_FILE from the environment: $(tail -n 3 refused.err)"
+refused 'Failed to get the data key' bare SOPS_AGE_KEY="$hybrid_identity" secretspec get --provider wrongvault TOKEN ||
+  die "an age_key credential does not replace SOPS_AGE_KEY from the environment: $(tail -n 3 refused.err)"
+ok "the sops provider refuses no identity and an unrelated one, and a URI key file or an alias credential replaces the same variable from the environment"
+
+# sops reads every identity source it finds and tries each, so a URI key file
+# narrows nothing while SOPS_AGE_KEY or the default keys.txt holds another key.
+# A caller that must read with one identity alone clears the others.
+token=$(bare SOPS_AGE_KEY="$hybrid_identity" secretspec get --provider "sops://secrets/{project}/{profile}.yaml?age_key_file=$work/unrelated.key" TOKEN 2>refused.err) ||
+  die "sops no longer reads SOPS_AGE_KEY next to a URI key file, so update this check and the README: $(tail -n 3 refused.err)"
+[[ $token == sops-token ]] || die "the sops provider reads TOKEN as \"$token\" with two identity sources"
+# A secret with a provider chain resolves from the next provider when sops
+# fails, with a warning only, so a removed key goes unnoticed where a chain
+# names env after a sops provider.
+token=$(bare SOPS_AGE_KEY_FILE="$work/unrelated.key" TOKEN=env-token secretspec get --profile chained TOKEN 2>refused.err) ||
+  die "a chained secret no longer falls back to env when sops fails, so update this check and the README: $(tail -n 3 refused.err)"
+[[ $token == env-token ]] || die "a chained secret resolves to \"$token\" when sops fails"
+grep -qF 'will try fallback chain' refused.err || die "the fallback after a sops failure prints no warning"
+token=$(bare SOPS_AGE_KEY_FILE="$key_file" TOKEN=env-token secretspec get --profile chained TOKEN) || die "a chained secret does not resolve through sops"
+[[ $token == chained-token ]] || die "a chained secret resolves to \"$token\", not to its sops value, while sops can read it"
+cd "$work"
+ok "recorded: sops tries every identity source it finds, and a provider chain answers from env when sops fails"
+
 echo "secrets-toolchain-interop: every check passed"
