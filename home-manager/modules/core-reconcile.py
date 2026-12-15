@@ -89,17 +89,30 @@ def running_execs(server):
     return False
 
 
-def client_socket(env):
+def client_socket(proc, env):
+    cwd = proc / "cwd"
     if env.get(b"HC_SOCKET"):
-        return Path(os.fsdecode(env[b"HC_SOCKET"]))
-    if not env.get(b"XDG_RUNTIME_DIR"):
-        return None
+        return cwd / os.fsdecode(env[b"HC_SOCKET"])
+    if env.get(b"XDG_RUNTIME_DIR"):
+        runtime = cwd / os.fsdecode(env[b"XDG_RUNTIME_DIR"])
+    else:
+        runtime = Path(f"/run/user/{os.getuid()}")
+        if not runtime.is_dir():
+            return None
     session = (env.get(b"HC_SESSION") or b"").strip() or b"default"
-    return (Path(os.fsdecode(env[b"XDG_RUNTIME_DIR"])) / "herdr-core" /
-            (os.fsdecode(session) + ".sock"))
+    return runtime / "herdr-core" / (os.fsdecode(session) + ".sock")
+
+
+def same_file(path, target):
+    try:
+        found = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return (found.st_dev, found.st_ino) == (target.st_dev, target.st_ino)
 
 
 def connection_work(path):
+    target = path.stat()
     for proc in Path("/proc").iterdir():
         if not proc.name.isdecimal():
             continue
@@ -109,8 +122,10 @@ def connection_work(path):
                 continue
             args = (proc / "cmdline").read_bytes().split(b"\0")[1:]
             command = next((a for a in args if a and a[:1] != b"-"), None)
-            if (command in (b"exec", b"put") and
-                    client_socket(environment(proc.name)) in (None, path)):
+            if command not in (b"exec", b"put"):
+                continue
+            used = client_socket(proc, environment(proc.name))
+            if used and same_file(used, target):
                 return True
         except (FileNotFoundError, ProcessLookupError):
             continue

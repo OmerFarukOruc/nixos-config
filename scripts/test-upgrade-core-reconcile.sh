@@ -271,6 +271,7 @@ run_case "a local terminal that is not live is still unresolved" \
 # app-jobs.slice; the fake Core starts such a child when $work/job holds its
 # command line.
 mkdir -p "$work/client" "$work/state/herdr-core/default/execs"
+ln -s run "$work/run-alias"
 printf '%s\n' 'import os, time' 'deadline = time.time() + 120' \
   'while not any(map(os.path.exists, ("../stop-clients", "../stop-fixtures"))) and time.time() < deadline:' \
   '    time.sleep(0.05)' >"$work/client/exec"
@@ -316,8 +317,20 @@ start_client HC_SESSION=default XDG_RUNTIME_DIR="$work/run"
 run_case "an hc exec through this Core needs a drain" \
   check 0.1.22 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
 stop_client
+start_client HC_SOCKET=../run/herdr-core/default.sock
+run_case "an hc exec that names this Core's socket by a relative path needs a drain" \
+  check 0.1.22 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
+stop_client
+start_client XDG_RUNTIME_DIR="$work/run-alias"
+run_case "an hc exec that reaches this Core's socket through another path needs a drain" \
+  check 0.1.22 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
+stop_client
 start_client HC_SESSION=other XDG_RUNTIME_DIR="$work/run"
 run_case "an hc exec through another session's Core leaves this one alone" \
+  check 0.1.22 "$remote,$local_idle" "" 0 ""
+stop_client
+start_client HC_SESSION=other
+run_case "an hc exec without a runtime directory reaches the user's Core, not this one" \
   check 0.1.22 "$remote,$local_idle" "" 0 ""
 stop_client
 
