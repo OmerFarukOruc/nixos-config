@@ -43,8 +43,8 @@ in
     status=0
     ${upgrade}/bin/upgrade 2>err || status=$?
     cat err
-    if [ "$status" = 0 ] || ! grep -q '^Activation postponed by the new system' err; then
-      echo "upgrade reported a postponed activation as a success" >&2
+    if [ "$status" != 1 ] || ! grep -q '^Activation postponed by the new system' err; then
+      echo "upgrade exited $status for a postponed activation, expected 1" >&2
       exit 1
     fi
     touch "$out"
