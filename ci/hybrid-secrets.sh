@@ -130,10 +130,10 @@ refuses() {
 # copy of the data key in FILE.yaml, one per line, sorted.
 stanzas() {
   local count i lines=() out
-  count=$(yq -p yaml '.sops.age | length' "$work/$1.yaml") || fail "cannot read the recipients of $1.yaml"
+  count=$(yq -p yaml -o yaml '.sops.age | length' "$work/$1.yaml") || fail "cannot read the recipients of $1.yaml"
   [[ $count =~ ^[1-9][0-9]*$ ]] || fail "$1.yaml has no age recipient"
   for ((i = 0; i < count; i++)); do
-    yq -p yaml ".sops.age[$i].enc" "$work/$1.yaml" >"$work/stanza.age" || fail "cannot read stanza $i of $1.yaml"
+    yq -p yaml -o yaml ".sops.age[$i].enc" "$work/$1.yaml" >"$work/stanza.age" || fail "cannot read stanza $i of $1.yaml"
     out=$(age-inspect --json "$work/stanza.age" | jq -er '"\(.stanza_types | join(",")) \(.postquantum)"') ||
       fail "age-inspect cannot read stanza $i of $1.yaml"
     lines+=("$out")
