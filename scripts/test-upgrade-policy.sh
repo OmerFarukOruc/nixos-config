@@ -2026,7 +2026,8 @@ fresh
 run_case "a deploy that would activate stops with 86 while the new system's Core check refuses" deploy_core_refusal
 # check_core as the hourly install runs it, as root through runuser, and as
 # deploy.sh runs it, as the user itself: the check runs as its user, with that
-# user's runtime directory and home, and an account it cannot look up refuses.
+# user's runtime directory and home. A user that the account lookup does not
+# find is skipped only when /etc/passwd does not list it either.
 core_check_accounts() {
   local uid home out status as_uid
   core_check 'exit 0'
@@ -2069,18 +2070,19 @@ SH
   test "$status" = 1
   test "$out" = "$user: the Core check cannot run as user $as_uid"
   as_uid=$uid
+  mv "sys/b/etc/nixos-config-deploy/core-check/$user" sys/b/etc/nixos-config-deploy/core-check/core-check-absent
   printf '#!/usr/bin/env bash\nexit 2\n' >corebin/getent
   chmod +x corebin/getent
   check_core sys/b
-  printf '#!/usr/bin/env bash\nexit 1\n' >corebin/getent
+  mv sys/b/etc/nixos-config-deploy/core-check/core-check-absent "sys/b/etc/nixos-config-deploy/core-check/$user"
   status=0
   out=$(check_core sys/b) || status=$?
   test "$status" = 1
-  test "$out" = "$user: the account lookup failed with exit 1"
+  test "$out" = "$user: the account lookup found no such user, but /etc/passwd lists it"
   rm -r sys/b/etc corebin runuser.log
 }
 fresh
-run_case "the Core check runs as its user, through runuser for root, and refuses an account it cannot look up" core_check_accounts
+run_case "the Core check runs as its user, through runuser for root, and refuses an account lookup that /etc/passwd contradicts" core_check_accounts
 lock_refusal_from_output() {
   mkdir -p sys/a/bin
   local out status
