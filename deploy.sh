@@ -545,7 +545,7 @@ build_candidate() {
   local output
   output=$(
     {
-      declare -f check_candidate check_esp_space check_secrets_layout
+      declare -f check_candidate check_esp_space check_secrets_layout check_core
       cat <<'REMOTE'
 set -euo pipefail
 
@@ -570,6 +570,10 @@ if command -v dix >/dev/null; then
 fi
 
 check_candidate "$new" "$action" "$host"
+if [[ $action != boot ]] && ! core=$(check_core "$new"); then
+  printf '%s\n' "$core" "A Core session on $host would refuse the new Core build. Nothing on the target changed. Let its work finish and deploy again." >&2
+  exit 86
+fi
 printf 'record=%s\n' "$release_dir.source"
 printf '%s\n' "$new"
 REMOTE

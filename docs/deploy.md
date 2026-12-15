@@ -476,7 +476,9 @@ builds the running, accepted system changes nothing (phase `unchanged`).
 Another build takes the usual test activation and health checks before
 committing boot entries. Before test activation the installer locks out new managed starts and checks
 for work. Busy or incomplete checks defer activation before a transaction
-begins. Only a running generation matching the boot default enters the
+begins. Every live activation, on any host, also first runs the new system's
+own Core check, the one its Home Manager activation runs before it writes
+anything, as each user that has Core, and defers while one refuses. Only a running generation matching the boot default enters the
 installed ledger. An unchanged commit can still require a reboot. Check
 `/var/lib/nixos-upgrade/pending-system`.
 
@@ -768,6 +770,7 @@ such as 1.
 | 84 | After activation, a required check (access units, SSH, network) or a capability that the accepted system had fails on the candidate. | Previous system restored, unless the output says `THE ROLLBACK FAILED`. |
 | 85 | The boot entry install refused to start: this deploy no longer owns the target's install transaction (another deploy took it, or this deploy's rollback already ran and ended it), the target rebooted since the transaction began, the target does not record its rollback timer as stopped, or the host holds. | The boot entries are unchanged. The candidate runs until a rollback timer that is still armed restores the previous system; the timer may already have restored it and ended the transaction. Both installers hold until `--recover`, unless another deploy took over the transaction or the rollback ended it; then that run decides. |
 | 86 | The candidate or one of its specialisations carries `/etc/secrets-snapshot`, so the private secrets snapshot layout built it and this deploy does not recognize that layout, or the candidate or a specialisation cannot be checked. | Unchanged. |
+| 86 | The new system's Core check, the one its Home Manager activation runs first, refuses for a user on the target: a Core session holds work to drain, or the check cannot inspect it. A `boot` deploy does not run it. | Unchanged. |
 
 ## Test deploy.sh in a VM
 

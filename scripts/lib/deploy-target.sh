@@ -165,6 +165,34 @@ check_candidate() (
 
 )
 
+# Runs, as each user it names, the Core check that the candidate's Home Manager
+# activation runs first (checkCoreUpgrade), before anything on the host
+# changes. Prints each refusal and fails when a check refuses or cannot run. A
+# user who does not exist yet runs no Core.
+check_core() (
+  set -uo pipefail
+  local check user uid out status=0
+  local -a run
+  for check in "$1"/etc/nixos-config-deploy/core-check/*; do
+    [[ -e $check ]] || continue
+    user=${check##*/}
+    uid=$(id -u "$user" 2>/dev/null) || continue
+    run=(timeout 120 env -i XDG_RUNTIME_DIR="/run/user/$uid" "$check")
+    if ((EUID == 0)); then
+      run=(runuser -u "$user" -- "${run[@]}")
+    elif ((EUID != uid)); then
+      printf '%s: the Core check cannot run as %s\n' "$user" "$(id -un)"
+      status=1
+      continue
+    fi
+    if ! out=$("${run[@]}" 2>&1); then
+      printf '%s: %s\n' "$user" "${out:-the Core check failed}"
+      status=1
+    fi
+  done
+  exit "$status"
+)
+
 snapshot_session() (
   set -euo pipefail
   [[ -S /run/user/$UID/bus ]] || exit 0

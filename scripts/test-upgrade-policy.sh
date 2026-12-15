@@ -1562,7 +1562,7 @@ release_names_system() {
   printf '#!/usr/bin/env bash\nexec "$@"\n' >bin3/heavy
   printf '#!/usr/bin/env bash\nexit 0\n' >bin3/dix
   chmod +x bin3/nix bin3/heavy bin3/dix
-  out=$(printf 'check_candidate() { :; }\n%s\n' "$remote" | HOME=$WORK/home PATH=$WORK/bin3:$PATH bash -s host "$releases/rel2" switch)
+  out=$(printf 'check_candidate() { :; }\ncheck_core() { :; }\n%s\n' "$remote" | HOME=$WORK/home PATH=$WORK/bin3:$PATH bash -s host "$releases/rel2" switch)
   test "${out##*$'\n'}" = "$WORK/sys/b"
   sed -e "s|/run/current-system|$WORK/run2/current-system|" -e "s|/var/lib/nixos-upgrade|$WORK/upgrade|" \
     -e "s|/proc/sys/kernel/random/boot_id|$WORK/boot-id-now|" "$OLDPWD/lib/running-revision.sh" >running-revision
@@ -1952,6 +1952,78 @@ SH
 }
 fresh
 run_case "an hourly install refuses a system built by the secrets snapshot layout before it changes anything" layout_hourly_refused
+# The candidate's own Core check, the one its Home Manager activation runs
+# first, as the user it names: here the user who runs the test, whom the real
+# id names, not the fixture's.
+real_id=$(type -aP id | grep -vxF "$work/id" | head -n 1)
+core_check() {
+  id() { "$real_id" "$@"; }
+  user=$(id -un)
+  mkdir -p sys/b/etc/nixos-config-deploy/core-check
+  printf '#!/bin/sh\n%s\n' "$1" >"sys/b/etc/nixos-config-deploy/core-check/$user"
+  chmod +x "sys/b/etc/nixos-config-deploy/core-check/$user"
+}
+core_refusal_defers() {
+  cat >fakes/nix <<SH
+#!/usr/bin/env bash
+if [[ \$1 == build ]]; then ln -sfnT "$WORK/sys/b" "$WORK/upgrade/built"; fi
+echo "$WORK/sys/b"
+SH
+  mkdir -p sys/b/bin
+  printf '#!/usr/bin/env bash\n' >sys/b/bin/switch-to-configuration
+  chmod +x fakes/nix sys/b/bin/switch-to-configuration
+  rm upgrade/pending
+  check_candidate() { :; }
+  baseline() { :; }
+  boot_matches() { return 0; }
+  pin() {
+    echo "pin $1" >>"$WORK/log"
+    exit 9
+  }
+  local out status=0
+  core_check 'echo "hc-serve-0123abcd: drain before changing Core builds" >&2; exit 1'
+  out=$( (HOST=h revision=r PATH=$WORK/fakes:$PATH install) 2>&1) || status=$?
+  test "$status" = 0
+  grep -qx deferred upgrade/phase
+  [[ $out == *"Core check. $user: hc-serve-0123abcd: drain before changing Core builds"* ]]
+  test ! -e upgrade/transaction
+  if grep -qs '^pin' log; then return 1; fi
+  # A boot-only install leaves Core alone until the reboot, so the check does not hold it.
+  boot_matches() { return 1; }
+  status=0
+  (HOST=h REBOOTS=true revision=r PATH=$WORK/fakes:$PATH install) >/dev/null 2>&1 || status=$?
+  test "$status" = 9
+  rm log
+  boot_matches() { return 0; }
+  core_check 'exit 0'
+  status=0
+  (HOST=h revision=r PATH=$WORK/fakes:$PATH install) >/dev/null 2>&1 || status=$?
+  test "$status" = 9
+  grep -qx 'pin previous' log
+  rm -r sys/b/etc
+}
+fresh
+run_case "a live install defers while the new system's Core check refuses" core_refusal_defers
+deploy_core_refusal() {
+  local remote out status=0
+  remote=$(awk '/declare -f check_candidate check_esp_space/ { found = 1; next } found && /<<.REMOTE.$/ { on = 1; next } on && /^REMOTE$/ { exit } on { print }' "$deploy_script")
+  mkdir -p bin4 home/.local/state/nixos-config-deploy/releases
+  printf '#!/usr/bin/env bash\necho %s\n' "$WORK/sys/b" >bin4/nix
+  printf '#!/usr/bin/env bash\nexec "$@"\n' >bin4/heavy
+  printf '#!/usr/bin/env bash\nexit 0\n' >bin4/dix
+  chmod +x bin4/nix bin4/heavy bin4/dix
+  core_check 'echo "hc-serve-0123abcd: drain before changing Core builds" >&2; exit 1'
+  out=$(printf 'check_candidate() { :; }\n%s\n%s\n%s\n' "$(declare -f id check_core)" "real_id=$real_id" "$remote" |
+    HOME=$WORK/home PATH=$WORK/bin4:$PATH bash -s host .local/state/nixos-config-deploy/releases/r switch 2>&1) || status=$?
+  test "$status" = 86
+  [[ $out == *"$user: hc-serve-0123abcd: drain before changing Core builds"* ]]
+  out=$(printf 'check_candidate() { :; }\n%s\n%s\n%s\n' "$(declare -f id check_core)" "real_id=$real_id" "$remote" |
+    HOME=$WORK/home PATH=$WORK/bin4:$PATH bash -s host .local/state/nixos-config-deploy/releases/r boot 2>/dev/null)
+  test "$(tail -n 1 <<<"$out")" = "$WORK/sys/b"
+  rm -r sys/b/etc
+}
+fresh
+run_case "a deploy that would activate stops with 86 while the new system's Core check refuses" deploy_core_refusal
 lock_refusal_from_output() {
   mkdir -p sys/a/bin
   local out status

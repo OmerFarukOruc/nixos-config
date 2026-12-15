@@ -1,6 +1,7 @@
 {
   config,
   inputs,
+  lib,
   pkgs,
   sessions,
   ...
@@ -83,4 +84,8 @@ in
     users.root.imports = [ ../home-manager/modules/shell.nix ];
   };
   users.users.root.shell = pkgs.zsh;
+  environment.etc = lib.mapAttrs' (
+    user: home:
+    lib.nameValuePair "nixos-config-deploy/core-check/${user}" { source = home.oruc.coreCheck; }
+  ) (lib.filterAttrs (_: home: home ? oruc.coreCheck) config.home-manager.users);
 }

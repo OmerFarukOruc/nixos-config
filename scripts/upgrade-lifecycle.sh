@@ -1191,6 +1191,13 @@ install() {
       exit 0
     fi
   fi
+  # The activation refuses a Core build change while a session holds work or
+  # cannot be inspected, so the same check first defers a live install.
+  if ! $stage && ! core=$(check_core "$new"); then
+    echo "Activation postponed by the new system's Core check. $core"
+    record deferred
+    exit 0
+  fi
   # A recovery writes the boot entries again, whatever is staged.
   if ! $recovering && $stage && [[ ${REBOOTS:-false} == true && $profile -ef $new && $(get pending system) == "$new" ]]; then
     record awaiting-reboot

@@ -28,26 +28,38 @@ let
       '';
 in
 {
-  home.activation.checkCoreUpgrade = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
-    run ${settings} "${config.xdg.configHome}/herdr-core/config.toml" --check
-    run ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version} --check
-  '';
-  home.activation.coreSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    run ${settings} "${config.xdg.configHome}/herdr-core/config.toml"
-  '';
-  home.activation.reconcileCore = lib.hm.dag.entryBetween [ "reloadSystemd" ] [ "coreSettings" ] ''
-    run ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version}
-  '';
-  systemd.user.services.herdr-core = {
-    Unit.Description = "Initialize the default Herdr Core session";
-    Service = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-      UnsetEnvironment = "HC_SOCKET HC_SESSION HC_TERMINAL_ID HC_TERMINAL_SOCKET";
-      ExecStart = "${agents.herdr-core}/bin/hc ls --json";
-      StandardOutput = "null";
-      WorkingDirectory = "%h";
+  options.oruc.coreCheck = lib.mkOption {
+    type = lib.types.package;
+    readOnly = true;
+    internal = true;
+    description = "The Core check of checkCoreUpgrade, which the updater and deploy.sh run before they activate a system.";
+  };
+
+  config = {
+    oruc.coreCheck = pkgs.writeShellScript "core-check" ''
+      exec ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version} --check
+    '';
+    home.activation.checkCoreUpgrade = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
+      run ${settings} "${config.xdg.configHome}/herdr-core/config.toml" --check
+      run ${config.oruc.coreCheck}
+    '';
+    home.activation.coreSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      run ${settings} "${config.xdg.configHome}/herdr-core/config.toml"
+    '';
+    home.activation.reconcileCore = lib.hm.dag.entryBetween [ "reloadSystemd" ] [ "coreSettings" ] ''
+      run ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version}
+    '';
+    systemd.user.services.herdr-core = {
+      Unit.Description = "Initialize the default Herdr Core session";
+      Service = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        UnsetEnvironment = "HC_SOCKET HC_SESSION HC_TERMINAL_ID HC_TERMINAL_SOCKET";
+        ExecStart = "${agents.herdr-core}/bin/hc ls --json";
+        StandardOutput = "null";
+        WorkingDirectory = "%h";
+      };
+      Install.WantedBy = [ "default.target" ];
     };
-    Install.WantedBy = [ "default.target" ];
   };
 }
