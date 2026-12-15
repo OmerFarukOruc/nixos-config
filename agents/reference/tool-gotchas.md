@@ -91,7 +91,7 @@ Claude Code's Bash tool runs bash. Codex runs `zsh -lc`, and a remote login shel
 
 ## Background jobs and shared processes
 
-Use `scratch-dir <task>` to get a session-specific directory. Keep worktrees outside temporary directories. Preserve evidence and failed logs until the cause is known or recorded. Check the session record before attributing a missing process, branch or worktree to someone else.
+Use `scratch-dir <task>` to get a session-specific directory. Keep worktrees outside temporary directories. Preserve evidence and failed logs until the cause is known or recorded. Search one named scratch folder, and find a folder by name with `ls -d /tmp/agents/*<word>*`, because a recursive search of all of `/tmp/agents` takes minutes and can postpone every file's expiry. `~/.claude/shared/cleanup.md` says what to record, what to remove at the end of a task and what only to list. Check the session record before attributing a missing process, branch or worktree to someone else.
 
 Capture long jobs with `( command > "$log" 2>&1; ec=$?; echo "exit $ec" >> "$log"; exit $ec )` and substitute the actual command. Run in the background when supported. Use `wait-exit "$log" <seconds>` for a bounded observation of a running job. A polling timeout says nothing about the job's success. Keep a checkout unchanged while a push hook checks it. For a command that will sever its own connection use a detached tmux session with a result file.
 

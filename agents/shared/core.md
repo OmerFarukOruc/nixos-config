@@ -51,7 +51,7 @@ Never expose secrets, raw customer records, signed URLs or private infrastructur
 
 ## Tools
 
-Use `scratch-dir <task>` for logs, evidence and temporary files. Retain linked evidence, blockers and pending secrets. Clean up your own expendable files. For long commands capture output and the actual exit code, use background execution when available, and wait for completion. Verify process identity before stopping by PID. Limit output and check for truncation.
+Use `scratch-dir <task>` for logs, evidence and temporary files. Retain linked evidence, blockers and pending secrets. Before finishing, remove what the task created and a command can recreate, and list what you leave that is shared or that you cannot judge, with its path and size. Read `~/.claude/shared/cleanup.md` when a task creates files or resources outside a repository, and before removing or moving another task's files. For long commands capture output and the actual exit code, use background execution when available, and wait for completion. Verify process identity before stopping by PID. Limit output and check for truncation.
 
 - Before headless agent calls follow `~/.claude/reference/headless-clis/INDEX.md` and the CLI's operational notes. For cross-model calls use `model-consult`. Before Linear operations use `linear` from the configured repository.
 - For host-specific work, privileged operations, builds or checks read the relevant part of `~/.claude/reference/nixos-hosts.md` or `~/.claude/reference/devbox.md`. Use `heavy` where required. Before shell, GitHub, SSH, browser or background-job operations consult the applicable section of `~/.claude/reference/tool-gotchas.md`.
