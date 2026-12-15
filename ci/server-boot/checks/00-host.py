@@ -146,4 +146,12 @@ machine.succeed("findmnt -no FSTYPE / | grep -Fx ext4")
 
 machine.succeed("systemd-analyze cat-config systemd/journald.conf | grep -Fx SystemMaxUse=2G")
 machine.succeed("systemd-tmpfiles --cat-config | grep -E \"^'?q'? '?/tmp'? \" | head -n 1 | grep -F 7d")
+# Agents' scratch ages by modification time alone, at 7 days, so reading a file cannot postpone its expiry:
+# each old entry below was written 8 days ago and read just now, and an age that counts reads would keep it.
+machine.succeed("install -d /tmp/agents/age-check/old-dir")
+machine.succeed("touch -m -d '8 days ago' /tmp/agents/age-check/old-file /tmp/agents/age-check/old-dir")
+machine.succeed("touch -m -d '6 days ago' /tmp/agents/age-check/young-file")
+machine.succeed("systemd-tmpfiles --clean --prefix=/tmp/agents")
+machine.fail("test -e /tmp/agents/age-check/old-file || test -e /tmp/agents/age-check/old-dir")
+machine.succeed("test -e /tmp/agents/age-check/young-file")
 machine.succeed("swapon --show=NAME --noheadings | grep -E '^/dev/zram0'")
