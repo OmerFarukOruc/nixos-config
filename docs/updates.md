@@ -384,13 +384,18 @@ to drain every exec this Core runs, a child of the Core in a scope under
 `app-jobs.slice`, every exec that Core noted under
 `$XDG_STATE_HOME/herdr-core/<session>/execs` in the last minute and may
 still be starting, and every `hc exec` or `hc put` client whose socket is
-this session's socket file. It finds a client's socket as Core does, from
+this session's socket file. An older note whose program is gone is left over
+from a request that ended before its program started, so it does not hold
+activation. Home Manager finds a client's socket as Core does, from
 `HC_SOCKET`, else `XDG_RUNTIME_DIR` or `/run/user/<uid>` with `HC_SESSION`,
-from the client's working directory, and compares files, not paths.
-An older note whose program is gone is left over from a request that ended
-before its program started, so it does not hold activation. It cannot see a program that sends `machine.exec` over
-the socket itself. The updater's work probe needs no such rule: Core runs each
-exec in a job scope, which defers the reboot.
+from the client's working directory, and compares files, not paths. It
+cannot see a program that sends `machine.exec` over the socket itself. The
+updater's work probe needs no such rule: Core runs each exec in a job scope,
+which defers the reboot.
+Core has no way to refuse new work while it is checked, so the restart ends an
+agent turn, exec or put that starts between Home Manager's `terminal.list`
+request and its `server.restart` request, a window as long as two scans of
+`/proc`.
 The check before writing settings also refuses a session it cannot inspect,
 such as one whose socket is missing, or any session while the user manager
 is unavailable, because the step after the switch might reach it. That step
