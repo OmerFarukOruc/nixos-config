@@ -28,7 +28,7 @@ let
       exec infisical run \
         --projectId "''${INFISICAL_PERSONAL_SECRETS_PROJECT:?is unset, so the axe MCP server cannot read AXE_API_KEY from Infisical}" \
         --domain https://eu.infisical.com --env secrets --path /axe-mcp --silent \
-        -- npx -y axe-mcp-server@1.9.1
+        -- npx -y axe-mcp-server@1.10.0
     '';
   };
 in
