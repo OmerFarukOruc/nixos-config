@@ -42,7 +42,8 @@ class Row:
     entries with each one's part of Frees, or size on look, and is None for one path. excl, shared,
     and frees are set for rows the reclaim estimate ran on, and inodes counts the inodes it counted,
     for learn.py. rest means alloc excludes rows nested inside this path. changed is the newest ctime
-    under the path, for delete rows. bound means frees is an upper bound, not an estimate.
+    under the path, for delete rows. bound means frees is an upper bound, not an estimate. group names
+    the group that remove.py picked a single entry from.
     """
 
     path: str
@@ -60,6 +61,7 @@ class Row:
     fs_type: str = ""
     changed: float | None = None
     bound: bool = False
+    group: str = ""
 
     def label(self) -> str:
         if self.members is not None:

@@ -24,7 +24,7 @@ HANDOFFS = f"{HOME}/handoffs"
 AGENT_RUNS = f"{HOME}/agent-runs"
 AGENT_REPORTS = f"{HOME}/agent-reports"
 WORK_FOLDERS = (HANDOFFS, AGENT_RUNS, AGENT_REPORTS)
-GROUP_DIRS = {HOME, *TMP_DIRS, *WORK_FOLDERS} | {
+GROUP_DIRS = {HOME, *TMP_DIRS} | {
     f"{HOME}/{d}"
     for d in (".cache", ".config", ".local", ".local/share", ".local/state",
               "Desktop", "Desktop/workspace", "Documents")
@@ -40,13 +40,12 @@ class BuildOutput(NamedTuple):
     window: int
 
 
+# remove.py refuses a survey.json of another format; raise it when a path class leaves the delete rows.
+SURVEY_FORMAT = 2
+
 BUILD_OUTPUT = {
     "node_modules": BuildOutput("package.json", "the project's install command, such as `pnpm install`", RECENT),
     "target": BuildOutput("Cargo.toml", "the next `cargo build`", 0),
-    ".next": BuildOutput("package.json", "the next `next build` or `next dev`", RECENT),
-    "test-results": BuildOutput("package.json", "the next Playwright run", RECENT),
-    "playwright-report": BuildOutput("package.json", "the next Playwright run", RECENT),
-    ".venv": BuildOutput("pyproject.toml", "the project's install command, such as `uv sync`", RECENT),
 }
 
 
@@ -57,10 +56,10 @@ class Area(NamedTuple):
 
 @functools.cache
 def tmpfiles_rules() -> dict[str, str]:
-    """Each path's age in `systemd-tmpfiles --cat-config`; the first line for a path wins, as in tmpfiles."""
+    """Each path's age in `systemd-tmpfiles --cat-config`, `-` for a line without one; the first line for a path wins."""
     try:
         out = subprocess.run(["systemd-tmpfiles", "--cat-config"], capture_output=True, text=True, timeout=30,
-                             check=False).stdout
+                             check=True).stdout
     except (OSError, subprocess.SubprocessError):
         return {}
     rules: dict[str, str] = {}
@@ -69,8 +68,8 @@ def tmpfiles_rules() -> dict[str, str]:
             fields = shlex.split(line, comments=True)
         except ValueError:
             continue
-        if len(fields) >= 6 and fields[0].rstrip("!+-=~^") in ("q", "Q", "d", "D", "v", "e") and fields[5] != "-":
-            rules.setdefault(fields[1], fields[5])
+        if len(fields) >= 2 and fields[0].rstrip("!+-=~^") in ("q", "Q", "d", "D", "v", "e"):
+            rules.setdefault(fields[1], fields[5] if len(fields) > 5 else "-")
     return rules
 
 
@@ -80,10 +79,12 @@ def tmpfiles_why(path: str) -> str:
     An age such as `mM:7d` counts the modification time alone, so reading a file does not keep it.
     """
     rules = tmpfiles_rules()
+    if not rules:
+        return "the tmpfiles rules could not be read"
     while path not in rules and path != "/":
         path = os.path.dirname(path)
-    if path not in rules:
-        return "tmpfiles deletes it when its age rule says"
+    if rules.get(path, "-") == "-":
+        return "tmpfiles has no age rule for it"
     by, _, age = rules[path].rpartition(":")
     age = re.sub(r"(\d+)d$", r"\1 days", age)
     return f"tmpfiles deletes it {age} after its last {'write' if by and set(by) <= set('mM') else 'use'}"

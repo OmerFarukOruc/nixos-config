@@ -27,7 +27,9 @@ go on:
    agent named it in the last 24 h, read again here. A leftover worktree
    folder (`worktree-rm`) is still one (activity.worktree_use), read again
    just before it goes; only its tool caches are removed, then each folder
-   left empty, so a file written since keeps the folder.
+   left empty, so a file written since keeps the folder. A folder named
+   for a live session, or a file whose name holds the pid of a running
+   process, stays (agent_rows.owner_alive), read again here.
 
 A path that is already gone gets no check and shows as "already gone".
 
@@ -48,8 +50,9 @@ read again from the tool here:
   image. `docker rmi` removes each of them.
 - A volume (`docker-volume`): 2, no container uses it; 3, it still has the
   anonymous label; 5, it was created 24+ h ago.
-- A stopped container (`docker-container`): 2, it is still exited; 5, it
-  exited 24+ h ago.
+- A stopped container (`docker-container`): 3, its name starts with no
+  work-container prefix of tables.json, whatever the survey listed; 2, it
+  is still exited; 5, it exited 24+ h ago.
 - Podman rows (`podman-image`, `podman-build`, `podman-volume`,
   `podman-container`) take the same checks through `podman`, with these
   differences. `podman ps --external` also counts Buildah's working
@@ -102,8 +105,16 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 
 from activity import session_mentions, unfinished, worktree_use
+from agent_rows import members_now, owner_alive
 from classify import bin_links, leave_paths, protected, recent, scanned_engine_root
-from config import OUT_DIR, RECENT, TRASH_DIR, WORKTREE_CACHES
+from config import (
+    OUT_DIR,
+    RECENT,
+    SURVEY_FORMAT,
+    TRASH_DIR,
+    WORK_CONTAINERS,
+    WORKTREE_CACHES,
+)
 from docker import ANONYMOUS, created, dangling_volumes
 from filesystems import filesystem, fs_mounts, used
 from holders import HOME, Hit, inside, tilde, users
@@ -286,13 +297,16 @@ def use_check(held: list[Hit]) -> str | None:
 
 
 def path_check(path: str, row: Row, held: list[Hit], leaves: set[str], links: list[str],
-               named: dict[str, str]) -> str | None:
+               named: dict[str, str], current: set[str] | None = None) -> str | None:
     """The first check path fails, or None: 2 to 5, or an object's own checks.
 
-    named holds, for each path a running agent named, which agent.
+    named holds, for each path a running agent named, which agent. current holds the members that a group of
+    agent_rows.py has now, and is None for any other row.
     """
     if row.how in OBJECTS:
         return check(row.how.partition("-")[0], path) if (check := OBJECT_CHECKS.get(row.how)) else None
+    if current is not None and path not in current:
+        return "1: no longer in its group: a session, a link or a table entry changed since the survey"
     if why := use_check(held):
         return f"2: {why}"
     if why := protected(path, leaves):
@@ -304,6 +318,8 @@ def path_check(path: str, row: Row, held: list[Hit], leaves: set[str], links: li
     if row.how == "tmp-trash" and (why := unfinished(path) or named.get(path)):
         return f"5: {why}"
     if row.how == "worktree-rm" and (why := worktree_use(path)):
+        return f"5: {why}"
+    if why := owner_alive(path):
         return f"5: {why}"
     return None
 
@@ -447,7 +463,10 @@ def build_check(tool: str, ref: str) -> str | None:
 
 
 def container_check(tool: str, name: str) -> str | None:
-    state = inspected(tool, "container", name)["State"]
+    info = inspected(tool, "container", name)
+    state = info["State"]
+    if any(n.lstrip("/").startswith(tuple(WORK_CONTAINERS)) for n in (name, info.get("Name") or "")):
+        return "3: protected: a work container, whose checkout can hold unpushed work"
     if state["Status"] not in STOPPED:
         return f"2: it is {state['Status']}"
     if reason := recent(datetime.datetime.fromisoformat(state["FinishedAt"]).timestamp(), RECENT, "exited"):
@@ -522,8 +541,9 @@ def process(row: Row | None, held: dict[str, list[Hit]], leaves: set[str], links
     present = [p for p in paths if exists(row, p, inspected) is not False]
     fill_shared_caches(row)
     named = session_mentions(present) if row.how == "tmp-trash" else {}
+    current = members_now(row.group or row.path)  # a fresh read for each row, which also drops the cached sessions
     with ThreadPoolExecutor(max_workers=8) as pool:
-        checks = dict(zip(present, pool.map(lambda p: path_check(p, row, held.get(p, []), leaves, links, named),
+        checks = dict(zip(present, pool.map(lambda p: path_check(p, row, held.get(p, []), leaves, links, named, current),
                                             present), strict=True))
     kept = [(p, f"check {c}") for p, c in checks.items() if c]
     going = [p for p, c in checks.items() if not c]
@@ -581,7 +601,8 @@ def pick(name: str, rows: dict[str, Row], member_of: dict[str, Row]) -> Row | No
     if name in rows:
         return rows[name]
     if group := member_of.get(name):
-        return dataclasses.replace(group, path=name, members=None, frees=group.members[name], inodes=0)
+        return dataclasses.replace(group, path=name, members=None, frees=group.members[name], inodes=0,
+                                   group=group.path)
     return None
 
 
@@ -599,8 +620,8 @@ def main() -> int:
     except OSError:
         print("No survey.json; run survey.py first.", file=sys.stderr)
         return 2
-    if "docker_root" not in survey:
-        print("survey.json comes from an older survey.py; run survey.py again.", file=sys.stderr)
+    if survey.get("format") != SURVEY_FORMAT:
+        print("survey.json comes from another survey.py; run survey.py again.", file=sys.stderr)
         return 2
     ENGINE_ROOTS.update(docker=survey["docker_root"], podman=survey.get("podman_root"))
     if docker_host := survey["docker_host"]:

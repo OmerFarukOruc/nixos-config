@@ -29,6 +29,7 @@ from config import (
     TRASH_AGE,
     TRASH_DIR,
     TRASH_SUFFIX,
+    WORK_FOLDERS,
     WORKTREES,
 )
 from filesystems import mount_points
@@ -114,14 +115,15 @@ def build_rows(sizes: dict[str, int], stale_files: dict[str, str]) -> dict[str, 
         blocked = up and tilde(up.path) in LEAVE and not exact_delete
         if row and not blocked:
             rows[path] = row
-        elif up is None and group_child(path) == path:
+        elif (up is None and group_child(path) == path) or (
+                up and up.reason == "unlisted" and up.path in WORK_FOLDERS and os.path.dirname(path) == up.path):
             rows[path] = Row(path, "look", "unlisted")
     for path, row in rows.items():
         nested = [p for p in rows if owner(p, rows) is row]
         row.alloc = sizes[path] - sum(sizes[p] for p in nested)
         row.rest = bool(nested)
         if row.reason == "unlisted":
-            row.reason = ", ".join(filter(None, ["unlisted", largest_part(path, sizes)]))
+            row.reason = ", ".join(filter(None, ["unlisted", largest_part(path, sizes, nested, row.alloc)]))
     return {p: r for p, r in rows.items() if r.alloc >= FLOOR}
 
 
@@ -155,15 +157,16 @@ def sqlite_free(path: str) -> int:
     return (65536 if page == 1 else page) * int.from_bytes(head[36:40], "big")
 
 
-def largest_part(path: str, sizes: dict[str, int]) -> str:
-    """Follow the largest child while it holds at least half of path."""
+def largest_part(path: str, sizes: dict[str, int], rowed: list[str], rest: int) -> str:
+    """Follow the largest child while it holds at least half of rest, the bytes of path that no row below it counts."""
+    left = {p: s - sum(sizes[q] for q in rowed if inside(q, p)) for p, s in sizes.items() if inside(p, path)}
     node = path
     while True:
-        big = max((p for p in sizes if os.path.dirname(p) == node), key=sizes.get, default=None)
-        if big is None or sizes[big] * 2 < sizes[path]:
+        big = max((p for p in left if os.path.dirname(p) == node and p not in rowed), key=left.get, default=None)
+        if big is None or left[big] * 2 < rest:
             break
         node = big
-    return "" if node == path else f"mostly `{os.path.relpath(node, path)}` ({size(sizes[node])})"
+    return "" if node == path else f"mostly `{os.path.relpath(node, path)}` ({size(left[node])})"
 
 
 def junk_rows(rows: dict[str, Row], stale: list[tuple[str, float, int]], empties: list[str],

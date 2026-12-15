@@ -199,7 +199,7 @@ def image_rows(root: str) -> list[Row]:
             builds.append((ref, i))
     named = session_mentions([*untagged, *(ref for ref, _ in builds)])
     old = {ref: i["Id"] for ref, i in untagged.items() if ref not in named}
-    newer = newer_snapshots(builds)
+    newer = newer_snapshots(images)
     try:
         index = layer_index(root, images)
         unused = [*pulled.values(), *(i["Id"] for i in untagged.values()), *(i["Id"] for _, i in builds)]
@@ -247,10 +247,12 @@ def snapshot_project(ref: str) -> str | None:
     return name.partition("-")[2].rpartition("-")[0]
 
 
-def newer_snapshots(builds: list[tuple[str, dict]]) -> dict[str, int]:
-    """For each snapshot image, how many snapshots of the same project were made after it."""
-    made = {ref: (snapshot_project(ref), i["Created"]) for ref, i in builds if snapshot_project(ref)}
-    return {ref: sum(1 for p, t in made.values() if p == project and t > at) for ref, (project, at) in made.items()}
+def newer_snapshots(images: list[dict]) -> dict[str, int]:
+    """For each snapshot image, in use or not, how many snapshots of the same project were made after it."""
+    made = {ref: (snapshot_project(ref), i["Created"], i["Id"]) for i in images for ref in i.get("RepoTags") or []
+            if snapshot_project(ref)}
+    return {ref: len({image for p, t, image in made.values() if p == project and t > at})
+            for ref, (project, at, _) in made.items()}
 
 
 def build_evidence(ref: str, image: dict, named: str | None, newer: int | None = None) -> str:
@@ -380,11 +382,12 @@ def stopped_container_rows() -> list[Row]:
     `docker rm` takes the container's own layer, the files it wrote outside
     its volumes; its volumes stay. A work container (WORK_CONTAINERS, by name
     prefix) keeps a repository checkout in that layer, so it never goes on
-    delete: on devbox on 15-12-2026, 6 of 35 exited Amp orbs held a dirty
+    delete, whether it exited, was only created, or is dead; a paused one
+    still has its processes and counts as running: on devbox on 15-12-2026, 6 of 35 exited Amp orbs held a dirty
     tree, a stash, or up to 19 unpushed commits.
     """
-    stopped = {c["Names"]: si_bytes(c["Size"]) for c in docker_df()["Containers"] or []
-               if c["State"] in ("exited", "paused", "created")}
+    stopped = {c["Names"]: si_bytes(c["Size"] or "0B") for c in docker_df()["Containers"] or []
+               if c["State"] in ("exited", "created", "dead")}
     work = {n: b for n, b in stopped.items() if n.startswith(tuple(WORK_CONTAINERS))}
     exited = {c["Names"]: stopped[c["Names"]] for c in docker_df()["Containers"] or []
               if c["State"] == "exited" and c["Names"] not in work}
@@ -393,13 +396,18 @@ def stopped_container_rows() -> list[Row]:
         old = {n: exited[n] for n, done in finished(list(exited)).items()
                if n in exited and time.time() - done >= RECENT}
         rows += container_group_rows("docker", old)
-    if work:
-        kinds = " or ".join(sorted({v for k, v in WORK_CONTAINERS.items() if any(n.startswith(k) for n in work)}))
-        rows.append(Row("group:docker-work-containers", "look",
-                        f"stopped containers that each hold a checkout ({kinds}), which can carry uncommitted or "
-                        "unpushed work; check the git state inside each, then `docker rm` by hand",
-                        how="docker-container", members=work, alloc=sum(work.values())))
-    return rows
+    return rows + work_container_rows("docker", work)
+
+
+def work_container_rows(engine: str, work: dict[str, int]) -> list[Row]:
+    """The look group of stopped work containers."""
+    if not work:
+        return []
+    kinds = " or ".join(sorted({v for k, v in WORK_CONTAINERS.items() if any(n.startswith(k) for n in work)}))
+    return [Row(f"group:{engine}-work-containers", "look",
+                f"stopped containers that each hold a checkout ({kinds}), which can carry uncommitted or "
+                f"unpushed work; check the git state inside each, then `{engine} rm` by hand",
+                how=f"{engine}-container", members=work, alloc=sum(work.values()))]
 
 
 def finished(names: list[str]) -> dict[str, float]:

@@ -61,6 +61,7 @@ from config import (
     LEAVE,
     NEEDS_PASSWORD,
     OUT_DIR,
+    SURVEY_FORMAT,
     TMP_DIRS,
 )
 from docker import Engine, docker, engine_root_rows
@@ -130,7 +131,7 @@ def main() -> int:
     with open(full, "w") as f:
         f.write("\n".join(full_table(ordered)) + "\n")
     with open(os.path.join(OUT_DIR, "survey.json"), "w") as f:
-        json.dump({"generated": generated, "docker_host": dock.host, "docker_root": dock.root,
+        json.dump({"format": SURVEY_FORMAT, "generated": generated, "docker_host": dock.host, "docker_root": dock.root,
                    "podman_root": pod.root,
                    "rows": [dataclasses.asdict(r) for r in ordered]}, f)
     absent = [k for k in (*DELETE, *DELETE_BY_COMMAND, *LEAVE) if not os.path.lexists(os.path.expanduser(k))]

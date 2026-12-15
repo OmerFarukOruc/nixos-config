@@ -1,6 +1,6 @@
 ---
 name: disk-cleanup
-description: "Proposes what to delete, what to look at, and what to leave on this host, each with a measured size: caches, finished agent scratch folders in /tmp/agents and /tmp, leftover worktree folders, empty session folders, old tool versions and logs, agent work folders and copied logins, unused container images and build cache, stopped work containers, transcript stores by age, and Nix store roots. Deletes what Omer names and investigates a look row he asks about."
+description: "Proposes what to delete, what to look at, and what to leave on this host's disk, each with a measured size, then deletes what Omer names and investigates a look row he asks about."
 disable-model-invocation: true
 ---
 
@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Build a disk-reclaim **proposal** for this host: three lists (delete, look, and leave), then one question. Deleting waits for a later message that names what to delete.
 
-`scripts/survey.py` is the command; each module beside it opens with a docstring that says what it owns. `scripts/tables.json`, merged with this host's overlay `${XDG_STATE_HOME:-~/.local/state}/disk-cleanup/tables.<hostname>.json`, and `own_class` in `classify.py` are the class list, so a class change is an edit there. A person edits `tables.json`, which every host shares; only `learn.py` writes the overlay, and the overlay stays on its host. `agent_rows.py` owns the classes agents leave outside `/tmp`, and `tables.json` lists their paths: `old_versions`, `old_logs`, `leftovers`, `transcripts`, `work_containers`, and `snapshot_images`. [references/choices.md](references/choices.md) holds the measurements and choices behind each window and path set. `remove.py` owns the delete checks, in the order its docstring lists, and `holders.py` owns the process check both scripts use.
+`scripts/survey.py` is the command; each module beside it opens with a docstring that says what it owns. `scripts/tables.json`, merged with this host's overlay `${XDG_STATE_HOME:-~/.local/state}/disk-cleanup/tables.<hostname>.json`, and `own_class` in `classify.py` are the class list, so a class change is an edit there. A person edits `tables.json`, which every host shares; only `learn.py` writes the overlay, and the overlay stays on its host. `agent_rows.py` owns the classes agents leave outside `/tmp`; their paths and name prefixes are the remaining tables of `tables.json`. [references/choices.md](references/choices.md) holds the measurements and choices behind each window and path set. `remove.py` owns the delete checks, in the order its docstring lists, and `holders.py` owns the process check both scripts use.
 
 ## 1. Survey
 

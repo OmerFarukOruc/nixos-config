@@ -42,7 +42,7 @@ def unfinished(path: str) -> str | None:
         if ".git" in dirs or ".git" in files:
             repos += holds_work(top)
         if "TASKS.md" in files:
-            items += open_items(os.path.join(top, "TASKS.md"))
+            items += 1 if (found := open_items(os.path.join(top, "TASKS.md"))) is None else found
         depth = 0 if top == path else os.path.relpath(top, path).count(os.sep) + 1
         dirs[:] = [d for d in dirs if d not in (".git", "node_modules")] if depth < UNFINISHED_DEPTH else []
     why = ([f"`TASKS.md` has {items} open item{'s' * (items > 1)}"] if items else []) + (
@@ -56,13 +56,13 @@ def unfinished(path: str) -> str | None:
     return "; ".join(why) or None
 
 
-def open_items(tasks: str) -> int:
-    """The unticked `- [ ]` lines of a TASKS.md."""
+def open_items(tasks: str) -> int | None:
+    """The unticked `- [ ]` lines of a TASKS.md, or None when it cannot be read, which callers count as open."""
     try:
         with open(tasks, errors="replace") as f:
             return sum(1 for line in f if re.match(r"\s*- \[ \]", line))
     except OSError:
-        return 0
+        return None
 
 
 def holds_work(top: str) -> bool:
@@ -230,7 +230,7 @@ def agent_docs() -> list[str]:
                 docs.setdefault(path if top == AGENTS_TMP else entry_of(top), []).append(path)
     out = []
     for entry, found in docs.items():
-        tasks = [f for f in found if os.path.basename(f) == "TASKS.md" and open_items(f)]
+        tasks = [f for f in found if os.path.basename(f) == "TASKS.md" and open_items(f) != 0]
         rest = [f for f in found if os.path.basename(f) != "TASKS.md"]
         if rest and (tasks or owner_reason(os.path.basename(entry)) or changed_within(entry, RECENT)):
             out += rest
@@ -403,12 +403,14 @@ def live_sessions() -> tuple[Session, ...]:
         try:
             with open(f) as fh:
                 s = json.load(fh)
-            with open(f"/proc/{s['pid']}/stat") as fh:
+            pid, sid = s["pid"], s["sessionId"]
+            if not isinstance(sid, str) or not UUID.fullmatch(sid):
+                continue
+            with open(f"/proc/{pid}/stat") as fh:
                 start = fh.read().rpartition(")")[2].split()[19]
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
             continue
         if start != str(s.get("procStart")):
             continue
-        label = f"`{s.get('name') or s['sessionId'][:8]}` (pid {s['pid']})"
-        out.append(Session(label, s["sessionId"], os.path.dirname(os.path.dirname(f))))
+        out.append(Session(f"`{s.get('name') or sid[:8]}` (pid {pid})", sid, os.path.dirname(os.path.dirname(f))))
     return tuple(out)

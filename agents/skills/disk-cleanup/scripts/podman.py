@@ -8,8 +8,14 @@ import time
 from typing import NamedTuple
 
 from activity import session_mentions
-from config import RECENT
-from docker import Engine, container_group_rows, created, volume_group_rows
+from config import RECENT, WORK_CONTAINERS
+from docker import (
+    Engine,
+    container_group_rows,
+    created,
+    volume_group_rows,
+    work_container_rows,
+)
 from holders import HOME, inside, tilde
 from layers import LayerIndex, group_rows, shares
 from rows import CommandError, Row, run
@@ -210,12 +216,14 @@ def container_rows() -> list[Row]:
 
 
 def stopped_container_rows() -> list[Row]:
-    """Containers that stopped RECENT or longer ago, as one delete group.
+    """Containers that stopped RECENT or longer ago, as one delete group, and work containers as a look group.
 
     `podman rm` takes the container's own layer; its volumes stay. A
     container whose process ended but whose cleanup has not run is `stopped`.
+    A work container (WORK_CONTAINERS, by name prefix) goes on look whatever its age, as for Docker.
     """
-    done = [c for c in json.loads(run(["podman", "ps", "-a", "--size", "--format", "json"]))
-            if c["State"] in STOPPED and time.time() - c["ExitedAt"] >= RECENT]
-    return container_group_rows("podman", {c["Names"][0]: int((c.get("Size") or {}).get("rwSize") or 0)
-                                           for c in done})
+    sizes = {c["Names"][0]: (int((c.get("Size") or {}).get("rwSize") or 0), c["ExitedAt"])
+             for c in json.loads(run(["podman", "ps", "-a", "--size", "--format", "json"])) if c["State"] in STOPPED}
+    work = {n: b for n, (b, _) in sizes.items() if n.startswith(tuple(WORK_CONTAINERS))}
+    old = {n: b for n, (b, at) in sizes.items() if n not in work and time.time() - at >= RECENT}
+    return container_group_rows("podman", old) + work_container_rows("podman", work)

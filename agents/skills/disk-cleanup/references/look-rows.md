@@ -24,11 +24,12 @@ Before you quote what a deletion frees, check for hard links: `find PATH -type f
 
 `group:docker-work-containers` holds stopped containers whose name starts with a `work_containers` prefix of `tables.json`, such as an Amp orb (`amp-<thread ID>`). Each keeps a repository checkout in its own layer, so its age says nothing about whether it can go. Check each one, then report one line per container with its size:
 
-1. Start it, read the git state of every checkout inside, and stop it again. For an orb the checkout is `/home/user/workspace/repo`; `docker exec NAME find / -maxdepth 4 -name .git -not -path '/proc/*'` finds others, such as one under `/tmp`.
-2. In each checkout read `git status --short | wc -l` (changed files), `git log --oneline --branches --not --remotes | wc -l` (unpushed commits), and `git stash list | wc -l`.
-3. A container where all three are 0 in every checkout is clean: `docker rm NAME` loses nothing a remote lacks. A container with any other count holds work; list its branch, changed files and unpushed commits, and leave it until Omer decides.
+1. List every checkout while the container is still stopped: `bash -o pipefail -c "docker export NAME | tar -tf - | grep -E '(^|/)\.git(/HEAD)?$'"` reads the whole layer at any depth, and the list counts only when the command exits 0. A line that ends in `.git/HEAD` is a repository, and one that ends in `.git` is the pointer file of a linked worktree, whose folder is a checkout of its own. For an orb the checkout is `home/user/workspace/repo`; others turn up elsewhere, such as one under `tmp`. Skip a path under `node_modules`.
+2. Start the container, run the commands of step 3 in each checkout with `docker exec`, and stop it again. Starting runs the container's own entrypoint, so say so when you ask: for an orb that is its idle sandbox process.
+3. In each checkout keep each command's exit code: `git remote -v`, `git status --porcelain` (changed and untracked files), `git stash list`, and `git log --oneline HEAD --branches --tags --not --remotes=REMOTE` with one `--remotes=REMOTE` for each remote whose URL names a host (commits no hosted remote has, a detached `HEAD` and tags included). A remote that is a path on the container holds nothing elsewhere, so it gets no `--remotes`; when a remote's name has a `/` in it, its branches can sit among another remote's, so that checkout counts as holding work.
+4. A container is clean when, in every checkout, a remote names a host and the other three commands exited 0 and printed nothing: `docker rm NAME` then loses nothing a remote lacks. A checkout with no hosted remote holds work. Any output holds work; list the branch, the changed files and the commits, and leave the container until Omer decides.
 
-A container that does not start counts as holding work. On devbox on 15-12-2026, 29 of 35 exited orbs were clean and freed 28.0 GiB; the other 6 held a dirty tree, a stash, or 14 to 19 unpushed commits.
+A container whose export fails or lists no checkout, one that does not start, and a `git` command that fails each count as holding work. A Podman work container (`group:podman-work-containers`) takes the same steps with `podman`. On devbox on 15-12-2026, 29 of 35 exited orbs were clean and freed 28.0 GiB; the other 6 held a dirty tree, a stash, or 14 to 19 unpushed commits.
 
 A snapshot image (`snapshot_images` prefix, such as `snap-<project>-<hash>`) is what a new work container of that project starts from. Its row says how many newer snapshots of the project exist. One with a newer sibling serves only containers that still exist, and `docker rmi` refuses an image a container uses, so it can go once Omer names it. The newest of a project costs the next container a start from the base image, which is slower and loses what the snapshot had installed.
 
@@ -61,14 +62,32 @@ A folder directly in `~/handoffs`, `~/agent-runs`, `~/agent-reports`, the worksp
 2. Which handoffs name it: `grep -rlF NAME ~/handoffs --include='*.md'`.
 3. What it holds, by top-level folder and by file type, and whether a login file or a database copy is inside. List those by name, size and mode; leave their contents unread.
 
-For a finished task, recommend deleting the capture output and keeping the text results, because the handoff cites the logs and reports while a rerun makes the captures again. Write the file list first and delete from it:
+For a finished task, recommend deleting the capture output and keeping everything else, because the handoff cites the logs and reports while a rerun makes the captures again. Work in this order:
+
+1. Find the checkouts: `git -C FOLDER rev-parse --show-toplevel` prints one when FOLDER itself sits in a checkout, and `find FOLDER -name .git` lists the ones inside it. In a checkout a `.png` or `.pdf` can be a tracked source file, so its files go only through git (`git -C CHECKOUT clean -ndX` lists what git ignores), and each SUB below lies outside every checkout.
+2. Show Omer the count and size of each capture type in each SUB. The types he can name are `CAPTURE` in `config.py`.
+3. Build the list once, with one `-iname` for each type he named and no other, here `.png` and `.webm`:
 
 ```
-find FOLDER/SUB -type f ! \( -name '*.md' -o -name '*.log' -o -name '*.json' -o -name '*.txt' -o -name '*.tsv' -o -name '*.csv' \) -print0 > LIST
+find FOLDER/SUB -type f \( -iname '*.png' -o -iname '*.webm' \) -print0 > LIST
+```
+
+4. Read the list before anything goes: its count per type against what he approved, the folders it reaches, and the file names in each:
+
+```
+tr '\0' '\n' < LIST | sed 's/.*\.//' | sort | uniq -c
+xargs -0 -a LIST dirname | sort | uniq -c
+tr '\0' '\n' < LIST
+```
+
+   A folder of numbered frames or per-step screenshots is capture output. A file that is a result, such as a final image, an export or a report, stays whether or not a document names it; write the list again without it (`grep -zv`) and read it again.
+5. Delete from the list you read, in a command of its own:
+
+```
 xargs -0 -a LIST rm -f --
 ```
 
-On devbox on 15-12-2026 this took 31,381 files and 2.4 GiB out of one handoff folder and left its 541 text results. A folder Omer keeps gets a leave entry on that host: `learn.py leave PATH REASON`.
+A file of any other type stays unless Omer names it after seeing what it is: a `.jsonl`, `.html`, database or source file can be the run's only record. On devbox on 15-12-2026 a list built the other way round, everything except six text types, took 31,381 files and 2.4 GiB out of one handoff folder, and with the captures it took 5,216 `.jsonl` and 859 `.html` files that nobody had looked at. A folder Omer keeps gets a leave entry on that host: `learn.py leave PATH REASON`.
 
 ## Copied login files
 
