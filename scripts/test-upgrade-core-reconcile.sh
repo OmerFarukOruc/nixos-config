@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+# Runs the real home-manager/modules/core-reconcile.py against fake Core
+# sockets and real processes. The old Core runs in a transient systemd service,
+# because the reconciler matches the socket owner's cgroup to its unit. The
+# driver loads the reconciler's definitions and calls reconcile() on a runtime
+# folder under the test's own directory; it never runs main(), which would scan
+# the real /run/user.
+set -euo pipefail
+cd "$(dirname "$0")"
+script=$PWD/../home-manager/modules/core-reconcile.py
+work=$(mktemp -d /tmp/core-reconcile.XXXXXX)
+unit=core-reconcile-test-${work##*.}
+run=()
+ctl=()
+cleanup() {
+  stop_cores
+  if [[ -p $work/fifo/program ]]; then
+    exec 4<>"$work/fifo/program"
+    echo >&4
+    exec 4>&-
+  fi
+  wait 2>/dev/null || true
+  rm -rf -- "${work:?}"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+mkdir -p "$work/run/herdr-core" "$work/run/$unit" "$work/old" "$work/new" "$work/fifo"
+: >"$work/run/$unit/environment"
+sock=$work/run/herdr-core/default.sock
+
+# The reconciler accepts a socket only when its owner's executable is named
+# herdr-core, and replaces the Core only when the new owner's executable is the
+# packaged client it was given. Two copies of Python stand in for both builds.
+mapfile -t py < <(python3 -c 'import os, sys
+print(os.path.realpath(sys.executable))
+print(sys.base_prefix)
+print(os.pathsep.join(p for p in sys.path if p))')
+cp "${py[0]}" "$work/old/herdr-core"
+cp "${py[0]}" "$work/new/herdr-core"
+export PYTHONHOME=${py[1]} PYTHONPATH=${py[2]}
+
+cat >"$work/core.py" <<'CORE'
+import json, os, socket, sys, time
+
+path, version, rows, stop = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), sys.argv[4]
+deadline = time.time() + 60
+with socket.socket(socket.AF_UNIX) as server:
+    server.bind(path)
+    server.listen(4)
+    server.settimeout(0.1)
+    try:
+        while not os.path.exists(stop) and time.time() < deadline:
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                continue
+            conn.settimeout(10)
+            with conn, conn.makefile("rwb") as stream:
+                for line in stream:
+                    request = json.loads(line)
+                    method = request["method"]
+                    if method == "hello":
+                        reply = {"result": {"version": version}}
+                    elif method == "terminal.list":
+                        reply = {"result": {"terminals": rows}}
+                    elif method == "server.restart":
+                        os.unlink(path)
+                        reply = {"result": {"stopped": True}}
+                    else:
+                        reply = {"error": {"message": "unknown method"}}
+                    reply.update(jsonrpc="2.0", id=request["id"])
+                    stream.write(json.dumps(reply).encode() + b"\n")
+                    stream.flush()
+                    if method == "server.restart":
+                        sys.exit(0)
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
+CORE
+
+# The packaged client starts the replacement Core with "ls --json". The copy of
+# Python runs this file as its script "ls" from the folder the driver runs in.
+cat >"$work/new/ls" <<'LS'
+import os, subprocess, sys, time
+
+path = os.path.join(os.environ["XDG_RUNTIME_DIR"], "herdr-core", os.environ["HC_SESSION"] + ".sock")
+with open("version") as f:
+    version = f.read().strip()
+with open("rows") as f:
+    rows = f.read()
+core = subprocess.Popen(
+    [sys.executable, "../core.py", path, version, rows, "../stop"],
+    start_new_session=True, stdin=subprocess.DEVNULL,
+    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+)
+with open("pid", "a") as f:
+    f.write(f"{core.pid}\n")
+deadline = time.time() + 10
+while not os.path.exists(path):
+    if time.time() > deadline or core.poll() is not None:
+        sys.exit("the replacement Core never listened")
+    time.sleep(0.05)
+LS
+
+cat >"$work/driver.py" <<'DRIVER'
+import ast, sys
+from pathlib import Path
+
+script, folder, binary, target, mode = sys.argv[1:]
+tree = ast.parse(Path(script).read_text(), script)
+kept = (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.ClassDef, ast.Assign)
+tree.body = [node for node in tree.body if isinstance(node, kept)]
+names = {"__name__": "core_reconcile"}
+exec(compile(tree, script, "exec"), names)
+try:
+    names["reconcile"](Path(folder), Path(binary), names["version"](target), mode == "check")
+except Exception as exc:
+    cause = f" ({type(exc.__cause__).__name__}: {exc.__cause__})" if exc.__cause__ else ""
+    print(f"error: {exc}{cause}")
+    sys.exit(1)
+DRIVER
+
+# start_old VERSION ROWS: serves ROWS as the old Core in its own unit.
+start_old() {
+  rm -f "$sock" "$work/stop"
+  local args=(--quiet --collect --unit="$unit" -p RuntimeMaxSec=90
+    -E "PYTHONHOME=$PYTHONHOME" -E "PYTHONPATH=$PYTHONPATH"
+    "$work/old/herdr-core" "$work/core.py" "$sock" "$1" "$2" "$work/stop")
+  "${run[@]}" "${args[@]}"
+  for _ in $(seq 200); do
+    [[ -S $sock ]] && return
+    sleep 0.05
+  done
+  echo "not ok - the fake Core never listened" >&2
+  exit 1
+}
+
+# stop_cores: stops the fake Cores through the stop file and waits for them.
+stop_cores() {
+  local pid
+  : >"$work/stop"
+  if ((${#ctl[@]})); then
+    for _ in $(seq 200); do
+      [[ $("${ctl[@]}" show -p ActiveState --value "$unit.service" 2>/dev/null) == active ]] || break
+      sleep 0.05
+    done
+  fi
+  if [[ -e $work/new/pid ]]; then
+    while read -r pid; do
+      for _ in $(seq 200); do
+        [[ -e /proc/$pid ]] || break
+        sleep 0.05
+      done
+    done <"$work/new/pid"
+  fi
+  rm -f "$work/new/pid" "$sock"
+}
+
+failures=0
+# run_case NAME MODE OLD-VERSION ROWS NEW-ROWS EXPECTED-STATUS EXPECTED-OUTPUT
+run_case() {
+  local out status=0
+  start_old "$3" "[$4]"
+  echo 0.1.23 >"$work/new/version"
+  echo "[$5]" >"$work/new/rows"
+  out=$(cd "$work/new" && timeout 60 python3 "$work/driver.py" "$script" "$work/run/$unit" \
+    "$work/new/herdr-core" 0.1.23 "$2") || status=$?
+  stop_cores
+  if [[ $status == "$6" && $out == "$7" ]]; then
+    echo "ok - $1"
+  else
+    echo "not ok - $1: exit $status, printed '$out', expected exit $6 and '$7'"
+    failures=$((failures + 1))
+  fi
+}
+
+row() { # ADDRESS STATE STATUS PID
+  jq -nc --arg address "$1" --arg state "$2" --argjson status "$3" --argjson pid "$4" \
+    '{address: $address, state: $state, pid: $pid, status: $status}'
+}
+
+# A user manager runs the fake Core's unit; a runner without one, such as a
+# GitHub-hosted runner, uses the system manager through sudo.
+if systemctl --user show-environment >/dev/null 2>&1; then
+  run=(systemd-run --user) ctl=(systemctl --user)
+elif sudo -n true 2>/dev/null; then
+  run=(sudo -n systemd-run --uid="$(id -u)" --gid="$(id -g)") ctl=(sudo -n systemctl)
+else
+  echo "not ok - no systemd manager can run the fake Core's unit" >&2
+  exit 1
+fi
+
+mkfifo "$work/fifo/program"
+"$work/new/herdr-core" -c 'import sys; open(sys.argv[1]).read()' "$work/fifo/program" &
+program=$!
+# A pid of another host's Core, which names no process here.
+elsewhere=$(($(</proc/sys/kernel/pid_max) + 1))
+remote="$(row devbox/t1b live '{"state":"done"}' "$elsewhere"),$(row nixos-rog/t1m live '{"state":"working"}' "$elsewhere"),$(row devbox/t2 live '{"state":"blocked"}' null)"
+local_idle=$(row t1 live '{"state":"idle"}' "$program")
+
+run_case "terminals of another machine's Core leave a same-build check nothing to drain" \
+  check 0.1.23 "$remote" "" 0 ""
+run_case "a working terminal of another machine's Core does not stop an upgrade's check" \
+  check 0.1.22 "$remote,$local_idle" "" 0 ""
+run_case "an upgrade restarts the Core and keeps its own programs beside another machine's terminals" \
+  restart 0.1.22 "$remote,$local_idle" "$local_idle,$(row devbox/t1b starting null null)" 0 \
+  "$unit: Core updated, 1 programs preserved"
+run_case "a working local agent still needs a drain" \
+  check 0.1.22 "$remote,$(row t1 live '{"state":"working"}' "$program")" "" 1 \
+  "error: $unit: drain before changing Core builds"
+run_case "a local terminal that is not live is still unresolved" \
+  check 0.1.22 "$remote,$(row t1 starting null "$program")" "" 1 \
+  "error: $unit: cannot verify managed session (Deferred: unresolved program)"
+
+((failures == 0)) || {
+  echo "$failures failures" >&2
+  exit 1
+}

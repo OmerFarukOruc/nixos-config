@@ -190,6 +190,9 @@ run_probe "$(row live '{"state":"idle"}' "$program" null)"
 check "a terminal without a foreground process is unresolved" "unchecked: unresolved foreground"
 run_probe "$(row finished null "$program" "$program")"
 check "a finished terminal leaves nothing to report" ""
+elsewhere=$(($(</proc/sys/kernel/pid_max) + 1))
+run_probe "$(row live '{"state":"working"}' "$elsewhere" "$elsewhere" '{"address":"devbox/t1b"}')"
+check "a terminal of another machine's Core is that machine's work" ""
 run_probe '"not a terminal"'
 check "an unreadable reply is unchecked" "unchecked: cannot reconcile Core processes and terminal sockets"
 

@@ -27,13 +27,16 @@ def version(value):
     return tuple(map(int, value.split(".")))
 
 
+def own_terminals(rows):
+    return [row for row in rows
+            if row["state"] != "finished" and "/" not in row["address"]]
+
+
 def programs(rows):
     result = {}
     for row in rows:
-        if row["state"] == "finished":
-            continue
-        if ("/" in row["address"] or row["address"] in result or
-                row["state"] != "live" or not row["pid"]):
+        if (row["address"] in result or row["state"] != "live" or
+                not row["pid"]):
             raise Deferred("unresolved program")
         proc = Path("/proc") / str(row["pid"])
         start = (proc / "stat").read_text().rsplit(")", 1)[1].split()[19]
@@ -80,12 +83,14 @@ def reconcile(folder, binary, target, check):
             try:
                 hello = request(conn, reader, "hello")
                 running_version = version(hello["version"])
-                rows = request(conn, reader, "terminal.list")["terminals"]
+                rows = own_terminals(
+                    request(conn, reader, "terminal.list")["terminals"]
+                )
                 before = programs(rows)
                 active = any(
                     (r.get("status") or {}).get("state") in
                     ("working", "blocked")
-                    for r in rows if r["state"] != "finished"
+                    for r in rows
                 )
             except (OSError, ValueError, KeyError, TypeError, IndexError,
                     AttributeError, Deferred) as exc:
@@ -129,7 +134,7 @@ def reconcile(folder, binary, target, check):
                 if version(reply["version"]) != target:
                     raise RuntimeError("Unexpected replacement Core version")
                 rows = request(updated, stream, "terminal.list")
-                after = programs(rows["terminals"])
+                after = programs(own_terminals(rows["terminals"]))
     except (OSError, ValueError, KeyError, TypeError, IndexError,
             Deferred) as exc:
         raise RuntimeError("Cannot verify replacement Core") from exc

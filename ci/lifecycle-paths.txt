@@ -21,6 +21,7 @@ nixosModules/deploy-host.nix
 nixosModules/upgrade-program.nix
 nixosModules/upgrade.nix
 scripts/core-work.py
+home-manager/modules/core-reconcile.py
 scripts/lib/deploy-target.sh
 scripts/lib/running-revision.sh
 scripts/upgrade-*.sh

@@ -372,6 +372,11 @@ Home Manager checks the peer UID, executable, service and version on the
 running socket. Before writing settings it rejects a build change that
 would strand active work. Drain all live programs before a same-version
 replacement or downgrade. An unresolved managed session blocks activation.
+A terminal of another machine, listed with an address such as `devbox/t1b`,
+belongs to that machine's Core: its process ID is that machine's, and a restart
+here only drops the line to it, which Core opens again while the program keeps
+running there. Home Manager and the updater's work probe both leave such
+terminals out.
 Custom endpoints are left alone. It asks an eligible server to
 restart, then reconnects with the packaged client and checks the version,
 executable and every live program's PID and start time. Review skips in the
