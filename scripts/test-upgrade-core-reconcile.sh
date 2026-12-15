@@ -273,6 +273,18 @@ run_runtime "the activation step skips a session whose socket is missing" restar
 echo 'HC_SOCKET=/elsewhere.sock' >"$work/runtime/$server/environment"
 run_runtime "a check leaves a session with a custom endpoint alone" check 0 \
   "$server: skipped, custom endpoint"
+# A runtime directory that cannot be read hides its sessions; only a missing
+# one has none. Root reads it anyway, so this needs another user.
+if ((EUID != 0)); then
+  chmod 000 "$work/runtime"
+  run_runtime "a check refuses a runtime directory it cannot read" check 1 \
+    "error: cannot inspect Core sessions: PermissionError (PermissionError: [Errno 13] Permission denied: '$work/runtime')"
+  run_runtime "the activation step skips a runtime directory it cannot read" restart 0 \
+    "skipped, cannot list $work/runtime: PermissionError"
+  chmod 700 "$work/runtime"
+fi
+rm -r "$work/runtime"
+run_runtime "a missing runtime directory has no Core sessions" check 0 ""
 
 ((failures == 0)) || {
   echo "$failures failures" >&2

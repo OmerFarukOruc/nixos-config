@@ -1,3 +1,4 @@
+import fnmatch
 import json
 import os
 import re
@@ -195,11 +196,31 @@ def reconcile(folder, binary, target, check):
     print(f"{folder.name}: Core updated, {len(before)} programs preserved")
 
 
+def sessions(runtime):
+    try:
+        return sorted(
+            path for path in runtime.iterdir()
+            if fnmatch.fnmatchcase(path.name, "hc-serve-????????")
+        )
+    except FileNotFoundError:
+        return []
+
+
 def run(runtime, binary, target, check):
-    servers = sorted(runtime.glob("hc-serve-????????"))
+    try:
+        servers = sessions(runtime)
+        manager = bool(servers) and (runtime / "systemd/private").is_socket()
+    except OSError as exc:
+        if check:
+            raise RuntimeError(
+                f"cannot inspect Core sessions: {type(exc).__name__}"
+            ) from exc
+        print(f"skipped, cannot list {runtime}: {type(exc).__name__}",
+              file=sys.stderr)
+        return
     if not servers:
         return
-    if not (runtime / "systemd/private").is_socket():
+    if not manager:
         if check:
             raise RuntimeError("cannot inspect Core without the user manager")
         return
