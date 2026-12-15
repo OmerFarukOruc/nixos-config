@@ -24,6 +24,8 @@ if [[ ! -f $state/candidate ]]; then
   exit 0
 fi
 candidate=$(<"$state/candidate")
+target=''
+if [[ -s $state/target ]]; then target=$(<"$state/target"); fi
 
 phase=unknown
 if [[ -s $state/phase ]]; then phase=$(<"$state/phase"); fi
@@ -93,11 +95,13 @@ if ! held && [[ $class != boot-check ]]; then
   # A temporary failure, such as a download that timed out, gets one more try.
   limit=2
   [[ $check != temporary ]] || limit=3
-  charged=$(awk -F '\t' -v now="$now" -v cooldown="$cooldown" '$1 > now - cooldown' "$state/failures" 2>/dev/null || true)
-  charged+=$'\n'"$now"$'\t'"$check"
+  # Each line holds a time and a digest of the check, which any text can be.
+  key=$(printf '%s' "$check" | sha256sum | cut -c1-16)
+  charged=$(awk -v now="$now" -v cooldown="$cooldown" '$1 > now - cooldown' "$state/failures" 2>/dev/null || true)
+  charged+=$'\n'"$now $key"
   printf '%s\n' "${charged#$'\n'}" >"$state/failures.new"
   mv "$state/failures.new" "$state/failures"
-  count=$(awk -F '\t' -v check="$check" '$2 == check' "$state/failures" | wc -l)
+  count=$(awk -v key="$key" '$2 == key' "$state/failures" | wc -l)
   if ((count < limit)); then
     echo "Installing main at ${candidate:0:12} failed ($class: $check). That check failed $count of the $limit times allowed within six hours, so the next hourly run tries again"
     exit 0
@@ -114,8 +118,8 @@ else
     touch "$state/hold-reported"
     message="needs operator recovery before it can retry."
   else
-    if [[ -s $state/target ]]; then
-      printf '%s %s\n' "$(date +%s)" "$(<"$state/target")" >"$state/rejected"
+    if [[ -n $target ]]; then
+      printf '%s %s\n' "$(date +%s)" "$target" >"$state/rejected"
     fi
     message="will retry a changed system or probe again in six hours."
   fi

@@ -21,7 +21,7 @@ shopt -s nullglob
 repo=OmerFarukOruc/nixos-config
 host=${HOST:?}
 labels=(--label install-failed --label "host:$host")
-step='' what='' drv='' details='' class='' check=''
+step='' what='' drv='' details='' class='' check='' needs=''
 
 revision_of() {
   sed -n 's/^revision=//p' "$state/installed" 2>/dev/null || true
@@ -126,26 +126,87 @@ classify() {
 }
 
 field() {
-  sed -n "s/^$2=//p" "$state/$1" 2>/dev/null | head -n 1
+  [[ -e $state/$1 ]] || return 0
+  sed -n "s/^$2=//p" "$state/$1" | head -n 1
 }
 
-# The proof that closes a failure of a class: the build of a later install,
-# or the same check passing again. A class this release does not know, such as
-# unknown from before failure classes, needs the activation and health checks.
-proof_of() {
+# A check is named by a token: build, activation, health, boot, unit:NAME,
+# session:NAME and cap:NAME for one check of the health step, or boot:NAME for
+# one check of a boot. The health step of an install checks the access units,
+# and the probes and session services its baseline recorded.
+baseline_checks() {
+  local file name
+  for file in "$state"/baseline/*; do
+    name=${file##*/}
+    case $name in
+      session) sed '/^$/d; s/^/session:/' "$file" ;;
+      *.service) echo "unit:$name" ;;
+      *) echo "cap:$name" ;;
+    esac
+  done
+  # The trial checks the NVIDIA CDI generator wherever it is installed.
+  if [[ -f /etc/systemd/system/nvidia-container-toolkit-cdi-generator.service ]]; then echo cap:cdi; fi
+  for name in ${RECOVERY_UNITS:-}; do echo "unit:$name"; done
+}
+
+# The tokens a failure needs before it closes: the same check passing again,
+# or for a build, a later build. A health failure that names no check needs
+# every check its run made. Any other failure needs an install whose
+# activation and health pass and a staged system that passes its boot check.
+needs_of() {
+  local line=${2#health} name
+  local -a names
   case $1 in
     build) echo build ;;
-    boot-check) echo boot ;;
-    *) echo trial ;;
-  esac
+    activation) echo activation ;;
+    boot-check)
+      echo boot
+      # A failed boot check names the checks that failed after its last colon.
+      line=${2#boot check: }
+      read -ra names <<<"${line##*: }"
+      if ((${#names[@]})) && ! printf '%s\n' "${names[@]}" | grep -Evqx '[A-Za-z0-9@_.:-]+[.]service|ssh|network|render|gpu|cdi'; then
+        printf 'boot:%s\n' "${names[@]}"
+      fi
+      ;;
+    health)
+      echo health
+      line=${line#: }
+      case $line in
+        'These session services broke after the switch: '* | 'These required checks, '*)
+          read -ra names <<<"${line##*: }"
+          for name in "${names[@]}"; do
+            if [[ $line == 'These session'* ]]; then
+              echo "session:$name"
+            elif [[ $name == *.service ]]; then
+              echo "unit:$name"
+            else
+              echo "cap:$name"
+            fi
+          done
+          ;;
+        'Inactive '*) echo "unit:${line#Inactive }" ;;
+        'NVIDIA CDI generator'*) echo cap:cdi ;;
+        *) baseline_checks ;;
+      esac
+      ;;
+    *) printf '%s\n' activation boot health ;;
+  esac | tr -d '\t' | sort -u | paste -sd ' '
 }
 
 closes_when() {
-  case $1 in
-    build) echo "a later install of main" ;;
-    boot-check) echo "a later staged system that passes its boot check" ;;
-    *) echo "a later install whose activation and health checks pass" ;;
-  esac
+  local token phrase text=''
+  for token in $1; do
+    case $token in
+      build) phrase="a later install of main" ;;
+      activation) phrase="a later install whose activation passes" ;;
+      health) phrase="a later install whose health checks pass" ;;
+      boot) phrase="a later staged system that passes its boot check" ;;
+      boot:*) phrase="${token#boot:} passing a later boot check" ;;
+      *) phrase="$token passing in a later install" ;;
+    esac
+    text+=${text:+; }$phrase
+  done
+  echo "$text"
 }
 
 commits_since() {
@@ -171,7 +232,7 @@ proof() {
   if [[ ${REBOOTS:-false} == true ]]; then
     echo "   A fix that changes the kernel, the initrd or the kernel modules installs at $host's night reboot, so \`installed\` and this issue change at the first hourly run after it."
   fi
-  echo "   This failure closes on $(closes_when "$class")."
+  echo "   This failure closes on $(closes_when "$needs" | public_text)."
 }
 
 failure_body() {
@@ -187,7 +248,7 @@ $host could not install \`main\` at $candidate ($(date -u '+%F %H:%M UTC')). Che
 | Last recorded phase | $outcome |
 | Failure class | $class |
 | Failed check | $(public_text <<<"$check") |
-| Closes when | $(closes_when "$class") |
+| Closes when | $(closes_when "$needs" | public_text) |
 | Failed package | ${drv:-none named} |
 | Last recorded install | ${good:-unknown} |
 | Failed revision | $candidate |
@@ -227,72 +288,111 @@ matches() {
   fi
 }
 
-# Each open failure of the host's issue, one per line: the id of the event
-# that recorded it last, its time, class, the proof that closes it (proof_of),
-# candidate and check. An issue or a
-# queued failure from a release before failure classes counts as one failure
-# of the class unknown.
-read_incidents() {
-  if [[ -e $incidents ]]; then
-    cat "$incidents"
-  elif [[ -e $reported ]] || { ((${#pending[@]})) && jq -se 'any(.[]; .mode == "failed")' "${pending[@]}" >/dev/null; }; then
-    printf -- '-\t0\tunknown\ttrial\t-\tfailure from a release before failure classes\n'
-  fi
-}
-
+# Each open failure of the host's issue, one per line with tabs: the id of
+# the event that recorded it, its time, class, key (a digest of class and
+# check), the tokens it still needs, candidate and check.
 write_incidents() {
   cat >"$incidents.new" && sync "$incidents.new" && mv "$incidents.new" "$incidents" && sync "$state"
 }
 
-# When each proof last held, as a time, or 0. build: the build of the
-# installed revision. trial: the health check of the install that runs this,
-# after its activation. boot: the boot check that accepted the running system.
-proof_time() {
-  local time=0 system
-  case $1 in
-    build) time=$(awk -v rev="$(revision_of)" '$2 == rev && $3 == "build" { t = $1 } END { print t + 0 }' "$state/events" 2>/dev/null) ;;
-    trial)
-      if [[ -n ${INVOCATION_ID:-} ]]; then
-        time=$(awk -v id="$INVOCATION_ID" '$4 == id && $3 == "health" { t = $1 } END { print t + 0 }' "$state/events" 2>/dev/null)
+# A release before failure classes records no incidents. Each failure it
+# queued becomes one, even after incidents exists, since a host can boot such
+# a release again: a failed boot check or a build when its report says so, and
+# otherwise one that needs every proof. So does the open issue it reported
+# before incidents existed, whose earlier failures are unknown. Runs under the
+# write lock.
+migrate_incidents() {
+  local event id needs kind fresh=false
+  [[ -e $incidents ]] || fresh=true
+  {
+    if ! $fresh; then cat "$incidents"; fi
+    for event in "$queue"/*.json; do
+      jq -e '.mode == "failed" and .version != 2' "$event" >/dev/null 2>&1 || continue
+      id=$(jq -r .id "$event")
+      if ! $fresh && awk -F '\t' -v id="$id" '$1 == id { found = 1 } END { exit !found }' "$incidents"; then continue; fi
+      if jq -e '.body | contains("boot check failed: ")' "$event" >/dev/null; then
+        kind=boot-check needs=boot
+      elif jq -e '.body | contains("| Failed step | build (")' "$event" >/dev/null; then
+        kind=build needs=build
+      else
+        kind=unknown needs='activation boot health'
       fi
-      ;;
-    boot)
-      system=$(field accepted system)
-      if [[ $(field accepted source) == boot && -n $system && /run/current-system -ef $system && /run/booted-system -ef $system ]]; then
-        time=$(field accepted time)
-      fi
-      ;;
-  esac
-  [[ $time =~ ^[0-9]+$ ]] || time=0
-  echo "$time"
+      printf '%s\t%s\t%s\tlegacy-%s\t%s\t-\tfailure from a release before failure classes\n' \
+        "$id" "$(stat -c %Y "$event")" "$kind" "$id" "$needs"
+    done
+    if $fresh && [[ -e $reported ]]; then
+      printf -- '-\t%s\tunknown\tlegacy\tactivation boot health\t-\tfailure from a release before failure classes\n' \
+        "$(stat -c %Y "$reported")"
+    fi
+  } | write_incidents
 }
 
-# Whether the proof an incident needs held at or after its time.
-proven() {
-  [[ -n ${proofs[$1]:-} ]] && ((proofs[$1] > 0 && proofs[$1] >= $2))
+# Sets proven: each token a proof gave since the time it holds. build: the
+# build of the installed revision. The health step of the install that runs
+# this passes activation, health and each check it ran (baseline_checks), and
+# the network only when its trial recorded it passing (trial-checks). boot:
+# the last boot check that accepted a staged system, whoever staged it, and
+# boot:NAME each check that passed at the last acceptance (boot-checks).
+prove() {
+  local time token system name
+  time=$(awk -v rev="$(revision_of)" '$2 == rev && $3 == "build" { t = $1 } END { print t + 0 }' "$state/events" 2>/dev/null) || time=0
+  proven[build]=${time:-0}
+  if [[ -n ${INVOCATION_ID:-} ]] && [[ $INVOCATION_ID =~ ^[A-Za-z0-9_-]+$ ]]; then
+    time=$(awk -v id="$INVOCATION_ID" '$4 == id && $3 == "health" { t = $1 } END { print t + 0 }' "$state/events" 2>/dev/null) || time=0
+    if ((time > 0)); then
+      while read -r token; do proven[$token]=$time; done < <(
+        printf '%s\n' activation health
+        baseline_checks | sed '/^cap:network$/d'
+        if [[ $(field trial-checks invocation) == "$INVOCATION_ID" && " $(field trial-checks passed) " == *" network "* ]]; then
+          echo cap:network
+        fi
+      )
+    fi
+  fi
+  time=$(awk '$3 == "accepted" { t = $1 } END { print t + 0 }' "$state/events" 2>/dev/null) || time=0
+  system=$(field accepted system)
+  if [[ $(field accepted source) == boot && -n $system && /run/current-system -ef $system && /run/booted-system -ef $system ]] &&
+    [[ $(field accepted time) =~ ^[0-9]+$ ]] && (($(field accepted time) > time)); then
+    time=$(field accepted time)
+  fi
+  proven[boot]=${time:-0}
+  time=$(field boot-checks time)
+  if [[ $time =~ ^[0-9]+$ ]]; then
+    for name in $(field boot-checks passed); do proven["boot:$name"]=$time; done
+  fi
 }
 
 enqueue() {
-  local part unit candidate good recorded body title='' id seq=0 file line open='' time kind
+  local part unit candidate good recorded body title='' id seq=0 file line open='' when key need remaining
+  local -a fields
   exec 8>"$queue/write.lock"
   flock 8
+  migrate_incidents || return 1
   local pending=("$queue"/*.json)
   id=$(cat /proc/sys/kernel/random/uuid)
   if [[ $mode == installed ]]; then
-    [[ -e $reported || ${#pending[@]} != 0 ]] || return 0
-    if ((${#pending[@]})) && jq -e '.mode == "installed"' "${pending[-1]}" >/dev/null; then
-      return 0
-    fi
-    local -A proofs=([build]=$(proof_time build) [trial]=$(proof_time trial) [boot]=$(proof_time boot))
+    local -A proven=()
+    prove
     while IFS= read -r line; do
-      IFS=$'\t' read -r _ time kind need _ <<<"$line"
-      if ! proven "$need" "$time"; then open+=$line$'\n'; fi
-    done < <(read_incidents)
+      IFS=$'\t' read -r _ when _ _ needs _ <<<"$line"
+      remaining=''
+      for need in $needs; do
+        if ! [[ -n ${proven[$need]:-} && ${proven[$need]} -gt 0 && ${proven[$need]} -ge $when ]]; then remaining+=" $need"; fi
+      done
+      if [[ -n $remaining ]]; then
+        IFS=$'\t' read -ra fields <<<"$line"
+        fields[4]=${remaining# }
+        open+=$(
+          IFS=$'\t'
+          echo "${fields[*]}"
+        )$'\n'
+        echo "install-report: leaving the issue open until $(closes_when "${remaining# }")"
+      fi
+    done <"$incidents"
     printf '%s' "$open" | write_incidents || return 1
-    if [[ -n $open ]]; then
-      while IFS=$'\t' read -r _ _ kind _; do
-        echo "install-report: leaving the issue open until $(closes_when "$kind")"
-      done <<<"${open%$'\n'}"
+    [[ -z $open ]] || return 0
+    [[ -e $reported || ${#pending[@]} != 0 ]] || return 0
+    if ((${#pending[@]})) && jq -e '.mode == "installed" and .version == 2' "${pending[-1]}" >/dev/null; then
       return 0
     fi
     for part in kernel initrd kernel-modules; do
@@ -311,18 +411,25 @@ enqueue() {
     done
     body="Installed \`$(revision_of)\` at $(date -u '+%F %H:%M UTC'). Each failure this issue records has its proof, boot files match and ${units[*]} passed the local activity check."
   else
-    candidate=$(<"$state/candidate")
+    candidate=$(field failure candidate)
+    [[ -n $candidate ]] || candidate=$(<"$state/candidate")
     good=$(revision_of)
     recorded=$(sed -n 's/^system=//p' "$state/installed" 2>/dev/null || true)
     classify
+    key=$(printf '%s\n%s' "$class" "$check" | sha256sum | cut -c1-16)
+    # A failure that comes back keeps every proof it still needed.
+    needs=$({
+      needs_of "$class" "$check" | tr ' ' '\n'
+      awk -F '\t' -v key="$key" '$4 == key { gsub(" ", "\n", $5); print $5 }' "$incidents"
+    } | sed '/^$/d' | sort -u | paste -sd ' ')
     title="$host: hourly install fails at ${candidate:0:12} ($what)"
     title=${title:0:240}
     body=$(failure_body "$candidate" "$good")
     if ((${#body} > 60000)); then body="${body:0:60000}"$'\n[report truncated]'; fi
     # The incident goes first: an event without one could close on any install.
     {
-      read_incidents | awk -F '\t' -v class="$class" -v check="$check" '!($3 == class && $6 == check)'
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$(date +%s)" "$class" "$(proof_of "$class")" "$candidate" "$check"
+      awk -F '\t' -v key="$key" '$4 != key' "$incidents"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$(date +%s)" "$class" "$key" "$needs" "$candidate" "${check//$'\t'/ }"
     } | write_incidents || return 1
   fi
   if ((${#pending[@]})); then
@@ -331,8 +438,8 @@ enqueue() {
   fi
   printf -v file '%s/%020d-%s.json' "$queue" "$((seq + 1))" "$id"
   jq -n --arg mode "$mode" --arg title "$title" --arg id "$id" --arg body "$body" --arg class "$class" --arg check "$check" \
-    --arg proof "$(proof_of "$class")" \
-    '{mode:$mode, title:$title, id:$id, body:$body} + if $mode == "failed" then {class:$class, check:$check, proof:$proof} else {} end' >"$queue/event.new"
+    --arg needs "${needs:-}" \
+    '{version:2, mode:$mode, title:$title, id:$id, body:$body} + if $mode == "failed" then {class:$class, check:$check, needs:$needs} else {} end' >"$queue/event.new"
   sync "$queue/event.new"
   mv "$queue/event.new" "$file"
   sync "$queue"
@@ -346,6 +453,15 @@ deliver() {
   body=$(jq -er .body "$file")
   body+=$'\n\n'"$marker"
   if [[ -s $reported ]]; then previous=$(<"$reported"); fi
+  if [[ $kind == installed ]] && ! jq -e '.version == 2' "$file" >/dev/null; then
+    echo "install-report: a recovery from a release before failure classes closes nothing; the issue waits for the proof of each failure" >&2
+    (
+      flock 8
+      rm "$file"
+      sync "$queue"
+    ) 8>"$queue/write.lock"
+    return 0
+  fi
   number=$(open_issue)
   if [[ -n $number ]]; then
     posts=$(gh issue view "$number" -R "$repo" --json body --jq .body)
@@ -376,9 +492,9 @@ deliver() {
       mv "$reported.new" "$reported"
       sync "$state"
     fi
-    # Another issue replaces one closed by hand, so only the failures of
-    # events not delivered yet stay open.
-    if [[ $kind == failed && $number != "$previous" && -e $incidents ]]; then
+    # Another issue replaces one that was reported and is closed now, such as
+    # by hand, so only the failures of events not delivered yet stay open.
+    if [[ $kind == failed && -n $previous && $number != "$previous" ]]; then
       awk -F '\t' 'NR == FNR { keep[$0]; next } $1 in keep' <(jq -r .id "$queue"/*.json) "$incidents" | write_incidents
     fi
     rm "$file"
@@ -394,6 +510,10 @@ exec 9>"$queue/drain.lock"
 flock -n 9 || exit 0
 events=("$queue"/*.json)
 ((${#events[@]})) || exit 0
+(
+  flock 8
+  migrate_incidents
+) 8>"$queue/write.lock"
 trap 'if (( $? != 0 )); then echo "install-report: delivery failed, queued events will retry" >&2; fi' EXIT
 GH_TOKEN=$(gh-token generate --app-id "$(<"${APP_ID_FILE:?}")" --key "${KEY_FILE:?}" --token-only)
 export GH_TOKEN

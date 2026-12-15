@@ -58,16 +58,43 @@ cat >"$HOME/date" <<EOF
 #!/usr/bin/env bash
 if [[ \$1 == +%s ]]; then cat "\$HOME/clock"; else exec $real_date "\$@"; fi
 EOF
-echo 1000000 >"$HOME/clock"
+"$real_date" +%s >"$HOME/clock"
 cat >"$HOME/systemctl" <<'EOF'
 #!/usr/bin/env bash
-if [[ $1 == is-active ]]; then
-  [[ $3 != sshd.service || -e $HOME/ready ]]
-else
-  printf '%s\n' nixos-upgrade.service private-unit.service example.service
-fi
+case "$1 ${3:-}" in
+  'is-active sshd.service') [[ -e $HOME/ready ]] ;;
+  'is-active tailscaled.service') ;;
+  is-active*) exit 3 ;;
+  'show '*) echo inactive ;;
+esac
 EOF
 chmod +x "$HOME"/{gh,gh-token,gitleaks,journalctl,date,systemctl}
+
+# The admission of a run (upgrade-condition.sh) of the main of a local
+# repository that validated.
+# A push hook exports the caller's repository, which git init would make bare.
+while read -r name; do unset "$name"; done < <(git rev-parse --local-env-vars)
+git init -q -b main "$HOME/origin"
+git -C "$HOME/origin" -c user.name=test -c user.email=test@example.invalid commit -qm fixture --allow-empty
+main=$(git -C "$HOME/origin" rev-parse HEAD)
+sed "s|/var/lib/nixos-upgrade|$HOME/state|g; s|/proc/meminfo|$HOME/memory|" upgrade-condition.sh >"$HOME/condition"
+sed "s|/var/lib/nixos-upgrade|$HOME/state|g; s|/proc/sys/kernel/random/boot_id|$HOME/boot-id|; s|/sys/firmware/efi/efivars|$HOME/no-efivars|; s|/etc/nixos-config-deploy/upgrade-lifecycle|$HOME/no-lifecycle|" \
+  lib/deploy-target.sh >"$HOME/deploy-lib"
+echo 'running_revision() { echo "unknown false switch main"; }; install_skip_cause() { return 1; }' >"$HOME/revision"
+echo 'MemAvailable: 20480000 kB' >"$HOME/memory"
+echo boot >"$HOME/boot-id"
+jq -n --arg sha "$main" '{workflow_runs:[{head_sha:$sha,head_branch:"main",conclusion:"success",event:"push",path:".github/workflows/validate.yml"}]}' >"$HOME/response"
+cat >"$HOME/curl" <<'EOF'
+#!/usr/bin/env bash
+cat "$HOME/response"
+EOF
+printf '#!/usr/bin/env bash\nexit 0\n' >"$HOME/mountpoint"
+printf '#!/usr/bin/env bash\necho 9999999\n' >"$HOME/df"
+chmod +x "$HOME"/{curl,mountpoint,df}
+export REPOSITORY="$HOME/origin" DEPLOY_HOME=$HOME DEPLOY_LIB=$HOME/deploy-lib RUNNING_REVISION_LIB=$HOME/revision
+admits() {
+  bash "$HOME/condition" >/dev/null && [[ $(<"$HOME/state/candidate") == "$main" ]]
+}
 touch "$HOME/comments"
 
 tick() {
@@ -77,6 +104,7 @@ tick() {
 # An hourly install of a revision, as install-report sees it afterwards: one
 # whose run passed its activation and health checks (trial), one that only
 # built and staged it (build), or the boot check of a staged system (boot).
+# A trial or a boot check records the checks named in $3 passing.
 installs() {
   local revision=$1 id=install-$RANDOM$RANDOM
   tick
@@ -85,12 +113,14 @@ installs() {
   case $2 in
     trial)
       echo "$(<"$HOME/clock") $revision health $id" >>"$HOME/state/events"
+      printf 'version=1\ninvocation=%s\npassed=%s\ntime=%s\n' "$id" "${3:-}" "$(<"$HOME/clock")" >"$HOME/state/trial-checks"
       INVOCATION_ID=$id install-report installed
       ;;
     build) INVOCATION_ID=$id install-report installed ;;
     boot)
       printf 'version=1\nsystem=%s\ncapabilities=ssh\nsource=boot\nrevision=%s\ntime=%s\n' \
         "$HOME/current" "$revision" "$(<"$HOME/clock")" >"$HOME/state/accepted"
+      printf 'version=1\nsystem=%s\npassed=%s\ntime=%s\n' "$HOME/current" "${3:-}" "$(<"$HOME/clock")" >"$HOME/state/boot-checks"
       INVOCATION_ID=accept-$id install-report installed
       ;;
   esac
@@ -218,6 +248,18 @@ is() {
 queued_as() {
   jq -e "$1" "$HOME"/state/outbox/*.json >/dev/null
 }
+legacy() {
+  mkdir -p "$HOME/state/outbox"
+  jq -n --arg mode "$1" --arg body "$2" --arg id "legacy-$1" '{mode:$mode, title:"t", body:$body, id:$id}' \
+    >"$HOME/state/outbox/0000000000000000000$3-legacy.json"
+}
+accepted_by_boot() {
+  tick
+  printf 'version=1\nsystem=%s\ncapabilities=ssh\nsource=boot\nrevision=%s\ntime=%s\n' \
+    "$HOME/current" "$1" "$(<"$HOME/clock")" >"$HOME/state/accepted"
+  printf 'version=1\nsystem=%s\npassed=%s\ntime=%s\n' "$HOME/current" "$2" "$(<"$HOME/clock")" >"$HOME/state/boot-checks"
+  echo "$(<"$HOME/clock") $1 accepted accept-$RANDOM" >>"$HOME/state/events"
+}
 A=$(printf 'a%.0s' {1..40}) B=$(printf 'b%.0s' {1..40}) C=$(printf 'c%.0s' {1..40}) D=$(printf 'd%.0s' {1..40})
 step="error: builder for '/nix/store/$(printf '0%.0s' {1..32})-step-1.drv' failed with exit code 1"
 
@@ -228,10 +270,26 @@ echo 'These required checks, or checks the accepted system passed, fail now: ssh
 fails "$A"
 fails "$A"
 expect is "$(queued)" failed
-expect queued_as '.class == "health" and .check == "health: These required checks, or checks the accepted system passed, fail now: ssh"'
+expect queued_as '.class == "health" and .needs == "cap:ssh health"'
 installs "$B" build
 installs "$B" boot
 expect is "$(queued)" failed
+mkdir "$HOME/state/baseline"
+touch "$HOME/state/baseline/ssh"
+installs "$C" trial
+expect is "$(queued)" 'failed installed'
+
+fresh 'a health step that skipped the failed check proves nothing'
+echo rolled-back >"$HOME/state/phase"
+echo health >"$HOME/state/failed-phase"
+echo 'These session services broke after the switch: foo.service' >"$HOME/journal"
+fails "$A"
+fails "$A"
+mkdir "$HOME/state/baseline"
+: >"$HOME/state/baseline/session"
+installs "$B" trial
+expect is "$(queued)" failed
+echo foo.service >"$HOME/state/baseline/session"
 installs "$C" trial
 expect is "$(queued)" 'failed installed'
 
@@ -252,20 +310,64 @@ expect is "$(queued)" 'failed failed'
 installs "$D" build
 expect is "$(queued)" 'failed failed installed'
 
-fresh 'a temporary failure recovers on the same commit'
+fresh 'a check reaches the limit whatever its text'
+echo rolled-back >"$HOME/state/phase"
+echo activation >"$HOME/state/failed-phase"
+printf '%s\n' 'foo\x2dbar.service' >"$HOME/state/failed-units"
+fails "$A"
+fails "$A"
+expect is "$(queued)" failed
+echo health >"$HOME/state/failed-phase"
+printf 'Inactive a\tb.service\n' >"$HOME/journal"
+fails "$B"
+fails "$B"
+expect is "$(queued)" 'failed failed'
+
+fresh 'a failure ages out of the limit after six hours'
 echo build >"$HOME/state/phase"
 echo "$step" >"$HOME/journal"
 fails "$A"
-echo "error: unable to download 'https://cache.nixos.org/x.narinfo': HTTP error 503" >"$HOME/journal"
-fails "$A"
-expect is "$(queued)" ''
-expect test ! -e "$HOME/state/failed"
-installs "$A" trial
-expect is "$(queued)" ''
-# Temporary failures are bounded too.
-fails "$B"
+tick 21539
 fails "$B"
 expect is "$(queued)" failed
+fresh 'a failure ages out of the limit after six hours'
+echo build >"$HOME/state/phase"
+echo "$step" >"$HOME/journal"
+fails "$A"
+tick 21540
+fails "$B"
+expect is "$(queued)" ''
+
+fresh 'failures with no name share one check'
+echo build >"$HOME/state/phase"
+: >"$HOME/journal"
+fails "$A"
+echo deferred >"$HOME/state/phase"
+fails "$B"
+expect is "$(queued)" failed
+
+fresh 'a temporary failure recovers on the same commit'
+expect admits
+echo build >"$HOME/state/phase"
+echo "$step" >"$HOME/journal"
+fails "$main"
+expect admits
+echo build >"$HOME/state/phase"
+echo "error: unable to download 'https://cache.nixos.org/x.narinfo': HTTP error 503" >"$HOME/journal"
+fails "$main"
+expect is "$(queued)" ''
+expect admits
+installs "$main" trial
+expect is "$(queued)" ''
+# Temporary failures are bounded too, and the limit holds the revision back.
+echo build >"$HOME/state/phase"
+fails "$main"
+echo build >"$HOME/state/phase"
+fails "$main"
+expect is "$(queued)" failed
+# The fake clock drives date, not file times.
+touch -d "@$(<"$HOME/clock")" "$HOME/state/failed"
+if admits; then expect false; fi
 
 fresh 'a failed boot check reports at once and needs a boot check to pass'
 printf 'version=1\nreason=boot-check-failed\nfallback=installed\nboot_id=x\ntarget=\n' >"$HOME/state/hold"
@@ -274,21 +376,132 @@ echo health >"$HOME/state/failed-phase"
 echo 'boot check failed: ssh' >"$HOME/state/failed-units"
 fails "$A"
 expect is "$(queued)" failed
-expect queued_as '.class == "boot-check"'
+expect queued_as '.class == "boot-check" and .needs == "boot boot:ssh"'
 expect test ! -s "$HOME/state/failures"
 rm "$HOME/state/hold"
+installs "$B" trial
+expect is "$(queued)" failed
+installs "$B" boot ssh
+expect is "$(queued)" 'failed installed'
+
+fresh 'a boot check of a deployed system stays a proof'
+printf 'version=1\nreason=boot-check-failed\nfallback=installed\nboot_id=x\ntarget=\n' >"$HOME/state/hold"
+echo recovery-required >"$HOME/state/phase"
+echo health >"$HOME/state/failed-phase"
+echo 'boot check failed: ssh' >"$HOME/state/failed-units"
+fails "$A"
+rm "$HOME/state/hold"
+# deploy.sh staged the repair and its boot passed; no report ran then.
+accepted_by_boot "$B" ssh
+# The next changed install accepts its own system after its health step.
+printf 'version=1\nsystem=%s\ncapabilities=ssh\nsource=hourly\nrevision=%s\ntime=%s\n' "$HOME/current" "$C" "$(<"$HOME/clock")" >"$HOME/state/accepted"
+installs "$C" trial
+expect is "$(queued)" 'failed installed'
+
+fresh 'a recovery from before failure classes closes nothing'
+legacy failed 'b' 1
+legacy installed 'Installed' 2
+touch "$HOME/online" "$HOME/stale"
+install-report drain
+expect test -s "$HOME/issue"
+expect is "$(paste -sd ' ' "$HOME/actions")" create
+expect is "$(queued)" ''
+
+fresh 'a failure from before failure classes needs every proof'
+legacy failed 'b' 1
+installs "$B" build
+installs "$B" trial
+expect is "$(queued)" failed
+installs "$C" boot
+expect is "$(queued)" 'failed installed'
+
+fresh 'a boot check failure from before failure classes needs a boot check'
+legacy failed '| Failed step | switch (health) |
+boot check failed: ssh' 1
 installs "$B" trial
 expect is "$(queued)" failed
 installs "$B" boot
 expect is "$(queued)" 'failed installed'
 
-fresh 'a queued failure from before failure classes needs a trial'
-mkdir "$HOME/state/outbox"
-echo '{"mode":"failed","title":"t","body":"b","id":"legacy"}' >"$HOME/state/outbox/00000000000000000001-legacy.json"
-installs "$B" build
+fresh 'a failure from before failure classes counts after incidents exist'
+: >"$HOME/state/incidents"
+legacy failed '| Failed step | switch (health) |
+boot check failed: ssh' 1
+installs "$B" trial
 expect is "$(queued)" failed
-installs "$C" trial
+installs "$B" boot
 expect is "$(queued)" 'failed installed'
+
+fresh 'a failed boot check needs that check to pass at a later boot'
+printf 'version=1\nreason=boot-check-failed\nfallback=installed\nboot_id=x\ntarget=\n' >"$HOME/state/hold"
+echo recovery-required >"$HOME/state/phase"
+echo health >"$HOME/state/failed-phase"
+echo "boot check failed: $HOME/current: gpu" >"$HOME/state/failed-units"
+fails "$A"
+rm "$HOME/state/hold"
+expect queued_as '.needs == "boot boot:gpu"'
+# An integrated-mode boot skips the GPU check, so it records no GPU pass.
+installs "$B" boot 'ssh tailscaled.service'
+expect is "$(queued)" failed
+installs "$C" boot 'ssh gpu'
+expect is "$(queued)" 'failed installed'
+
+fresh 'an offline host proves the network only by a trial that checked it'
+export OFFLINE_BOOTS=true
+echo rolled-back >"$HOME/state/phase"
+echo health >"$HOME/state/failed-phase"
+echo 'These required checks, or checks the accepted system passed, fail now: network' >"$HOME/journal"
+fails "$A"
+fails "$A"
+expect queued_as '.needs == "cap:network health"'
+mkdir "$HOME/state/baseline"
+touch "$HOME/state/baseline/network"
+: >"$HOME/state/baseline/session"
+# A trial without a route skipped the network check.
+installs "$B" trial ssh
+expect is "$(queued)" failed
+installs "$C" trial 'ssh network'
+expect is "$(queued)" 'failed installed'
+unset OFFLINE_BOOTS
+
+fresh 'a failure that comes back keeps every check it still needs'
+echo rolled-back >"$HOME/state/phase"
+echo health >"$HOME/state/failed-phase"
+: >"$HOME/journal"
+mkdir "$HOME/state/baseline"
+touch "$HOME/state/baseline/keyring"
+: >"$HOME/state/baseline/session"
+fails "$A"
+fails "$A"
+# The keyring is no baseline check once the user logs out.
+rm "$HOME/state/baseline/keyring"
+fails "$B"
+fails "$B"
+expect grep -q 'cap:keyring' "$HOME/state/incidents"
+installs "$C" trial
+expect is "$(queued | awk '{ print $NF }')" failed
+touch "$HOME/state/baseline/keyring"
+installs "$D" trial
+expect is "$(queued | awk '{ print $NF }')" installed
+
+fresh 'the proofs a report names are filtered too'
+echo rolled-back >"$HOME/state/phase"
+echo health >"$HOME/state/failed-phase"
+echo 'These session services broke after the switch: private-unit.service' >"$HOME/journal"
+fails "$A"
+fails "$A"
+expect is "$(queued)" failed
+expect test -z "$(jq -r .body "$HOME"/state/outbox/*.json | grep private-unit)"
+
+fresh 'the first delivery keeps a failure from before failure classes'
+legacy failed 'b' 1
+installs "$B" build
+touch "$HOME/online" "$HOME/stale"
+install-report drain
+expect test -s "$HOME/issue"
+expect is "$(cut -f1 "$HOME/state/incidents" 2>/dev/null)" legacy-failed
+installs "$C" build
+expect is "$(queued)" ''
 
 fresh 'a new issue drops the failures of an issue closed by hand'
 echo 999 >"$HOME/state/reported"

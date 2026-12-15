@@ -51,6 +51,18 @@ response "$main" success
 bash condition
 grep -qx "$main" candidate
 test ! -e validation-wait
+# A failure report reads the files of the run that failed, so it holds the next
+# run back, a recovery included, until it ends.
+unlink candidate
+mv systemctl systemctl.real
+printf '#!/usr/bin/env bash\n[[ $1 != show ]] || echo activating\n[[ $1 != is-active ]]\n' >systemctl
+chmod +x systemctl
+touch recover
+blocked
+test -e recover
+unlink recover
+mv systemctl.real systemctl
+bash condition
 mv candidate failed
 blocked
 touch transaction now
@@ -2023,6 +2035,28 @@ offline_trial() {
 }
 fresh
 run_case "an offline host's trial and restore do not need the tailnet without a route" offline_trial
+trial_records_checks() {
+  check_capabilities() { :; }
+  activate() { ln -sfnT "$1" "$WORK/run2/current-system"; }
+  systemctl() { [[ $1 == is-active ]]; }
+  unset -f capabilities
+  eval "$(sed -n '/^capabilities() {/,/^}/p' lifecycle)"
+  mkdir -p upgrade/baseline
+  : >upgrade/baseline/session
+  printf '#!/usr/bin/env bash\necho "{\\"BackendState\\":\\"Running\\"}"\n' >fakes/tailscale
+  printf '#!/usr/bin/env bash\necho "default via 192.0.2.1 dev eth0"\n' >fakes/ip
+  chmod +x fakes/tailscale fakes/ip
+  OFFLINE_BOOTS=true PATH=$WORK/fakes:$PATH trial "$WORK/sys/a"
+  grep -qx invocation=attempt upgrade/trial-checks
+  [[ " $(get trial-checks passed) " == *" tailscaled.service "* && " $(get trial-checks passed) " == *" network "* ]]
+  # Without a route the trial skips the network, which then proves nothing.
+  printf '#!/usr/bin/env bash\nexit 0\n' >fakes/ip
+  OFFLINE_BOOTS=true PATH=$WORK/fakes:$PATH trial "$WORK/sys/a"
+  [[ " $(get trial-checks passed) " != *" network "* ]]
+  rm fakes/tailscale fakes/ip
+}
+fresh
+run_case "a trial records the checks that passed, leaving out a skipped one" trial_records_checks
 retire_needs_restore() {
   local releases=home/.local/state/nixos-config-deploy/releases status=0
   mkdir -p "$releases"
@@ -2070,6 +2104,16 @@ installed_before_report() {
 }
 fresh
 run_case "an install whose record cannot be written stays staged and reports nothing" installed_before_report
+boot_records_checks() {
+  check_capabilities() { :; }
+  capabilities() { echo "tailscaled.service gpu"; }
+  accept
+  unlock
+  grep -qx "system=$WORK/sys/b" upgrade/boot-checks
+  grep -qx 'passed=tailscaled.service gpu' upgrade/boot-checks
+}
+fresh
+run_case "an accepted boot records the checks that passed" boot_records_checks
 complete_release() {
   local releases=home/.local/state/nixos-config-deploy/releases status=0
   mkdir -p "$releases"

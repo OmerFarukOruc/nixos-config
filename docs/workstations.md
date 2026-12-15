@@ -96,6 +96,8 @@ reaches the host within about 3 hours. The run stops after 3 hours
 The service skips a run, without a failure, when:
 
 - the host is on battery (`ConditionACPower`);
+- `nixos-upgrade-failed.service` still reports a failure, which reads the
+  files of the run that failed, for at most five minutes;
 - `deploy.sh` holds the deploy lock, a deploy's `deploy-rollback.timer` is
   pending, or its activation or boot entry install still runs, which outlives
   a dropped deploy connection and its lock;
@@ -304,25 +306,44 @@ Delivery errors stay in the journal so they do not fail a concurrent switch.
 
 `reported` stores the open issue number so a queued recovery can close it
 without waiting for a label lookup. Older empty markers use a label lookup.
-`incidents` lists each failure the open issue records, with its class, the
-proof that closes it, its candidate, check and time. A failure closes only on
-that proof from after that time:
+`incidents` lists each failure the open issue records, with its time, class,
+candidate and check, a digest of the class and check, and the proofs it still
+needs. Each proof counts only from after the failure, and the failure closes
+once it needs none:
 
 - `build`: a later install whose revision built after the failure.
 - `activation` and `health`: a later hourly install whose run passed its
-  activation and health checks, which its `health` line in `events` shows.
-  An install that only built and staged a system does not close them, and
-  neither does a boot check.
-- `boot-check`: a later staged system that passed its boot check, which
-  `accepted` shows with `source=boot` and the running, booted system.
-- `unknown`: the proof of `activation`. An issue, or a queued failure, from
-  a release before failure classes counts as one failure of this class.
+  activation and health step, which its `health` line in `events` shows.
+- `unit:`, `session:` and `cap:` checks: that run's health step ran the
+  check. It runs the access units, and the probes and session services its
+  baseline in `baseline/` recorded, so a session service that was not running
+  proves nothing. The network counts only when `trial-checks`, which the
+  trial writes after it passes, names it for that run: an offline host
+  without a route skips the network probe, which then proves nothing. A
+  failed health check needs the checks it names, or, when it names none, every
+  check of its run.
+- `boot`: a later boot check that accepted a staged system, whoever staged it,
+  which an `accepted` line in `events` shows.
+- `boot:` checks: the last accepted boot passed the check, as
+  `boot-checks` records. A check that does not apply, such as the GPU of a
+  laptop booted in integrated mode, is not recorded and proves nothing.
+
+A failed activation needs `activation`. A failed boot check needs `boot` and
+`boot:` for each check it names. Any other failure needs `activation`,
+`health` and `boot`. A failure that comes back while the issue is open keeps
+the proofs it still needed and adds those of the new run. An issue reported by
+a release before failure classes needs every proof. So does each failure such
+a release queued, even after `incidents` exists, as when a host boots an older
+release again, except one whose report names a failed boot check, which needs
+`boot`, or a failed build, which needs `build`. Such a release's queued
+recovery closes nothing.
 
 A recorded install queues closure only when every failure has its proof, the
 active kernel, initrd and kernel modules match the booted ones, and tailscaled
 and any configured sshd are active. The next successful hourly install checks
-again. A PC may need a reboot. After an issue is closed by hand, the next
-failure opens a new one, and the failures of the closed issue no longer count. These local checks do not test a remote login,
+again. A PC may need a reboot. After an issue that was reported is closed, such
+as by hand, the next failure opens a new one, and the failures of the closed
+issue no longer count. These local checks do not test a remote login,
 the desktop or the application that failed. Run
 `bash scripts/test-install-report.sh` for the offline delivery and recovery test.
 

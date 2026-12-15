@@ -7,6 +7,16 @@ home=${DEPLOY_HOME:?}
 deploy_state=$home/.local/state/nixos-config-deploy
 # shellcheck source=/dev/null
 . "${DEPLOY_LIB:?}"
+# A failure report reads the candidate and the diagnostics of the run that
+# failed, so no run starts while one is queued or runs.
+case $(systemctl show -P ActiveState nixos-upgrade-failed.service 2>/dev/null) in
+  activating | active | deactivating | reloading) reporting=true ;;
+  *) [[ -n $(systemctl list-jobs --no-legend nixos-upgrade-failed.service 2>/dev/null) ]] && reporting=true || reporting=false ;;
+esac
+if $reporting; then
+  echo "A failure report still runs, so this run skips; the next run tries again."
+  exit 1
+fi
 rm -f -- "$state/manual" "$state/recovering"
 recover=false
 if [[ -e $state/recover ]]; then

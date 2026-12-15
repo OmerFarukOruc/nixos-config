@@ -168,7 +168,7 @@ in
   options.oruc.autoUpgrade = {
     enable = lib.mkEnableOption "the hourly install of the newest main with system.autoUpgrade";
     reboot = lib.mkEnableOption "a night reboot when the new main changes the kernel, the initrd or the kernel modules (docs/deploy.md, Deploy to a server)";
-    issueReports = lib.mkEnableOption "a GitHub issue for each revision of main that fails to install twice, posted as the GitHub App nixos-config-hosts (docs/workstations.md, Failures and notifications); nixosModules/install-reports.nix sets it with the App's secrets";
+    issueReports = lib.mkEnableOption "a GitHub issue when installs of main fail on the same build step or check twice within six hours (a temporary failure three times), or on a boot check once, posted as the GitHub App nixos-config-hosts (docs/workstations.md, Failures and notifications); nixosModules/install-reports.nix sets it with the App's secrets";
     offlineBoots = lib.mkEnableOption "boots without a network: a staged system that boots with no default route waits for its network check instead of failing it, for a laptop (docs/recovery.md, A held host)";
     rebootScript = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
@@ -368,7 +368,11 @@ in
 
     systemd.services.nixos-upgrade-failed = {
       description = "Record a failed install of main and report it";
-      serviceConfig.Type = "oneshot";
+      serviceConfig = {
+        Type = "oneshot";
+        # upgrade-condition.sh skips installs while this runs.
+        TimeoutStartSec = "5min";
+      };
       environment =
         lib.optionalAttrs cfg.issueReports (reportEnvironment // { INSTALL_REPORT = lib.getExe report; })
         // lib.optionalAttrs (sessions.hasAnyDesktop config.oruc.machine) {

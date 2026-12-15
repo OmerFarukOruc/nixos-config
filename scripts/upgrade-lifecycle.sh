@@ -715,6 +715,7 @@ accept() {
         echo "boot check: $candidate passed but could not be recorded, checking again later" >&2
         return 2
       fi
+      note_checks boot-checks "system=$candidate"
       if [[ $source == hourly && -n ${INSTALL_REPORT:-} ]]; then
         timeout 120 "$INSTALL_REPORT" installed || echo "install-report: could not queue the install, retrying on the next install"
       fi
@@ -999,7 +1000,16 @@ trial() {
   mapfile -t services <"$state/baseline/session"
   if ((${#services[@]})); then session verify_session "${services[@]}"; fi
   wait_ready trial
-  keeps_capabilities
+  keeps_capabilities || return 1
+  note_checks trial-checks "invocation=${INVOCATION_ID:-}"
+}
+
+# Records for the install report the checks that pass now. A check that does
+# not apply, such as the network of an offline host without a route, is left
+# out, so it proves nothing.
+note_checks() {
+  write_record "$1" "${@:2}" "passed=$(capabilities)" "time=$(date +%s)" ||
+    echo "upgrade: could not record the checks that pass now in $state/$1" >&2
 }
 
 # The candidate keeps every check the accepted system passed.
