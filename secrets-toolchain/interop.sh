@@ -9,8 +9,11 @@
 # plaintext .yaml, .yml, .json or .env file that must come back unchanged from
 # a sops round trip.
 #
-# Exit status: 0 when every check passes, 1 at the first failed check, 2 for a
-# usage error such as an unknown option or a missing or unsupported FIXTURE.
+# Exit status: 0 when every check passes, nonzero at the first failure. A
+# failed check prints "secrets-toolchain-interop: " and its cause; a tool that
+# fails where no check expects it stops the script with that tool's own status
+# and message. A usage error, such as an unknown option or a missing or
+# unsupported FIXTURE, exits 2 before any check runs.
 set -euo pipefail
 shopt -s inherit_errexit
 
@@ -141,6 +144,19 @@ same() {
   esac
 }
 
+# refused REASON COMMAND...: succeeds when COMMAND fails and its stderr holds
+# REASON, so a failure for another cause never passes as the refusal checked.
+# refused.err then holds the cause for the caller's message.
+refused() {
+  local reason=$1
+  shift
+  if "$@" >/dev/null 2>refused.err; then
+    echo "it succeeded" >refused.err
+    return 1
+  fi
+  grep -qF -- "$reason" refused.err
+}
+
 # Keys. The classic X25519 key is the legacy generation the hybrid check must
 # reject; each type is read from a file that age wrote and age-inspect read.
 age-keygen -o hybrid.key 2>/dev/null
@@ -149,6 +165,7 @@ age-keygen -pq=false -o classic.key 2>/dev/null
 ssh-keygen -q -t ed25519 -N '' -C interop -f ssh.key
 hybrid=$(age-keygen -y hybrid.key)
 classic=$(age-keygen -y classic.key)
+unrelated=$(age-keygen -y unrelated.key)
 ssh=$(<ssh.key.pub)
 type=$(key_type "$hybrid") || die "age or age-inspect failed on the key age-keygen made"
 [[ $type == "yes mlkem768x25519" ]] || die "age-keygen made a key whose stanza is not hybrid post-quantum: $type"
@@ -161,13 +178,20 @@ ok "age-keygen makes a hybrid key by default; a classic and an SSH key read as t
 printf 'synthetic payload\n' >payload.txt
 age -r "$hybrid" -o payload.age payload.txt
 age -d -i hybrid.key payload.age | cmp -s - payload.txt || die "age does not give back what it encrypted to a hybrid key"
-if age -d -i unrelated.key payload.age >/dev/null 2>&1; then
-  die "an unrelated identity decrypts a file encrypted to another hybrid key"
-fi
-if age -r "$hybrid" -r "$classic" -o mixed.age payload.txt 2>/dev/null; then
-  die "age encrypts to a hybrid and a classic recipient together, which leaves the file open to a quantum computer"
-fi
-ok "age round trip; an unrelated identity and a hybrid plus classic recipient list are refused"
+# The unrelated key works: it reads a file encrypted to it, and it reads a file
+# encrypted to it and the hybrid key together, as does the hybrid key.
+printf 'unrelated payload\n' >unrelated.txt
+age -r "$unrelated" -o unrelated.age unrelated.txt
+age -d -i unrelated.key unrelated.age | cmp -s - unrelated.txt || die "the unrelated key does not read a file encrypted to it"
+age -r "$hybrid" -r "$unrelated" -o both.age payload.txt
+for key in hybrid.key unrelated.key; do
+  age -d -i "$key" both.age | cmp -s - payload.txt || die "$key does not read a file encrypted to two hybrid recipients"
+done
+refused 'no identity matched any of the recipients' age -d -i unrelated.key payload.age ||
+  die "the unrelated key is not refused on a file encrypted to another hybrid key: $(head -n 2 refused.err)"
+refused "incompatible recipients: can't mix post-quantum and classic recipients" age -r "$hybrid" -r "$classic" -o mixed.age payload.txt ||
+  die "age does not refuse a hybrid plus classic recipient list as a mix that a quantum computer could open: $(head -n 2 refused.err)"
+ok "age round trip with one and two hybrid recipients; an unrelated identity and a hybrid plus classic recipient list are refused for that cause"
 
 # Each round trip gets a folder of its own, so a given fixture never shares a
 # path with a built-in one.
@@ -184,9 +208,8 @@ for i in "${!cases[@]}"; do
   sops encrypt --age "$hybrid" "$plain" >"$case_dir/enc.${plain##*.}"
   SOPS_AGE_KEY_FILE=hybrid.key sops decrypt "$case_dir/enc.${plain##*.}" >"$case_dir/dec.${plain##*.}"
   same "$plain" "$case_dir/dec.${plain##*.}" || die "${plain##*/} changes in a sops round trip with a hybrid key"
-  if SOPS_AGE_KEY_FILE=unrelated.key sops decrypt "$case_dir/enc.${plain##*.}" >/dev/null 2>&1; then
-    die "an unrelated identity decrypts ${plain##*/}"
-  fi
+  refused 'Failed to get the data key' env SOPS_AGE_KEY_FILE=unrelated.key sops decrypt "$case_dir/enc.${plain##*.}" ||
+    die "sops does not refuse an unrelated identity on ${plain##*/} for want of the data key: $(head -n 2 refused.err)"
 done
 sops encrypt --age "$hybrid" --input-type binary --output-type json builtin/fixture.bin >enc-bin.json
 SOPS_AGE_KEY_FILE=hybrid.key sops decrypt --output-type binary enc-bin.json >dec.bin
@@ -209,9 +232,8 @@ got=$(recipients ssh.yaml) || die "cannot read the recipients of the rotated fil
 [[ $got == "$hybrid yes mlkem768x25519" ]] || die "the rotation left a recipient other than the hybrid key"
 after=$(data_key ssh.yaml) || die "cannot read the data key of the rotated file"
 [[ $after != "$before" ]] || die "sops rotate kept the data key"
-if SOPS_AGE_SSH_PRIVATE_KEY_FILE=ssh.key sops decrypt ssh.yaml >/dev/null 2>&1; then
-  die "the removed SSH key still decrypts the rotated file"
-fi
+refused 'Failed to get the data key' env SOPS_AGE_SSH_PRIVATE_KEY_FILE=ssh.key sops decrypt ssh.yaml ||
+  die "sops does not refuse the removed SSH key on the rotated file for want of the data key: $(head -n 2 refused.err)"
 SOPS_AGE_KEY_FILE=hybrid.key sops decrypt ssh.yaml >dec-ssh.yaml
 same builtin/fixture.yaml dec-ssh.yaml || die "the rotated file lost its values"
 ok "SSH plus hybrid file read by both; after rotate --rm-age only the hybrid key reads it, under a new data key"
@@ -240,16 +262,18 @@ kept=$(data_key secret.yaml) || die "cannot read the data key after updatekeys"
 SOPS_AGE_KEY_FILE=../hybrid.key sops rotate -i secret.yaml
 after=$(data_key secret.yaml) || die "cannot read the data key after the rotation"
 [[ $after != "$before" ]] || die "sops rotate kept the data key"
-if SOPS_AGE_KEY_FILE=../classic.key sops decrypt secret.yaml >/dev/null 2>&1; then
-  die "the removed classic key still decrypts the rotated file"
-fi
+refused 'Failed to get the data key' env SOPS_AGE_KEY_FILE=../classic.key sops decrypt secret.yaml ||
+  die "sops does not refuse the removed classic key on the rotated file for want of the data key: $(head -n 2 refused.err)"
 SOPS_AGE_KEY_FILE=../hybrid.key sops decrypt secret.yaml >plain.yaml
 same ../builtin/fixture.yaml plain.yaml || die "the rotated file lost its values"
 cd "$work"
 ok "classic to hybrid through .sops.yaml: updatekeys keeps the old data key, rotate replaces it, and the classic key is refused"
 
-# SecretSpec with a hybrid identity as a multiline value. Each value is
-# compared byte for byte, trailing newline included.
+# SecretSpec with multiline age identities. Each source holds its own values,
+# so a value read from the wrong source shows: the dotenv file holds
+# dotenv-token and the hybrid identity, the CI environment ci-token and the
+# unrelated identity, and the dotenv file from sops synthetic-token and no
+# identity. Each value is compared byte for byte, trailing newline included.
 mkdir spec
 cd "$work/spec"
 cat >secretspec.toml <<'EOF'
@@ -263,48 +287,65 @@ TOKEN = { description = "synthetic token" }
 IDENTITY = { description = "synthetic multiline age identity", required = false }
 EOF
 export SECRETSPEC_REASON="secrets-toolchain interoperability check"
-secretspec set --provider dotenv://.env TOKEN synthetic-token >/dev/null 2>&1
+# The x keeps the identity's trailing newline from command substitution.
+hybrid_identity=$(
+  cat ../hybrid.key
+  printf x
+)
+hybrid_identity=${hybrid_identity%x}
+unrelated_identity=$(
+  cat ../unrelated.key
+  printf x
+)
+unrelated_identity=${unrelated_identity%x}
+# ci COMMAND...: runs COMMAND with the CI runner's values and no others.
+ci() {
+  env -u TOKEN -u IDENTITY TOKEN=ci-token IDENTITY="$unrelated_identity" "$@"
+}
+
+secretspec set --provider dotenv://.env TOKEN dotenv-token >/dev/null 2>&1
 secretspec set --provider dotenv://.env --from-file ../hybrid.key IDENTITY >/dev/null 2>&1
-secretspec get --provider dotenv://.env IDENTITY >get.key
+token=$(env -u TOKEN -u IDENTITY secretspec get --provider dotenv://.env TOKEN) || die "secretspec get does not read TOKEN from the dotenv file"
+[[ $token == dotenv-token ]] || die "secretspec get reads TOKEN from the dotenv file as \"$token\""
+env -u TOKEN -u IDENTITY secretspec get --provider dotenv://.env IDENTITY >get.key || die "secretspec get does not read IDENTITY from the dotenv file"
 same ../hybrid.key get.key || die "secretspec get changes a multiline identity"
 # shellcheck disable=SC2016 # the child shell expands the variables
 env -u TOKEN -u IDENTITY secretspec run --provider dotenv://.env -- sh -c 'printf "%s" "$IDENTITY" >run.key && printf "%s" "$TOKEN" >run.token'
 same ../hybrid.key run.key || die "secretspec run changes a multiline identity"
-[[ $(<run.token) == synthetic-token ]] || die "secretspec run does not inject the dotenv token"
+[[ $(<run.token) == dotenv-token ]] || die "secretspec run does not inject TOKEN from the dotenv file"
 age -d -i run.key ../payload.age | cmp -s - ../payload.txt || die "the identity secretspec run injects no longer decrypts"
-if env -u SECRETSPEC_REASON secretspec get --provider dotenv://.env TOKEN >/dev/null 2>reason.err; then
-  die "secretspec reads a secret without a reason although require_reason is set"
-fi
-grep -q 'requires a reason' reason.err || die "secretspec refused a read without a reason for another cause: $(head -n 3 reason.err)"
+refused 'requires a reason' env -u SECRETSPEC_REASON secretspec get --provider dotenv://.env TOKEN ||
+  die "secretspec does not refuse a read without a reason although require_reason is set: $(head -n 3 refused.err)"
 ok "secretspec get, set and run keep a multiline identity byte for byte; require_reason refuses a read without a reason"
+
+# With the dotenv file moved aside, no provider may find its values: the
+# dotenv provider must not fall back to the environment, and the env provider
+# must not fall back to a file.
+mv .env dotenv.saved
+refused "Secret 'TOKEN' not found" ci secretspec get --provider dotenv://.env TOKEN ||
+  die "the dotenv provider resolves TOKEN without its file: $(head -n 3 refused.err)"
+refused "Secret 'TOKEN' not found" env -u TOKEN -u IDENTITY secretspec get --provider env TOKEN ||
+  die "the env provider resolves TOKEN without the variable: $(head -n 3 refused.err)"
 
 # A CI runner sets the values as variables of the secretspec process, which the
 # env provider reads. get prints what the provider resolved, so a child's
 # inherited environment cannot stand in for it.
-identity=$(
-  cat ../hybrid.key
-  printf x
-)
-identity=${identity%x}
-token=$(env -u TOKEN -u IDENTITY TOKEN=ci-token IDENTITY="$identity" secretspec get --provider env TOKEN) ||
-  die "the env provider does not resolve TOKEN"
+token=$(ci secretspec get --provider env TOKEN) || die "the env provider does not resolve TOKEN"
 [[ $token == ci-token ]] || die "the env provider resolves TOKEN as \"$token\""
-env -u TOKEN -u IDENTITY TOKEN=ci-token IDENTITY="$identity" secretspec get --provider env IDENTITY >ci.key ||
-  die "the env provider does not resolve IDENTITY"
-same ../hybrid.key ci.key || die "the env provider changes a multiline identity"
-env -u TOKEN -u IDENTITY TOKEN=ci-token IDENTITY="$identity" secretspec check --provider env </dev/null >/dev/null 2>&1 ||
-  die "secretspec check fails with every value in the environment"
-if env -u TOKEN -u IDENTITY IDENTITY="$identity" secretspec check --provider env </dev/null >missing.out 2>&1; then
-  die "secretspec check passes without the required TOKEN"
-fi
-grep -q "Secret 'TOKEN' is required but not set" missing.out ||
-  die "secretspec check failed without TOKEN for another cause: $(tail -n 3 missing.out)"
+ci secretspec get --provider env IDENTITY >ci.key || die "the env provider does not resolve IDENTITY"
+same ../unrelated.key ci.key || die "the env provider resolves IDENTITY to something other than the CI runner's identity"
+ci secretspec check --provider env </dev/null >/dev/null 2>&1 || die "secretspec check fails with every value in the environment"
+refused "Secret 'TOKEN' is required but not set" env -u TOKEN -u IDENTITY IDENTITY="$hybrid_identity" secretspec check --provider env </dev/null ||
+  die "secretspec check does not fail for the missing TOKEN: $(tail -n 3 refused.err)"
+
+# A dotenv file that sops decrypts serves as a provider, and the CI
+# environment does not leak into it.
 SOPS_AGE_KEY_FILE=../hybrid.key sops decrypt "$env_fixture" >extracted.env
-exported=$(secretspec export --provider dotenv://extracted.env --format json) ||
+exported=$(ci secretspec export --provider dotenv://extracted.env --format json) ||
   die "secretspec does not export a dotenv file from sops"
-token=$(jq -er .TOKEN <<<"$exported") || die "secretspec export of a dotenv file from sops holds no TOKEN"
-[[ $token == synthetic-token ]] || die "secretspec reads TOKEN from a dotenv file from sops as \"$token\""
+jq -e '.TOKEN == "synthetic-token" and .IDENTITY == null' <<<"$exported" >/dev/null ||
+  die "secretspec export of a dotenv file from sops holds the keys $(jq -c keys <<<"$exported") or a TOKEN other than its own"
 cd "$work"
-ok "the env provider resolves both values as a CI runner sets them and check names a missing one; a dotenv file from sops serves as a provider"
+ok "each provider resolves only its own source: the env provider the CI values, a dotenv file from sops its own, and neither falls back to another; check names a missing value"
 
 echo "secrets-toolchain-interop: every check passed"

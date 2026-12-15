@@ -734,8 +734,10 @@ and users are private.
 The dev shell's `age`, `age-keygen`, `sops` and `secretspec` come from
 `secrets-toolchain/`, which other repositories import too. Its check proves
 that `age-keygen` makes hybrid post-quantum keys by default and that sops and
-secretspec work with them; `ci/checks.sh` runs it as the flake check
-`secrets-toolchain` ([Secrets toolchain](../secrets-toolchain/README.md)).
+secretspec work with them. `ci/checks.sh` runs it as the flake check
+`secrets-toolchain` on the tools of `flake.lock`'s nixpkgs, and
+`devenv tasks run secrets:interop` on the dev shell's, which `devenv.lock`
+pins ([Secrets toolchain](../secrets-toolchain/README.md)).
 
 ## Home Manager
 
