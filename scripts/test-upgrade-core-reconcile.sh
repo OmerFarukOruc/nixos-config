@@ -124,7 +124,7 @@ DRIVER
 start_old() {
   rm -f "$sock" "$work/stop"
   local args=(--quiet --collect --unit="$unit" -p RuntimeMaxSec=90
-    -E "PYTHONHOME=$PYTHONHOME" -E "PYTHONPATH=$PYTHONPATH"
+    -E "PYTHONHOME=$PYTHONHOME" -E "PYTHONPATH=$PYTHONPATH" -E "XDG_STATE_HOME=$work/state"
     "$work/old/herdr-core" "$work/core.py" "$sock" "$1" "$2" "$work/stop")
   "${run[@]}" "${args[@]}"
   for _ in $(seq 200); do
@@ -225,6 +225,34 @@ run_case "a working local agent still needs a drain" \
 run_case "a local terminal that is not live is still unresolved" \
   check 0.1.22 "$remote,$(row t1 starting null "$program")" "" 1 \
   "error: $unit: cannot verify managed session (Deferred: unresolved program)"
+
+# A restart drops every connection to the Core, and Core ends an exec or a
+# put whose connection goes, here or on the machine it runs on. The fake
+# client is the Core build's copy of Python running the file "exec", so its
+# command line reads herdr-core exec.
+mkdir -p "$work/client" "$work/state/herdr-core/default/execs"
+printf '%s\n' 'import os, time' 'deadline = time.time() + 120' \
+  'while not os.path.exists("../stop-clients") and time.time() < deadline:' '    time.sleep(0.05)' >"$work/client/exec"
+# start_client SESSION: starts an hc exec client of SESSION and sets client.
+start_client() {
+  (cd "$work/client" && exec env HC_SESSION="$1" XDG_RUNTIME_DIR="$work/run" "$work/new/herdr-core" exec) &
+  client=$!
+}
+touch "$work/state/herdr-core/default/execs/0123456789abcdef"
+run_case "an exec that this Core runs needs a drain" \
+  check 0.1.22 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
+rm "$work/state/herdr-core/default/execs/0123456789abcdef"
+start_client default
+run_case "an hc exec through this Core needs a drain" \
+  check 0.1.22 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
+: >"$work/stop-clients"
+wait "$client" || true
+rm "$work/stop-clients"
+start_client other
+run_case "an hc exec through another session's Core leaves this one alone" \
+  check 0.1.22 "$remote,$local_idle" "" 0 ""
+: >"$work/stop-clients"
+wait "$client" || true
 
 # What the reconciler finds before it reaches a server's terminals: a check
 # that cannot inspect a server refuses, while the activation step skips it.

@@ -48,6 +48,52 @@ def programs(rows):
     return result
 
 
+def environment(pid):
+    data = (Path("/proc") / str(pid) / "environ").read_bytes()
+    return dict(
+        item.split(b"=", 1) for item in data.split(b"\0") if b"=" in item
+    )
+
+
+def running_execs(env, name):
+    state = env.get(b"XDG_STATE_HOME") or (
+        env.get(b"HOME") or os.fsencode(Path.home())
+    ) + b"/.local/state"
+    tokens = Path(os.fsdecode(state)) / "herdr-core" / name / "execs"
+    try:
+        return any(tokens.iterdir())
+    except FileNotFoundError:
+        return False
+
+
+def client_socket(env):
+    if env.get(b"HC_SOCKET"):
+        return Path(os.fsdecode(env[b"HC_SOCKET"]))
+    if not env.get(b"XDG_RUNTIME_DIR"):
+        return None
+    session = (env.get(b"HC_SESSION") or b"").strip() or b"default"
+    return (Path(os.fsdecode(env[b"XDG_RUNTIME_DIR"])) / "herdr-core" /
+            (os.fsdecode(session) + ".sock"))
+
+
+def connection_work(path):
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdecimal():
+            continue
+        try:
+            if (proc.stat().st_uid != os.getuid() or
+                    (proc / "exe").resolve().name != "herdr-core"):
+                continue
+            args = (proc / "cmdline").read_bytes().split(b"\0")[1:]
+            command = next((a for a in args if a and a[:1] != b"-"), None)
+            if (command in (b"exec", b"put") and
+                    client_socket(environment(proc.name)) in (None, path)):
+                return True
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    return False
+
+
 def selector(folder):
     text = (folder / "environment").read_text()
     if re.search(r"^HC_SOCKET=", text, re.M):
@@ -95,6 +141,8 @@ def reconcile(folder, binary, target, check):
                     (r.get("status") or {}).get("state") in
                     ("working", "blocked")
                     for r in rows
+                ) or running_execs(environment(pid), name) or (
+                    connection_work(path)
                 )
             except (OSError, ValueError, KeyError, TypeError, IndexError,
                     AttributeError, Deferred) as exc:

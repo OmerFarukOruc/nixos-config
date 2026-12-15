@@ -377,6 +377,14 @@ belongs to that machine's Core: its process ID is that machine's, and a restart
 here only drops the line to it, which Core opens again while the program keeps
 running there. Home Manager and the updater's work probe both leave such
 terminals out.
+An exec or a put is different: Core ends one when the connection that asked
+for it goes, on the other machine too, so a restart here would end an
+`hc exec --on devbox` that runs through this Core. Home Manager counts as work
+to drain every exec this Core runs, which Core notes under
+`$XDG_STATE_HOME/herdr-core/<session>/execs`, and every `hc exec` or `hc put`
+client of the session. It cannot see a program that sends `machine.exec` over
+the socket itself. The updater's work probe needs no such rule: Core runs each
+exec in a job scope, which defers the reboot.
 The check before writing settings also refuses a session it cannot inspect,
 such as one whose socket is missing, or any session while the user manager
 is unavailable, because the step after the switch might reach it. That step
