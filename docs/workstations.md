@@ -104,9 +104,9 @@ The service skips a run, without a failure, when:
 - the host runs a `test` deploy, a deploy from a dirty tree, or a commit that
   `main` lacks, such as a branch deployed for a proof, so the hour does not
   undo it;
-- this revision of `main` failed a second time less than six hours ago, or awaits validation;
+- this revision of `main` reached the failure limit less than six hours ago, or awaits validation;
 - `main` builds the accepted system, which runs and is the boot default
-  already (phase `unchanged`); this keeps the `failed`, `retry`, `rejected` and
+  already (phase `unchanged`); this keeps the `failed`, `rejected` and
   `installed` records as they were, and `upgrade` takes the full install path
   instead;
 - the host holds, or a staged system has booted and is not checked yet
@@ -216,24 +216,52 @@ systemd invocation ID. Follow a failure with
 `sudo journalctl _SYSTEMD_INVOCATION_ID=<id>` and inspect `failed-units`
 and root-only `failed-evidence` before the next attempt. Use a failed
 unit’s InvocationID with the same journal command for the specific service
-error. Failure groups are hints for comparing hosts.
+error.
 The last verified closure remains rooted at
 `/nix/var/nix/gcroots/upgrade-healthy`. A successful activation with older
 boot files stays at `awaiting-reboot` until a matching run passes.
 
 On failure, `nixos-upgrade-failed.service`
-(`scripts/upgrade-failed.sh`) handles the failure. A build can fail from load
-alone, such as a test that waits 5 seconds for its daemon while the host swaps
+(`scripts/upgrade-failed.sh`) handles the failure. It first names the
+failure's class and the step or check that failed, and records both in
+`/var/lib/nixos-upgrade/failure`:
+
+- `build`: evaluation, build, or the preflight check before activation. The
+  check is the failed derivation's whole store path, the last `error:` line
+  of the evaluation, or `preflight`.
+- `activation`: the switch to the new system. The check names the units that
+  failed.
+- `health`: the checks after the switch. The check is the last check line
+  the run printed, such as `These required checks, or checks the accepted
+  system passed, fail now: ssh`.
+- `boot-check`: the check of a staged system after it booted
+  ([A held host](recovery.md#a-held-host)).
+- `unknown`: any other failure.
+
+A check name leaves out store hashes, except in a failed derivation's path, so
+a changed derivation is another step. A download, name lookup or connection
+error, or a switch service that could not start, is the check `temporary`. A
+failure the service cannot name is the check `unknown`.
+
+The service then charges that check in `/var/lib/nixos-upgrade/failures`,
+whatever the revision of `main`. A build can fail from load alone, such as a
+test that waits 5 seconds for its daemon while the host swaps
 (nixos-desktop's `power-profiles-daemon` build in `journalctl -u nixos-upgrade`
-on 2026-11-28, which built on the idle host). So the first failure of a `main`
-only records it in `/var/lib/nixos-upgrade/retry`, and the next hourly run
-tries it again. When that `main` fails a second time, the service marks it as
-failed in `/var/lib/nixos-upgrade/failed`, records the candidate output in `rejected` when known, and shows a critical "Update failed" popup through
-systembus-notify. An unchanged output is deferred for six hours even if
+on 2026-11-28, which built on the idle host). So the first failure of a check
+within six hours only records it, and the next hourly run tries again. The
+second failure of that check within six hours reaches the limit, also when a
+newer `main` fails on it, so commits that keep failing on the same build step
+do not each get a retry. A `temporary` check reaches the limit at its third
+failure, and every `unknown` failure shares one check. At the limit the
+service marks that `main` as failed in `/var/lib/nixos-upgrade/failed`,
+records the candidate output in `rejected` when known, and shows a critical
+"Update failed" popup through systembus-notify. A failed boot check, and any
+failure while the host holds, charge nothing and report at once: the hold
+already stops every install until someone recovers it. An unchanged output is deferred for six hours even if
 `main` moves. A new output is eligible immediately. The module that enables
 systembus-notify is `nixosModules/monitoring.nix`. The first
 `error:` line is in `journalctl -u nixos-upgrade`. `upgrade` tries that `main`
-again, and a failure of that run reports at once. A run that a signal stopped,
+again, and its failure reports at once when that check failed within six hours. A run that a signal stopped,
 such as a shutdown, or that failed before it chose a `main`, records nothing.
 On nixos-desktop a run also fails when it cannot sign Limine for Secure Boot;
 [Secure Boot](recovery.md#secure-boot) says what that leaves on `/boot`.
@@ -241,15 +269,15 @@ On nixos-desktop a run also fails when it cannot sign Limine for Secure Boot;
 On a host that imports `nixosModules/install-reports.nix` (nixos-desktop,
 nixos-rog, nixos-latitude and devbox), which sets `oruc.autoUpgrade.issueReports` and
 decrypts the App's secrets, the same service also runs `install-report failed`
-(`scripts/install-report.sh`) after that second failure or immediately for a failed restore. The first run after a crash also
+(`scripts/install-report.sh`) when a failure reaches the limit, or at once for a failed restore or boot check. The first run after a crash also
 requests a report for an unreported hold. It keeps one open
 GitHub issue per host, with the labels `install-failed` and `host:<host>`,
 posted by the GitHub App `nixos-config-hosts` and assigned to the repository's owner. Omer does not
 watch the repository, so the assignment is what makes GitHub notify him; it never notifies a person
 of their own activity. The App can write only issues of this repository. A later
 failure comments on the open issue. The issue holds what an agent needs to fix
-the failure without asking: the failed step (build or switch), the failed
-package and its last 40 log lines from `nix log`, or the units that failed
+the failure without asking: the failed step (build or switch), the failure
+class, the failed check and what closes it, the failed package and its last 40 log lines from `nix log`, or the units that failed
 after the switch, the commits since the last installed revision, the command
 that reproduces it on the agent's own host, and how to prove the fix. The repository is
 public, so the log lines and unit names pass through the private-value filter
@@ -275,11 +303,26 @@ A GitHub rejection delays all later reports for that host until corrected.
 Delivery errors stay in the journal so they do not fail a concurrent switch.
 
 `reported` stores the open issue number so a queued recovery can close it
-without waiting for a label lookup. Older empty markers use a label lookup. A recorded install
-queues closure for that issue or a pending failure only when the active
-kernel, initrd and kernel modules match the booted ones and tailscaled and
-any configured sshd are active. The next successful hourly install checks
-again. A PC may need a reboot. These local checks do not test a remote login,
+without waiting for a label lookup. Older empty markers use a label lookup.
+`incidents` lists each failure the open issue records, with its class, the
+proof that closes it, its candidate, check and time. A failure closes only on
+that proof from after that time:
+
+- `build`: a later install whose revision built after the failure.
+- `activation` and `health`: a later hourly install whose run passed its
+  activation and health checks, which its `health` line in `events` shows.
+  An install that only built and staged a system does not close them, and
+  neither does a boot check.
+- `boot-check`: a later staged system that passed its boot check, which
+  `accepted` shows with `source=boot` and the running, booted system.
+- `unknown`: the proof of `activation`. An issue, or a queued failure, from
+  a release before failure classes counts as one failure of this class.
+
+A recorded install queues closure only when every failure has its proof, the
+active kernel, initrd and kernel modules match the booted ones, and tailscaled
+and any configured sshd are active. The next successful hourly install checks
+again. A PC may need a reboot. After an issue is closed by hand, the next
+failure opens a new one, and the failures of the closed issue no longer count. These local checks do not test a remote login,
 the desktop or the application that failed. Run
 `bash scripts/test-install-report.sh` for the offline delivery and recovery test.
 

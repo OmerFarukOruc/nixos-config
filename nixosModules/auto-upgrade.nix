@@ -137,6 +137,10 @@ let
     runtimeInputs = with pkgs; [
       coreutils
       dbus
+      gawk
+      gnugrep
+      gnused
+      config.systemd.package
     ];
     text = builtins.readFile ../scripts/upgrade-failed.sh;
   };

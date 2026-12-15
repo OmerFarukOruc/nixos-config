@@ -97,7 +97,7 @@ changed writer script with `scripts/build.sh` before it lands, as
 [AGENTS.md](../AGENTS.md) says. Each host builds only its own system, when it
 installs `main` by itself every hour
 ([Upgrade a host to main](#upgrade-a-host-to-main)), so a commit that does not
-build for a host fails that host's next hourly install and the one after it.
+build for a host fails that host's next hourly install and, unless that build step already failed within six hours, the one after it.
 The host keeps its system, records that `main` as failed and skips it in the
 hourly runs until `main` moves, a host with a desktop shows "Update failed",
 and nixos-desktop, nixos-rog and devbox open a GitHub issue that an agent can

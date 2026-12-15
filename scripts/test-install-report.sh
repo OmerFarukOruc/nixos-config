@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 export HOME
 HOME=$(mktemp -d)
 trap 'rm -rf -- "$HOME"' EXIT
+real_date=$(command -v date)
 export PATH="$HOME:$PATH" HOST=test SSH_LOGIN=test@test APP_ID_FILE="$HOME/key" KEY_FILE="$HOME/key" VALUES_FILE="$HOME/values"
 export INSTALL_REPORT="$HOME/install-report" MONITOR_INVOCATION_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 echo dummy >"$KEY_FILE"
@@ -45,10 +46,19 @@ case "$1 $2" in
   *) exit 2 ;;
 esac
 EOF
-for tool in gh-token gitleaks journalctl systemctl; do
+for tool in gh-token gitleaks; do
   printf '#!/usr/bin/env bash\nexit 0\n' >"$HOME/$tool"
 done
-chmod +x "$HOME"/{gh,gh-token,gitleaks,journalctl,systemctl}
+cat >"$HOME/journalctl" <<'EOF'
+#!/usr/bin/env bash
+cat "$HOME/journal" 2>/dev/null || true
+EOF
+# The clock of both scripts, so each step happens after the one before.
+cat >"$HOME/date" <<EOF
+#!/usr/bin/env bash
+if [[ \$1 == +%s ]]; then cat "\$HOME/clock"; else exec $real_date "\$@"; fi
+EOF
+echo 1000000 >"$HOME/clock"
 cat >"$HOME/systemctl" <<'EOF'
 #!/usr/bin/env bash
 if [[ $1 == is-active ]]; then
@@ -57,11 +67,48 @@ else
   printf '%s\n' nixos-upgrade.service private-unit.service example.service
 fi
 EOF
-printf '#!/usr/bin/env bash\necho "switching to system configuration"\n' >"$HOME/journalctl"
+chmod +x "$HOME"/{gh,gh-token,gitleaks,journalctl,date,systemctl}
 touch "$HOME/comments"
+
+tick() {
+  echo "$(($(<"$HOME/clock") + ${1:-60}))" >"$HOME/clock"
+}
+
+# An hourly install of a revision, as install-report sees it afterwards: one
+# whose run passed its activation and health checks (trial), one that only
+# built and staged it (build), or the boot check of a staged system (boot).
+installs() {
+  local revision=$1 id=install-$RANDOM$RANDOM
+  tick
+  echo "revision=$revision" >"$HOME/state/installed"
+  echo "$(<"$HOME/clock") $revision build $id" >>"$HOME/state/events"
+  case $2 in
+    trial)
+      echo "$(<"$HOME/clock") $revision health $id" >>"$HOME/state/events"
+      INVOCATION_ID=$id install-report installed
+      ;;
+    build) INVOCATION_ID=$id install-report installed ;;
+    boot)
+      printf 'version=1\nsystem=%s\ncapabilities=ssh\nsource=boot\nrevision=%s\ntime=%s\n' \
+        "$HOME/current" "$revision" "$(<"$HOME/clock")" >"$HOME/state/accepted"
+      INVOCATION_ID=accept-$id install-report installed
+      ;;
+  esac
+}
+
+fails() {
+  tick
+  echo "$1" >"$HOME/state/candidate"
+  upgrade-failed
+}
+
 candidate=$(printf '1%.0s' {1..40})
 fixed=$(printf '2%.0s' {1..40})
 echo "$candidate" >"$HOME/state/candidate"
+echo rolled-back >"$HOME/state/phase"
+echo activation >"$HOME/state/failed-phase"
+printf '%s\n' private-unit.service example.service >"$HOME/state/failed-units"
+echo "switching to system configuration" >"$HOME/journal"
 upgrade-failed
 upgrade-failed
 test -s "$HOME/state/failed"
@@ -69,10 +116,9 @@ compgen -G "$HOME/state/outbox/*.json" >/dev/null || {
   echo "No durable failure after two attempts" >&2; exit 1
 }
 echo "$fixed" >"$HOME/state/candidate"
-echo "revision=$fixed" >"$HOME/state/installed"
-install-report installed
+installs "$fixed" trial
 ln -sfn "$HOME/current/kernel" "$HOME/booted/kernel"
-install-report installed
+installs "$fixed" trial
 if install-report drain; then exit 1; fi
 touch "$HOME/online"
 if install-report drain; then exit 1; fi
@@ -82,7 +128,7 @@ if grep -Eq 'private-unit|nixos-upgrade[.]service|keeps running' "$HOME/issue"; 
 install-report drain
 diff -u <(echo create) "$HOME/actions"
 touch "$HOME/ready"
-install-report installed
+installs "$fixed" trial
 if install-report drain; then exit 1; fi
 install-report drain
 install-report drain
@@ -95,8 +141,8 @@ mv "$HOME/comments" "$HOME/previous"
 echo "$candidate" >"$HOME/state/candidate"
 touch "$HOME/comments"
 upgrade-failed
-install-report installed
-install-report installed
+installs "$fixed" trial
+installs "$fixed" trial
 mv "$HOME/offline" "$HOME/online"
 touch "$HOME/stale"
 install-report drain
@@ -109,6 +155,7 @@ echo "$*" >"$HOME/popup"
 EOF
 chmod +x "$HOME/dbus-send"
 echo "$fixed" >"$HOME/state/candidate"
+tick 30000
 upgrade-failed
 if POPUP_HOST=test INSTALL_REPORT=false upgrade-failed; then exit 1; fi
 test -s "$HOME/popup"
@@ -123,7 +170,7 @@ grep -Fq "$fixed" "$HOME/issue"
 
 # A stale list can still return the issue just closed by this drain.
 touch "$HOME/stale-closed"
-install-report installed
+installs "$fixed" trial
 upgrade-failed
 install-report drain
 test -s "$HOME/issue"
@@ -136,6 +183,124 @@ test -s "$bad.rejected"
 
 # Preflight fails before a trial can record failed units.
 echo preflight >"$HOME/state/phase"
-printf '#!/usr/bin/env bash\necho "ESP has insufficient space"\n' >"$HOME/journalctl"
-install-report failed
+rm "$HOME/state/failed-phase" "$HOME/state/failed-units"
+echo "ESP has insufficient space" >"$HOME/journal"
+upgrade-failed
+upgrade-failed
 grep -Fq 'ESP has insufficient space' "$HOME"/state/outbox/*.json
+
+# Each case below starts from an empty state directory, with the active
+# system booted, and checks what the producers queue.
+failures=0
+expect() {
+  if ! "$@"; then
+    echo "FAIL ($case): $*" >&2
+    failures=$((failures + 1))
+  fi
+}
+fresh() {
+  case=$1
+  rm -rf "$HOME/state" "$HOME/booted" "$HOME"/{issue,closed,stale,stale-closed,online}
+  mkdir "$HOME/state"
+  ln -s "$HOME/current" "$HOME/booted"
+  : >"$HOME/comments"
+  : >"$HOME/actions"
+}
+queued() {
+  local event
+  for event in "$HOME"/state/outbox/*.json; do
+    [[ ! -e $event ]] || jq -r .mode "$event"
+  done | paste -sd ' '
+}
+is() {
+  [[ $1 == "$2" ]]
+}
+queued_as() {
+  jq -e "$1" "$HOME"/state/outbox/*.json >/dev/null
+}
+A=$(printf 'a%.0s' {1..40}) B=$(printf 'b%.0s' {1..40}) C=$(printf 'c%.0s' {1..40}) D=$(printf 'd%.0s' {1..40})
+step="error: builder for '/nix/store/$(printf '0%.0s' {1..32})-step-1.drv' failed with exit code 1"
+
+fresh 'a failed check needs that check to pass again'
+echo rolled-back >"$HOME/state/phase"
+echo health >"$HOME/state/failed-phase"
+echo 'These required checks, or checks the accepted system passed, fail now: ssh' >"$HOME/journal"
+fails "$A"
+fails "$A"
+expect is "$(queued)" failed
+expect queued_as '.class == "health" and .check == "health: These required checks, or checks the accepted system passed, fail now: ssh"'
+installs "$B" build
+installs "$B" boot
+expect is "$(queued)" failed
+installs "$C" trial
+expect is "$(queued)" 'failed installed'
+
+fresh 'commits failing on the same build step reach the limit'
+echo build >"$HOME/state/phase"
+echo "$step" >"$HOME/journal"
+fails "$A"
+expect is "$(queued)" ''
+fails "$B"
+fails "$C"
+expect is "$(cat "$HOME/state/failed" 2>/dev/null)" "$C"
+expect is "$(queued)" 'failed failed'
+# A changed derivation is another step, so it gets its retry.
+echo "error: builder for '/nix/store/$(printf '1%.0s' {1..32})-step-1.drv' failed with exit code 1" >"$HOME/journal"
+fails "$D"
+expect is "$(queued)" 'failed failed'
+# A later install closes a build failure.
+installs "$D" build
+expect is "$(queued)" 'failed failed installed'
+
+fresh 'a temporary failure recovers on the same commit'
+echo build >"$HOME/state/phase"
+echo "$step" >"$HOME/journal"
+fails "$A"
+echo "error: unable to download 'https://cache.nixos.org/x.narinfo': HTTP error 503" >"$HOME/journal"
+fails "$A"
+expect is "$(queued)" ''
+expect test ! -e "$HOME/state/failed"
+installs "$A" trial
+expect is "$(queued)" ''
+# Temporary failures are bounded too.
+fails "$B"
+fails "$B"
+expect is "$(queued)" failed
+
+fresh 'a failed boot check reports at once and needs a boot check to pass'
+printf 'version=1\nreason=boot-check-failed\nfallback=installed\nboot_id=x\ntarget=\n' >"$HOME/state/hold"
+echo recovery-required >"$HOME/state/phase"
+echo health >"$HOME/state/failed-phase"
+echo 'boot check failed: ssh' >"$HOME/state/failed-units"
+fails "$A"
+expect is "$(queued)" failed
+expect queued_as '.class == "boot-check"'
+expect test ! -s "$HOME/state/failures"
+rm "$HOME/state/hold"
+installs "$B" trial
+expect is "$(queued)" failed
+installs "$B" boot
+expect is "$(queued)" 'failed installed'
+
+fresh 'a queued failure from before failure classes needs a trial'
+mkdir "$HOME/state/outbox"
+echo '{"mode":"failed","title":"t","body":"b","id":"legacy"}' >"$HOME/state/outbox/00000000000000000001-legacy.json"
+installs "$B" build
+expect is "$(queued)" failed
+installs "$C" trial
+expect is "$(queued)" 'failed installed'
+
+fresh 'a new issue drops the failures of an issue closed by hand'
+echo 999 >"$HOME/state/reported"
+echo build >"$HOME/state/phase"
+echo "$step" >"$HOME/journal"
+fails "$A"
+fails "$A"
+touch "$HOME/online" "$HOME/stale"
+install-report drain
+expect test -s "$HOME/issue"
+expect is "$(cut -f3 "$HOME/state/incidents" 2>/dev/null)" build
+installs "$B" build
+expect is "$(queued)" installed
+
+((failures == 0))

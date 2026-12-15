@@ -14,13 +14,14 @@ esac
 state=/var/lib/nixos-upgrade
 reported=$state/reported
 queue=$state/outbox
+incidents=$state/incidents
 umask 077
 mkdir -p "$queue"
 shopt -s nullglob
 repo=OmerFarukOruc/nixos-config
 host=${HOST:?}
 labels=(--label install-failed --label "host:$host")
-step='' what='' drv='' details=''
+step='' what='' drv='' details='' class='' check=''
 
 revision_of() {
   sed -n 's/^revision=//p' "$state/installed" 2>/dev/null || true
@@ -78,52 +79,73 @@ public_text() {
   fi
 }
 
+# nixos-upgrade-failed names the class and the failed check of this candidate
+# in failure; without that record the class is unknown.
 classify() {
   local log build_log
-  phase=unknown
   outcome=unknown
   if [[ -s $state/phase ]]; then outcome=$(<"$state/phase"); fi
   phase=$outcome
   if [[ -s $state/failed-phase ]]; then phase=$(<"$state/failed-phase"); fi
+  if [[ -s $state/failure && $(field failure candidate) == "$candidate" ]]; then
+    class=$(field failure class)
+    check=$(field failure check)
+  fi
+  [[ -n $class ]] || class=unknown
+  check=${check:-$phase}
+  check=${check//$'\t'/ }
   log=$(journalctl -u nixos-upgrade "_SYSTEMD_INVOCATION_ID=${MONITOR_INVOCATION_ID:-}" -o cat --no-pager 2>/dev/null || true)
-  case $phase in
-    preflight)
+  if [[ $class == build ]]; then
+    step=build
+    if [[ $check == 'build '* ]]; then drv=${check#build }; fi
+    [[ -z $drv || $(private_filter <<<"$drv") == "$drv" ]] || drv=''
+    if [[ $check == preflight ]]; then
       step=switch
       what=preflight
-      drv=
       details=$(tail -n 12 <<<"$log" | public_text)
-      return
-      ;;
-    activation | boot | health | recovery-required)
-      step=switch
-      what=$phase
-      drv=
-      details="No failed units recorded. Check the host journal."
-      if [[ -s $state/failed-units ]]; then details=$(public_text <"$state/failed-units"); fi
-      return
-      ;;
-  esac
-  drv=$(grep -o -m 1 -E "error: (builder for|Cannot build) '/nix/store/[^']*\.drv'" <<<"$log" | grep -o "/nix/store/[^']*" || true)
-  [[ -z $drv || $(private_filter <<<"$drv") == "$drv" ]] || drv=''
-  if [[ -n $drv ]]; then
-    step=build
-    what="build of $(basename "$drv" .drv | cut -d- -f2-)"
-    build_log=$(nix log --offline "$drv" 2>/dev/null | tail -n 40 || true)
-    [[ -n $build_log ]] || build_log=$(tail -n 40 <<<"$log")
-    details=$(public_text <<<"$build_log")
-  elif grep -Fq 'Failed to start transient service unit: Unit nixos-rebuild-switch-to-configuration.service' <<<"$log"; then
-    step=switch
-    what="switch service could not start"
-    details="systemd could not start nixos-rebuild-switch-to-configuration.service."
-  elif grep -Fq 'switching to system configuration' <<<"$log"; then
-    step=switch
-    what=switch
-    details=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '$1 != "nixos-upgrade.service" {print $1}' | public_text || echo 'Could not list failed units.')
-  else
-    step=build
-    what="evaluation or build"
-    details=$(tail -n 40 <<<"$log" | public_text)
+    elif [[ -n $drv ]]; then
+      what="build of $(basename "$drv" .drv | cut -d- -f2-)"
+      build_log=$(nix log --offline "$drv" 2>/dev/null | tail -n 40 || true)
+      [[ -n $build_log ]] || build_log=$(tail -n 40 <<<"$log")
+      details=$(public_text <<<"$build_log")
+    else
+      what="evaluation or build"
+      details=$(tail -n 40 <<<"$log" | public_text)
+    fi
+    return
   fi
+  step=switch
+  what=${class/-/ }
+  if [[ -s $state/failed-units ]]; then
+    details=$(public_text <"$state/failed-units")
+  elif [[ $class == unknown && -n $log ]]; then
+    details=$(tail -n 40 <<<"$log" | public_text)
+  else
+    details="No failed units recorded. Check the host journal."
+  fi
+}
+
+field() {
+  sed -n "s/^$2=//p" "$state/$1" 2>/dev/null | head -n 1
+}
+
+# The proof that closes a failure of a class: the build of a later install,
+# or the same check passing again. A class this release does not know, such as
+# unknown from before failure classes, needs the activation and health checks.
+proof_of() {
+  case $1 in
+    build) echo build ;;
+    boot-check) echo boot ;;
+    *) echo trial ;;
+  esac
+}
+
+closes_when() {
+  case $1 in
+    build) echo "a later install of main" ;;
+    boot-check) echo "a later staged system that passes its boot check" ;;
+    *) echo "a later install whose activation and health checks pass" ;;
+  esac
 }
 
 commits_since() {
@@ -149,6 +171,7 @@ proof() {
   if [[ ${REBOOTS:-false} == true ]]; then
     echo "   A fix that changes the kernel, the initrd or the kernel modules installs at $host's night reboot, so \`installed\` and this issue change at the first hourly run after it."
   fi
+  echo "   This failure closes on $(closes_when "$class")."
 }
 
 failure_body() {
@@ -162,7 +185,9 @@ $host could not install \`main\` at $candidate ($(date -u '+%F %H:%M UTC')). Che
 | --- | --- |
 | Failed step | $step ($phase) |
 | Last recorded phase | $outcome |
-| Failure group | $fingerprint |
+| Failure class | $class |
+| Failed check | $(public_text <<<"$check") |
+| Closes when | $(closes_when "$class") |
 | Failed package | ${drv:-none named} |
 | Last recorded install | ${good:-unknown} |
 | Failed revision | $candidate |
@@ -187,7 +212,7 @@ $(commits_since "$good" "$candidate")
 2. Fix the cause in a worktree and land it on \`main\` the way \`AGENTS.md\` says.
 3. $(proof)
 
-Closure requires a recorded install, matching boot files and active remote access units. Verify the affected function separately.
+The issue closes once each failure it records has its proof, the active and booted boot files match and the remote access units are active. Verify the affected function separately.
 EOF
 }
 
@@ -202,14 +227,72 @@ matches() {
   fi
 }
 
+# Each open failure of the host's issue, one per line: the id of the event
+# that recorded it last, its time, class, the proof that closes it (proof_of),
+# candidate and check. An issue or a
+# queued failure from a release before failure classes counts as one failure
+# of the class unknown.
+read_incidents() {
+  if [[ -e $incidents ]]; then
+    cat "$incidents"
+  elif [[ -e $reported ]] || { ((${#pending[@]})) && jq -se 'any(.[]; .mode == "failed")' "${pending[@]}" >/dev/null; }; then
+    printf -- '-\t0\tunknown\ttrial\t-\tfailure from a release before failure classes\n'
+  fi
+}
+
+write_incidents() {
+  cat >"$incidents.new" && sync "$incidents.new" && mv "$incidents.new" "$incidents" && sync "$state"
+}
+
+# When each proof last held, as a time, or 0. build: the build of the
+# installed revision. trial: the health check of the install that runs this,
+# after its activation. boot: the boot check that accepted the running system.
+proof_time() {
+  local time=0 system
+  case $1 in
+    build) time=$(awk -v rev="$(revision_of)" '$2 == rev && $3 == "build" { t = $1 } END { print t + 0 }' "$state/events" 2>/dev/null) ;;
+    trial)
+      if [[ -n ${INVOCATION_ID:-} ]]; then
+        time=$(awk -v id="$INVOCATION_ID" '$4 == id && $3 == "health" { t = $1 } END { print t + 0 }' "$state/events" 2>/dev/null)
+      fi
+      ;;
+    boot)
+      system=$(field accepted system)
+      if [[ $(field accepted source) == boot && -n $system && /run/current-system -ef $system && /run/booted-system -ef $system ]]; then
+        time=$(field accepted time)
+      fi
+      ;;
+  esac
+  [[ $time =~ ^[0-9]+$ ]] || time=0
+  echo "$time"
+}
+
+# Whether the proof an incident needs held at or after its time.
+proven() {
+  [[ -n ${proofs[$1]:-} ]] && ((proofs[$1] > 0 && proofs[$1] >= $2))
+}
+
 enqueue() {
-  local part unit candidate good recorded body title='' id seq=0 file
+  local part unit candidate good recorded body title='' id seq=0 file line open='' time kind
   exec 8>"$queue/write.lock"
   flock 8
   local pending=("$queue"/*.json)
+  id=$(cat /proc/sys/kernel/random/uuid)
   if [[ $mode == installed ]]; then
     [[ -e $reported || ${#pending[@]} != 0 ]] || return 0
     if ((${#pending[@]})) && jq -e '.mode == "installed"' "${pending[-1]}" >/dev/null; then
+      return 0
+    fi
+    local -A proofs=([build]=$(proof_time build) [trial]=$(proof_time trial) [boot]=$(proof_time boot))
+    while IFS= read -r line; do
+      IFS=$'\t' read -r _ time kind need _ <<<"$line"
+      if ! proven "$need" "$time"; then open+=$line$'\n'; fi
+    done < <(read_incidents)
+    printf '%s' "$open" | write_incidents || return 1
+    if [[ -n $open ]]; then
+      while IFS=$'\t' read -r _ _ kind _; do
+        echo "install-report: leaving the issue open until $(closes_when "$kind")"
+      done <<<"${open%$'\n'}"
       return 0
     fi
     for part in kernel initrd kernel-modules; do
@@ -226,38 +309,43 @@ enqueue() {
         return 0
       fi
     done
-    body="Installed \`$(revision_of)\` at $(date -u '+%F %H:%M UTC'). Boot files match and ${units[*]} passed the local activity check."
+    body="Installed \`$(revision_of)\` at $(date -u '+%F %H:%M UTC'). Each failure this issue records has its proof, boot files match and ${units[*]} passed the local activity check."
   else
     candidate=$(<"$state/candidate")
     good=$(revision_of)
     recorded=$(sed -n 's/^system=//p' "$state/installed" 2>/dev/null || true)
     classify
-    fingerprint=$(printf '%s\n' "$phase" "${drv:-$details}" | sed -E 's|/nix/store/[a-z0-9]{32}-||g' | sha256sum | cut -c1-16)
     title="$host: hourly install fails at ${candidate:0:12} ($what)"
     title=${title:0:240}
     body=$(failure_body "$candidate" "$good")
     if ((${#body} > 60000)); then body="${body:0:60000}"$'\n[report truncated]'; fi
+    # The incident goes first: an event without one could close on any install.
+    {
+      read_incidents | awk -F '\t' -v class="$class" -v check="$check" '!($3 == class && $6 == check)'
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$(date +%s)" "$class" "$(proof_of "$class")" "$candidate" "$check"
+    } | write_incidents || return 1
   fi
-  id=$(cat /proc/sys/kernel/random/uuid)
   if ((${#pending[@]})); then
     seq=${pending[-1]##*/}
     seq=$((10#${seq%%-*}))
   fi
   printf -v file '%s/%020d-%s.json' "$queue" "$((seq + 1))" "$id"
-  jq -n --arg mode "$mode" --arg title "$title" --arg id "$id" --arg body "$body" \
-    '{mode:$mode, title:$title, id:$id, body:$body}' >"$queue/event.new"
+  jq -n --arg mode "$mode" --arg title "$title" --arg id "$id" --arg body "$body" --arg class "$class" --arg check "$check" \
+    --arg proof "$(proof_of "$class")" \
+    '{mode:$mode, title:$title, id:$id, body:$body} + if $mode == "failed" then {class:$class, check:$check, proof:$proof} else {} end' >"$queue/event.new"
   sync "$queue/event.new"
   mv "$queue/event.new" "$file"
   sync "$queue"
 }
 
 deliver() {
-  local file=$1 number marker body title kind posts url
+  local file=$1 number marker body title kind posts url previous=''
   kind=$(jq -er .mode "$file")
   marker=$(jq -er .id "$file")
   marker="<!-- install-report $marker -->"
   body=$(jq -er .body "$file")
   body+=$'\n\n'"$marker"
+  if [[ -s $reported ]]; then previous=$(<"$reported"); fi
   number=$(open_issue)
   if [[ -n $number ]]; then
     posts=$(gh issue view "$number" -R "$repo" --json body --jq .body)
@@ -287,6 +375,11 @@ deliver() {
       sync "$reported.new"
       mv "$reported.new" "$reported"
       sync "$state"
+    fi
+    # Another issue replaces one closed by hand, so only the failures of
+    # events not delivered yet stay open.
+    if [[ $kind == failed && $number != "$previous" && -e $incidents ]]; then
+      awk -F '\t' 'NR == FNR { keep[$0]; next } $1 in keep' <(jq -r .id "$queue"/*.json) "$incidents" | write_incidents
     fi
     rm "$file"
     sync "$queue"
