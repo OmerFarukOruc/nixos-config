@@ -2,9 +2,9 @@
 # Runs the real home-manager/modules/core-reconcile.py against fake Core
 # sockets and real processes. The old Core runs in a transient systemd service,
 # because the reconciler matches the socket owner's cgroup to its unit. The
-# driver loads the reconciler's definitions and calls reconcile() on a runtime
-# folder under the test's own directory; it never runs main(), which would scan
-# the real /run/user.
+# driver loads the reconciler's definitions and calls reconcile() on a server
+# folder, or run() on a runtime directory, under the test's own directory; it
+# never runs main(), which would scan the real /run/user.
 set -euo pipefail
 cd "$(dirname "$0")"
 script=$PWD/../home-manager/modules/core-reconcile.py
@@ -106,14 +106,14 @@ cat >"$work/driver.py" <<'DRIVER'
 import ast, sys
 from pathlib import Path
 
-script, folder, binary, target, mode = sys.argv[1:]
+script, step, path, binary, target, mode = sys.argv[1:]
 tree = ast.parse(Path(script).read_text(), script)
 kept = (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.ClassDef, ast.Assign)
 tree.body = [node for node in tree.body if isinstance(node, kept)]
 names = {"__name__": "core_reconcile"}
 exec(compile(tree, script, "exec"), names)
 try:
-    names["reconcile"](Path(folder), Path(binary), names["version"](target), mode == "check")
+    names[step](Path(path), Path(binary), names["version"](target), mode == "check")
 except Exception as exc:
     cause = f" ({type(exc.__cause__).__name__}: {exc.__cause__})" if exc.__cause__ else ""
     print(f"error: {exc}{cause}")
@@ -163,15 +163,29 @@ run_case() {
   start_old "$3" "[$4]"
   echo 0.1.23 >"$work/new/version"
   echo "[$5]" >"$work/new/rows"
-  out=$(cd "$work/new" && timeout 60 python3 "$work/driver.py" "$script" "$work/run/$unit" \
+  out=$(cd "$work/new" && timeout 60 python3 "$work/driver.py" "$script" reconcile "$work/run/$unit" \
     "$work/new/herdr-core" 0.1.23 "$2") || status=$?
   stop_cores
-  if [[ $status == "$6" && $out == "$7" ]]; then
+  verdict "$1" "$6" "$7"
+}
+
+# verdict NAME EXPECTED-STATUS EXPECTED-OUTPUT: compares them with status and out.
+verdict() {
+  if [[ $status == "$2" && $out == "$3" ]]; then
     echo "ok - $1"
   else
-    echo "not ok - $1: exit $status, printed '$out', expected exit $6 and '$7'"
+    echo "not ok - $1: exit $status, printed '$out', expected exit $2 and '$3'"
     failures=$((failures + 1))
   fi
+}
+
+# run_runtime NAME MODE EXPECTED-STATUS EXPECTED-OUTPUT: runs the whole
+# reconciler on the runtime directory $work/runtime.
+run_runtime() {
+  local out status=0
+  out=$(timeout 60 python3 "$work/driver.py" "$script" run "$work/runtime" \
+    "$work/new/herdr-core" 0.1.23 "$2" 2>&1) || status=$?
+  verdict "$1" "$3" "$4"
 }
 
 row() { # ADDRESS STATE STATUS PID
@@ -211,6 +225,26 @@ run_case "a working local agent still needs a drain" \
 run_case "a local terminal that is not live is still unresolved" \
   check 0.1.22 "$remote,$(row t1 starting null "$program")" "" 1 \
   "error: $unit: cannot verify managed session (Deferred: unresolved program)"
+
+# What the reconciler finds before it reaches a server's terminals: a check
+# that cannot inspect a server refuses, while the activation step skips it.
+server=hc-serve-0123abcd
+mkdir -p "$work/runtime"
+run_runtime "a runtime without Core sessions has nothing to check" check 0 ""
+mkdir -p "$work/runtime/$server"
+: >"$work/runtime/$server/environment"
+run_runtime "a check refuses Core sessions while the user manager is unavailable" check 1 \
+  "error: cannot inspect Core without the user manager"
+run_runtime "the activation step leaves sessions alone while the user manager is unavailable" restart 0 ""
+mkdir -p "$work/runtime/systemd"
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$work/runtime/systemd/private"
+run_runtime "a check refuses a session whose socket is missing" check 1 \
+  "error: $server: cannot inspect, missing standard endpoint (Deferred: missing standard endpoint)"
+run_runtime "the activation step skips a session whose socket is missing" restart 0 \
+  "$server: skipped, missing standard endpoint"
+echo 'HC_SOCKET=/elsewhere.sock' >"$work/runtime/$server/environment"
+run_runtime "a check leaves a session with a custom endpoint alone" check 0 \
+  "$server: skipped, custom endpoint"
 
 ((failures == 0)) || {
   echo "$failures failures" >&2

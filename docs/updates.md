@@ -377,6 +377,10 @@ belongs to that machine's Core: its process ID is that machine's, and a restart
 here only drops the line to it, which Core opens again while the program keeps
 running there. Home Manager and the updater's work probe both leave such
 terminals out.
+The check before writing settings also refuses a session it cannot inspect,
+such as one whose socket is missing, or any session while the user manager
+is unavailable, because the step after the switch might reach it. That step
+skips such a session.
 Custom endpoints are left alone. It asks an eligible server to
 restart, then reconnects with the packaged client and checks the version,
 executable and every live program's PID and start time. Review skips in the

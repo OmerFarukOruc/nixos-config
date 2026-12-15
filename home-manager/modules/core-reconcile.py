@@ -12,6 +12,10 @@ class Deferred(Exception):
     pass
 
 
+class LeftAlone(Exception):
+    pass
+
+
 def request(conn, reader, method):
     message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": {}}
     conn.sendall(json.dumps(message).encode() + b"\n")
@@ -47,15 +51,15 @@ def programs(rows):
 def selector(folder):
     text = (folder / "environment").read_text()
     if re.search(r"^HC_SOCKET=", text, re.M):
-        raise Deferred("custom endpoint")
+        raise LeftAlone("custom endpoint")
     names = re.findall(r"^HC_SESSION=(.*)$", text, re.M)
     if not names:
         return "default"
     if len(names) != 1 or not re.fullmatch(r'"[\w.-]+"', names[0]):
-        raise Deferred("ambiguous selector")
+        raise LeftAlone("ambiguous selector")
     name = names[0][1:-1]
     if name in (".", ".."):
-        raise Deferred("invalid selector")
+        raise LeftAlone("invalid selector")
     return name
 
 
@@ -143,21 +147,37 @@ def reconcile(folder, binary, target, check):
     print(f"{folder.name}: Core updated, {len(before)} programs preserved")
 
 
-def main():
-    runtime = Path(f"/run/user/{os.getuid()}")
-    if not (runtime / "systemd/private").is_socket():
+def run(runtime, binary, target, check):
+    servers = sorted(runtime.glob("hc-serve-????????"))
+    if not servers:
         return
-    binary = Path(sys.argv[1])
-    target = version(sys.argv[2])
-    check = sys.argv[3:] == ["--check"]
-    for folder in runtime.glob("hc-serve-????????"):
+    if not (runtime / "systemd/private").is_socket():
+        if check:
+            raise RuntimeError("cannot inspect Core without the user manager")
+        return
+    for folder in servers:
         try:
             reconcile(folder, binary, target, check)
-        except Deferred as exc:
+        except LeftAlone as exc:
             print(f"{folder.name}: skipped, {exc}", file=sys.stderr)
-        except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
-            print(f"{folder.name}: skipped, {type(exc).__name__}",
-                  file=sys.stderr)
+        except (Deferred, OSError, ValueError, KeyError, TypeError,
+                IndexError) as exc:
+            reason = str(exc) if isinstance(exc, Deferred) else (
+                type(exc).__name__)
+            if check:
+                raise RuntimeError(
+                    f"{folder.name}: cannot inspect, {reason}"
+                ) from exc
+            print(f"{folder.name}: skipped, {reason}", file=sys.stderr)
+
+
+def main():
+    try:
+        run(Path(f"/run/user/{os.getuid()}"), Path(sys.argv[1]),
+            version(sys.argv[2]), sys.argv[3:] == ["--check"])
+    except (RuntimeError, Deferred) as exc:
+        cause = exc.__cause__
+        sys.exit(f"{exc}: {cause}" if cause else str(exc))
 
 
 main()
