@@ -13,18 +13,14 @@ unit=core-reconcile-test-${work##*.}
 run=()
 ctl=()
 cleanup() {
+  : >"$work/stop-fixtures"
   stop_cores
-  if [[ -p $work/fifo/program ]]; then
-    exec 4<>"$work/fifo/program"
-    echo >&4
-    exec 4>&-
-  fi
   wait 2>/dev/null || true
   rm -rf -- "${work:?}"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
-mkdir -p "$work/run/herdr-core" "$work/run/$unit" "$work/old" "$work/new" "$work/fifo"
+mkdir -p "$work/run/herdr-core" "$work/run/$unit" "$work/old" "$work/new"
 : >"$work/run/$unit/environment"
 sock=$work/run/herdr-core/default.sock
 
@@ -136,14 +132,20 @@ start_old() {
 }
 
 # stop_cores: stops the fake Cores through the stop file and waits for them.
+# The test's own unit is stopped if it outlives that wait; a replacement Core
+# ends at its own deadline.
 stop_cores() {
-  local pid
+  local pid stopped=false
   : >"$work/stop"
   if ((${#ctl[@]})); then
     for _ in $(seq 200); do
-      [[ $("${ctl[@]}" show -p ActiveState --value "$unit.service" 2>/dev/null) == active ]] || break
+      if [[ $("${ctl[@]}" show -p ActiveState --value "$unit.service" 2>/dev/null) != active ]]; then
+        stopped=true
+        break
+      fi
       sleep 0.05
     done
+    $stopped || "${ctl[@]}" stop "$unit.service" 2>/dev/null || true
   fi
   if [[ -e $work/new/pid ]]; then
     while read -r pid; do
@@ -154,6 +156,16 @@ stop_cores() {
     done <"$work/new/pid"
   fi
   rm -f "$work/new/pid" "$sock"
+}
+
+# ready PID: waits until PID runs the Core build's copy of Python.
+ready() {
+  for _ in $(seq 200); do
+    [[ $(readlink "/proc/$1/exe" 2>/dev/null) == "$work/new/herdr-core" ]] && return
+    sleep 0.05
+  done
+  echo "not ok - fixture $1 never started" >&2
+  exit 1
 }
 
 failures=0
@@ -204,9 +216,13 @@ else
   exit 1
 fi
 
-mkfifo "$work/fifo/program"
-"$work/new/herdr-core" -c 'import sys; open(sys.argv[1]).read()' "$work/fifo/program" &
+# A local program that runs until the test ends, at most 300 seconds.
+"$work/new/herdr-core" -c 'import os, sys, time
+deadline = time.time() + 300
+while not os.path.exists(sys.argv[1]) and time.time() < deadline:
+    time.sleep(0.05)' "$work/stop-fixtures" &
 program=$!
+ready "$program"
 # A pid of another host's Core, which names no process here.
 elsewhere=$(($(</proc/sys/kernel/pid_max) + 1))
 remote="$(row devbox/t1b live '{"state":"done"}' "$elsewhere"),$(row nixos-rog/t1m live '{"state":"working"}' "$elsewhere"),$(row devbox/t2 live '{"state":"blocked"}' null)"
@@ -232,11 +248,13 @@ run_case "a local terminal that is not live is still unresolved" \
 # command line reads herdr-core exec.
 mkdir -p "$work/client" "$work/state/herdr-core/default/execs"
 printf '%s\n' 'import os, time' 'deadline = time.time() + 120' \
-  'while not os.path.exists("../stop-clients") and time.time() < deadline:' '    time.sleep(0.05)' >"$work/client/exec"
+  'while not any(map(os.path.exists, ("../stop-clients", "../stop-fixtures"))) and time.time() < deadline:' \
+  '    time.sleep(0.05)' >"$work/client/exec"
 # start_client SESSION: starts an hc exec client of SESSION and sets client.
 start_client() {
   (cd "$work/client" && exec env HC_SESSION="$1" XDG_RUNTIME_DIR="$work/run" "$work/new/herdr-core" exec) &
   client=$!
+  ready "$client"
 }
 touch "$work/state/herdr-core/default/execs/0123456789abcdef"
 run_case "an exec that this Core runs needs a drain" \

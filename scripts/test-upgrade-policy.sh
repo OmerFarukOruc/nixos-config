@@ -2024,6 +2024,63 @@ deploy_core_refusal() {
 }
 fresh
 run_case "a deploy that would activate stops with 86 while the new system's Core check refuses" deploy_core_refusal
+# check_core as the hourly install runs it, as root through runuser, and as
+# deploy.sh runs it, as the user itself: the check runs as its user, with that
+# user's runtime directory and home, and an account it cannot look up refuses.
+core_check_accounts() {
+  local uid home out status as_uid
+  core_check 'exit 0'
+  uid=$(id -u "$user")
+  home=$(getent passwd "$user" | cut -d: -f6)
+  core_check "if [ \"\$XDG_RUNTIME_DIR\" != /run/user/$uid ] || [ \"\$HOME\" != '$home' ]; then
+  echo \"wrong environment: \$XDG_RUNTIME_DIR \$HOME\" >&2
+  exit 1
+fi
+if [ -e '$WORK/core-refuses' ]; then
+  read -r reason <'$WORK/core-refuses'
+  echo \"\$reason\" >&2
+  exit 1
+fi"
+  mkdir -p corebin
+  cat >corebin/runuser <<SH
+#!/usr/bin/env bash
+[[ \$1 == -u && \$2 == "$user" && \$3 == -- ]] || { echo "runuser \$*" >&2; exit 1; }
+echo "\$2" >>"$WORK/runuser.log"
+shift 3
+exec "\$@"
+SH
+  chmod +x corebin/runuser
+  PATH=$WORK/corebin:$PATH
+  id() { if [[ $* == -u ]]; then echo "$as_uid"; else "$real_id" "$@"; fi; }
+  for as_uid in "$uid" 0; do
+    check_core sys/b
+    test ! -e runuser.log || [[ $as_uid == 0 ]]
+    status=0
+    echo "hc-serve-0123abcd: drain before changing Core builds" >core-refuses
+    out=$(check_core sys/b) || status=$?
+    rm core-refuses
+    test "$status" = 1
+    test "$out" = "$user: hc-serve-0123abcd: drain before changing Core builds"
+  done
+  test "$(paste -sd ' ' runuser.log)" = "$user $user"
+  as_uid=$((uid + 1))
+  status=0
+  out=$(check_core sys/b) || status=$?
+  test "$status" = 1
+  test "$out" = "$user: the Core check cannot run as user $as_uid"
+  as_uid=$uid
+  printf '#!/usr/bin/env bash\nexit 2\n' >corebin/getent
+  chmod +x corebin/getent
+  check_core sys/b
+  printf '#!/usr/bin/env bash\nexit 1\n' >corebin/getent
+  status=0
+  out=$(check_core sys/b) || status=$?
+  test "$status" = 1
+  test "$out" = "$user: the account lookup failed with exit 1"
+  rm -r sys/b/etc corebin runuser.log
+}
+fresh
+run_case "the Core check runs as its user, through runuser for root, and refuses an account it cannot look up" core_check_accounts
 lock_refusal_from_output() {
   mkdir -p sys/a/bin
   local out status
