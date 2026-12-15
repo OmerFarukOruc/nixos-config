@@ -1069,7 +1069,11 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
   `CLAUDE_CODE_OAUTH_TOKEN` and refuses to start when the token file is missing,
   is no regular file or holds only white space, so an agent in a worktree at an
   older revision gets the token too, and a FIFO in its place cannot block the
-  start.
+  start. The script makes its mount namespace with slave propagation
+  (`unshare --propagation slave`), so an agent session that is open across a
+  switch receives the new envfs mount of `/usr/bin`
+  (`nixosModules/envfs.nix`); in a private namespace every exec of `/bin/sh`
+  fails with `ENOTCONN` once the switch has restarted that mount.
 - The tokens, the clone and the SigNoz key of `sl-factory` are state, not
   configuration. Statuslantern's `docs/agents/factory.md`, Run user, lists them.
 
