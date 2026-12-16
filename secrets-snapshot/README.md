@@ -71,9 +71,12 @@ The **lock** is public, committed as reviewed:
 
 `secrets-snapshot bundle [--kind live|fixture] POLICY STORE OUT` runs on the
 private side. STORE holds the sops files. It writes a new directory OUT with
-one bundle per host and `lock.json`. It reads the policy and each file once,
-into a private copy, checks the copies and builds every bundle from them, so a
-change to the originals while it runs reaches no bundle. A host's bundle holds
+one bundle per host and `lock.json`. It copies the policy and each file once
+into a private directory, checks the copies and builds every bundle from them.
+An edit made after a file has been copied reaches no bundle. An edit made
+earlier in the run, before that file is copied, is included. Copying is not
+atomic, so the policy and the files must not change while they are being
+copied. A host's bundle holds
 exactly the files whose readers name it. A shared file is the same bytes in
 every bundle.
 
