@@ -243,31 +243,37 @@ def check(a, b, right):
 
 
 def reciprocal():
-    b = Core()
+    first = Core()
     try:
-        right = b.start("t1")
-        a = Core(b)
+        second = Core()
         try:
-            left = a.start("t1")
-            check_reciprocal(a, b, left, right)
+            # Dial from the higher ID first, so the second connection
+            # always changes which line would be selected for a new grant.
+            a, b = sorted((first, second), key=lambda core: core.identity, reverse=True)
+            assert a.identity > b.identity
+            check_reciprocal(a, b, a.start("t1"), b.start("t1"))
         finally:
-            a.stop()
+            second.stop()
     finally:
-        b.stop()
+        first.stop()
+
+
+def dial(source, target, name):
+    via = source.home / "transport"
+    command = ["env", "-i", *(f"{k}={v}" for k, v in target.env.items()), HC, "connect"]
+    via.write_text("#!/bin/sh\nexec " + shlex.join(command) + "\n")
+    via.chmod(0o700)
+    source.call("machine.add", name=name, via=str(via))
+    wait(lambda: any(t["address"] == f"{name}/t1" for t in source.call("terminal.list")["terminals"]))
 
 
 def check_reciprocal(a, b, left, right):
-    # When each Core has added the other, both grants must select one line.
+    dial(a, b, "peer")
     first = left("open", "peer/t1")
     back = a.identity + "/t1"
     before = right("open", back)
     assert before["paired"]
-    via = b.home / "back"
-    via.write_text("#!/bin/sh\nexec " + shlex.join(
-        ["env", "-i", *(f"{k}={v}" for k, v in a.env.items()), HC, "connect"]) + "\n")
-    via.chmod(0o700)
-    b.call("machine.add", name="returning", via=str(via))
-    wait(lambda: any(t["address"] == "returning/t1" for t in b.call("terminal.list")["terminals"]))
+    dial(b, a, "returning")
     assert left("open", "peer/t1")["channel"] == first["channel"]
     assert right("open", back)["channel"] == before["channel"]
     right("send", before["channel"], "old", "original connection")

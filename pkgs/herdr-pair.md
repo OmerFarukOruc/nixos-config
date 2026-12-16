@@ -58,9 +58,8 @@ Revoke that channel locally before retrying. If a second connection
 appears between the two opens and neither pairs, revoke both pending
 grants and open again on the settled connection.
 A grant expires after at most 3600 seconds. Either deadline stops
-delivery. Only your own deadline, local revoke, agent replacement or
-local Core shutdown ends access to your received reports. Reports are
-in memory only.
+delivery. Reports stay in memory until your deadline, local revoke, terminal
+program exit or local Core shutdown.
 
 The two Cores and their OS accounts are trusted. The check ties a local
 request to the agent's process tree and a remote request to the selected
