@@ -322,13 +322,10 @@ First find the hosts that the push affects. A push can carry several commits,
 so the script compares the system `drvPath` of every host at the pushed commit
 `<sha>` with the one at `<old>`, the `main` the push landed on. The host that
 runs it evaluates both from GitHub, so this step needs no worktree. It runs
-one `nix eval` per host, under `heavy` where the host has it, because `heavy`
-(`pkgs/work-scopes.nix`) caps the memory of each evaluation. One
-evaluation per host stays under that cap. Three systems in one evaluation did
-not, and systemd-oomd killed it. The two commits evaluate at the same time,
-each in its own `heavy` scope, so two evaluations run at once. In the pre-push
-check on nixos-rog, with two evaluations at a time, devbox took 18 s,
-nixos-latitude 64 s, nixos-desktop 82 s and nixos-rog 90 s (2026-11-13). The host that runs the script keeps each
+one `nix eval` per host, under `heavy` where the host has it, so the memory limit
+in `pkgs/work-scopes.nix` applies to each evaluation separately. The two
+commits can be evaluated in parallel. Each worker evaluates one host at a
+time. The host that runs the script keeps each
 commit's result in `${XDG_CACHE_HOME:-~/.cache}/nixos-config/affected-hosts/`,
 and `ci/checks.sh` stores the same result for the commit it checks when the
 tree has no uncommitted change (`scripts/lib/host-systems.sh`). So after a push

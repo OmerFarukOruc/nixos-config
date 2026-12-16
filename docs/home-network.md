@@ -351,16 +351,12 @@ nixos-desktop and nixos-rog resolve through systemd-resolved, with DNS over TLS
 to NextDNS and `DNSSEC = "allow-downgrade"` (`nixosModules/nextdns.nix`).
 Tailscale's DNS adds a second route to the same profile ([Tailnet names](#tailnet-names)).
 
-On 2026-11-27 two names of one zone failed on nixos-desktop while public
-resolvers answered them as validated. `resolvectl query <name>` printed
-`resolve call failed: DNSSEC validation failed: missing-key`,
-and a browser showed a failed connection. The host had resolved the zone before
-its DS record was published. `sudo resolvectl flush-caches` cleared it, and
-`resolvectl query` then printed `Data is authenticated: yes`. The cause inside
-systemd-resolved is not confirmed.
-
-If a name fails with this error, run `sudo resolvectl flush-caches` on that
-host and repeat `resolvectl query <name>`.
+If `resolvectl query <name>` reports
+`DNSSEC validation failed: missing-key`, run `sudo resolvectl flush-caches`
+on the affected host and repeat the query. Check for the expected answer
+and `Data is authenticated: yes` on a signed zone. If the error persists,
+compare the zone's DNSSEC records with the answers from a validating
+resolver before changing host settings.
 
 ## Windows PC
 

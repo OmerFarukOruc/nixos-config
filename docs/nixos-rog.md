@@ -852,15 +852,12 @@ setup](#claude-code-and-codex-setup)).
   error, a panel may sit a few pixels off, and `scripts/panels-rebuild-on-rog.sh`
   puts it back at its size in the Nix file; that rebuild also drops panel
   changes made in Plasma's settings, so ask Omer first. Then start the timer.
-- Panel Colorizer draws the blurred backgrounds. Its blur area can stay stale in
-  the running session. On the night of 2026-10-12 to 2026-10-13, after a live
-  change of the dock's height and style, the blur covered only part of the dock,
-  and toggling edit mode did not refresh it. Judge a panel change after a new login.
+- Panel Colorizer draws the blurred backgrounds. After a live change to dock
+  height or style, check that the blur covers the whole dock after a fresh
+  login. The running session can keep the old blur area.
 - The floating top bar of the glass look has a widget spacing of 0. Before Plasma
   6.8.3, the panel looped forever when something was dragged between two widgets
-  of a bar with that spacing. On 2026-10-28 plasmashell's main thread used a whole
-  core and answered no D-Bus call for 25 s, so Spectacle could not take a
-  screenshot; `systemctl --user restart plasma-plasmashell` ended it. Plasma
+  of a bar with that spacing. Plasma
   6.8.3 steps at least one pixel in `containments/panel/LayoutManager.js`, so
   spacing 0 is safe for a drag (https://bugs.kde.org/show_bug.cgi?id=528228). A
   script that adds a widget at a coordinate of 2^53 or more still loops there,
@@ -876,15 +873,15 @@ setup](#claude-code-and-codex-setup)).
   below (28 px), so the vertical margins (4 px top and bottom) give every
   background the same height. With spacing 0 and side margins, the backgrounds
   of an island meet without a seam and leave 6 px inside each end.
-- A logout can show a black screen with a cursor for about a minute. On
-  2026-10-13 plasmashell did not quit, and systemd killed it at its stop
-  timeout. The cause is not confirmed.
+- If logout stalls on a black screen with a cursor, check the user journal
+  for a plasmashell stop timeout around logout. For a logout before a reboot,
+  use `journalctl --user -b -1 -u plasma-plasmashell.service`.
 - To build the panels from the Nix file as the next login would, without a
   logout, deploy and then run `scripts/panels-rebuild-on-rog.sh`. It backs up
   the panel files, restarts ksystemstats and plasmashell in login order, runs
   plasma-manager's panel script and prints the RTX 4070's power state. At a
-  login ksystemstats starts before plasmashell. Repeated ksystemstats restarts
-  under a running plasmashell left kVitals without updates on 2026-10-13. The
+  login ksystemstats starts before plasmashell. Check that
+  kVitals updates after both services start. The
   script deletes plasma-manager's last-run record for the panel script so that
   it runs again, and waits up to 20 s for plasmashell's scripting interface
   first. Then run
