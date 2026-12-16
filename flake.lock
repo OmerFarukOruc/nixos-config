@@ -506,11 +506,11 @@
     },
     "nodepkgs": {
       "locked": {
-        "lastModified": 1797400420,
-        "narHash": "sha256-172I6F4aQr3hI9yP4RK5djM72/xgyZ3RV0NwvHslQwM=",
+        "lastModified": 1797435583,
+        "narHash": "sha256-WQlNNb+HuQiaAIW0AnA4IAbHYma6zhZy5MmtvCfJa/I=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "dab4bb3309c761dbe4c8fec6626053983fe8159c",
+        "rev": "b87e3e77ad1906fff9d492fce06ff242b50f696a",
         "type": "github"
       },
       "original": {
@@ -856,11 +856,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1797452733,
-        "narHash": "sha256-wVkAQ+xx9WfnuDH22gV/Xk9/lGqWfi8SCeulz0iWSxg=",
+        "lastModified": 1797457002,
+        "narHash": "sha256-5z9oOL/WpHDnhSJAMJfgXfPKO9Mg8qK9Wc2aKbLsoNA=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "8b952278b659772ae7270b412f5f397b6ed2e7a9",
+        "rev": "ff6a9cdd74d1fb27fd7986504fb6d4ec95e1a87a",
         "type": "github"
       },
       "original": {
