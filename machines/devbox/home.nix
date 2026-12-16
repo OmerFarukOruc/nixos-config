@@ -294,8 +294,6 @@ in
     Unit = {
       Description = "CI job listener";
       ConditionFileIsExecutable = "%h/.local/libexec/ci-listener/controller";
-      After = [ "network-online.target" ];
-      Wants = [ "network-online.target" ];
       # A restart during a switch would end the job it is serving.
       X-SwitchMethod = "keep-old";
     };
