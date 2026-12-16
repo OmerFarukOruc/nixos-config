@@ -53,6 +53,10 @@ Read any remaining reports and revoke locally before opening another
 pair. Opening the same target again returns the current grant. If a
 replacement opens the same address with a new channel, the surviving
 agent must read its old inbox, revoke locally and opt in again.
+If a connection drops during open, check the returned `closed` flag.
+Revoke that channel locally before retrying. If a second connection
+appears between the two opens and neither pairs, revoke both pending
+grants and open again on the settled connection.
 A grant expires after at most 3600 seconds. Either deadline stops
 delivery. Only your own deadline, local revoke, agent replacement or
 local Core shutdown ends access to your received reports. Reports are

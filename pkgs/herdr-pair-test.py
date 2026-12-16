@@ -258,12 +258,22 @@ def reciprocal():
 
 def check_reciprocal(a, b, left, right):
     # When each Core has added the other, both grants must select one line.
+    first = left("open", "peer/t1")
+    back = a.identity + "/t1"
+    before = right("open", back)
+    assert before["paired"]
     via = b.home / "back"
     via.write_text("#!/bin/sh\nexec " + shlex.join(
         ["env", "-i", *(f"{k}={v}" for k, v in a.env.items()), HC, "connect"]) + "\n")
     via.chmod(0o700)
     b.call("machine.add", name="returning", via=str(via))
     wait(lambda: any(t["address"] == "returning/t1" for t in b.call("terminal.list")["terminals"]))
+    assert left("open", "peer/t1")["channel"] == first["channel"]
+    assert right("open", back)["channel"] == before["channel"]
+    right("send", before["channel"], "old", "original connection")
+    assert left("inbox")["reports"][0]["id"] == "old"
+    assert left("revoke", first["channel"])["peer_confirmed"]
+    right("revoke", before["channel"])
     left("open", "peer/t1")
     assert right("open", "returning/t1")["paired"]
     left("send", left("inbox")["channel"], "test", "both dialed")

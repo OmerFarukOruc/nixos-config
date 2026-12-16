@@ -358,7 +358,13 @@ pub(crate) async fn local(core: &Core, pid: Option<i32>, params: Value) -> Resul
                 .get(&remote)
                 .map(|(_, l)| l)
                 .filter(|l| !l.closed.load(Ordering::Acquire));
-            let line = if core.info.id < remote {
+            let line = if let Some(g) = st.pairs.get(&id) {
+                // A later reciprocal connection cannot redirect an open retry.
+                outgoing
+                    .into_iter()
+                    .chain(incoming)
+                    .find(|line| g.line.ptr_eq(&Arc::downgrade(line)))
+            } else if core.info.id < remote {
                 outgoing.or(incoming)
             } else {
                 incoming.or(outgoing)
@@ -376,7 +382,7 @@ pub(crate) async fn local(core: &Core, pid: Option<i32>, params: Value) -> Resul
                 reports: Vec::new(),
                 changed: tokio::sync::watch::channel(()).0,
             });
-            if g.target != *target || !g.line.ptr_eq(&Arc::downgrade(&line)) {
+            if g.target != *target {
                 return Err(denied());
             }
         }
