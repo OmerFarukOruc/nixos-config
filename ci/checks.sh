@@ -293,8 +293,9 @@ vm_tests() {
   local out
   out=$(nix eval "${NIX_OPTS[@]}" --json --no-write-lock-file .#checks.x86_64-linux \
     --apply builtins.attrNames) || return 1
-  jq -e 'contains(["devbox-boot-bios", "deploy-script", "upgrade-boot-check", "upgrade-power-cut", "upgrade-boot-counting"])' <<<"$out" >/dev/null || {
-    echo "The flake checks lack the boot test of devbox, the deploy.sh test or an upgrade VM test: $out" >&2
+  # Exact names: contains() would accept any name that holds one as a substring.
+  jq -e '["devbox-boot-bios", "deploy-script", "secrets-fixture", "upgrade-boot-check", "upgrade-power-cut", "upgrade-boot-counting"] - . == []' <<<"$out" >/dev/null || {
+    echo "The flake checks lack the boot test of devbox, the deploy.sh test, the fixture system test or an upgrade VM test: $out" >&2
     return 1
   }
 }

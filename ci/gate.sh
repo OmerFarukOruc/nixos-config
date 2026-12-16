@@ -5,7 +5,8 @@
 # touch. Unless every path they touch is under agents/, named by no .nix file, and neither inside a skill folder nor a
 # Codex agent file that only one of the two revisions holds (home-manager/modules/agent-skills lists agents/skills and
 # home-manager/modules/agents.nix lists agents/codex/agents at evaluation), it then runs ci/checks.sh. Before that it
-# runs the deploy-script VM test and the script tests whose paths changed, or all of them when no merge base exists.
+# runs the deploy-script and secrets-fixture VM tests and the script tests whose paths changed, or all of them when no
+# merge base exists; --no-private-scan skips deploy-script and the lifecycle script tests, not secrets-fixture.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -80,6 +81,14 @@ fi
 
 if changed machines/devbox/update-fixer.sh machines/devbox/update-fixer-briefs/ scripts/test-update-fixer.sh; then
   bash scripts/test-update-fixer.sh
+fi
+
+# A nixpkgs move can change how a system activates or boots, so a lock change
+# runs the fixture system's refusal test too, also in the update workflow's
+# move job, which runs this gate with --no-private-scan before anything is
+# published.
+if changed nixosModules/secrets-fixture.nix ci/secrets-fixture.nix ci/secrets-fixture/ scripts/lib/deploy-target.sh flake.lock; then
+  scripts/build.sh .#checks.x86_64-linux.secrets-fixture
 fi
 
 if command -v heavy >/dev/null; then

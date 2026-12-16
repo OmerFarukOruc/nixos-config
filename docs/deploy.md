@@ -234,12 +234,15 @@ job per host (check 4) and one job that runs checks 5 to 9 in order.
    six ways to open a port (TCP or UDP ports and ranges, a trusted interface and a
    per-interface port), what the schema accepts and rejects, and that
    nixos-desktop and nixos-rog keep the fallback copy of their EFI binary.
-8. `VM tests`: the flake still defines the `devbox-boot-bios` and
-   `deploy-script` VM checks, by name. It evaluates and runs neither; a
-   `deploy.sh` change runs `deploy-script` ([Test deploy.sh in a VM](#test-deploysh-in-a-vm)),
+8. `VM tests`: the flake still defines the `devbox-boot-bios`,
+   `deploy-script` and `secrets-fixture` VM checks, by name. It evaluates and
+   runs none; a `deploy.sh` change runs `deploy-script` ([Test deploy.sh in a VM](#test-deploysh-in-a-vm)),
+   `ci/gate.sh` runs `secrets-fixture` before a push that changes its files,
+   `scripts/lib/deploy-target.sh` or `flake.lock` ([Secrets](architecture.md#secrets)),
    and a nixpkgs move that breaks a VM test's evaluation shows up at that run.
-   Evaluating both on every push took 98 s and a 6.3 GB heap on nixos-rog
-   (2026-11-13).
+   On 2026-11-13, before `secrets-fixture` existed, evaluating
+   `devbox-boot-bios` and `deploy-script` on every push took 98 s and a
+   6.3 GB heap on nixos-rog.
 9. `binary cache copies`: the substituters and keys in the install docs and
    `.github/workflows/update.yml` match the hosts' `nix.settings`, except the
    tailnet-only cache `cache.statuslantern.com`, which a GitHub runner and an install

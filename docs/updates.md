@@ -80,8 +80,13 @@ builds the same check before the gate does, so when a patch no longer applies,
 only the input that holds the patched source stays where it is
 ([Update by hand](#update-by-hand), step 2). The gate also builds the
 `secrets-toolchain` and `hybrid-secrets` checks ([Check before you deploy](deploy.md#check-before-you-deploy)),
-which `prepare-update.sh` does not run and holds nothing back for. A nixpkgs
-or `sops-nix` move that fails them, such as one that brings an `age` older
+and, when `flake.lock` moves, the `secrets-fixture` VM test, for which the
+`move` job opens `/dev/kvm` ([Secrets](architecture.md#secrets)).
+`prepare-update.sh` runs none of them and holds nothing back for them. A
+nixpkgs move that fails `secrets-fixture`, such as one after which a system
+no longer activates or boots through the programs that the fixture module
+replaces, or a nixpkgs or `sops-nix` move
+that fails the other two, such as one that brings an `age` older
 than 1.4.0, a `sops`, `secretspec` or `sops-install-secrets` that no longer
 reads hybrid keys, or a gitleaks that no longer catches a hybrid identity,
 fails the gate, so the

@@ -26,6 +26,9 @@ jobs:
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           github_access_token: ${{ github.token }}
+          # Adds the udev rule that opens /dev/kvm; the gate runs the secrets-fixture
+          # VM test when flake.lock moves.
+          enable_kvm: true
           extra_nix_config: |
             extra-substituters = https://cache.numtide.com https://cache.lantian.pub/lantian
             extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g= lantian:WVGO7vsRMSEN+h7Lp7kv6SAmrkEXgUGbbXm7jMDjBuQ=

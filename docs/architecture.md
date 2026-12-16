@@ -752,6 +752,56 @@ covered once its running system has this check, since the hourly install runs
 the lifecycle of the running system, while `deploy.sh` runs the check of the
 checkout it deploys from. `nixos-rebuild` here takes only `--rollback`.
 
+A system built with public synthetic secrets imports
+`nixosModules/secrets-fixture.nix`, which no host imports. It writes that
+file with `kind=fixture`, and it replaces four programs of the system, in
+the system and in each specialisation that inherits its configuration, with
+ones that refuse and activate nothing (exit 1), for the activation paths that
+skip `check_secrets_layout`:
+
+- `bin/switch-to-configuration` refuses every action, also with
+  `NIXOS_NO_CHECK=1`. That covers a direct call, a stock `nixos-rebuild`
+  and a `deploy.sh` from before that check.
+- `activate` and `dry-activate` refuse. `nixos-enter` runs `activate`,
+  ignores its exit status and still opens its shell, in a root whose `/etc`
+  the system did not set up.
+- `prepare-root` refuses. The initrd's NixOS Activation service runs it when
+  a boot entry starts the system, so the boot stops in the initrd before the
+  switch to the root file system and enters emergency mode. The console shows
+  that NixOS Activation failed; the refusal itself stays in the initrd's
+  journal. Without `boot.initrd.systemd.emergencyAccess` the emergency shell
+  is locked, and a reboot into another entry is the way out.
+
+A refused activation does not undo what its caller did first. A stock
+`nixos-rebuild switch` or `boot` points the system profile at the system
+before it runs `switch-to-configuration`, and leaves the profile there after
+the refusal; `nixos-rebuild test` leaves the profile alone. The running
+system and `/etc` stay as they were, but the profile's newest generation is
+then the refused system: tools that read the profile as the boot default see
+it, and the boot loader lists it at its next install, where its entry stops as
+above. Point the profile back without activating anything with
+`nix-env --profile /nix/var/nix/profiles/system --switch-generation <N>`, where
+`<N>` is the generation the profile named before. A later nixpkgs that adds
+another way to activate a system, beside these four, is not refused until the
+module replaces it too.
+
+The flake check `secrets-fixture` (`ci/secrets-fixture.nix`) builds a
+synthetic system with one specialisation. In a VM that holds it in its store
+it checks the marker of both, calls their `switch-to-configuration` (every
+action), `activate`, `dry-activate` and `prepare-root` directly, and runs
+a stock `nixos-rebuild test`, `switch` and `boot` of the system, each from
+the original profile; after each it checks the running system, `/etc` and
+the profile, and the undo above. It then boots the same system and its
+specialisation the way their boot entries name them, kernel, initrd and
+`init=`, from a disk image of the system's closure, without a boot loader,
+with the initrd's journal forwarded to the console so the refusal shows, and
+checks that each stops before the switch to the root file system, at the
+locked emergency shell of the synthetic system. No host boot shows that.
+`ci/gate.sh` runs the check before a push that changes the module, its test,
+`scripts/lib/deploy-target.sh` or `flake.lock`, because a nixpkgs move can
+change how a system activates or boots; that includes the `update`
+workflow's `move` job ([Updates](updates.md)).
+
 The flake check `hybrid-secrets` (`ci/hybrid-secrets.sh`) covers what the
 toolchain cannot: the hosts' own `sops-install-secrets`, from the `sops-nix`
 input, installs files whose data key `age-inspect` reads as wrapped in a
