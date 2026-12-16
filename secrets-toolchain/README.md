@@ -149,6 +149,48 @@ The check does not cover sops-nix's `sops-install-secrets`, which decrypts at
 activation with the age library sops-nix pins; this repository's flake check
 `hybrid-secrets` (`ci/hybrid-secrets.sh`) runs the hosts' own one in user
 mode. Nor does it cover a real key, host or CI secret store, or SecretSpec's
-`age://` provider: in 0.22.0 that provider refuses an identity file that
-holds a native hybrid identity (`identity file contains non-identity data`),
-and reads a hybrid recipient only through `age-plugin-pq`.
+`age://` provider and `age_identity` type.
+
+## SecretSpec's own age support
+
+Use the `sops://` provider, which the check covers. The check does not assert
+the following about secretspec 0.22.0 with age 1.4.0, so try it again when
+either release moves.
+
+- A write through `age://` (`set`, or a `delete` that removes a key) encrypts
+  the whole file again to the current recipients, not the ones it had. A
+  `recipients-file` that lists only classic keys turns a hybrid file classic. A
+  shorter list removes the readers it leaves out, and no list at all keeps only
+  the writer. The command succeeds with no warning, so check the recipients
+  before you write.
+- `age://` refuses a recipient list that mixes classic and hybrid keys, and
+  leaves the file as it was. `sops` accepts such a list, so a staged move that
+  keeps both kinds of reader needs `sops`. A classic key can still open that
+  file, which is therefore not post-quantum until the key is removed and the
+  data key rotated.
+- `age://` refuses a native hybrid identity (`AGE-SECRET-KEY-PQ-1...`, what
+  `age-keygen` makes by default) with `identity file contains non-identity
+  data`. One such line makes the whole identity file unusable, even for a
+  classic file. A hybrid file works with the form that `age-plugin-pq -identity`
+  makes from that identity, with `age-plugin-pq` on `PATH`. That file is a
+  private key too.
+- `type = "age_identity"` generates a classic X25519 identity. Make a hybrid
+  key with `age-keygen` instead.
+
+Both refusals show in a disposable scratch folder outside any repository, with
+`AGE_IDENTITY` unset. Make it the working directory, and give it a
+`secretspec.toml` that declares `TOKEN` and these throwaway files, never real
+ones: `hybrid.key` from `age-keygen`, `hybrid.age` encrypted to that key,
+`classic.key` from `age-keygen -pq=false`, and `mixed.pub` with both public
+keys. Each command exits 1 with the error in the comment above it.
+
+```sh
+# identity file contains non-identity data on line 3
+secretspec get TOKEN --reason fixture \
+  --provider 'age://hybrid.age?identity=hybrid.key'
+
+# Cannot encrypt to a recipient with labels 'postquantum' alongside a recipient
+# with no labels
+secretspec set TOKEN fixture --reason fixture \
+  --provider 'age://mixed.age?identity=classic.key&recipients-file=mixed.pub'
+```
