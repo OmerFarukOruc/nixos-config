@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# secrets-snapshot: per-host bundles of private ciphertext, and their verified,
-# atomic staging on a host. See README.md for the contract and exit codes.
+# secrets-snapshot: per-host bundles of private ciphertext, and their staging on
+# a host. A staged snapshot gets its final name only by a rename after it was
+# verified; the step that makes it read-only and durable follows the rename and
+# is repeated by every later run that uses it. See README.md for the contract
+# and exit codes.
 #
 #   secrets-snapshot bundle [--kind live|fixture] POLICY STORE OUT
 #   secrets-snapshot stage LOCK HOST INBOX STATE
-#   secrets-snapshot verify DIR HOST DIGEST SCHEMA KIND
+#   secrets-snapshot verify DIR HOST DIGEST KIND
 #
-# SECRETS_SNAPSHOT_SCHEMA, which the wrapper from default.nix sets whatever the
-# caller's environment says, is the one schema this build reads and writes.
+# SECRETS_SNAPSHOT_SCHEMA is the one schema this program reads and writes. The
+# wrapper that default.nix builds sets it from schema.nix whatever the caller's
+# environment says; this file run on its own takes it from the environment.
 export LC_ALL=C
 umask 022
 
@@ -24,7 +28,7 @@ fail() {
 }
 
 usage() {
-  fail 2 "usage: secrets-snapshot bundle [--kind live|fixture] POLICY STORE OUT | stage LOCK HOST INBOX STATE | verify DIR HOST DIGEST SCHEMA KIND"
+  fail 2 "usage: secrets-snapshot bundle [--kind live|fixture] POLICY STORE OUT | stage LOCK HOST INBOX STATE | verify DIR HOST DIGEST KIND"
 }
 
 # Test hooks. crash_point kills this process with SIGKILL at a named point, the
@@ -51,11 +55,12 @@ sha256() {
 }
 
 # ciphertext_recipients FILE: prints the age recipients of a sops YAML or JSON
-# file, one per line, sorted. Fails unless every value outside the sops
-# metadata is an ENC[AES256_GCM,...] string, every YAML comment is encrypted,
-# and the metadata names age recipients and no other kind of key.
-# Keys stay readable, as in every sops file. Without a key it cannot check the
-# MAC, so it proves the form of the file, not that its ciphertext decrypts.
+# file, one per line, sorted. Fails unless the file is one document, every
+# value outside the sops metadata, false and null included, is an
+# ENC[AES256_GCM,...] string, every YAML comment is encrypted, and the metadata
+# names age recipients and no other kind of key. Keys stay readable, as in
+# every sops file. Without a key it cannot check the MAC, so it proves the form
+# of the file, not that its ciphertext decrypts.
 ciphertext_recipients() {
   local file=$1 format json
   case $file in
@@ -64,28 +69,32 @@ ciphertext_recipients() {
     *) return 1 ;;
   esac
   json=$(yq -p "$format" -o json '.' "$file" 2>/dev/null) || return 1
-  jq -e '
+  # Slurped, so a second document cannot hide behind the result of the first.
+  jq -se 'length == 1 and (.[0] |
     (.sops | type == "object")
     and (.sops.mac | type == "string" and startswith("ENC[AES256_GCM,"))
     and ([.sops.pgp, .sops.kms, .sops.gcp_kms, .sops.azure_kv, .sops.hc_vault, .sops.key_groups]
       | all(. == null or . == []))
     and (.sops.age | type == "array" and length > 0 and all(.recipient | type == "string"))
-    and (del(.sops) | [paths(scalars) as $p | getpath($p)]
-      | all(type == "string" and test("^ENC\\[AES256_GCM,data:[^\\]]*\\]$")))
+    and (del(.sops) | [.. | select(type != "object" and type != "array")]
+      | all(type == "string" and test("^ENC\\[AES256_GCM,data:[^\\]]*\\]$"))))
   ' <<<"$json" >/dev/null || return 1
   if [[ $format == yaml ]]; then
     # Comment lines by text, since yq does not reach a comment at the end of
-    # the document, and comments after a value through yq.
-    if grep -E '^[[:space:]]*#' "$file" | grep -Evq '^[[:space:]]*#ENC\[AES256_GCM,'; then
-      return 1
-    fi
+    # the document, and comments after a value through yq. Plain bash, so a
+    # missing tool cannot make the check pass.
+    local line
+    while IFS= read -r line || [[ -n $line ]]; do
+      [[ $line =~ ^[[:space:]]*# ]] || continue
+      [[ $line =~ ^[[:space:]]*#ENC\[AES256_GCM, ]] || return 1
+    done <"$file"
     local comments
     comments=$(yq -p yaml -o json '[.. | (head_comment, line_comment, foot_comment) | select(. != "")]' "$file" 2>/dev/null) ||
       return 1
     jq -e '[.[] | split("\n")[] | sub("^[#\\s]*"; "") | select(. != "")] | all(startswith("ENC[AES256_GCM,"))' \
       <<<"$comments" >/dev/null || return 1
   fi
-  jq -r '.sops.age[].recipient' <<<"$json" | sort -u
+  jq -sr '.[0].sops.age[].recipient' <<<"$json" | sort -u
 }
 
 cmd_bundle() {
@@ -106,10 +115,14 @@ cmd_bundle() {
   # shellcheck disable=SC2064
   trap "rm -rf -- $(printf %q "$tmp")" EXIT
 
-  # The policy and every file are read once, into tmp, and checked there; every
-  # later step reads only those copies, so a change to the originals during the
-  # run cannot reach one bundle and miss another.
-  policy=$tmp/policy.json
+  # tmp/work holds the copies and each host's files while its bundle is built;
+  # tmp/out becomes OUT, so no host name can collide with either one's entries.
+  # The policy and every file are read once, into tmp/work, and checked there;
+  # every later step reads only those copies, so a change to the originals
+  # during the run cannot reach one bundle and miss another.
+  local work=$tmp/work build=$tmp/work/hosts
+  mkdir "$work" "$build" "$tmp/out"
+  policy=$work/policy.json
   cp -- "$source_policy" "$policy" 2>/dev/null || fail 40 "cannot read $source_policy"
   jq -e --argjson s "$schema" '
     .schema == $s
@@ -131,51 +144,49 @@ cmd_bundle() {
     jq -e --arg f "${file##*/}" '.files | has($f)' "$policy" >/dev/null ||
       fail 40 "${file##*/} is in the store but not in the policy"
   done < <(find "$store" -mindepth 1 -maxdepth 1 -print0)
-  mkdir "$tmp/capture"
+  mkdir "$work/capture"
   for file in "${files[@]}"; do
     [[ $file =~ $name_re ]] || fail 40 "the file name $file is not allowed"
     [[ -f $store/$file && ! -L $store/$file ]] || fail 40 "$file is in the policy but not a regular file in the store"
-    cp -- "$store/$file" "$tmp/capture/$file" || fail 40 "cannot read $file"
+    cp -- "$store/$file" "$work/capture/$file" || fail 40 "cannot read $file"
     while IFS= read -r host; do
       jq -e --arg h "$host" '.hosts | has($h)' "$policy" >/dev/null || fail 40 "$file names $host, which the policy does not list"
     done < <(jq -r --arg f "$file" '.files[$f][]' "$policy")
     want=$(jq -r --arg f "$file" '[.admins[], (.files[$f][] as $h | .hosts[$h])] | unique[]' "$policy")
-    have=$(ciphertext_recipients "$tmp/capture/$file") ||
+    have=$(ciphertext_recipients "$work/capture/$file") ||
       fail 40 "$file is not sops ciphertext with every value encrypted for age recipients alone"
     [[ $have == "$want" ]] || fail 40 "$file has recipients other than the administrators and its readers"
   done
 
-  printf '{}' >"$tmp/hosts.json"
+  printf '{}' >"$work/hosts.json"
   for host in "${hosts[@]}"; do
-    mkdir -p "$tmp/$host/files"
-    chmod 755 "$tmp/$host" "$tmp/$host/files"
-    printf '{}' >"$tmp/$host/hashes.json"
+    mkdir -p "$build/$host/files"
+    chmod 755 "$build/$host" "$build/$host/files"
+    printf '{}' >"$build/$host/hashes.json"
     while IFS= read -r file; do
       [[ -n $file ]] || continue
-      cp -- "$tmp/capture/$file" "$tmp/$host/files/$file"
-      chmod 644 "$tmp/$host/files/$file"
-      digest=$(sha256 "$tmp/$host/files/$file")
-      jq -c --arg f "$file" --arg d "$digest" '.[$f] = $d' "$tmp/$host/hashes.json" >"$tmp/$host/hashes.new"
-      mv -- "$tmp/$host/hashes.new" "$tmp/$host/hashes.json"
+      cp -- "$work/capture/$file" "$build/$host/files/$file"
+      chmod 644 "$build/$host/files/$file"
+      digest=$(sha256 "$build/$host/files/$file")
+      jq -c --arg f "$file" --arg d "$digest" '.[$f] = $d' "$build/$host/hashes.json" >"$build/$host/hashes.new"
+      mv -- "$build/$host/hashes.new" "$build/$host/hashes.json"
     done < <(jq -r --arg h "$host" '.files | to_entries[] | select(.value | index($h)) | .key' "$policy")
     jq -cjS --argjson s "$schema" --arg k "$kind" --arg h "$host" \
-      '{schema: $s, kind: $k, host: $h, files: .}' "$tmp/$host/hashes.json" >"$tmp/$host/manifest.json"
-    chmod 644 "$tmp/$host/manifest.json"
-    rm -- "$tmp/$host/hashes.json"
-    digest=$(sha256 "$tmp/$host/manifest.json")
+      '{schema: $s, kind: $k, host: $h, files: .}' "$build/$host/hashes.json" >"$build/$host/manifest.json"
+    chmod 644 "$build/$host/manifest.json"
+    rm -- "$build/$host/hashes.json"
+    digest=$(sha256 "$build/$host/manifest.json")
     tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu \
-      -C "$tmp/$host" -cf "$tmp/$host-$digest.tar" manifest.json files
-    rm -rf -- "${tmp:?}/$host"
-    jq -c --arg h "$host" --arg d "$digest" '.[$h] = $d' "$tmp/hosts.json" >"$tmp/hosts.new"
-    mv -- "$tmp/hosts.new" "$tmp/hosts.json"
+      -C "$build/$host" -cf "$tmp/out/$host-$digest.tar" manifest.json files
+    rm -rf -- "${build:?}/$host"
+    jq -c --arg h "$host" --arg d "$digest" '.[$h] = $d' "$work/hosts.json" >"$work/hosts.new"
+    mv -- "$work/hosts.new" "$work/hosts.json"
     pause_point after-first-host
     SECRETS_SNAPSHOT_PAUSE_AT=
   done
-  jq -S --argjson s "$schema" --arg k "$kind" '{schema: $s, kind: $k, hosts: .}' "$tmp/hosts.json" >"$tmp/lock.json"
-  rm -rf -- "$tmp/hosts.json" "$tmp/policy.json" "$tmp/capture"
-  chmod 755 "$tmp"
-  mv -T -- "$tmp" "$out"
-  trap - EXIT
+  jq -S --argjson s "$schema" --arg k "$kind" '{schema: $s, kind: $k, hosts: .}' "$work/hosts.json" >"$tmp/out/lock.json"
+  chmod 755 "$tmp/out"
+  mv -T -- "$tmp/out" "$out"
 }
 
 # verify_integrity DIR DIGEST: DIR holds exactly manifest.json, whose sha256 is
@@ -219,9 +230,9 @@ finalize() {
 }
 
 cmd_verify() {
-  (($# == 5)) || usage
+  (($# == 4)) || usage
   verify_integrity "$1" "$3" || fail 44 "$1 does not match the digest $3"
-  compatible "$1" "$2" "$4" "$5" || fail 41 "$1 was not made for host $2, schema $4 and kind $5"
+  compatible "$1" "$2" "$schema" "$4" || fail 41 "$1 was not made for host $2, schema $schema and kind $4"
 }
 
 # A bundle holds manifest.json, the directory files/ and regular files directly
@@ -256,8 +267,8 @@ cmd_stage() {
   digest=$(jq -er --arg h "$host" '.hosts[$h] | strings' "$lock") || fail 41 "$lock names no snapshot for $host"
   [[ $digest =~ $digest_re ]] || fail 41 "$lock names a malformed digest for $host"
 
-  # A .partial-* directory is what a run stopped before its rename left. It
-  # never had a final name, so nothing ever read it as a snapshot.
+  # A .partial-* directory is what a run stopped before its rename left. It may
+  # hold a verified copy, but it never had a final name, so no run printed it.
   for tmp in "$state/snapshots"/.partial-*; do
     [[ -e $tmp ]] || continue
     { chmod -R u+w -- "$tmp" && rm -rf -- "$tmp"; } || fail 47 "cannot clear the leftover $tmp"
@@ -303,7 +314,8 @@ cmd_stage() {
   verify_integrity "$tmp/snapshot" "$digest" || fail 44 "$bundle does not match the digest $digest that $lock names"
   compatible "$tmp/snapshot" "$host" "$schema" "$kind" || fail 44 "$bundle was not made for host $host and kind $kind"
   crash_point after-verify
-  # A renamed directory's '..' changes, so it stays writable until it is in place.
+  # The copy stays writable until the rename, because moving a directory to
+  # another parent rewrites its '..'; finalize makes it read-only right after.
   mv -T -- "$tmp/snapshot" "$final" || fail 47 "cannot move the snapshot to $final"
   crash_point after-rename
   finalize "$final" || fail 47 "cannot make the staged snapshot $final read-only and durable"

@@ -23,6 +23,7 @@ in
         RESOLVER = "${snapshot.resolver}/bin/secrets-snapshot";
         SNAPSHOT = ../secrets-snapshot;
         SCHEMA = snapshot.schema;
+        RESOLVER_OWN_PATH = 1;
       }
       ''
         bash ${./secrets-snapshot/test.sh}

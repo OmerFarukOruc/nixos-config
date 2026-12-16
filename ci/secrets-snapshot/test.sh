@@ -7,7 +7,8 @@
 #
 # Environment: RESOLVER (the secrets-snapshot program), SNAPSHOT (the
 # secrets-snapshot directory, whose default.nix the synthetic flake imports),
-# SCHEMA (the schema they read). The test itself runs age, age-keygen, sops,
+# SCHEMA (the schema they read), RESOLVER_OWN_PATH=1 when RESOLVER is the built
+# wrapper that sets its own PATH. The test itself runs age, age-keygen, sops,
 # jq, flock, tar and nix from PATH; the program brings its own tools.
 set -euo pipefail
 export LC_ALL=C
@@ -22,11 +23,25 @@ use-registries = false
 flake-registry =
 warn-dirty = false'
 store="local?root=$T/nix"
-# Background processes this test starts, stopped on any exit.
+# Background processes this test starts and has not reaped yet. Each carries
+# SECRETS_SNAPSHOT_TEST_RUN, so cleanup signals only a process of this run,
+# never one that reused a PID.
+export SECRETS_SNAPSHOT_TEST_RUN=$T
 bg=()
+forget() {
+  local -a keep=()
+  local pid
+  for pid in "${bg[@]}"; do [[ $pid == "$1" ]] || keep+=("$pid"); done
+  bg=("${keep[@]}")
+}
+owned() {
+  [[ -r /proc/$1/environ ]] && tr '\0' '\n' <"/proc/$1/environ" | grep -qxF "SECRETS_SNAPSHOT_TEST_RUN=$T"
+}
 cleanup() {
   local pid
-  for pid in "${bg[@]}"; do kill "$pid" 2>/dev/null || true; done
+  for pid in "${bg[@]}"; do
+    if owned "$pid"; then kill "$pid" 2>/dev/null || true; fi
+  done
   wait 2>/dev/null || true
   chmod -R u+w -- "$T" 2>/dev/null || true
   rm -rf -- "$T"
@@ -104,7 +119,7 @@ encrypt() {
   local file=$1 generation=$2 recipients
   shift 2
   local -a readers=("$@")
-  ((${#readers[@]})) || mapfile -t readers < <(jq -r --arg f "$file" '.[$f][]' "$T/readers.json")
+  ((${#readers[@]})) || mapfile -t readers < <(jq -r --arg f "$file" '.[$f][]' "${READERS:-$T/readers.json}")
   recipients=$(for r in admin "${readers[@]}"; do recipient "$r"; done | paste -sd,)
   if [[ $file == *.json ]]; then
     printf '{"token": "synthetic-%s-%s", "port": 8080}\n' "${file%.*}" "$generation" >"$T/plain.json"
@@ -186,6 +201,7 @@ STORE=$T/store-live encrypt shared.yaml 9
 jq 'del(.hosts.laptop) | .files["shared.yaml"] -= ["laptop"]' "$T/policy.json" >"$T/policy-live.json"
 touch "$T/pause/go"
 wait "$paused" || die "the paused bundle failed: $(cat "$T/pause/out")"
+forget "$paused"
 diff -r "$R1" "$T/r1-during-edit" >/dev/null || die "a change to the store or policy during a bundle reached its output"
 ok "a bundle reads the policy and every file once: edits made while it runs reach none of its bundles"
 
@@ -231,6 +247,38 @@ cp -r "$STORE" "$T/store-inline-comment"
 sed -i 's/^\(token: ENC\[.*\]\)$/\1 # a plaintext comment/' "$T/store-inline-comment/host-b.yaml"
 grep -q '# a plaintext comment$' "$T/store-inline-comment/host-b.yaml" || die "the inline comment was not added"
 refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-inline-comment"
+cp -r "$STORE" "$T/store-false"
+{
+  printf 'flag: false\nempty: null\n'
+  cat "$STORE/host-b.yaml"
+} >"$T/store-false/host-b.yaml"
+refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-false"
+cp -r "$STORE" "$T/store-json-false"
+jq '.flag = false' "$STORE/server.json" >"$T/store-json-false/server.json"
+refuse_bundle "server.json is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-json-false"
+cp -r "$STORE" "$T/store-json-null"
+jq '.empty = null' "$STORE/server.json" >"$T/store-json-null/server.json"
+refuse_bundle "server.json is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-json-null"
+cp -r "$STORE" "$T/store-two-docs"
+{
+  printf 'token: visible\n---\n'
+  cat "$STORE/host-b.yaml"
+} >"$T/store-two-docs/host-b.yaml"
+refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-two-docs"
+# Two documents that are each valid sops ciphertext for the right readers.
+cp -r "$STORE" "$T/store-two-sops-docs"
+{
+  cat "$STORE/host-b.yaml"
+  printf -- '---\n'
+  cat "$STORE/host-b.yaml"
+} >"$T/store-two-sops-docs/host-b.yaml"
+refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-two-sops-docs"
+cp -r "$STORE" "$T/store-two-json"
+{
+  printf '{"token": "visible"}\n'
+  cat "$STORE/server.json"
+} >"$T/store-two-json/server.json"
+refuse_bundle "server.json is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-two-json"
 cp -r "$STORE" "$T/store-env"
 cp "$STORE/server.yaml" "$T/store-env/notes.env"
 jq '.files["notes.env"] = ["server"]' "$T/policy.json" >"$T/policy-env.json"
@@ -245,7 +293,48 @@ mkdir "$T/refused"
 run 40 "$RESOLVER" bundle "$T/policy.json" "$STORE" "$T/refused"
 [[ -z $(ls -A "$T/refused") ]] || die "bundle wrote into an existing directory"
 rmdir "$T/refused"
-ok "bundle refuses a reader set other than the policy's, a file outside the policy, a missing file, plaintext, a value left in plaintext by an _unencrypted key or an encrypted_regex in YAML or JSON, a plaintext comment on its own line or after a value, an unsupported format, an unknown host, a shared identity, another schema and an existing output"
+ok "bundle refuses a reader set other than the policy's, a file outside the policy, a missing file, plaintext, a value left in plaintext by an _unencrypted key or an encrypted_regex in YAML or JSON, a plaintext false or null in YAML or JSON, a second YAML or JSON document, a plaintext comment on its own line or after a value, an unsupported format, an unknown host, a shared identity, another schema and an existing output"
+
+# The program brings every tool it runs: with an empty PATH it still bundles,
+# still refuses plaintext and still stages. Only the built wrapper sets its own
+# PATH, so a run of the bare script skips this.
+if [[ ${RESOLVER_OWN_PATH:-} == 1 ]]; then
+  run 0 env -i PATH=/var/empty "$RESOLVER" bundle "$T/policy.json" "$STORE" "$T/r1-bare-path"
+  diff -r "$R1" "$T/r1-bare-path" >/dev/null || die "a bundle with an empty PATH differs"
+  for refused in store-suffix store-false store-two-docs store-two-sops-docs store-comment store-inline-comment store-extra-reader; do
+    run 40 env -i PATH=/var/empty "$RESOLVER" bundle "$T/policy.json" "$T/$refused" "$T/refused"
+  done
+  mkdir "$T/state-bare-path"
+  run 0 env -i PATH=/var/empty "$RESOLVER" stage "$R1/lock.json" host-a "$R1" "$T/state-bare-path"
+  ok "with an empty PATH the program still bundles, refuses each kind of plaintext and stages"
+fi
+
+echo "== bundle: host names that match its working entries"
+# Hosts named like bundle's own working entries. Their keys are made here.
+for name in capture work out; do
+  age-keygen -o "$K/$name.key" 2>/dev/null
+  age-keygen -y "$K/$name.key" >"$K/$name.pub"
+done
+mkdir "$T/store-names"
+cat >"$T/readers-names.json" <<'EOF'
+{ "capture.yaml": ["capture"], "both.yaml": ["work", "out"] }
+EOF
+for file in capture.yaml both.yaml; do
+  STORE=$T/store-names READERS=$T/readers-names.json encrypt "$file" 1
+done
+jq -n --argjson s "$SCHEMA" --slurpfile r "$T/readers-names.json" --arg admin "$(recipient admin)" \
+  --arg c "$(recipient capture)" --arg w "$(recipient work)" --arg o "$(recipient out)" \
+  '{schema: $s, admins: [$admin], hosts: {capture: $c, work: $w, out: $o}, files: $r[0]}' >"$T/policy-names.json"
+run 0 "$RESOLVER" bundle "$T/policy-names.json" "$T/store-names" "$T/r-names"
+for host in capture work out; do
+  mkdir "$T/x-names-$host"
+  tar -C "$T/x-names-$host" -xf "$T/r-names/$host-$(digest "$T/r-names" "$host").tar"
+  held=$(find "$T/x-names-$host/files" -mindepth 1 -printf '%P\n' | sort)
+  want=$(jq -r --arg h "$host" 'to_entries[] | select(.value | index($h)) | .key' "$T/readers-names.json" | sort)
+  [[ $held == "$want" ]] || die "the bundle of host $host holds $(paste -sd' ' <<<"$held")"
+done
+[[ $(find "$T/r-names" -mindepth 1 | wc -l) == 4 ]] || die "the bundle of hosts named like working entries holds other entries"
+ok "hosts named capture, work and out get exactly their files"
 
 echo "== stage: fresh, reuse, offline"
 S=$T/state
@@ -259,8 +348,14 @@ d1=$(digest "$R1" host-a)
 [[ $staged == "$S/snapshots/$d1" ]] || die "stage printed $staged"
 same "$staged" "$T/x-host-a" || die "the staged snapshot differs from the bundle"
 [[ -z $(find "$staged" -perm /222) ]] || die "the staged snapshot is writable"
-run 0 "$RESOLVER" verify "$staged" host-a "$d1" "$SCHEMA" live
-ok "stage verifies, renames into STATE/snapshots/<digest> and leaves it read-only"
+run 0 "$RESOLVER" verify "$staged" host-a "$d1" live
+run 2 "$RESOLVER" verify "$staged" host-a "$d1" "$SCHEMA" live
+# The same files under a manifest of the next schema: verify uses its own.
+cp -r "$T/x-host-a" "$T/schema-next"
+jq -cjS '.schema += 1' "$T/x-host-a/manifest.json" >"$T/schema-next/manifest.json"
+run 41 "$RESOLVER" verify "$T/schema-next" host-a "$(sha256sum <"$T/schema-next/manifest.json" | cut -d' ' -f1)" live
+err_has "schema $SCHEMA"
+ok "stage verifies, renames into STATE/snapshots/<digest> and leaves it read-only; verify checks against its own schema only"
 cp -r "$staged" "$T/staged-before"
 mv "$inbox" "$T/inbox-away"
 run 0 "$RESOLVER" stage "$lock1" host-a "$inbox" "$S"
@@ -422,8 +517,10 @@ done
 [[ -e $T/held ]] || die "the lock holder did not start"
 run 45 env SECRETS_SNAPSHOT_LOCK_SECONDS=1 "$RESOLVER" stage "$lock1" host-a "$inbox" "$S5"
 [[ -z $(ls -A "$S5/snapshots") ]] || die "a run without the lock staged something"
+owned "$holder" || die "the lock holder is not this run's"
 kill "$holder"
 wait "$holder" 2>/dev/null || true
+forget "$holder"
 S6=$T/state6
 mkdir "$S6"
 pids=()
@@ -434,6 +531,7 @@ for i in 1 2 3 4; do
 done
 for i in 1 2 3 4; do
   wait "${pids[$((i - 1))]}" || die "parallel stage $i failed: $(cat "$T/par-$i.err")"
+  forget "${pids[$((i - 1))]}"
   [[ $(cat "$T/par-$i") == "$S6/snapshots/$da" ]] || die "parallel stage $i printed another path"
 done
 same "$S6/snapshots/$da" "$T/x-host-a" || die "parallel stages left a different snapshot"

@@ -28,8 +28,12 @@ migration steps that remain are under [Integration](#integration).
 
 All three formats carry `schema`, now 1. A change to any of them raises it in
 `schema.nix`. The program and `verify.nix` accept only that one, and neither a
-caller's argument nor the environment changes it, so a revision never reads a
-snapshot made for another format.
+caller's argument nor the environment changes it: `verify` has no `schema`
+parameter, and the wrapper that `default.nix` builds sets
+`SECRETS_SNAPSHOT_SCHEMA` from `schema.nix` whatever the caller's environment
+says. `resolver.sh` run on its own, outside that wrapper, takes the variable
+from the environment. So a revision never reads a snapshot made for another
+format.
 
 The **policy** is private. It names each administrator's and each host's
 recipient, and the readers of each file:
@@ -75,9 +79,10 @@ every bundle.
 
 It refuses a file whose sops recipients are not exactly the administrators
 plus its readers, a file in STORE that the policy lacks, and the reverse. It
-accepts only sops YAML (`.yaml`, `.yml`) or JSON (`.json`) whose metadata
-names age recipients and no other kind of key, whose every value is an
-`ENC[AES256_GCM,...]` string and, in YAML, whose every comment is
+accepts only sops YAML (`.yaml`, `.yml`) or JSON (`.json`) that is a single
+document, whose metadata names age recipients and no other kind of key, whose
+every value, `false` and `null` included, is an `ENC[AES256_GCM,...]` string
+and, in YAML, whose every comment is
 encrypted. That refuses a value an `_unencrypted` key or an `encrypted_regex`
 left in plaintext. Keys stay readable, as in every sops file. Without a key it
 cannot check the sops MAC, so it proves the form of a file, not that its
@@ -102,11 +107,11 @@ step is completed by the next one, online or offline. A run takes
 Nothing deletes a verified snapshot. A staged copy that no longer matches its
 digest moves to `STATE/quarantine/<digest>.<time>.<pid>` and is never used;
 the next delivery stages it again. The only thing a run removes is a
-`.partial-*` directory that a stopped run left before its rename, which never
-held a verified snapshot.
+`.partial-*` directory that a stopped run left before its rename. It may hold
+a verified copy, but it never had a final name, so no run printed it.
 
-`secrets-snapshot verify DIR HOST DIGEST SCHEMA KIND` checks a directory
-without changing anything.
+`secrets-snapshot verify DIR HOST DIGEST KIND` checks a directory without
+changing anything, against the program's own schema.
 
 | Exit | Meaning | What stays |
 |---|---|---|
@@ -164,8 +169,10 @@ store under the build directory. It shows that:
   first host, while the shared file and the policy change, still writes the
   same bundles.
 - `bundle` refuses each policy and store fault listed above, including a
-  value left in plaintext in YAML or JSON, a plaintext comment on its own line
-  or after a value, and an unsupported format.
+  value left in plaintext in YAML or JSON, a plaintext `false` or `null`, a
+  second document, a plaintext comment on its own line or after a value, and
+  an unsupported format. Host names that match its own working entries, such
+  as `capture`, `work` and `out`, bundle normally.
 - `stage` stages, reuses offline and refuses each lock, delivery, bundle and
   STATE fault in the exit table. A refused lock leaves STATE unchanged; the
   other refusals leave every verified snapshot unchanged. A schema in the
