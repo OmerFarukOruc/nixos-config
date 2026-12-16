@@ -145,8 +145,19 @@ fn token(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+fn close(g: &mut Grant) {
+    g.line = Weak::new();
+    g.changed.send_replace(());
+}
+
 fn bind(g: &mut Grant, remote: &str) -> Result<(), RpcError> {
-    if !token(remote) || g.remote.as_deref().is_some_and(|r| r != remote) {
+    if !token(remote) {
+        return Err(denied());
+    }
+    // A replacement may reuse an address. Never carry the previous
+    // consent to a new channel, even on a retry of the original open.
+    if g.remote.as_deref().is_some_and(|r| r != remote) {
+        close(g);
         return Err(denied());
     }
     g.remote = Some(remote.into());
@@ -209,10 +220,7 @@ pub(super) fn incoming(core: &Core, line: &Arc<Line>, params: Value) -> Result<V
                 g.changed.send_replace(());
             }
         }
-        Body::Revoke => {
-            g.line = Weak::new();
-            g.changed.send_replace(());
-        }
+        Body::Revoke => close(g),
         _ => return Err(denied()),
     }
     Ok(json!(true))
@@ -334,14 +342,29 @@ pub(crate) async fn local(core: &Core, pid: Option<i32>, params: Value) -> Resul
             if !(1..=3600).contains(ttl) {
                 return Err(invalid());
             }
-            let line = match named(core, &st, prefix)? {
-                Some(To::Machine(m)) => match st.lines.get(&m.id) {
-                    Some(LineState::Connected(l)) => l.clone(),
-                    _ => return Err(denied()),
-                },
-                Some(To::Peer { id, .. }) => st.peer_lines.get(&id).ok_or_else(denied)?.1.clone(),
+            let remote = match named(core, &st, prefix)? {
+                Some(To::Machine(m)) => m.id,
+                Some(To::Peer { id, .. }) => id,
                 None => return Err(denied()),
             };
+            // If each Core dialed the other, both choose the line dialed
+            // by the lower Core ID. A grant never migrates between lines.
+            let outgoing = match st.lines.get(&remote) {
+                Some(LineState::Connected(l)) if !l.closed.load(Ordering::Acquire) => Some(l),
+                _ => None,
+            };
+            let incoming = st
+                .peer_lines
+                .get(&remote)
+                .map(|(_, l)| l)
+                .filter(|l| !l.closed.load(Ordering::Acquire));
+            let line = if core.info.id < remote {
+                outgoing.or(incoming)
+            } else {
+                incoming.or(outgoing)
+            }
+            .ok_or_else(denied)?
+            .clone();
             let g = st.pairs.entry(id).or_insert_with(|| Grant {
                 agent: me,
                 line: Arc::downgrade(&line),
@@ -360,6 +383,7 @@ pub(crate) async fn local(core: &Core, pid: Option<i32>, params: Value) -> Resul
         let g = st.pairs.get(&id).ok_or_else(denied)?;
         let body = match action {
             Action::Inbox => return Ok(inbox(g)),
+            Action::Open { .. } if g.remote.is_some() => return Ok(inbox(g)),
             Action::Open { .. } => Body::Open,
             Action::Send { channel, id, text } if channel == g.channel => Body::Report {
                 receiver: g.remote.clone().ok_or_else(denied)?,
@@ -402,12 +426,7 @@ pub(crate) async fn local(core: &Core, pid: Option<i32>, params: Value) -> Resul
         }
         Body::Open => {
             let mut st = core.lock();
-            if !current(&st, id) {
-                if st.pairs.get(&id).is_some_and(|g| {
-                    g.channel == packet.sender && g.remote.is_none() && g.reports.is_empty()
-                }) {
-                    st.pairs.remove(&id);
-                }
+            if !readable(&st, id) {
                 return Err(denied());
             }
             let g = st
@@ -415,6 +434,9 @@ pub(crate) async fn local(core: &Core, pid: Option<i32>, params: Value) -> Resul
                 .get_mut(&id)
                 .filter(|g| g.channel == packet.sender)
                 .ok_or_else(denied)?;
+            if !connected(g) {
+                return Ok(inbox(g));
+            }
             match reply {
                 Ok(r) => bind(g, r["channel"].as_str().ok_or_else(denied)?)?,
                 Err(e) if e.kind == "denied" => (),

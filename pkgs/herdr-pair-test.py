@@ -214,8 +214,13 @@ def check(a, b, right):
     left("replace")
     left("inbox", fail=True)
     right("send", last, "replacement", "after exec", fail=True)
+    replacement = left("open", "peer/t1")
+    assert not replacement["paired"]
+    assert right("open", back, fail=True)["error"]["kind"] == "closed"
+    assert not left("inbox")["paired"]
+    assert right("inbox")["closed"]
     right("revoke", last)
-    left("open", "peer/t1")
+    assert left("open", "peer/t1")["channel"] == replacement["channel"]
     opened = right("open", back)
     assert opened["paired"]
     last = opened["channel"]
@@ -235,6 +240,35 @@ def check(a, b, right):
     assert len(right("inbox")["reports"]) == 32
     (b.home / "t1/waiting").unlink()
     return right("inbox")["channel"]
+
+
+def reciprocal():
+    b = Core()
+    try:
+        right = b.start("t1")
+        a = Core(b)
+        try:
+            left = a.start("t1")
+            check_reciprocal(a, b, left, right)
+        finally:
+            a.stop()
+    finally:
+        b.stop()
+
+
+def check_reciprocal(a, b, left, right):
+    # When each Core has added the other, both grants must select one line.
+    via = b.home / "back"
+    via.write_text("#!/bin/sh\nexec " + shlex.join(
+        ["env", "-i", *(f"{k}={v}" for k, v in a.env.items()), HC, "connect"]) + "\n")
+    via.chmod(0o700)
+    b.call("machine.add", name="returning", via=str(via))
+    wait(lambda: any(t["address"] == "returning/t1" for t in b.call("terminal.list")["terminals"]))
+    left("open", "peer/t1")
+    assert right("open", "returning/t1")["paired"]
+    left("send", left("inbox")["channel"], "test", "both dialed")
+    assert right("inbox")["reports"][0]["text"] == "both dialed"
+    print("PASS reciprocal connections")
 
 
 if __name__ == "__main__":
@@ -261,3 +295,4 @@ if __name__ == "__main__":
             print("PASS consent, attribution, isolation, wait, draft, retries, revoke, expiry, exit, disconnect")
         finally:
             b.stop()
+        reciprocal()

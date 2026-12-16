@@ -50,7 +50,10 @@ Revoke deletes your local inbox and stops delivery. It also asks the
 peer to stop sending. If confirmation fails, the other agent can revoke
 its own grant. A peer revoke or disconnect marks your inbox closed.
 Read any remaining reports and revoke locally before opening another
-pair. A grant expires after at most 3600 seconds. Either deadline stops
+pair. Opening the same target again returns the current grant. If a
+replacement opens the same address with a new channel, the surviving
+agent must read its old inbox, revoke locally and opt in again.
+A grant expires after at most 3600 seconds. Either deadline stops
 delivery. Only your own deadline, local revoke, agent replacement or
 local Core shutdown ends access to your received reports. Reports are
 in memory only.
