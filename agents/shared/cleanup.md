@@ -19,7 +19,7 @@ Keep a "Created" list in the `TASKS.md` of the scratch folder, one line for each
 Before the final message, remove what the task created and a command can recreate, each by its exact path or name from the Created list:
 
 - Processes, dev servers and containers the task started, and the images and volumes it built for itself.
-- Worktrees, through the Finish section of the `worktrees` skill.
+- Task branches and worktrees, through Finish in the `worktrees` skill. Account for refs even after their worktrees disappear.
 - Dependency installs, build output, test output, browser downloads and caches inside the scratch folder. These are the bulk of what tasks leave: 40 GiB in 287 folders on devbox on 15-12-2026.
 - Copies of a login file or a config home (`auth.json`, `.credentials.json`), and a secret's temporary file once the secret is stored. A copied login stays valid for as long as the login does.
 - Folders the task left empty.
