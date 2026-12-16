@@ -170,12 +170,11 @@ limit. A PL1 above 25 W adds nothing. At 15 W, `balanced` ran the fan about
   (`autoLogin` defaults to false in `machines/schema.nix`), so the greeter
   waits for a password and the niri session stays down until someone logs in.
   Reboot remotely only when someone is at nixos-latitude.
-- On 2026-09-21 the Wi-Fi lost the access point (beacon loss) and Tailscale
-  could not reach its relay for about 6 minutes. The uptime was unchanged, so
-  the host had not crashed. The opening section of [deploy.md](deploy.md) says
-  when to retry a deploy to an unreachable host.
-- Run long tests on AC. A test series on 2026-09-21 stopped at 8 % battery
-  with nixos-latitude not charging.
+- If the laptop becomes unreachable, check its Tailscale status and follow
+  the retry procedure in [deploy.md](deploy.md). After reconnecting, check
+  the uptime to distinguish a connection loss from a reboot.
+- Connect AC power and confirm that the laptop is charging or fully charged
+  before starting a long test.
 
 ## An unexplained stop
 

@@ -113,8 +113,8 @@ The service skips a run, without a failure, when:
   instead;
 - the host holds, or a staged system has booted and is not checked yet
   ([A held host](recovery.md#a-held-host));
-- MemAvailable is below 10 GiB, because an evaluation of `main` took 6.9 GiB
-  (journal, 2026-10-23) and two at once filled swap on 2026-10-31.
+- `MemAvailable` in `/proc/meminfo` is below the 10 GiB threshold in
+  `scripts/upgrade-condition.sh`.
 
 `deploy.sh` exits 77 while the service runs, so the two never switch at once.
 
@@ -318,11 +318,9 @@ error, or a switch service that could not start, is the check `temporary`. A
 failure the service cannot name is the check `unknown`.
 
 The service then charges that check in `/var/lib/nixos-upgrade/failures`,
-whatever the revision of `main`. A build can fail from load alone, such as a
-test that waits 5 seconds for its daemon while the host swaps
-(nixos-desktop's `power-profiles-daemon` build in `journalctl -u nixos-upgrade`
-on 2026-11-28, which built on the idle host). So the first failure of a check
-within six hours only records it, and the next hourly run tries again. The
+whatever the revision of `main`. A build can time out under load, so the
+first failure of a check within six hours only records it. The next hourly
+run tries again. The
 second failure of that check within six hours reaches the limit, also when a
 newer `main` fails on it, so commits that keep failing on the same build step
 do not each get a retry. A `temporary` check reaches the limit at its third
@@ -484,8 +482,7 @@ The Nix helpers, pre-push gate and `codex-ask` already call `heavy` when
 installed. Use `heavy <command> [argument...]` for a standalone full suite,
 build or evaluation. `pkgs/work-scopes.nix` exports `HEAVY_ACTIVE=1` for
 project scripts and checks the actual cgroup to keep nested calls in the
-same job. Run Nix on the host you work on. Agents sending evaluations
-over SSH filled nixos-rog's memory on 2026-10-27. The scope covers the
+same job. Run Nix on the host you work on. The scope covers the
 Nix client and evaluation. Builds in `nix-daemon.service`, containers
 and `nixos-upgrade.service` have their own resource policies.
 
@@ -513,10 +510,6 @@ new work. Changing generations cannot move an existing process.
 
 Run `scripts/build.sh .#checks.x86_64-linux.work-scopes` to check both
 budgets, nesting and factory isolation in a disposable VM.
-
-On 2026-10-16, Nix evaluations from several agents at once filled the 30 GiB:
-the kernel failed a page allocation, and Claude Code stopped the background
-shells of idle sessions.
 
 On 2026-10-24, measurements under `heavy` used each scope's `memory.peak`.
 With the combined `nix flake check`, `ci/checks.sh` peaked at 10.0 GiB.
@@ -565,12 +558,8 @@ evaluated the hosts no faster than with 3.
 Before the parallel evaluations start, `ci/checks.sh` fetches every flake input in
 one process (`fetch_inputs` in `scripts/lib/host-systems.sh`), and so do
 `prepare-update.sh inputs` and `scripts/affected-hosts.sh`, the latter for
-each commit without a stored result. On
-2026-11-01 a push failed with `getting Git object ...: object not found` after
-two host evaluations each unpacked the same new input into Nix's Git cache.
-Three runs that evaluated two hosts with that input missing from the store did
-not reproduce it, so the cause is not confirmed, and the single fetch only
-keeps the parallel evaluations from fetching.
+each commit without a stored result. This lets parallel evaluations reuse
+the fetched inputs.
 
 ## Switch the scheme
 

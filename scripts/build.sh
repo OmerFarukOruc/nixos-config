@@ -7,10 +7,8 @@
 # callPackage; the file is built with nixos-rog's pkgs.callPackage and no extra
 # arguments. A file that takes an argument pkgs lacks, such as src, exits 2 and
 # names a system build that proves it instead. With no ATTRIBUTE it builds
-# .#nixosConfigurations.nixos-rog.config.system.build.toplevel, which compiles whatever the caches lack. The build creates no result link and
-# activates nothing, and the outputs stay in this host's store until garbage
-# collection. It stops at the first attribute that fails, with that build's
-# exit status.
+# .#nixosConfigurations.nixos-rog.config.system.build.toplevel. It activates
+# nothing and stops at the first failure with that build's exit status.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -33,9 +31,21 @@ copy_run "${attrs[@]}" <<'REMOTE'
 set -e
 cd "$1"
 shift
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/nixos-config
+root=$cache/deploy-script
+# Keep one successful pre-push VM result across nightly garbage collection.
+# Nix still resolves the candidate on every invocation.
+if [[ -d $cache ]]; then
+  find "$cache" -ignore_readdir_race -maxdepth 1 -name deploy-script -type l -mtime +6 -delete
+fi
 for attr in "$@"; do
   if [[ $attr == *#* ]]; then
-    nix build --no-link --print-out-paths --no-write-lock-file "$attr" </dev/null
+    link=(--no-link)
+    if [[ $attr == .#checks.x86_64-linux.deploy-script ]]; then
+      mkdir -p "$cache"
+      link=(--out-link "$root")
+    fi
+    nix build "${link[@]}" --print-out-paths --no-write-lock-file "$attr" </dev/null
   else
     missing=$(nix eval --raw --impure --expr "
       let

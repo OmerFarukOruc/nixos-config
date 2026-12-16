@@ -27,9 +27,7 @@ install `main` by itself every hour, unless a skip reason of
 [Deploy a change on main](#deploy-a-change-on-main) says which hosts and how.
 When a host you deploy by hand is unreachable, read its line in
 `tailscale status`. A line without `offline`, or with `offline, last seen`
-under about 6 minutes ago, can be a short outage: on 2026-09-21 nixos-latitude
-lost its Wi-Fi for about 6 minutes
-([nixos-latitude.md](nixos-latitude.md#operation)). Retry the deploy once
+under about 6 minutes ago, can be a short outage. Retry the deploy once
 after about 6 minutes, and report the host as the blocker only when it is
 still unreachable. A host offline for longer, such as one that is powered off,
 gets no retry; report that it still runs an older system.
@@ -113,8 +111,7 @@ Home Manager layer (`machines/devbox/home.nix`). A clone that never
 ran `direnv allow` has no hooks, and on nixos-rog, nixos-desktop and devbox `heavy`
 fails without a user session bus, which fails the push hook. Git opens the SSH
 connection to GitHub before the pre-push hook runs and holds it open, and GitHub
-closes it when it stays idle. A push whose hook took 420 s failed without
-keepalives and passed with them (2026-10-23). So `home-manager/modules/git.nix`
+closes idle connections. To keep the connection open, `home-manager/modules/git.nix`
 sets `core.sshCommand` to `ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=10`.
 Ten missed keepalives in a row, 300 s, end the connection, so the connection
 holds for a hook of any length while GitHub answers the keepalives.
@@ -153,8 +150,18 @@ nixos-rog's pkgs lack, such as the `src` of `pkgs/stay-green.nix` or the
 `claudeTools` of `pkgs/claude-accounts-widget.nix`, exits 2 with that
 argument's name; build a system that uses it instead. With no attribute the
 script builds nixos-rog's system, which compiles whatever the caches lack. The
-script creates no result link, activates nothing, and stops at the first build
-that fails.
+script activates nothing and stops at the first build that fails.
+
+Only `scripts/build.sh .#checks.x86_64-linux.deploy-script` keeps a result
+link. The last successful build for this user on this host replaces
+`${XDG_CACHE_HOME:-$HOME/.cache}/nixos-config/deploy-script`. This link
+protects one result from garbage collection across worktrees and rebases.
+Nix evaluates the checkout every time and reuses an output only when the
+derivation still matches. A failed build never replaces the link.
+The next invocation of `scripts/build.sh` removes a link at least seven
+days old. To release it sooner, unlink that symlink. The next garbage
+collection can reclaim paths with no other roots. Run
+`scripts/test-build-retention.sh` to check this in a disposable store.
 
 ```sh
 scripts/build.sh '.#nixosConfigurations.nixos-rog.pkgs.deskflow'
@@ -756,8 +763,10 @@ such as 1.
 
 The flake check `deploy-script` (`ci/deploy-script.nix`) runs `deploy.sh` in
 a NixOS VM test, as a user with sudo who deploys to the VM itself, the way
-`./deploy.sh nixos-rog test` runs on nixos-rog. It needs KVM, so it builds on
-the host that runs `scripts/build.sh`:
+`./deploy.sh nixos-rog test` runs on nixos-rog. Run it locally. A usable
+`/dev/kvm` accelerates the VM. Without it QEMU can use slower software
+emulation. Nix must advertise the `kvm` system feature to schedule this
+test even when QEMU uses emulation.
 
 ```sh
 scripts/build.sh .#checks.x86_64-linux.deploy-script
