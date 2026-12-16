@@ -6,6 +6,7 @@
 # folder, or run() on a runtime directory, under the test's own directory; it
 # never runs main(), which would scan the real /run/user.
 set -euo pipefail
+export LC_ALL=C
 cd "$(dirname "$0")"
 script=$PWD/../home-manager/modules/core-reconcile.py
 work=$(mktemp -d /tmp/core-reconcile.XXXXXX)
@@ -269,8 +270,8 @@ run_case "a local terminal that is not live is still unresolved" \
 
 # A restart drops every connection to the Core, and Core ends an exec or a
 # put whose connection goes, here or on the machine it runs on. The fake
-# client is the Core build's copy of Python running the file "exec", so its
-# command line reads herdr-core exec. Core notes each exec before it starts the
+# client is the Core build's copy of Python running a file named exec or put.
+# Core notes each exec before it starts the
 # program, then runs the program as its own child in a scope under
 # app-jobs.slice; the fake Core starts such a child when $work/job holds its
 # command line.
@@ -282,10 +283,13 @@ printf '%s\n' 'import os, time' 'deadline = time.time() + 120' \
 printf '%s\n' 'import os, sys, time' 'deadline = time.time() + 60' \
   'while not any(map(os.path.exists, sys.argv[1:])) and time.time() < deadline:' \
   '    time.sleep(0.05)' >"$work/client/job"
-# start_client VAR=VALUE...: starts an hc exec client whose Core variables are
+ln -s exec "$work/client/put"
+# start_client COMMAND VAR=VALUE...: starts an hc client whose Core variables are
 # only these, and sets client.
 start_client() {
-  (cd "$work/client" && exec env -u HC_SOCKET -u HC_SESSION -u XDG_RUNTIME_DIR "$@" "$work/new/herdr-core" exec) &
+  local command=$1
+  shift
+  (cd "$work/client" && exec env -u HC_SOCKET -u HC_SESSION -u XDG_RUNTIME_DIR "$@" "$work/new/herdr-core" "$command") &
   client=$!
   ready "$client"
 }
@@ -317,23 +321,27 @@ if [[ ${run[0]} == systemd-run ]]; then
     check 0.1.22 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
 fi
 rm "$note" "$work/job" "$work/job-slice"
-start_client HC_SESSION=default XDG_RUNTIME_DIR="$work/run"
+start_client exec HC_SESSION=default XDG_RUNTIME_DIR="$work/run"
 run_case "an hc exec through this Core needs a drain" \
   check 0.1.22 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
 stop_client
-start_client HC_SOCKET=../run/herdr-core/default.sock
+start_client put HC_SESSION=default XDG_RUNTIME_DIR="$work/run"
+run_case "an hc put through this Core needs a drain" \
+  check 0.1.22 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
+stop_client
+start_client exec HC_SOCKET=../run/herdr-core/default.sock
 run_case "an hc exec that names this Core's socket by a relative path needs a drain" \
   check 0.1.22 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
 stop_client
-start_client XDG_RUNTIME_DIR="$work/run-alias"
+start_client exec XDG_RUNTIME_DIR="$work/run-alias"
 run_case "an hc exec that reaches this Core's socket through another path needs a drain" \
   check 0.1.22 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
 stop_client
-start_client HC_SESSION=other XDG_RUNTIME_DIR="$work/run"
+start_client exec HC_SESSION=other XDG_RUNTIME_DIR="$work/run"
 run_case "an hc exec through another session's Core leaves this one alone" \
   check 0.1.22 "$remote,$local_idle" "" 0 ""
 stop_client
-start_client HC_SESSION=other
+start_client exec HC_SESSION=other
 run_case "an hc exec without a runtime directory reaches the user's Core, not this one" \
   check 0.1.22 "$remote,$local_idle" "" 0 ""
 stop_client

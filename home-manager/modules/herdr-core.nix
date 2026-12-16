@@ -7,6 +7,7 @@
 }:
 let
   reconcile = pkgs.writers.writePython3 "core-reconcile" { } (builtins.readFile ./core-reconcile.py);
+  settingsPath = lib.escapeShellArg "${config.xdg.configHome}/herdr-core/config.toml";
   settings =
     pkgs.writers.writePython3 "core-settings"
       {
@@ -37,14 +38,14 @@ in
 
   config = {
     oruc.coreCheck = pkgs.writeShellScript "core-check" ''
-      ${settings} "''${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core/config.toml" --check || exit
+      ${settings} ${settingsPath} --check || exit
       exec ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version} --check
     '';
     home.activation.checkCoreUpgrade = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
       run ${config.oruc.coreCheck}
     '';
     home.activation.coreSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      run ${settings} "${config.xdg.configHome}/herdr-core/config.toml"
+      run ${settings} ${settingsPath}
     '';
     home.activation.reconcileCore = lib.hm.dag.entryBetween [ "reloadSystemd" ] [ "coreSettings" ] ''
       run ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version}

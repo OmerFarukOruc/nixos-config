@@ -384,11 +384,12 @@ to drain every exec this Core runs, a child of the Core in a scope under
 `app-jobs.slice`, every exec that Core noted under
 `$XDG_STATE_HOME/herdr-core/<session>/execs` in the last minute and may
 still be starting, and every `hc exec` or `hc put` client whose socket is
-this session's socket file. An older note whose program is gone is left over
-from a request that ended before its program started, so it does not hold
-activation. Home Manager looks for the client socket using
-`HC_SOCKET`, else `XDG_RUNTIME_DIR` or `/run/user/<uid>` with `HC_SESSION`,
-relative to the client’s working directory. It compares socket files.
+this session's socket file. A note alone delays activation for one minute,
+even if the program has exited. After that, a running child in a job scope
+or a matching client still delays activation.
+Home Manager looks for the client socket using `HC_SOCKET`, else
+`XDG_RUNTIME_DIR` or `/run/user/<uid>` with `HC_SESSION`. It resolves relative
+paths from the client's working directory and compares socket files.
 A client configuration can override the default socket. The scan can miss
 that client, direct RPC requests and incoming file transfers held only
 in server memory.

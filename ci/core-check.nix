@@ -2,7 +2,8 @@
 let
   host = nixosConfigurations.nixos-rog;
   inherit (host) pkgs;
-  check = host.config.home-manager.users.${host.config.oruc.machine.user}.oruc.coreCheck;
+  home = host.config.home-manager.users.${host.config.oruc.machine.user};
+  check = home.oruc.coreCheck;
 in
 {
   # The Core check that checkCoreUpgrade, the hourly install and deploy.sh run
@@ -21,7 +22,11 @@ in
       if [ -n "$2" ]; then
         printf '%s\n' "$2" >"$1/.config/herdr-core/config.toml"
       fi
-      out=$("''${run[@]}" env -i HOME="$PWD/$1" ${check} 2>&1) || status=$?
+      # Only the configured path contains the fixture. The calling shell's
+      # environment must not redirect the check away from activation's file.
+      out=$(bwrap --ro-bind /nix /nix --proc /proc --dev /dev --tmpfs /run \
+        --ro-bind "$PWD/$1/.config" "${home.xdg.configHome}" \
+        "''${run[@]}" -- env -i HOME=/empty XDG_CONFIG_HOME=/elsewhere ${check} 2>&1) || status=$?
       if [ "$status" != "$3" ]; then
         printf '%s: exit %s, expected %s\n%s\n' "$1" "$status" "$3" "$out" >&2
         exit 1
@@ -34,8 +39,7 @@ in
     check socket 'socket = "/elsewhere.sock"' 1
     grep -qF 'Custom Core socket configured' socket.out
     check invalid 'socket = ' 1
-    run=(bwrap --ro-bind /nix /nix --bind "$PWD" "$PWD" --proc /proc --dev /dev --tmpfs /run
-      --dir "/run/user/$(id -u)/hc-serve-0123abcd" --)
+    run=(--dir "/run/user/$(id -u)/hc-serve-0123abcd")
     check session "" 1
     grep -qxF 'cannot inspect Core without the user manager' session.out
     touch "$out"
