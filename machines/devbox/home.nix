@@ -288,6 +288,40 @@ in
     Service.EnvironmentFile = "-%t/infisical-agent/openrouter-guardrail.env";
   };
 
+  # Serves one CI job at a time through a private controller kept outside this
+  # repository; the unit is skipped while that file is missing.
+  systemd.user.services.ci-listener = {
+    Unit = {
+      Description = "CI job listener";
+      ConditionFileIsExecutable = "%h/.local/libexec/ci-listener/controller";
+      After = [ "network-online.target" ];
+      Wants = [ "network-online.target" ];
+      # A restart during a switch would end the job it is serving.
+      X-SwitchMethod = "keep-old";
+    };
+    Service = {
+      ExecStart = "%h/.local/libexec/ci-listener/controller";
+      Environment = [
+        "PATH=${
+          lib.makeBinPath [
+            pkgs.bash
+            config.programs.gh.package
+            pkgs.coreutils
+            pkgs.jq
+            pkgs.openssh
+            pkgs.util-linux
+          ]
+        }:/run/wrappers/bin:/etc/profiles/per-user/${config.home.username}/bin:/run/current-system/sw/bin"
+      ];
+      UMask = "0077";
+      Restart = "always";
+      RestartSec = 30;
+      RestartSteps = 5;
+      RestartMaxDelaySec = "15min";
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+
   services.gnome-keyring = {
     enable = true;
     components = [ "secrets" ];
