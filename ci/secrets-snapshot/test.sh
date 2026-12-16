@@ -127,13 +127,15 @@ encrypt() {
     rm "$T/plain.json"
     return
   fi
-  printf '# synthetic comment\ntoken: synthetic-%s-%s\nnote: synthetic test data, not a secret\n%s' \
+  printf '# synthetic comment\n#\ntoken: synthetic-%s-%s\nnote: synthetic test data, not a secret\n%s' \
     "${file%.*}" "$generation" "${PLAIN_EXTRA:-}" >"$T/plain.yaml"
   sops --config /dev/null encrypt "${SOPS_EXTRA[@]}" --age "$recipients" --input-type yaml --output-type yaml "$T/plain.yaml" >"$STORE/$file"
   rm "$T/plain.yaml"
 }
 for file in $(jq -r 'keys[]' "$T/readers.json"); do encrypt "$file" 1; done
 grep -q '^#ENC\[AES256_GCM,' "$STORE/shared.yaml" || die "sops left the comment unencrypted"
+# A bare # holds no text, so sops leaves it, and bundle below must accept it.
+grep -qx '#' "$STORE/shared.yaml" || die "sops changed a bare #"
 ok "synthetic hybrid keys and sops files"
 
 echo "== bundle: per-host mapping"
@@ -247,6 +249,29 @@ cp -r "$STORE" "$T/store-inline-comment"
 sed -i 's/^\(token: ENC\[.*\]\)$/\1 # a plaintext comment/' "$T/store-inline-comment/host-b.yaml"
 grep -q '# a plaintext comment$' "$T/store-inline-comment/host-b.yaml" || die "the inline comment was not added"
 refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-inline-comment"
+# Plaintext after or inside something that starts like an ENC token.
+cp -r "$STORE" "$T/store-comment-tail"
+sed -i '0,/^#ENC\[.*\]$/s//& visible-plaintext/' "$T/store-comment-tail/host-b.yaml"
+grep -q '^#ENC\[.*\] visible-plaintext$' "$T/store-comment-tail/host-b.yaml" || die "the comment tail was not added"
+refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-comment-tail"
+# The same after the sops metadata, where yq reads no comment.
+cp -r "$STORE" "$T/store-comment-tail-end"
+printf '%s visible-plaintext\n' "$(grep -m1 '^#ENC\[.*\]$' "$STORE/host-b.yaml")" >>"$T/store-comment-tail-end/host-b.yaml"
+refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-comment-tail-end"
+cp -r "$STORE" "$T/store-marker-comment"
+printf '#ENC[AES256_GCM,data:abc] visible-plaintext\n' >>"$T/store-marker-comment/host-b.yaml"
+refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-marker-comment"
+cp -r "$STORE" "$T/store-inline-marker"
+sed -i 's/^\(token: ENC\[.*\]\)$/\1 #ENC[AES256_GCM,data:abc] visible-plaintext/' "$T/store-inline-marker/host-b.yaml"
+grep -q '#ENC\[AES256_GCM,data:abc\] visible-plaintext$' "$T/store-inline-marker/host-b.yaml" || die "the inline marker was not added"
+refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-inline-marker"
+cp -r "$STORE" "$T/store-forged-value"
+sed -i 's/^token: ENC\[.*\]$/token: ENC[AES256_GCM,data:abc, visible plaintext]/' "$T/store-forged-value/host-b.yaml"
+grep -q '^token: ENC\[AES256_GCM,data:abc, visible plaintext\]$' "$T/store-forged-value/host-b.yaml" || die "the value was not forged"
+refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-forged-value"
+cp -r "$STORE" "$T/store-forged-mac"
+jq '.sops.mac = "ENC[AES256_GCM,data:abc, visible plaintext]"' "$STORE/server.json" >"$T/store-forged-mac/server.json"
+refuse_bundle "server.json is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-forged-mac"
 cp -r "$STORE" "$T/store-false"
 {
   printf 'flag: false\nempty: null\n'
@@ -293,7 +318,7 @@ mkdir "$T/refused"
 run 40 "$RESOLVER" bundle "$T/policy.json" "$STORE" "$T/refused"
 [[ -z $(ls -A "$T/refused") ]] || die "bundle wrote into an existing directory"
 rmdir "$T/refused"
-ok "bundle refuses a reader set other than the policy's, a file outside the policy, a missing file, plaintext, a value left in plaintext by an _unencrypted key or an encrypted_regex in YAML or JSON, a plaintext false or null in YAML or JSON, a second YAML or JSON document, a plaintext comment on its own line or after a value, an unsupported format, an unknown host, a shared identity, another schema and an existing output"
+ok "bundle refuses a reader set other than the policy's, a file outside the policy, a missing file, plaintext, a value left in plaintext by an _unencrypted key or an encrypted_regex in YAML or JSON, a plaintext false or null in YAML or JSON, a second YAML or JSON document, a plaintext comment on its own line or after a value, plaintext inside or after something shaped like an ENC token in a comment, a value or the MAC, an unsupported format, an unknown host, a shared identity, another schema and an existing output"
 
 # The program brings every tool it runs: with an empty PATH it still bundles,
 # still refuses plaintext and still stages. Only the built wrapper sets its own
@@ -301,7 +326,8 @@ ok "bundle refuses a reader set other than the policy's, a file outside the poli
 if [[ ${RESOLVER_OWN_PATH:-} == 1 ]]; then
   run 0 env -i PATH=/var/empty "$RESOLVER" bundle "$T/policy.json" "$STORE" "$T/r1-bare-path"
   diff -r "$R1" "$T/r1-bare-path" >/dev/null || die "a bundle with an empty PATH differs"
-  for refused in store-suffix store-false store-two-docs store-two-sops-docs store-comment store-inline-comment store-extra-reader; do
+  for refused in store-suffix store-false store-two-docs store-two-sops-docs store-comment store-inline-comment \
+    store-comment-tail store-comment-tail-end store-marker-comment store-inline-marker store-forged-value store-extra-reader; do
     run 40 env -i PATH=/var/empty "$RESOLVER" bundle "$T/policy.json" "$T/$refused" "$T/refused"
   done
   mkdir "$T/state-bare-path"

@@ -81,12 +81,15 @@ It refuses a file whose sops recipients are not exactly the administrators
 plus its readers, a file in STORE that the policy lacks, and the reverse. It
 accepts only sops YAML (`.yaml`, `.yml`) or JSON (`.json`) that is a single
 document, whose metadata names age recipients and no other kind of key, whose
-every value, `false` and `null` included, is an `ENC[AES256_GCM,...]` string
-and, in YAML, whose every comment is
-encrypted. That refuses a value an `_unencrypted` key or an `encrypted_regex`
-left in plaintext. Keys stay readable, as in every sops file. Without a key it
-cannot check the sops MAC, so it proves the form of a file, not that its
-ciphertext decrypts. The output depends only on the policy's content and the
+every value, `false` and `null` included, and MAC are each one whole sops
+token, and whose every YAML comment is a whole encrypted comment token or a
+bare `#`. A whole token is `ENC[AES256_GCM,data:...,iv:...,tag:...,type:...]`
+with base64 data, a 32-byte IV and a 16-byte tag, and nothing before or after
+it. That refuses a value an `_unencrypted` key or an `encrypted_regex` left
+in plaintext, and plaintext inside or after something shaped like a token.
+Keys stay readable, as in every sops file. Without a key it cannot check the
+sops MAC or decrypt, so it proves the form of a file, not that the data in
+each token is ciphertext. The output depends only on the policy's content and the
 files' bytes. Key order, umask, time zone and file times do not change it.
 
 `secrets-snapshot stage LOCK HOST INBOX STATE` runs on the host. INBOX is
@@ -173,8 +176,9 @@ store under the build directory. It shows that:
   same bundles.
 - `bundle` refuses each policy and store fault listed above, including a
   value left in plaintext in YAML or JSON, a plaintext `false` or `null`, a
-  second document, a plaintext comment on its own line or after a value, and
-  an unsupported format. Host names that match its own working entries, such
+  second document, a plaintext comment on its own line or after a value,
+  plaintext inside or after a token-shaped comment, value or MAC, and an
+  unsupported format. It accepts the bare `#` that sops leaves as it is. Host names that match its own working entries, such
   as `capture`, `work` and `out`, bundle normally.
 - `stage` stages, reuses offline and refuses each lock, delivery, bundle and
   STATE fault in the exit table. A refused lock leaves STATE unchanged; the
@@ -244,7 +248,8 @@ review.
 - Durability rests on fsync and rename. The test stops the program with
   SIGKILL, which keeps the page cache, so it does not prove a real power cut.
 - `bundle` checks the form of each file, not its MAC or that it decrypts,
-  because the private side need not hold a host key. Keys in a sops file stay
+  because the private side need not hold a host key. Base64 inside a
+  well-formed token could still encode readable text. Keys in a sops file stay
   readable.
 - The lock is per STATE. Two runs with different STATE directories for one
   host are not serialized.

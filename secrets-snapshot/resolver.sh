@@ -54,13 +54,24 @@ sha256() {
   printf '%s\n' "${sum%% *}"
 }
 
+# The whole form of a sops ENC token of the given types: base64 data, a 32-byte
+# IV and a 16-byte tag, with nothing before or after it.
+enc_token() {
+  printf 'ENC\\[AES256_GCM,data:[A-Za-z0-9+/]*={0,2},iv:[A-Za-z0-9+/]{43}=,tag:[A-Za-z0-9+/]{22}==,type:(%s)\\]' "$1"
+}
+value_re="^$(enc_token 'str|int|float|bool|bytes')\$"
+comment_re="^$(enc_token comment)\$"
+# sops leaves a bare # as it is, since it holds no text.
+comment_line_re="^[[:space:]]*#($(enc_token comment))?[[:space:]]*\$"
+
 # ciphertext_recipients FILE: prints the age recipients of a sops YAML or JSON
 # file, one per line, sorted. Fails unless the file is one document, every
-# value outside the sops metadata, false and null included, is an
-# ENC[AES256_GCM,...] string, every YAML comment is encrypted, and the metadata
-# names age recipients and no other kind of key. Keys stay readable, as in
-# every sops file. Without a key it cannot check the MAC, so it proves the form
-# of the file, not that its ciphertext decrypts.
+# value outside the sops metadata, false and null included, and the MAC are
+# whole ENC tokens, every YAML comment is a whole encrypted comment token or a
+# bare #, and the metadata names age recipients and no other kind of key. Keys
+# stay readable, as in every sops file. Without a key it cannot check the MAC
+# or decrypt, so it proves the form of the file, not that the data inside each
+# token is ciphertext.
 ciphertext_recipients() {
   local file=$1 format json
   case $file in
@@ -70,14 +81,14 @@ ciphertext_recipients() {
   esac
   json=$(yq -p "$format" -o json '.' "$file" 2>/dev/null) || return 1
   # Slurped, so a second document cannot hide behind the result of the first.
-  jq -se 'length == 1 and (.[0] |
+  jq -se --arg value "$value_re" 'length == 1 and (.[0] |
     (.sops | type == "object")
-    and (.sops.mac | type == "string" and startswith("ENC[AES256_GCM,"))
+    and (.sops.mac | type == "string" and test($value))
     and ([.sops.pgp, .sops.kms, .sops.gcp_kms, .sops.azure_kv, .sops.hc_vault, .sops.key_groups]
       | all(. == null or . == []))
     and (.sops.age | type == "array" and length > 0 and all(.recipient | type == "string"))
     and (del(.sops) | [.. | select(type != "object" and type != "array")]
-      | all(type == "string" and test("^ENC\\[AES256_GCM,data:[^\\]]*\\]$"))))
+      | all(type == "string" and test($value))))
   ' <<<"$json" >/dev/null || return 1
   if [[ $format == yaml ]]; then
     # Comment lines by text, since yq does not reach a comment at the end of
@@ -86,12 +97,13 @@ ciphertext_recipients() {
     local line
     while IFS= read -r line || [[ -n $line ]]; do
       [[ $line =~ ^[[:space:]]*# ]] || continue
-      [[ $line =~ ^[[:space:]]*#ENC\[AES256_GCM, ]] || return 1
+      [[ $line =~ $comment_line_re ]] || return 1
     done <"$file"
     local comments
     comments=$(yq -p yaml -o json '[.. | (head_comment, line_comment, foot_comment) | select(. != "")]' "$file" 2>/dev/null) ||
       return 1
-    jq -e '[.[] | split("\n")[] | sub("^[#\\s]*"; "") | select(. != "")] | all(startswith("ENC[AES256_GCM,"))' \
+    jq -e --arg comment "$comment_re" \
+      '[.[] | split("\n")[] | sub("^\\s*#?\\s*"; "") | sub("\\s*$"; "") | select(. != "")] | all(test($comment))' \
       <<<"$comments" >/dev/null || return 1
   fi
   jq -sr '.[0].sops.age[].recipient' <<<"$json" | sort -u
