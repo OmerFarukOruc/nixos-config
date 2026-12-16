@@ -3,10 +3,10 @@
   fetchurl,
 }:
 let
-  version = "11.0-20261203-slr";
+  version = "11.0-20261204-slr";
   src = fetchurl {
     url = "https://github.com/CachyOS/proton-cachyos/releases/download/cachyos-${version}/proton-cachyos-${version}-x86_64_v3.tar.xz";
-    hash = "sha512-71/z+3hRHG8ZAP6evYF4BWhDEgF4hVvPVswAeVlQIhI3rdOZ6hslVu6bKaJ9GV/FR45A7b6WBWD1qfrKQKGugw==";
+    hash = "sha512-lseXdSz7i/Uej3NejSCoFJw0ZFT8je0sy6e3eX6ALyDNmV5nxB9fTAIEHX3HpNwTq4gFgx2ynhyrEteIJp1ztw==";
   };
 in
 callPackage ./proton-tarball {
