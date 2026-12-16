@@ -571,8 +571,8 @@ fi
 
 check_candidate "$new" "$action" "$host"
 if [[ $action != boot ]] && ! core=$(check_core "$new"); then
-  printf '%s\n' "$core" "A Core session on $host would refuse the new Core build. Nothing on the target changed. Let its work finish and deploy again." >&2
-  exit 86
+  printf '%s\n' "$core" "The Core check on $host refused activation. Nothing on the target changed. Resolve the cause above before retrying." >&2
+  exit 87
 fi
 printf 'record=%s\n' "$release_dir.source"
 printf '%s\n' "$new"

@@ -119,7 +119,7 @@ print("phase: a busy Core refuses a test deploy and defers the hourly install")
 stage_hourly("good2")
 machine.succeed("touch /run/deploy-test-core-busy")
 status, out = deploy("test")
-assert status == 86 and "Core fixture still busy" in out, f"unexpected Core refusal: {status}"
+assert status == 87 and "Core fixture still busy" in out, f"unexpected Core refusal: {status}"
 assert_on_good("Core refusal")
 machine.fail(f"test -e {upgrade}/transaction")
 machine.succeed("systemctl start hourly-test.service")

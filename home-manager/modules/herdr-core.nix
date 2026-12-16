@@ -21,7 +21,10 @@ let
 
         path = sys.argv[1]
         text = read(path)
-        doc = tomlkit.parse(text)
+        try:
+            doc = tomlkit.parse(text)
+        except tomlkit.exceptions.TOMLKitError:
+            sys.exit("Invalid Herdr Core settings. Check config.toml.")
         if "socket" in doc:
             sys.exit("Custom Core socket configured, resolve before migration")
         if len(sys.argv) == 2 and not os.path.exists(path):

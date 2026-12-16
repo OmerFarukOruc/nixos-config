@@ -2015,7 +2015,7 @@ deploy_core_refusal() {
   core_check 'echo "hc-serve-0123abcd: drain before changing Core builds" >&2; exit 1'
   out=$(printf 'check_candidate() { :; }\n%s\n%s\n%s\n' "$(declare -f id check_core)" "real_id=$real_id" "$remote" |
     HOME=$WORK/home PATH=$WORK/bin4:$PATH bash -s host .local/state/nixos-config-deploy/releases/r switch 2>&1) || status=$?
-  test "$status" = 86
+  test "$status" = 87
   [[ $out == *"$user: hc-serve-0123abcd: drain before changing Core builds"* ]]
   out=$(printf 'check_candidate() { :; }\n%s\n%s\n%s\n' "$(declare -f id check_core)" "real_id=$real_id" "$remote" |
     HOME=$WORK/home PATH=$WORK/bin4:$PATH bash -s host .local/state/nixos-config-deploy/releases/r boot 2>/dev/null)
@@ -2023,7 +2023,7 @@ deploy_core_refusal() {
   rm -r sys/b/etc
 }
 fresh
-run_case "a deploy that would activate stops with 86 while the new system's Core check refuses" deploy_core_refusal
+run_case "a deploy that would activate stops with 87 while the new system's Core check refuses" deploy_core_refusal
 # check_core as the hourly install runs it, as root through runuser, and as
 # deploy.sh runs it, as the user itself: the check runs as its user, with that
 # user's runtime directory and home. A user that the account lookup does not

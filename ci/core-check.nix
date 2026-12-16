@@ -39,6 +39,7 @@ in
     check socket 'socket = "/elsewhere.sock"' 1
     grep -qF 'Custom Core socket configured' socket.out
     check invalid 'socket = ' 1
+    grep -qxF 'Invalid Herdr Core settings. Check config.toml.' invalid.out
     run=(--dir "/run/user/$(id -u)/hc-serve-0123abcd")
     check session "" 1
     grep -qxF 'cannot inspect Core without the user manager' session.out
