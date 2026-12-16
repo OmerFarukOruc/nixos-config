@@ -54,24 +54,28 @@ sha256() {
   printf '%s\n' "${sum%% *}"
 }
 
-# The whole form of a sops ENC token of the given types: base64 data, a 32-byte
-# IV and a 16-byte tag, with nothing before or after it.
+# The syntax of a sops ENC token of the given types: canonical base64 data, a
+# 32-byte IV and a 16-byte tag. Canonical means whole groups of four, and the
+# character before = or == leaves its unused bits zero.
 enc_token() {
-  printf 'ENC\\[AES256_GCM,data:[A-Za-z0-9+/]*={0,2},iv:[A-Za-z0-9+/]{43}=,tag:[A-Za-z0-9+/]{22}==,type:(%s)\\]' "$1"
+  local c='[A-Za-z0-9+/]' c2='[AEIMQUYcgkosw048]' c4='[AQgw]'
+  printf 'ENC\\[AES256_GCM,data:(%s{4})*(%s%s==|%s{2}%s=)?,iv:%s{42}%s=,tag:%s{21}%s==,type:(%s)\\]' \
+    "$c" "$c" "$c4" "$c" "$c2" "$c" "$c2" "$c" "$c4" "$1"
 }
-value_re="^$(enc_token 'str|int|float|bool|bytes')\$"
-comment_re="^$(enc_token comment)\$"
+# For jq: \A and \z anchor the whole string, where $ would also match before a
+# final newline.
+value_re="\\A$(enc_token 'str|int|float|bool|bytes')\\z"
+comment_re="\\A$(enc_token comment)\\z"
 # sops leaves a bare # as it is, since it holds no text.
 comment_line_re="^[[:space:]]*#($(enc_token comment))?[[:space:]]*\$"
 
 # ciphertext_recipients FILE: prints the age recipients of a sops YAML or JSON
 # file, one per line, sorted. Fails unless the file is one document, every
-# value outside the sops metadata, false and null included, and the MAC are
-# whole ENC tokens, every YAML comment is a whole encrypted comment token or a
-# bare #, and the metadata names age recipients and no other kind of key. Keys
-# stay readable, as in every sops file. Without a key it cannot check the MAC
-# or decrypt, so it proves the form of the file, not that the data inside each
-# token is ciphertext.
+# value outside the sops metadata, false and null included, and the mac field
+# each have exactly the ENC token syntax, every YAML comment is exactly a
+# comment token or a bare #, and the metadata names age recipients and no other
+# kind of key. Keys stay readable, as in every sops file. The checks are syntax
+# only: without a key nothing here verifies the MAC or decrypts a token.
 ciphertext_recipients() {
   local file=$1 format json
   case $file in
@@ -265,7 +269,8 @@ safe_listing() {
 cmd_stage() {
   (($# == 4)) || usage
   local lock=$1 host=$2 inbox=$3 state=$4 kind digest final bundle lockfd bundlefd tmp
-  [[ $state == /* && $state != / && -d $state && ! -L $state ]] ||
+  # -ef compares device and inode, so // and /. count as / too.
+  [[ $state == /* && -d $state && ! -L $state && ! $state -ef / ]] ||
     fail 46 "STATE must be an existing directory given by an absolute path other than /"
   [[ $host =~ $host_re ]] || fail 2 "the host name $host is not allowed"
   mkdir -p "$state/snapshots" "$state/quarantine" || fail 46 "cannot create the directories in $state"

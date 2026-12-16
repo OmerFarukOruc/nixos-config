@@ -269,6 +269,34 @@ cp -r "$STORE" "$T/store-forged-value"
 sed -i 's/^token: ENC\[.*\]$/token: ENC[AES256_GCM,data:abc, visible plaintext]/' "$T/store-forged-value/host-b.yaml"
 grep -q '^token: ENC\[AES256_GCM,data:abc, visible plaintext\]$' "$T/store-forged-value/host-b.yaml" || die "the value was not forged"
 refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-forged-value"
+# Tokens with data not in groups of four, a short IV, and an IV or tag whose
+# last character before the padding is not canonical.
+n=0
+for change in 's/,data:/,data:A/' 's/,iv:[A-Za-z0-9+/]/,iv:/' \
+  's/[A-Za-z0-9+/]=,tag:/B=,tag:/' 's/[A-Za-z0-9+/]==,type:/B==,type:/'; do
+  n=$((n + 1))
+  cp -r "$STORE" "$T/store-token-$n"
+  sed -i "$change" "$T/store-token-$n/host-b.yaml"
+  ! cmp -s "$STORE/host-b.yaml" "$T/store-token-$n/host-b.yaml" || die "$change changed nothing"
+  refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-token-$n"
+done
+# Data whose last character before = or == is not canonical, or not in whole
+# groups of four.
+n=0
+for data in QUJ= QR== QUI; do
+  n=$((n + 1))
+  cp -r "$STORE" "$T/store-data-$n"
+  jq --arg d "data:$data," '.port |= sub("data:[^,]*,"; $d)' "$STORE/server.json" >"$T/store-data-$n/server.json"
+  grep -qF "data:$data," "$T/store-data-$n/server.json" || die "the data was not replaced with $data"
+  refuse_bundle "server.json is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-data-$n"
+done
+# A whole token followed by a newline.
+cp -r "$STORE" "$T/store-json-newline"
+jq '.token += "\n"' "$STORE/server.json" >"$T/store-json-newline/server.json"
+refuse_bundle "server.json is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-json-newline"
+cp -r "$STORE" "$T/store-mac-newline"
+jq '.sops.mac += "\n"' "$STORE/server.json" >"$T/store-mac-newline/server.json"
+refuse_bundle "server.json is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-mac-newline"
 cp -r "$STORE" "$T/store-forged-mac"
 jq '.sops.mac = "ENC[AES256_GCM,data:abc, visible plaintext]"' "$STORE/server.json" >"$T/store-forged-mac/server.json"
 refuse_bundle "server.json is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-forged-mac"
@@ -318,7 +346,7 @@ mkdir "$T/refused"
 run 40 "$RESOLVER" bundle "$T/policy.json" "$STORE" "$T/refused"
 [[ -z $(ls -A "$T/refused") ]] || die "bundle wrote into an existing directory"
 rmdir "$T/refused"
-ok "bundle refuses a reader set other than the policy's, a file outside the policy, a missing file, plaintext, a value left in plaintext by an _unencrypted key or an encrypted_regex in YAML or JSON, a plaintext false or null in YAML or JSON, a second YAML or JSON document, a plaintext comment on its own line or after a value, plaintext inside or after something shaped like an ENC token in a comment, a value or the MAC, an unsupported format, an unknown host, a shared identity, another schema and an existing output"
+ok "bundle refuses a reader set other than the policy's, a file outside the policy, a missing file, plaintext, a value left in plaintext by an _unencrypted key or an encrypted_regex in YAML or JSON, a plaintext false or null in YAML or JSON, a second YAML or JSON document, a plaintext comment on its own line or after a value, plaintext inside or after something shaped like an ENC token in a comment, a value or the mac field, a token of the wrong length, grouping or padding or with a final newline, an unsupported format, an unknown host, a shared identity, another schema and an existing output"
 
 # The program brings every tool it runs: with an empty PATH it still bundles,
 # still refuses plaintext and still stages. Only the built wrapper sets its own
@@ -327,7 +355,8 @@ if [[ ${RESOLVER_OWN_PATH:-} == 1 ]]; then
   run 0 env -i PATH=/var/empty "$RESOLVER" bundle "$T/policy.json" "$STORE" "$T/r1-bare-path"
   diff -r "$R1" "$T/r1-bare-path" >/dev/null || die "a bundle with an empty PATH differs"
   for refused in store-suffix store-false store-two-docs store-two-sops-docs store-comment store-inline-comment \
-    store-comment-tail store-comment-tail-end store-marker-comment store-inline-marker store-forged-value store-extra-reader; do
+    store-comment-tail store-comment-tail-end store-marker-comment store-inline-marker store-forged-value \
+    store-token-1 store-json-newline store-extra-reader; do
     run 40 env -i PATH=/var/empty "$RESOLVER" bundle "$T/policy.json" "$T/$refused" "$T/refused"
   done
   mkdir "$T/state-bare-path"
@@ -565,14 +594,20 @@ ok "a run that cannot take STATE/lock exits 45 and stages nothing; four parallel
 
 echo "== stage: STATE"
 run 46 "$RESOLVER" stage "$lock1" host-a "$inbox" relative/state
-run 46 "$RESOLVER" stage "$lock1" host-a "$inbox" /
+# Each names the root of the disposable test root (the build sandbox, or
+# sandbox-run's private root), and must be refused before any write.
+ln -s / "$T/root-link"
+for root in / // /. /.. "$T/root-link/"; do
+  run 46 "$RESOLVER" stage "$lock1" host-a "$inbox" "$root"
+  err_has "other than /"
+done
 run 46 "$RESOLVER" stage "$lock1" host-a "$inbox" "$T/no-state"
 ln -s "$S" "$T/state-link"
 run 46 "$RESOLVER" stage "$lock1" host-a "$inbox" "$T/state-link"
 mkdir "$T/state-ro"
 chmod 555 "$T/state-ro"
 run 46 "$RESOLVER" stage "$lock1" host-a "$inbox" "$T/state-ro"
-ok "stage refuses a relative, missing, symlinked, unwritable or root STATE"
+ok "stage refuses a relative, missing, symlinked, unwritable or root STATE, the root also as //, /., /.. or a symlink to /"
 S9=$T/state9
 mkdir -p "$S9/snapshots"
 chmod 555 "$S9/snapshots"

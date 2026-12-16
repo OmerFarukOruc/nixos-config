@@ -81,16 +81,16 @@ It refuses a file whose sops recipients are not exactly the administrators
 plus its readers, a file in STORE that the policy lacks, and the reverse. It
 accepts only sops YAML (`.yaml`, `.yml`) or JSON (`.json`) that is a single
 document, whose metadata names age recipients and no other kind of key, whose
-every value, `false` and `null` included, and MAC are each one whole sops
-token, and whose every YAML comment is a whole encrypted comment token or a
-bare `#`. A whole token is `ENC[AES256_GCM,data:...,iv:...,tag:...,type:...]`
-with base64 data, a 32-byte IV and a 16-byte tag, and nothing before or after
-it. That refuses a value an `_unencrypted` key or an `encrypted_regex` left
-in plaintext, and plaintext inside or after something shaped like a token.
-Keys stay readable, as in every sops file. Without a key it cannot check the
-sops MAC or decrypt, so it proves the form of a file, not that the data in
-each token is ciphertext. The output depends only on the policy's content and the
-files' bytes. Key order, umask, time zone and file times do not change it.
+every value, `false` and `null` included, and `mac` field are each exactly
+one sops token, and whose every YAML comment is exactly one comment token or a
+bare `#`. A token is `ENC[AES256_GCM,data:...,iv:...,tag:...,type:...]` with
+canonical base64 data, a canonical base64 32-byte IV and 16-byte tag, and
+nothing before or after it, not even a newline. That refuses a value an
+`_unencrypted` key or an `encrypted_regex` left in plaintext, and plaintext
+inside or after something shaped like a token. Keys stay readable, as in every
+sops file. These checks are syntax only: without a key it neither verifies the
+MAC nor decrypts, so it does not show that the data in a token is ciphertext.
+The output depends only on the policy's content and the files' bytes. Key order, umask, time zone and file times do not change it.
 
 `secrets-snapshot stage LOCK HOST INBOX STATE` runs on the host. INBOX is
 where the trusted delivery path leaves bundles. STATE is an existing private
@@ -129,7 +129,7 @@ changing anything, against the program's own schema.
 | 43 | INBOX or the bundle cannot be read, such as when the delivery's credentials are missing. | Every verified snapshot. |
 | 44 | The bundle is truncated, holds other entries, or does not match the digest, host, kind or schema. | Every verified snapshot. Nothing is staged. |
 | 45 | Another run held `STATE/lock` for `SECRETS_SNAPSHOT_LOCK_SECONDS` (default 300). | STATE. |
-| 46 | STATE is relative, `/`, a symlink or missing, or its `snapshots`, `quarantine` or `lock` cannot be created. | STATE. |
+| 46 | STATE is relative, `/` under any name (`//`, `/.`, a symlink to `/` with a trailing slash), a symlink or missing, or its `snapshots`, `quarantine` or `lock` cannot be created. | STATE. |
 | 47 | A write in STATE failed, such as on a full disk, including the copy of a readable bundle into STATE. | Every verified snapshot. The next run clears a partial copy and completes a snapshot it could not make read-only. |
 
 Before it reads INBOX, a run that finds a staged copy that no longer matches
@@ -177,9 +177,11 @@ store under the build directory. It shows that:
 - `bundle` refuses each policy and store fault listed above, including a
   value left in plaintext in YAML or JSON, a plaintext `false` or `null`, a
   second document, a plaintext comment on its own line or after a value,
-  plaintext inside or after a token-shaped comment, value or MAC, and an
-  unsupported format. It accepts the bare `#` that sops leaves as it is. Host names that match its own working entries, such
-  as `capture`, `work` and `out`, bundle normally.
+  plaintext inside or after a token-shaped comment, value or `mac` field, a
+  token of the wrong length, grouping or padding or with a final newline, and
+  an unsupported format. It accepts the bare `#` that sops leaves as it is.
+  Host names that match its own working entries, such as `capture`, `work`
+  and `out`, bundle normally.
 - `stage` stages, reuses offline and refuses each lock, delivery, bundle and
   STATE fault in the exit table. A refused lock leaves STATE unchanged; the
   other refusals leave every verified snapshot unchanged. A schema in the
@@ -247,7 +249,7 @@ review.
 
 - Durability rests on fsync and rename. The test stops the program with
   SIGKILL, which keeps the page cache, so it does not prove a real power cut.
-- `bundle` checks the form of each file, not its MAC or that it decrypts,
+- `bundle` checks the syntax of each file, not its MAC or that it decrypts,
   because the private side need not hold a host key. Base64 inside a
   well-formed token could still encode readable text. Keys in a sops file stay
   readable.
