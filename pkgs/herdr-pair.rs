@@ -51,7 +51,6 @@ struct Agent {
     pid: i32,
     start: u64,
     program: Option<u64>,
-    command: Vec<u8>,
     executable: Option<(u64, u64)>,
 }
 
@@ -100,7 +99,6 @@ fn agent(st: &State, id: u32) -> Option<Agent> {
     // directly from stat even when Core has no cached cwd-based record.
     let exe = std::fs::metadata(format!("/proc/{pid}/exe")).ok();
     (fg == pid).then_some(Agent {
-        command: std::fs::read(format!("/proc/{pid}/comm")).ok()?,
         executable: exe.map(|e| (e.dev(), e.ino())),
         pid,
         start,
@@ -125,8 +123,8 @@ fn owns(mut pid: i32, agent: &Agent) -> bool {
     false
 }
 
-// A remote close ends delivery. Only the local owner can discard
-// reports already accepted into its inbox before the local deadline.
+// A remote close stops delivery. Accepted reports remain until local
+// revoke, expiry, agent exit or replacement.
 fn readable(st: &State, id: u32) -> bool {
     st.pairs
         .get(&id)
@@ -405,6 +403,11 @@ pub(crate) async fn local(core: &Core, pid: Option<i32>, params: Value) -> Resul
         Body::Open => {
             let mut st = core.lock();
             if !current(&st, id) {
+                if st.pairs.get(&id).is_some_and(|g| {
+                    g.channel == packet.sender && g.remote.is_none() && g.reports.is_empty()
+                }) {
+                    st.pairs.remove(&id);
+                }
                 return Err(denied());
             }
             let g = st

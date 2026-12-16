@@ -46,21 +46,32 @@
  mod put;
  mod run;
  mod viewers;
-@@ -60,3 +61,4 @@
+@@ -60,6 +61,7 @@
+     /// What the core there said it can do (its `hello`).
      features: Vec<String>,
      closed: AtomicBool,
 +    disconnected: tokio::sync::watch::Sender<()>,
      /// Puts in pieces take turns on it.
-@@ -74,3 +76,4 @@
+     bulk: put::Lane,
+     /// Given up though it still hears from there (`remote/put.rs`): dialed again.
+@@ -73,6 +75,7 @@
+             features: features.filter_map(|f| f.as_str().map(String::from)).collect(),
              frames,
              closed: AtomicBool::new(false),
 +            disconnected: tokio::sync::watch::channel(()).0,
              pending: Mutex::default(),
-@@ -86,3 +89,4 @@
+             streams: Mutex::default(),
+             next: AtomicU64::new(2),
+@@ -84,7 +87,8 @@
+
+     fn close(&self) {
          let mut pending = lock(&self.pending);
-         self.closed.store(true, Ordering::Relaxed);
+-        self.closed.store(true, Ordering::Relaxed);
++        self.closed.store(true, Ordering::Release);
 +        self.disconnected.send_replace(());
          pending.clear();
+     }
+
 @@ -633,6 +637,13 @@
  async fn from_machine(core: Arc<Core>, m: Machine, line: Arc<Line>, message: Value) {
      let method = message["method"].as_str().unwrap_or_default();

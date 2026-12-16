@@ -28,16 +28,27 @@ def wait(predicate):
 def agent(folder):
     # A status-reporting PTY leader. Commands use a separate test control path.
     # Codex also hides /proc/<pid>/exe from other processes.
-    assert ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) == 0
+    replacement = (folder / "replacement").exists()
+    first = len(list(folder.glob("*.cmd"))) if replacement else 0
+    if not replacement:
+        assert ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) == 0
+    else:
+        (folder / "replaced").touch()
     print("\033]7501;state=blocked\033\\", flush=True)
-    for i in range(100):
+    for i in range(first, 160):
         request = folder / f"{i}.cmd"
         while not request.exists():
             time.sleep(0.03)
         args = json.loads(request.read_text())
         if args == ["quit"]:
             return
-        if args == ["draft"]:
+        if args == ["replace"]:
+            (folder / "replacement").touch()
+            os.execv(sys.executable, [sys.executable, *sys.argv])
+        if args == ["rename"]:
+            assert ctypes.CDLL(None).prctl(15, b"task-updated", 0, 0, 0) == 0
+            result = [0, "{}"]
+        elif args == ["draft"]:
             result = [0, input()]
         else:
             with subprocess.Popen([HC, "pair", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as p:
@@ -99,6 +110,9 @@ class Core:
             tmp = folder / "request"
             tmp.write_text(json.dumps(args))
             tmp.rename(folder / f"{index}.cmd")
+            if args == ("replace",):
+                wait((folder / "replaced").exists)
+                return
             if args == ("quit",):
                 return
             output = folder / f"{index}.out"
@@ -109,13 +123,24 @@ class Core:
                 return data
             result = json.loads(data)
             if fail:
-                assert result["error"]["kind"] in ("denied", "conflict", "full", "invalid"), result
+                assert result["error"]["kind"] in ("denied", "conflict", "full", "invalid", "closed"), result
             return result
         return run
 
     def stop(self):
         self.call("server.stop")
         self.server.wait(timeout=12)
+
+
+def block_until_waiting(pending):
+    # A wait at the current count must stay pending until the next event.
+    try:
+        pending.result(timeout=0.15)
+    except TimeoutError:
+        if pending.done():
+            raise
+        return
+    raise AssertionError("wait returned without an event")
 
 
 def check(a, b, right):
@@ -142,7 +167,7 @@ def check(a, b, right):
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(left, "wait", x, "0")
         wait((a.home / "t1/waiting").exists)
-        assert not pending.done()
+        block_until_waiting(pending)
         right("send", y, "proof", "finished")
         assert pending.result()["reports"][0]["id"] == "proof"
     right("send", y, "proof", "finished")
@@ -155,8 +180,16 @@ def check(a, b, right):
     left("send", x, "ack", "received")
     assert right("inbox")["reports"] == [{"from": back, "id": "ack", "text": "received"}]
     left("send", x, "final", "done")
-    assert left("revoke", x)["peer_confirmed"]
-    closed = right("inbox")
+    right("rename")
+    assert right("inbox")["reports"][-1]["text"] == "done"
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(right, "wait", y, "2")
+        wait((b.home / "t1/waiting").exists)
+        block_until_waiting(pending)
+        assert left("revoke", x)["peer_confirmed"]
+        closed = pending.result()
+    assert closed["closed"] and closed == right("inbox")
+    assert right("open", back, fail=True)["error"]["kind"] == "closed"
     assert not closed["paired"] and closed["reports"][-1]["text"] == "done"
     right("send", y, "later", "after revoke", fail=True)
     right("revoke", y)
@@ -178,6 +211,15 @@ def check(a, b, right):
     last = opened["channel"]
     right("send", last, "alive", "before exit")
     assert left("inbox")["reports"][0]["id"] == "alive"
+    left("replace")
+    left("inbox", fail=True)
+    right("send", last, "replacement", "after exec", fail=True)
+    right("revoke", last)
+    left("open", "peer/t1")
+    opened = right("open", back)
+    assert opened["paired"]
+    last = opened["channel"]
+    right("send", last, "ready", "before quit")
     left("quit")
     wait(lambda: a.call("terminal.get", terminal="t1")["state"] == "finished")
     right("send", last, "gone", "exited", fail=True)
@@ -191,6 +233,8 @@ def check(a, b, right):
     third("send", fresh["channel"], "bye", "before disconnect")
     third("send", fresh["channel"], "extra", "too many", fail=True)
     assert len(right("inbox")["reports"]) == 32
+    (b.home / "t1/waiting").unlink()
+    return right("inbox")["channel"]
 
 
 if __name__ == "__main__":
@@ -202,15 +246,16 @@ if __name__ == "__main__":
         try:
             right = b.start("t1")
             a = Core(b)
-            try:
-                check(a, b, right)
-            finally:
-                a.stop()
-            def closed_inbox():
-                result = right("inbox")
-                return result if result["closed"] else None
-
-            closed = wait(closed_inbox)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                try:
+                    channel = check(a, b, right)
+                    pending = pool.submit(right, "wait", channel, "32")
+                    wait((b.home / "t1/waiting").exists)
+                    block_until_waiting(pending)
+                finally:
+                    a.stop()
+                closed = pending.result()
+            assert closed["closed"] and len(closed["reports"]) == 32
             assert closed["reports"][-1]["id"] == "bye"
             right("send", closed["channel"], "no", "after disconnect", fail=True)
             print("PASS consent, attribution, isolation, wait, draft, retries, revoke, expiry, exit, disconnect")
