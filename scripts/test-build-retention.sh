@@ -38,6 +38,8 @@ cat >flake.nix <<'NIX'
 }
 NIX
 check=.#checks.x86_64-linux.deploy-script
+mkdir -p "$XDG_CACHE_HOME" "$tmp/links"
+ln -s "$tmp/links" "$XDG_CACHE_HOME/nixos-config"
 printf first >input
 first=$(scripts/build.sh "$check")
 other=$(scripts/build.sh .#checks.x86_64-linux.other)
@@ -69,7 +71,16 @@ test ! -e "$first"
 test "$(cat "$second")" = second
 
 root=$XDG_CACHE_HOME/nixos-config/deploy-script
-touch -h -d '8 days ago' "$root"
+test -L "$root"
+touch -h -d '167 hours ago' "$root"
+before=$(stat -c %Y "$root")
 scripts/build.sh .#checks.x86_64-linux.other >/dev/null
 collect
+test -e "$second"
+test "$(scripts/build.sh "$check")" = "$second"
+test "$(stat -c %Y "$root")" -gt "$before"
+touch -h -d '169 hours ago' "$root"
+scripts/build.sh .#checks.x86_64-linux.other >/dev/null
+collect
+test ! -L "$root"
 test ! -e "$second"

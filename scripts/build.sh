@@ -31,12 +31,12 @@ copy_run "${attrs[@]}" <<'REMOTE'
 set -e
 cd "$1"
 shift
-cache=${XDG_CACHE_HOME:-$HOME/.cache}/nixos-config
+cache=${XDG_CACHE_HOME:-${HOME:?}/.cache}/nixos-config
 root=$cache/deploy-script
 # Keep one successful pre-push VM result across nightly garbage collection.
 # Nix still resolves the candidate on every invocation.
 if [[ -d $cache ]]; then
-  find "$cache" -ignore_readdir_race -maxdepth 1 -name deploy-script -type l -mtime +6 -delete
+  find -H "$cache" -ignore_readdir_race -maxdepth 1 -name deploy-script -type l -mtime +6 -delete
 fi
 for attr in "$@"; do
   if [[ $attr == *#* ]]; then

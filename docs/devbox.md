@@ -1508,8 +1508,8 @@ tmpfiles out of it for that long.
 The flake check `devbox-boot-bios` boots the host's own configuration
 with NixOS's VM test driver (`ci/server-boot.nix`, disko's `makeDiskoTest`)
 under SeaBIOS, the firmware the netcup box boots with (it has no
-`/sys/firmware/efi`). Run the check locally on a host with working KVM
-acceleration for a faster boot test.
+`/sys/firmware/efi`). The builder needs the Nix system feature `kvm`. For a
+faster boot test, run locally on a host with working KVM acceleration.
 
 ```sh
 scripts/build.sh .#checks.x86_64-linux.devbox-boot-bios
