@@ -12,11 +12,19 @@ let
       cp ${./herdr-pair.rs} crates/herdr-core/src/remote/pair.rs
     '';
   });
+  withRestart = withPairs.overrideAttrs (old: {
+    patches = old.patches ++ [ ./herdr-core-restart.patch ];
+  });
 in
-withPairs.overrideAttrs (old: {
+withRestart.overrideAttrs (old: {
   patches = old.patches ++ [ ./herdr-core.patch ];
   passthru = (old.passthru or { }) // {
     pairTestCore = withPairs;
+    restartTestCore = withRestart;
+    # The managed-client check of herdr-core.patch without its systemd parts.
+    managedTestCore = withRestart.overrideAttrs (old: {
+      patches = old.patches ++ [ ./herdr-core-managed-test.patch ];
+    });
   };
   postPatch = old.postPatch + ''
     cat >> crates/herdr-core/src/SKILL.md <<'MANUAL'

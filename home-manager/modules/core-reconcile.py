@@ -18,11 +18,26 @@ class LeftAlone(Exception):
     pass
 
 
-def request(conn, reader, method):
-    message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": {}}
+class Refused(Exception):
+    def __init__(self, code, kind):
+        super().__init__(f"Core refused the request: {code} {kind}")
+        self.code = code
+        self.kind = kind
+
+
+def request(conn, reader, method, params=None):
+    message = {"jsonrpc": "2.0", "id": 1, "method": method,
+               "params": params or {}}
     conn.sendall(json.dumps(message).encode() + b"\n")
     reply = json.loads(reader.readline())
-    if reply.get("id") != 1 or "result" not in reply:
+    if reply.get("id") != 1:
+        raise Deferred("unexpected Core reply")
+    error = reply.get("error")
+    if isinstance(error, dict):
+        data = error.get("data")
+        raise Refused(error.get("code"),
+                      data.get("kind") if isinstance(data, dict) else None)
+    if "result" not in reply:
         raise Deferred("unexpected Core reply")
     return reply["result"]
 
@@ -103,6 +118,50 @@ def client_socket(proc, env):
     return runtime / "herdr-core" / (os.fsdecode(session) + ".sock")
 
 
+GUARDED = "server.restart_if_idle"
+# Only a Core from before the guarded method is ever asked for this one.
+UNGUARDED = "server.restart"
+
+
+def restart_core(conn, reader, name, hello, check, seen):
+    """Replaces a Core that the scan found idle, or refuses to change anything.
+
+    A Core that lists the guarded method is asked only through it, with
+    the terminals the scan saw and the pid of each program. It checks
+    active work and those terminals, and closes admission of new execs,
+    transfers and starts, in one step, so work that began after the scan
+    cannot be cut off, and a program recovered at the same address is not
+    taken for the one that was scanned. Busy or an unknown method defers
+    without any unconditional restart. A Core without the method cannot
+    do that. The scan above found no work in it, and that is the migration
+    of a Core from before the method: it gets the unconditional restart,
+    and the programs survive through their holders.
+    """
+    guarded = GUARDED in (hello.get("methods") or [])
+    if check:
+        return
+    method = GUARDED if guarded else UNGUARDED
+    pids = {address: pid for address, (pid, _) in seen.items()}
+    params = {"programs": pids} if guarded else None
+    try:
+        if not request(conn, reader, method, params)["stopped"]:
+            raise RuntimeError("restart declined")
+        if reader.read(1):
+            raise RuntimeError("unexpected restart response")
+    except Refused as exc:
+        if guarded and exc.kind == "busy":
+            raise RuntimeError(
+                f"{name}: drain before changing Core builds"
+            ) from exc
+        if guarded and exc.code == -32601:
+            raise RuntimeError(
+                f"{name}: running Core cannot restart only when idle"
+            ) from exc
+        raise RuntimeError("Cannot verify restart") from exc
+    except (OSError, ValueError, KeyError, TypeError, Deferred) as exc:
+        raise RuntimeError("Cannot verify restart") from exc
+
+
 def same_file(path, target):
     try:
         found = path.stat()
@@ -147,17 +206,24 @@ def selector(folder):
     return name
 
 
-def reconcile(folder, binary, target, check):
-    name = selector(folder)
-    path = folder.parent / "herdr-core" / (name + ".sock")
-    if path.is_symlink() or not path.is_socket():
-        raise Deferred("missing standard endpoint")
+def peer(conn):
+    pid, uid, _ = struct.unpack(
+        "3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+    )
+    return pid, uid
+
+
+def restart_owner(path, folder, binary, target, name, check, allowed=None):
+    """Checks the Core on the socket and restarts it when it is eligible.
+
+    Returns None when it already is `binary`, else the programs it had.
+    With `allowed`, the Core is a stand-in that came up after a restart,
+    and it may hold only the programs that the restarted one had.
+    """
     with socket.socket(socket.AF_UNIX) as conn:
         conn.settimeout(30)
         conn.connect(str(path))
-        pid, uid, _ = struct.unpack(
-            "3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
-        )
+        pid, uid = peer(conn)
         proc = Path("/proc") / str(pid)
         running = (proc / "exe").resolve(strict=True)
         if uid != os.getuid() or running.name != "herdr-core":
@@ -166,7 +232,7 @@ def reconcile(folder, binary, target, check):
         if group != folder.name + ".service":
             raise Deferred("unit mismatch")
         if running == binary.resolve():
-            return
+            return None
         with conn.makefile("rb") as reader:
             try:
                 hello = request(conn, reader, "hello")
@@ -183,50 +249,94 @@ def reconcile(folder, binary, target, check):
                     running_execs(pid) or connection_work(path)
                 )
             except (OSError, ValueError, KeyError, TypeError, IndexError,
-                    AttributeError, Deferred) as exc:
+                    AttributeError, Deferred, Refused) as exc:
                 raise RuntimeError(
                     f"{folder.name}: cannot verify managed session"
                 ) from exc
-            if (running_version >= target and before) or active:
+            if allowed is not None and GUARDED not in (
+                    hello.get("methods") or []):
+                # A scan cannot tell that no program starts before a restart
+                # that it cannot make conditional.
+                raise Deferred(
+                    "replacement Core cannot restart only when idle"
+                )
+            if ((running_version >= target and before) or active or
+                    (allowed is not None and before != allowed)):
                 raise RuntimeError(
                     f"{folder.name}: drain before changing Core builds"
                 )
-            if check:
-                return
-            try:
-                if not request(conn, reader, "server.restart")["stopped"]:
-                    raise RuntimeError("restart declined")
-                if reader.read(1):
-                    raise RuntimeError("unexpected restart response")
-            except (OSError, ValueError, KeyError, TypeError, Deferred) as exc:
-                raise RuntimeError("Cannot verify restart") from exc
+            restart_core(conn, reader, folder.name, hello, check, before)
+            return before
+
+
+# A client of the previous generation can start its own Core in the moment
+# the socket is free. Each lost start restarts that Core, if it is eligible.
+ATTEMPTS = 5
+
+
+def displace(path, runtime, binary, target, name, allowed):
+    """Restarts the Core of another build that took the socket, if eligible.
+
+    Only a Core that can restart when idle qualifies: it is the one that
+    refuses, atomically, a program that starts after the scan.
+    """
+    try:
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.settimeout(30)
+            conn.connect(str(path))
+            pid = peer(conn)[0]
+        group = (Path("/proc") / str(pid) / "cgroup").read_text()
+        unit = group.strip().split("/")[-1]
+        if not re.fullmatch(r"hc-serve-[0-9a-f]{8}\.service", unit):
+            raise Deferred("unit mismatch")
+        folder = runtime / unit.removesuffix(".service")
+        if selector(folder) != name:
+            raise Deferred("another session")
+        return restart_owner(path, folder, binary, target, name, False,
+                             allowed) is not None
+    except (OSError, ValueError, KeyError, TypeError, IndexError,
+            Deferred, LeftAlone) as exc:
+        raise RuntimeError("Cannot verify replacement Core") from exc
+
+
+def reconcile(folder, binary, target, check):
+    name = selector(folder)
+    path = folder.parent / "herdr-core" / (name + ".sock")
+    if path.is_symlink() or not path.is_socket():
+        raise Deferred("missing standard endpoint")
+    before = restart_owner(path, folder, binary, target, name, check)
+    if before is None or check:
+        return
     env = {k: v for k, v in os.environ.items() if not k.startswith("HC_")}
     env["HC_SESSION"] = name
     env["XDG_RUNTIME_DIR"] = str(folder.parent)
     try:
-        subprocess.run(
-            [binary, "ls", "--json"], env=env, check=True, timeout=60,
-            capture_output=True
-        )
-        with socket.socket(socket.AF_UNIX) as updated:
-            updated.settimeout(30)
-            updated.connect(str(path))
-            new_pid, uid, _ = struct.unpack(
-                "3i", updated.getsockopt(
-                    socket.SOL_SOCKET, socket.SO_PEERCRED, 12
-                )
+        for attempt in range(1, ATTEMPTS + 1):
+            started = subprocess.run(
+                [binary, "ls", "--json"], env=env, check=False, timeout=60,
+                capture_output=True
             )
-            exe = Path(f"/proc/{new_pid}/exe").resolve(strict=True)
-            if uid != os.getuid() or exe != binary.resolve():
-                raise RuntimeError("Unexpected replacement Core executable")
-            with updated.makefile("rb") as stream:
-                reply = request(updated, stream, "hello")
-                if version(reply["version"]) != target:
-                    raise RuntimeError("Unexpected replacement Core version")
-                rows = request(updated, stream, "terminal.list")
-                after = programs(own_terminals(rows["terminals"]))
+            with socket.socket(socket.AF_UNIX) as updated:
+                updated.settimeout(30)
+                updated.connect(str(path))
+                new_pid, uid = peer(updated)
+                exe = Path(f"/proc/{new_pid}/exe").resolve(strict=True)
+                ours = uid == os.getuid() and exe == binary.resolve()
+                if started.returncode == 0 and ours:
+                    with updated.makefile("rb") as stream:
+                        reply = request(updated, stream, "hello")
+                        if version(reply["version"]) != target:
+                            raise RuntimeError(
+                                "Unexpected replacement Core version"
+                            )
+                        rows = request(updated, stream, "terminal.list")
+                        after = programs(own_terminals(rows["terminals"]))
+                    break
+            if attempt == ATTEMPTS or not displace(
+                    path, folder.parent, binary, target, name, before):
+                raise RuntimeError("Cannot verify replacement Core")
     except (OSError, ValueError, KeyError, TypeError, IndexError,
-            Deferred) as exc:
+            Deferred, subprocess.SubprocessError) as exc:
         raise RuntimeError("Cannot verify replacement Core") from exc
     if any(after.get(k) != v for k, v in before.items()):
         raise RuntimeError("Core program identity changed")

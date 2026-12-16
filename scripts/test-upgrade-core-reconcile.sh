@@ -13,6 +13,7 @@ work=$(mktemp -d /tmp/core-reconcile.XXXXXX)
 unit=core-reconcile-test-${work##*.}
 run=()
 ctl=()
+interlopers=()
 cleanup() {
   : >"$work/stop-fixtures"
   stop_cores
@@ -42,6 +43,9 @@ import json, os, socket, subprocess, sys, time
 path, version, rows, stop = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), sys.argv[4]
 deadline = time.time() + 60
 job = os.path.join(os.path.dirname(stop), "job")
+fakemode = os.path.join(os.path.dirname(stop), "fakemode")
+sent = os.path.join(os.path.dirname(stop), "sent")
+sent_params = sent + "-params"
 if os.path.exists(job):
     with open(job) as f:
         child = subprocess.Popen(json.load(f), stdin=subprocess.DEVNULL)
@@ -51,6 +55,7 @@ with socket.socket(socket.AF_UNIX) as server:
     server.bind(path)
     server.listen(4)
     server.settimeout(0.1)
+    released = False
     try:
         while not os.path.exists(stop) and time.time() < deadline:
             try:
@@ -62,31 +67,58 @@ with socket.socket(socket.AF_UNIX) as server:
                 for line in stream:
                     request = json.loads(line)
                     method = request["method"]
+                    mode = open(fakemode).read().strip() if os.path.exists(fakemode) else ""
+                    with open(sent, "a") as log:
+                        log.write(method + "\n")
+                    with open(sent_params, "a") as log:
+                        log.write(method + " " + json.dumps(request.get("params") or {}, sort_keys=True) + "\n")
+                    # A Core from before the guarded method restarts only with
+                    # server.restart; one that lists it must be asked only so.
+                    restarts = ("server.restart",) if mode == "old" else ("server.restart_if_idle",)
                     if method == "hello":
-                        reply = {"result": {"version": version}}
+                        reply = {"result": {"version": version, "methods": [] if mode == "old" else ["server.restart_if_idle"]}}
                     elif method == "terminal.list":
                         reply = {"result": {"terminals": rows}}
-                    elif method == "server.restart":
+                    elif mode == "busy" and method in restarts:
+                        reply = {"error": {"code": -32000, "message": "busy", "data": {"kind": "busy"}}}
+                    elif mode == "unsupported" and method in restarts:
+                        reply = {"error": {"code": -32601, "message": "unknown method", "data": {"kind": "unknown_method"}}}
+                    elif method in restarts:
                         os.unlink(path)
+                        released = True
                         reply = {"result": {"stopped": True}}
                     else:
                         reply = {"error": {"message": "unknown method"}}
                     reply.update(jsonrpc="2.0", id=request["id"])
                     stream.write(json.dumps(reply).encode() + b"\n")
                     stream.flush()
-                    if method == "server.restart":
+                    if method in restarts and "result" in reply:
                         sys.exit(0)
     finally:
-        if os.path.exists(path):
+        # Once the socket was released, a replacement may own it already.
+        if not released and os.path.exists(path):
             os.unlink(path)
 CORE
 
 # The packaged client starts the replacement Core with "ls --json". The copy of
 # Python runs this file as its script "ls" from the folder the driver runs in.
 cat >"$work/new/ls" <<'LS'
-import os, subprocess, sys, time
+import json, os, subprocess, sys, time
 
 path = os.path.join(os.environ["XDG_RUNTIME_DIR"], "herdr-core", os.environ["HC_SESSION"] + ".sock")
+# A client of the previous generation takes the socket first, once; the packaged
+# client then refuses a Core of another build, as the real one does with exit 5.
+if os.path.exists("race"):
+    with open("race") as f:
+        race = json.load(f)
+    os.unlink("race")
+    # The reconciler pointed XDG_RUNTIME_DIR at the test's directory; the manager is elsewhere.
+    subprocess.run(race["argv"], check=True, env={**os.environ, "XDG_RUNTIME_DIR": race["runtime"]})
+    deadline = time.time() + 10
+    while not os.path.exists(path) and time.time() < deadline:
+        time.sleep(0.05)
+    print("different Core build; reconcile the managed server before starting work", file=sys.stderr)
+    sys.exit(5)
 with open("version") as f:
     version = f.read().strip()
 with open("rows") as f:
@@ -127,7 +159,7 @@ DRIVER
 
 # start_old VERSION ROWS: serves ROWS as the old Core in its own unit.
 start_old() {
-  rm -f "$sock" "$work/stop"
+  rm -f "$sock" "$work/stop" "$work/sent"
   local args=(--quiet --collect --unit="$unit" -p RuntimeMaxSec=90
     -E "PYTHONHOME=$PYTHONHOME" -E "PYTHONPATH=$PYTHONPATH" -E "XDG_STATE_HOME=$work/state"
     "$work/old/herdr-core" "$work/core.py" "$sock" "$1" "$2" "$work/stop")
@@ -149,12 +181,30 @@ start_old() {
   exit 1
 }
 
+# start_race ROWS [old]: the next replacement start finds a Core of another build
+# serving ROWS on the socket, in a unit of its own, as a client of the previous
+# generation would leave it. It lists the guarded method, unless "old" says it
+# is from before the method. Its requests are logged under $work/interloper.
+start_race() {
+  local iunit
+  iunit=hc-serve-$(printf %08x $((RANDOM * 32768 + RANDOM)))
+  rm -rf -- "${work:?}/interloper"
+  mkdir -p "$work/run/$iunit" "$work/interloper"
+  : >"$work/run/$iunit/environment"
+  [[ ${2:-} == old ]] && echo old >"$work/interloper/fakemode"
+  jq -nc --arg runtime "${XDG_RUNTIME_DIR:-/run/user/$UID}" '{runtime: $runtime, argv: $ARGS.positional}' --args -- "${run[@]}" --quiet --collect --unit="$iunit" -p RuntimeMaxSec=90 \
+    -E "PYTHONHOME=$PYTHONHOME" -E "PYTHONPATH=$PYTHONPATH" -E "XDG_STATE_HOME=$work/state" \
+    "$work/old/herdr-core" "$work/core.py" "$sock" 0.1.22 "[$1]" "$work/interloper/stop" >"$work/new/race"
+  interlopers+=("$iunit")
+}
+
 # stop_cores: stops the fake Cores through the stop file and waits for them.
 # The test's own unit is stopped if it outlives that wait; a replacement Core
 # ends at its own deadline.
 stop_cores() {
   local pid stopped=false
   : >"$work/stop"
+  [[ -d $work/interloper ]] && : >"$work/interloper/stop"
   if ((${#ctl[@]})); then
     for _ in $(seq 200); do
       if [[ $("${ctl[@]}" show -p ActiveState --value "$unit.service" 2>/dev/null) != active ]]; then
@@ -179,7 +229,12 @@ stop_cores() {
       sleep 0.05
     done
   fi
-  rm -f "$work/new/pid" "$sock" "$work/job-pid"
+  for iunit in "${interlopers[@]}"; do
+    "${ctl[@]}" stop "$iunit.service" 2>/dev/null || true
+    rm -rf -- "${work:?}/run/$iunit"
+  done
+  interlopers=()
+  rm -f "$work/new/pid" "$work/new/race" "$sock" "$work/job-pid"
 }
 
 # ready PID: waits until PID runs the Core build's copy of Python.
@@ -203,6 +258,30 @@ run_case() {
     "$work/new/herdr-core" 0.1.23 "$2") || status=$?
   stop_cores
   verdict "$1" "$6" "$7"
+}
+
+# sent_check NAME METHOD yes|no [FILE]: whether the last fake Core (or the Core
+# that logged to FILE) was sent METHOD.
+sent_check() {
+  local found=no
+  grep -qFx "$2" "${4:-$work/sent}" 2>/dev/null && found=yes
+  if [[ $found == "$3" ]]; then
+    echo "ok - $1"
+  else
+    echo "not ok - $1: $2 sent was $found, expected $3"
+    failures=$((failures + 1))
+  fi
+}
+
+# params_check NAME METHOD PARAMS [FILE]: whether METHOD was sent with exactly
+# PARAMS (JSON, keys sorted) to the last fake Core (or the Core that logged to FILE).
+params_check() {
+  if grep -qFx "$2 $3" "${4:-$work/sent}-params" 2>/dev/null; then
+    echo "ok - $1"
+  else
+    echo "not ok - $1: $2 was not sent with $3"
+    failures=$((failures + 1))
+  fi
 }
 
 # verdict NAME EXPECTED-STATUS EXPECTED-OUTPUT: compares them with status and out.
@@ -261,6 +340,62 @@ run_case "a working terminal of another machine's Core does not stop an upgrade'
 run_case "an upgrade restarts the Core and keeps its own programs beside another machine's terminals" \
   restart 0.1.22 "$remote,$local_idle" "$local_idle,$(row devbox/t1b starting null null)" 0 \
   "$unit: Core updated, 1 programs preserved"
+sent_check "a Core that lists the guarded method is restarted only through it" server.restart_if_idle yes
+params_check "with the terminals the scan saw and the pid of each program" server.restart_if_idle \
+  "{\"programs\": {\"t1\": $program}}"
+sent_check "and never with the unconditional restart" server.restart no
+
+# One-time migration: a Core from before the guarded method, with no work the scan
+# sees, is restarted with the unconditional restart, in the check too (allowed).
+echo old >"$work/fakemode"
+run_case "a Core without the guarded method and no work passes the check" \
+  check 0.1.22 "$remote,$local_idle" "" 0 ""
+sent_check "the check restarts nothing" server.restart no
+run_case "a Core without the guarded method and no work is restarted once, unconditionally" \
+  restart 0.1.22 "$remote,$local_idle" "$local_idle,$(row devbox/t1b starting null null)" 0 \
+  "$unit: Core updated, 1 programs preserved"
+sent_check "the migration sends server.restart" server.restart yes
+sent_check "and never the guarded method it lacks" server.restart_if_idle no
+for mode in check restart; do
+  run_case "a Core without the guarded method and visible work is deferred in the $mode step" \
+    "$mode" 0.1.22 "$remote,$(row t1 live '{"state":"working"}' "$program")" "" 1 \
+    "error: $unit: drain before changing Core builds"
+  sent_check "and is never restarted in the $mode step" server.restart no
+done
+# A client of the previous generation can start its own Core before the replacement
+# does. The restart is repeated for a Core that lists the guarded method and holds
+# no more than the first Core did, and only through that method, with the first
+# Core's terminals. A Core without the method is left alone: nothing can make its
+# restart conditional.
+start_race "$remote,$local_idle"
+run_case "a replacement start that loses the socket to another build restarts that Core and then wins" \
+  restart 0.1.22 "$remote,$local_idle" "$local_idle,$(row devbox/t1b starting null null)" 0 \
+  "$unit: Core updated, 1 programs preserved"
+sent_check "the Core that took the socket was restarted through the guarded method" server.restart_if_idle yes "$work/interloper/sent"
+params_check "with the terminals of the first Core" server.restart_if_idle \
+  "{\"programs\": {\"t1\": $program}}" "$work/interloper/sent"
+sent_check "and never unconditionally" server.restart no "$work/interloper/sent"
+start_race "$remote,$local_idle,$(row t2 live '{"state":"idle"}' "$program")"
+run_case "a Core that took the socket and holds another program is not restarted" \
+  restart 0.1.22 "$remote,$local_idle" "" 1 \
+  "error: ${interlopers[-1]}: drain before changing Core builds"
+sent_check "and is never sent a restart" server.restart_if_idle no "$work/interloper/sent"
+start_race "$remote,$local_idle" old
+run_case "a Core without the guarded method that took the socket is not restarted" \
+  restart 0.1.22 "$remote,$local_idle" "" 1 \
+  "error: Cannot verify replacement Core (Deferred: replacement Core cannot restart only when idle)"
+sent_check "and is never sent the unconditional restart" server.restart no "$work/interloper/sent"
+echo busy >"$work/fakemode"
+run_case "a Core that lists the guarded method and answers busy is deferred" \
+  restart 0.1.22 "$remote,$local_idle" "$local_idle" 1 \
+  "error: $unit: drain before changing Core builds (Refused: Core refused the request: -32000 busy)"
+sent_check "busy is not retried with the unconditional restart" server.restart no
+echo unsupported >"$work/fakemode"
+run_case "a Core that lists the guarded method and answers -32601 is deferred" \
+  restart 0.1.22 "$remote,$local_idle" "$local_idle" 1 \
+  "error: $unit: running Core cannot restart only when idle (Refused: Core refused the request: -32601 unknown_method)"
+sent_check "-32601 is not retried with the unconditional restart" server.restart no
+rm "$work/fakemode"
 run_case "a working local agent still needs a drain" \
   check 0.1.22 "$remote,$(row t1 live '{"state":"working"}' "$program")" "" 1 \
   "error: $unit: drain before changing Core builds"

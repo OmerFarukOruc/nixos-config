@@ -1,0 +1,58 @@
+--- a/crates/herdr-core/src/client.rs
++++ b/crates/herdr-core/src/client.rs
+@@ -69,8 +69,22 @@
+     RpcError::new("unavailable", message, "check the core log in the state directory")
+ }
+
++fn managed(stream: Stream) -> std::io::Result<Stream> {
++    use std::os::fd::AsRawFd;
++    let mut peer = libc::ucred { pid: 0, uid: 0, gid: 0 };
++    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
++    if unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED,
++                                 std::ptr::from_mut(&mut peer).cast(), &mut len) } != 0 {
++        return Err(std::io::Error::last_os_error());
++    }
++    if std::fs::read_link(format!("/proc/{}/exe", peer.pid))? != std::env::current_exe()? {
++        return Err(std::io::Error::other("different Core build; reconcile the managed server before starting work"));
++    }
++    Ok(stream)
++}
++
+ pub fn connect_existing(paths: &Paths) -> Option<Stream> {
+-    platform::connect(&paths.socket).ok()
++    platform::connect(&paths.socket).and_then(managed).ok()
+ }
+
+ /// Connects to this session's core, starting it if nobody is listening.
+@@ -84,7 +98,7 @@
+
+ fn connect_starting(paths: &Paths, explicit: bool) -> Result<Stream, RpcError> {
+     match platform::connect(&paths.socket) {
+-        Ok(stream) => return Ok(stream),
++        Ok(stream) => return managed(stream).map_err(|e| unavailable(e.to_string())),
+         Err(e) => {
+             if let Some(error) = platform::connect_error(&e, false) {
+                 return Err(error);
+@@ -117,7 +131,7 @@
+     let mut starting = false;
+     loop {
+         if let Ok(stream) = platform::connect(&paths.socket) {
+-            return Ok(stream);
++            return managed(stream).map_err(|e| unavailable(e.to_string()));
+         }
+         if !starting {
+             starting = platform::try_lock(&start_lock);
+@@ -138,10 +152,11 @@
+     drop(lock);
+     spawn_with_environment(paths, &["serve"], "core.log", explicit)
+         .map_err(|e| unavailable(format!("cannot start core: {e}")))?;
+-    wait_for_socket(&paths.socket, "core").map_err(unavailable)
++    managed(wait_for_socket(&paths.socket, "core").map_err(unavailable)?)
++        .map_err(|e| unavailable(e.to_string()))
+ }
+
+ pub fn require_existing(paths: &Paths) -> Result<Stream, RpcError> {
+-    platform::connect(&paths.socket)
++    platform::connect(&paths.socket).and_then(managed)
+         .map_err(|e| platform::connect_error(&e, true).unwrap_or_else(|| unavailable(e.to_string())))
+ }

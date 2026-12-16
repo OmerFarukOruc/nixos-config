@@ -399,21 +399,80 @@ A client configuration can override the default socket. The scan can miss
 that client, direct RPC requests and incoming file transfers held only
 in server memory.
 
-Core 0.1.23 cannot refuse new work while Home Manager checks a session.
-A terminal query can wait on remote machines after reading local state.
-An exec or transfer that starts before the restart can be disconnected,
-even if it starts after the last scan. Terminal programs have a separate
-handover path. The reboot probe also checks job scopes for running execs.
-The check before writing settings also refuses a session it cannot inspect,
-such as one whose socket is missing, or any session while the user manager
-is unavailable, because the step after the switch might reach it. That step
-skips such a session.
-Custom endpoints are left alone. It asks an eligible server to
-restart, then reconnects with the packaged client and checks the version,
-executable and every live program's PID and start time. Review skips in the
-Home Manager journal. After work ends, repeat activation and verify the
-running executable. Leave the holders running. Avoid using `hc server restart`
-for discovery because it starts stopped sessions.
+Upstream Core 0.1.23 cannot refuse new work, so a scan cannot close the gap
+between its last look and the restart. The Core package adds
+`server.restart_if_idle` (`pkgs/herdr-core-restart.patch`), a separate method
+with the parameters and result of `server.restart` and one more, `programs`.
+Home Manager restarts a session whose Core lists the method only through it,
+and passes the terminals its scan saw, each address with the pid of its
+program. Core checks for work, compares the live terminals with `programs` and
+closes admission to new execs, transfers and terminal starts under the one lock
+that admission takes. Work is every exec, whole put and finish or abort of a
+chunked put, from admission until its reply is written to the client's
+connection (not only until the program ends), an exec or terminal start
+forwarded to another machine through this Core included until its result is
+back (once the machine is known: a request that names an unknown machine or
+this one counts only as a local start does), every local terminal start until
+the terminal exists or the start failed, and every incoming chunked transfer to a live terminal from its first accepted
+request until it finishes, aborts or loses its connection, including the time
+between pieces. When a connection closes, the replies still waiting for it are
+let go, so they hold nothing; a start or a finish of a transfer that was
+already admitted is not cancelled and runs to its end, and an exec or whole put
+ends with its caller as before. Terminal programs, which the holder hands over,
+and another machine's terminals are not work, but a live terminal that is not
+among `programs`, has another pid (a kept terminal that was lost and recovered
+at the same address) or has none yet (waiting for its recovery) is a refusal: a
+program that started after the scan stays where it is. Recovery of kept
+terminals does not run once a restart is decided. With work active or other terminals the call
+fails with kind `busy`, changes nothing and the work completes; Home Manager
+reports `drain before changing Core builds`. When the restart wins, an exec,
+transfer or terminal start that arrives afterward is refused with kind
+`unavailable` before it starts, and its client can retry against the
+replacement. An unconditional `server.restart` closes admission the same way
+but still ends work that already runs. A plain connection that does not read the
+reply to a restart or stop is waited for at most five seconds before the Core
+goes on, a framed one only for its usual 50 ms grace, so a client that never
+reads cannot keep the Core from going. A transfer that nobody continues keeps
+Core busy until its connection closes, it is aborted or its terminal ends.
+Core has no timeout for it, so the restart waits instead of cutting it.
+
+A Core that predates the method answers `-32601` and lists no
+`server.restart_if_idle` in `hello`. Such a Core cannot close the gap, so it
+gets a migration. Only when the scan below sees no work, Home Manager restarts
+it with the unconditional `server.restart`, which keeps terminal programs
+through their holders; the check before the switch allows that, and the
+activation step performs it. There is no marker per host: each running Core
+that lists no method and shows no work is migrated this way when Home Manager
+reconciles its session, and the replacement lists the method. A same-version
+Core with live programs is still refused under the drain rule below. If the
+scan sees work, the session is deferred as before. A Core that lists the
+method is never restarted any other way: `busy`, or `-32601` from it, defers
+without `server.restart`. A session that starts work between the scan and the
+migration is still cut, as it was before the method existed. A client of the
+previous generation, such as an app that reconnects, can start its own Core in
+the moment between the restart and the new build's start, and the new client
+then refuses it with exit status 5. Home Manager checks that Core as it
+checked the first one and restarts it again, through the guarded method, only
+when it lists the method, holds the same programs as the first did and shows
+no work, and starts the new build, up to five tries. A Core of that kind
+without the method is not restarted, because nothing could stop a program from
+starting before an unconditional restart: the update ends in the refusal, rolls
+back, and the next hourly install tries again. Any other owner ends in the
+refusal as well. The scan below still runs
+first and names work it can see. It can miss a client with a custom socket, a
+direct RPC request and a transfer held only in server memory; the guarded
+restart covers those. The reboot probe also checks job scopes for running
+execs. The check before writing settings also refuses a session it cannot
+inspect, such as one whose socket is missing, or any session while the user
+manager is unavailable, because the step after the switch might reach it. That
+step skips such a session. Custom endpoints are left alone. It asks an
+eligible server to restart, then reconnects with the packaged client and
+checks the version, executable and every live program's PID and start time.
+Review skips in the Home Manager journal. After work ends, repeat activation
+and verify the running executable. Leave the holders running. Avoid using
+`hc server restart` for discovery because it starts stopped sessions.
+`pkgs/herdr-core-restart-test.py` proves each ordering on standalone Cores; its
+header gives the build and run commands.
 
 An equal version number can hide a different package build. The managed
 client checks the service cgroup and executable when connecting. If a

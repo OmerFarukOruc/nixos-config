@@ -1,0 +1,737 @@
+diff -ruN a/crates/herdr-core/src/api/put.rs b/crates/herdr-core/src/api/put.rs
+--- a/crates/herdr-core/src/api/put.rs
++++ b/crates/herdr-core/src/api/put.rs
+@@ -106,6 +106,7 @@
+     let taken = || RpcError::invalid_params(format!("put {} is taken", p.transfer));
+     {
+         let st = core.lock();
++        crate::restart::admission_closed(core, &st)?;
+         if st.puts.contains_key(&p.transfer) {
+             return Err(taken());
+         }
+@@ -122,7 +123,11 @@
+     // the caller (an abort that overtook this begin) may have gone, or another
+     // begin (for another terminal) may have taken the handle.
+     let mut st = core.lock();
+-    let refused = if c.gone.load(std::sync::atomic::Ordering::SeqCst) {
++    // The restart decision is made under this lock, so a begin that passed
++    // the first check but not this one is refused before it keeps anything.
++    let refused = if let Err(e) = crate::restart::admission_closed(core, &st) {
++        Some(e)
++    } else if c.gone.load(std::sync::atomic::Ordering::SeqCst) {
+         Some(RpcError::new("unavailable", "its connection closed", ""))
+     } else if lock(&c.puts_pending).get(&p.transfer).is_some_and(|(_, aborted)| *aborted) {
+         Some(RpcError::new("not_found", format!("put {} was aborted", p.transfer), ""))
+diff -ruN a/crates/herdr-core/src/api/run.rs b/crates/herdr-core/src/api/run.rs
+--- a/crates/herdr-core/src/api/run.rs
++++ b/crates/herdr-core/src/api/run.rs
+@@ -93,7 +93,9 @@
+     p: RunParams,
+     template: Option<crate::templates::Template>,
+ ) -> Result<Terminal, RpcError> {
+-    not_stopping(&core.lock())?;
++    // A start counts as work for a guarded restart until it has its terminal or failed, and is
++    // refused once the restart is decided: a program started now could not be accounted for.
++    let _starting = crate::restart::admit(core)?;
+     core.ensure_holder().await.map_err(|e| {
+         RpcError::new(
+             "unavailable",
+diff -ruN a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -199,6 +199,13 @@
+     /// this core's environment. Normal startup filtering applies; session paths
+     /// and service bookkeeping still belong to the next launcher.
+     pub environment: Option<BTreeMap<String, String>>,
++    /// Only for `server.restart_if_idle`: the live terminals on this machine that
++    /// the caller saw, address to the pid of its program. The restart is refused
++    /// as busy when the live terminals are not exactly these with these pids: one
++    /// that started since, one still starting or waiting to be recovered, and one
++    /// recovered with another program all count.
++    #[serde(default)]
++    pub programs: Option<BTreeMap<String, u32>>,
+ }
+
+ #[derive(Serialize, JsonSchema)]
+diff -ruN a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -79,6 +79,9 @@
+     "server.restart" => server_restart, RestartParams => StopResult,
+         "Planned restart (e.g. after an update): screens are saved, programs keep running, the next core adopts them.",
+         errors ["invalid_params"];
++    "server.restart_if_idle" => server_restart_if_idle, RestartParams => StopResult,
++        "Like server.restart, but only while no exec, file transfer or terminal start is active, so an exec still owes its reply or a put in pieces still waits for its next piece. With `programs`, the live terminals on this machine that the caller saw (address to the pid of its program), it also requires them to be exactly the live terminals with those pids. It checks and closes admission together: when it succeeds, every later exec, transfer or terminal start is refused as unavailable before it starts. When work is active or the terminals differ it changes nothing and fails as busy; retry after the work ends. A core without this method answers unknown_method.",
++        errors ["busy", "invalid_params"];
+     "terminal.run" => terminal_run, RunParams => RunResult,
+         "Start a program in a new terminal; or, when argv[0] names a template, start its command and send its body plus the rest of argv as the first message once the agent is ready. Returns once it runs (and the first message is sent or not).",
+         errors ["invalid_params", "name_taken", "spawn_failed", "unavailable", "invalid_template", "not_found", "machine_unknown", "config"];
+@@ -259,16 +262,26 @@
+ }
+
+ async fn server_restart(core: Ctx<'_>, p: RestartParams) -> Result<StopResult, RpcError> {
+-    crate::restart::prepare(core, p.environment).map_err(|e| {
+-        if e.kind() == std::io::ErrorKind::InvalidInput {
+-            RpcError::invalid_params(e.to_string())
+-        } else {
+-            RpcError::internal(e.to_string())
+-        }
+-    })?;
++    if p.programs.is_some() {
++        return Err(RpcError::invalid_params("programs is for server.restart_if_idle"));
++    }
++    crate::restart::prepare(core, p.environment).map_err(restart_error)?;
++    Ok(StopResult { stopped: true })
++}
++
++async fn server_restart_if_idle(core: Ctx<'_>, p: RestartParams) -> Result<StopResult, RpcError> {
++    crate::restart::prepare_if_idle(core, p.environment, p.programs).map_err(restart_error)?;
+     Ok(StopResult { stopped: true })
+ }
+
++fn restart_error(e: io::Error) -> RpcError {
++    match e.kind() {
++        io::ErrorKind::InvalidInput => RpcError::invalid_params(e.to_string()),
++        io::ErrorKind::ResourceBusy => RpcError::new("busy", e.to_string(), "nothing was changed; retry once it has finished"),
++        _ => RpcError::internal(e.to_string()),
++    }
++}
++
+ async fn templates_list(core: Ctx<'_>, _: Empty) -> Result<TemplatesResult, RpcError> {
+     Ok(TemplatesResult { templates: crate::templates::list(&core.paths) })
+ }
+@@ -604,6 +617,10 @@
+     };
+     let (seq, terminals) = {
+         let mut st = core.lock();
++        // A connection that closed meanwhile was already cleaned up: registering now would keep it for good.
++        if core.conn.is_some_and(|conn| conn.gone.load(std::sync::atomic::Ordering::SeqCst)) {
++            return Err(RpcError::new("unavailable", "its connection closed", ""));
++        }
+         let terminals = core.matching(&st, &filter);
+         core.subscribe(&mut st, filter, sink);
+         (st.events.seq, terminals)
+diff -ruN a/crates/herdr-core/src/cli.rs b/crates/herdr-core/src/cli.rs
+--- a/crates/herdr-core/src/cli.rs
++++ b/crates/herdr-core/src/cli.rs
+@@ -866,6 +866,7 @@
+     "terminal.put_chunk",
+     "terminal.put_finish",
+     "terminal.put_abort",
++    "server.restart_if_idle",
+ ];
+
+ #[cfg(test)]
+diff -ruN a/crates/herdr-core/src/remote/viewers.rs b/crates/herdr-core/src/remote/viewers.rs
+--- a/crates/herdr-core/src/remote/viewers.rs
++++ b/crates/herdr-core/src/remote/viewers.rs
+@@ -168,6 +168,11 @@
+             };
+             conn.outbox().set_relayed(here, true);
+             core.lock().relayed.insert((conn_key(conn), here), viewer);
++            if conn.gone.load(std::sync::atomic::Ordering::SeqCst) {
++                // Closed meanwhile: its cleanup may have run before this was registered.
++                conn_gone(core, conn);
++                return Err(RpcError::new("unavailable", "its connection closed", ""));
++            }
+             r["channel"] = here.into();
+             Ok(localize(core, &m.name, &[], r))
+         }
+diff -ruN a/crates/herdr-core/src/restart.rs b/crates/herdr-core/src/restart.rs
+--- a/crates/herdr-core/src/restart.rs
++++ b/crates/herdr-core/src/restart.rs
+@@ -1,12 +1,14 @@
+ //! A short-lived handoff for explicitly requested restarts, never for SIGTERM.
+
+ use crate::paths::Paths;
+-use crate::runtime::Core;
++use crate::rpc::RpcError;
++use crate::runtime::{Core, State};
+ use std::collections::BTreeMap;
+ use std::ffi::{OsStr, OsString};
+ use std::io::{self, Write};
+ use std::path::Path;
+-use std::sync::atomic::Ordering;
++use std::sync::Arc;
++use std::sync::atomic::{AtomicUsize, Ordering};
+ use std::time::{SystemTime, UNIX_EPOCH};
+
+ const ENVIRONMENT: &str = "restart-env.json";
+@@ -26,10 +28,90 @@
+     Ok(SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_millis() as u64)
+ }
+
++/// A request that must finish, reply included, before a guarded restart may
++/// replace this core: counted from its admission until the guard drops.
++pub(crate) struct Work(Arc<AtomicUsize>);
++
++impl Drop for Work {
++    fn drop(&mut self) {
++        self.0.fetch_sub(1, Ordering::SeqCst);
++    }
++}
++
++/// Work that starts after a restart or stop was decided would be cut off by
++/// it, so it is refused before it starts. Callers hold the state lock, the
++/// one `prepare_if_idle` decides under.
++pub(crate) fn admission_closed(core: &Core, st: &State) -> Result<(), RpcError> {
++    if st.stopping {
++        return Err(RpcError::new("unavailable", "the core is stopping", "run it again once it has stopped"));
++    }
++    if core.restart.load(Ordering::SeqCst) {
++        return Err(RpcError::new("unavailable", "the core is restarting", "run it again once it has restarted"));
++    }
++    Ok(())
++}
++
++/// Admits one request to count as work, unless admission has closed.
++pub(crate) fn admit(core: &Core) -> Result<Work, RpcError> {
++    let st = core.lock();
++    admission_closed(core, &st)?;
++    core.work.fetch_add(1, Ordering::SeqCst);
++    Ok(Work(core.work.clone()))
++}
++
+ pub(crate) fn prepare(core: &Core, environment: Option<BTreeMap<String, String>>) -> io::Result<()> {
++    begin(core, environment, None)
++}
++
++/// What a guarded restart requires to be idle: no active work and, when the
++/// caller names them, exactly its live terminals.
++pub(crate) struct Idle(pub Option<BTreeMap<String, u32>>);
++
++/// Like `prepare`, but only when no work is active and the live terminals are
++/// the ones the caller expects: the check and the closing of admission happen
++/// under the one state lock that admission and terminal starts take.
++/// `ResourceBusy` means nothing was changed.
++pub(crate) fn prepare_if_idle(
++    core: &Core,
++    environment: Option<BTreeMap<String, String>>,
++    programs: Option<BTreeMap<String, u32>>,
++) -> io::Result<()> {
++    begin(core, environment, Some(Idle(programs)))
++}
++
++fn begin(core: &Core, environment: Option<BTreeMap<String, String>>, idle: Option<Idle>) -> io::Result<()> {
+     let fresh = environment.is_some();
+     let vars = environment.map(replacement_environment).transpose()?.unwrap_or_else(current_environment);
+     let state = core.lock();
++    // Execs count from admission until their reply is written. A chunked put
++    // lives in `puts` from its first accepted piece until it finishes, aborts
++    // or loses its connection, so the time between pieces counts as well. A
++    // stalled transfer keeps the core busy; only its connection ending, an
++    // abort or its terminal ending releases it. A transfer to a terminal that
++    // ended is dead: its next piece is refused as finished, so it holds nothing.
++    if let Some(Idle(expected)) = idle {
++        let transferring =
++            state.puts.values().any(|t| state.reg.terminals.get(&t.terminal).is_some_and(|t| t.is_live()));
++        if core.work.load(Ordering::SeqCst) > 0 || transferring {
++            return Err(io::Error::new(io::ErrorKind::ResourceBusy, "an exec or a file transfer is active"));
++        }
++        // A terminal is in the registry from the moment its start is accepted, so one
++        // still starting counts, and a start that comes later is refused by admission.
++        // Each is told apart by the pid of its program: a kept terminal that was lost and
++        // recovered at the same address has another, and one waiting for its recovery has none.
++        if let Some(expected) = expected {
++            let live: BTreeMap<&str, Option<u32>> =
++                state.reg.terminals.values().filter(|t| t.is_live()).map(|t| (t.address.as_str(), t.pid)).collect();
++            let same = live.len() == expected.len()
++                && live.iter().all(|(address, pid)| pid.is_some() && expected.get(*address) == pid.as_ref());
++            if !same {
++                return Err(io::Error::new(
++                    io::ErrorKind::ResourceBusy,
++                    "the live terminals or their programs are not the ones it was told about",
++                ));
++            }
++        }
++    }
+     if state.stopping || core.restart.swap(true, Ordering::SeqCst) {
+         return Err(io::Error::other("the core is stopping or restarting"));
+     }
+diff -ruN a/crates/herdr-core/src/runtime/tests.rs b/crates/herdr-core/src/runtime/tests.rs
+--- a/crates/herdr-core/src/runtime/tests.rs
++++ b/crates/herdr-core/src/runtime/tests.rs
+@@ -790,3 +790,53 @@
+     let events = status_events_on_crash_adoption(b"\x1b]7501;state=working\x1b\\");
+     assert!(events.is_empty(), "a replay of what subscribers already heard: {events:?}");
+ }
++
++#[test]
++fn a_guarded_restart_refuses_while_work_is_active_and_closes_admission_when_it_wins() {
++    use crate::restart::{admit, prepare_if_idle};
++    use std::sync::atomic::Ordering;
++    let (core, root) = test_core();
++    let first = admit(&core).unwrap();
++    let second = admit(&core).unwrap();
++    let busy = prepare_if_idle(&core, None, None).unwrap_err();
++    assert_eq!(busy.kind(), io::ErrorKind::ResourceBusy);
++    assert!(!core.restart.load(Ordering::SeqCst), "a refused restart sets nothing");
++    drop(first);
++    assert_eq!(prepare_if_idle(&core, None, None).unwrap_err().kind(), io::ErrorKind::ResourceBusy);
++    drop(second);
++
++    // A transfer counts from its first piece until it ends, pieces or not, and
++    // until its terminal ends: after that its next piece is refused anyway.
++    let new = || crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() };
++    let target = core.lock().reg.create(new(), 0).unwrap();
++    let part = root.join("part");
++    core.lock().puts.insert(
++        "0123456789abcdef".into(),
++        crate::put::Transfer { terminal: target, conn: 1, name: "x".into(), part, total: 6, got: 3, writing: false },
++    );
++    assert_eq!(prepare_if_idle(&core, None, None).unwrap_err().kind(), io::ErrorKind::ResourceBusy);
++    core.lock().reg.finish(target, Some(0), None, "exited", 0);
++    assert_eq!(core.lock().puts.len(), 1, "the transfer is still there");
++
++    // With the terminals it was told about, it must find exactly those with the same
++    // programs: one still starting, one waiting for its recovery (no pid) or recovered
++    // with another program counts as another terminal.
++    let seen = core.lock().reg.create(new(), 0).unwrap();
++    let address = crate::terminals::address(seen);
++    let told = |pairs: &[(&str, u32)]| Some(pairs.iter().map(|(a, p)| (a.to_string(), *p)).collect());
++    let busy = |programs| prepare_if_idle(&core, None, programs).unwrap_err().kind() == io::ErrorKind::ResourceBusy;
++    assert!(busy(told(&[(&address, 4242)])), "a terminal whose program has not started has no pid to match");
++    core.lock().reg.terminals.get_mut(&seen).unwrap().pid = Some(4243);
++    assert!(busy(told(&[])));
++    assert!(busy(told(&[("t999", 4243)])));
++    assert!(busy(told(&[(&address, 4243), ("t999", 4243)])));
++    assert!(busy(told(&[(&address, 4242)])), "the same address with another program: recovered since");
++    assert!(!core.restart.load(Ordering::SeqCst), "a refused restart sets nothing");
++    prepare_if_idle(&core, None, told(&[(&address, 4243)])).unwrap();
++    assert!(core.restart.load(Ordering::SeqCst));
++    let refused = admit(&core).err().expect("admission is closed");
++    assert_eq!((refused.kind.as_str(), refused.message.as_str()), ("unavailable", "the core is restarting"));
++    assert!(prepare_if_idle(&core, None, None).is_err(), "only one restart wins");
++    drop(core);
++    remove_root(&root);
++}
+diff -ruN a/crates/herdr-core/src/runtime.rs b/crates/herdr-core/src/runtime.rs
+--- a/crates/herdr-core/src/runtime.rs
++++ b/crates/herdr-core/src/runtime.rs
+@@ -37,6 +37,8 @@
+     pub jobs_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<crate::notes::Job>>>,
+     /// Sweeps of lost terminals in flight: stop and restart wait for them.
+     pub(crate) sweeps: Arc<std::sync::atomic::AtomicUsize>,
++    /// Requests a guarded restart waits for, counted under the state lock (`restart::Work`).
++    pub(crate) work: Arc<std::sync::atomic::AtomicUsize>,
+     /// Holder startup and goodbye cannot cross, or a stop could leave a new holder behind.
+     holder_start: Mutex<()>,
+     /// The registry changed in a way a crash may lose: `save_soon` writes it shortly.
+@@ -200,6 +202,7 @@
+             jobs,
+             jobs_rx: Mutex::new(Some(jobs_rx)),
+             sweeps: Default::default(),
++            work: Default::default(),
+             holder_start: Default::default(),
+             dirty: Default::default(),
+             save_due: Notify::new(),
+diff -ruN a/crates/herdr-core/src/server.rs b/crates/herdr-core/src/server.rs
+--- a/crates/herdr-core/src/server.rs
++++ b/crates/herdr-core/src/server.rs
+@@ -198,7 +198,7 @@
+         let handling = handle(&core, None, Some(&plain), pid, line.as_bytes());
+         // An exec ends when its caller goes away.
+         let method = serde_json::from_str::<Value>(&line).ok().and_then(|r| r["method"].as_str().map(String::from));
+-        let handled = match method.as_deref() {
++        let mut handled = match method.as_deref() {
+             Some("machine.exec") => tokio::select! {
+                 handled = handling => handled,
+                 () = closed(&mut read, &mut ahead) => return Ok(()),
+@@ -231,9 +231,23 @@
+             _ => handling.await,
+         };
+         let wrote = match &handled.reply {
+-            Some(reply) => write.write_all(format!("{reply}\n").as_bytes()).await,
++            Some(reply) => {
++                let line = format!("{reply}\n");
++                let writing = write.write_all(line.as_bytes());
++                if handled.stop {
++                    // The stop or restart is decided and admission is closed: a client that
++                    // does not read must not hold it up (the reply carries its request id).
++                    tokio::time::timeout(STOP_REPLY, writing).await.unwrap_or_else(|_| {
++                        Err(io::Error::new(io::ErrorKind::TimedOut, "the client did not read the reply to a stop"))
++                    })
++                } else {
++                    writing.await
++                }
++            }
+             None => Ok(()),
+         };
++        // Written (or failed): the request no longer holds back a guarded restart.
++        handled.hold = None;
+         // Even if the caller is gone: `hc server stop` typed in one of our
+         // terminals ends its own caller before the reply.
+         handled.after(&core);
+@@ -262,10 +276,13 @@
+             Ok(())
+         }
+     };
++    // First: a call still running registers nothing for it once this is set,
++    // and its reply is dropped instead of waiting for a writer that is gone.
++    conn.gone.store(true, std::sync::atomic::Ordering::SeqCst);
++    conn.outbox().end();
+     core.detach(&conn, None);
+     crate::remote::conn_gone(&core, &conn);
+     crate::remote::peer_left(&core, &conn);
+-    conn.gone.store(true, std::sync::atomic::Ordering::SeqCst);
+     let key = crate::remote::conn_key(&conn);
+     crate::api::forget_puts(&mut core.lock(), |t| t.conn == key);
+     writer.abort();
+@@ -288,6 +305,10 @@
+     std::future::pending().await
+ }
+
++/// How long the reply to a stop or restart may take to be written before the stop goes on:
++/// a socket takes it at once, so only a client that is not reading ever waits this long.
++const STOP_REPLY: std::time::Duration = std::time::Duration::from_secs(5);
++
+ pub fn heartbeat_every() -> std::time::Duration {
+     let ms = std::env::var("HC_HEARTBEAT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(15_000);
+     std::time::Duration::from_millis(ms)
+@@ -355,7 +376,12 @@
+         conn.wake.notified().await;
+         core.prepare_repaints(&conn);
+         loop {
+-            let next = conn.outbox().next_frame();
++            // The previous frame is written by now: let go of what it held.
++            let next = {
++                let mut out = conn.outbox();
++                out.written();
++                out.next_frame()
++            };
+             match next {
+                 Some(frame) => write.write_all(&frame).await?,
+                 None => break,
+@@ -395,11 +421,17 @@
+                 let pending = crate::api::begin_read(conn, &request);
+                 let (core, conn) = (core.clone(), conn.clone());
+                 let call = async move {
+-                    let handled = SEND_CANCELLED.scope(cancelled, handle(&core, Some(&conn), None, None, &payload)).await;
++                    let mut handled = SEND_CANCELLED.scope(cancelled, handle(&core, Some(&conn), None, None, &payload)).await;
+                     drop(pending);
++                    // Kept until the writer has put the reply on the wire.
++                    let hold = handled.hold.take();
+                     if let Some(reply) = &handled.reply {
+                         conn.with(|out| {
+-                            out.control(wire::encode(0, wire::DATA, reply.to_string().as_bytes()));
++                            let frame = wire::encode(0, wire::DATA, reply.to_string().as_bytes());
++                            match hold {
++                                Some(hold) => out.control_held(frame, Box::new(hold)),
++                                None => out.control(frame),
++                            }
+                             if let Some(channel) = reply["result"]["channel"].as_u64() {
+                                 out.resume(channel as u32);
+                             }
+@@ -494,6 +526,8 @@
+     reply: Option<Value>,
+     framed: bool,
+     stop: bool,
++    /// Exec and transfer requests count as work until their reply is written.
++    hold: Option<crate::restart::Work>,
+ }
+
+ impl Handled {
+@@ -512,7 +546,7 @@
+     pid: Option<i32>,
+     message: &[u8],
+ ) -> Handled {
+-    let reply = |reply| Handled { reply: Some(reply), framed: false, stop: false };
++    let reply = |reply| Handled { reply: Some(reply), framed: false, stop: false, hold: None };
+     let request: Value = match serde_json::from_slice(message) {
+         Ok(v) => v,
+         Err(e) => return reply(rpc::response(Value::Null, Err(RpcError::parse_error(e.to_string())))),
+@@ -521,6 +555,17 @@
+         let err = RpcError::invalid_request("missing method");
+         return reply(rpc::response(request["id"].clone(), Err(err)));
+     };
++    // Admitted, or refused before anything starts, under the lock a guarded restart decides under.
++    let hold = match method {
++        "machine.exec" | "terminal.put" | "terminal.put_finish" | "terminal.put_abort" => {
++            match crate::restart::admit(core) {
++                Ok(work) => Some(work),
++                Err(e) => return reply(rpc::response(request["id"].clone(), Err(e))),
++            }
++        }
++        _ => None,
++    };
++    let mut hold = hold;
+     let call = api::Call { core, conn, plain };
+     let params = crate::remote::from_peer(core, conn, request["params"].clone());
+     let result = match crate::remote::route(core, method, &params) {
+@@ -535,22 +580,85 @@
+                 "send hello with framed: true first, or use `hc attach`",
+             )),
+         },
+-        Ok(Some((to, params))) => crate::remote::forward_to(core, &to, method, params).await,
++        // A start on another machine never passes through a local start: once routing has chosen
++        // the machine, it counts like an exec forwarded there, until its result is back.
++        Ok(Some((to, params))) => {
++            let admitted = match (method, &to) {
++                ("terminal.run", crate::remote::To::Machine(_)) => crate::restart::admit(core).map(|work| hold = Some(work)),
++                _ => Ok(()),
++            };
++            match admitted {
++                Ok(()) => crate::remote::forward_to(core, &to, method, params).await,
++                Err(e) => Err(e),
++            }
++        }
+         Ok(None) => api::dispatch(&call, method, params).await,
+         Err(e) => Err(e),
+     };
+     let ok = result.is_ok();
+     let framed = ok && method == "hello" && result.as_ref().is_ok_and(|r| r["framed"] == true);
+-    let stop = ok && (method == "server.stop" || method == "server.restart");
++    let stop = ok && matches!(method, "server.stop" | "server.restart" | "server.restart_if_idle");
+     // Requests without an id are notifications: no reply.
+     let reply = request.get("id").map(|id| rpc::response(id.clone(), result));
+-    Handled { reply, framed, stop }
++    Handled { reply, framed, stop, hold }
+ }
+
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+
++    /// A connection that closed before its call registered anything leaves nothing registered.
++    #[tokio::test]
++    async fn a_call_after_its_connection_closed_registers_no_subscription_or_viewer() {
++        use std::sync::atomic::Ordering;
++        let root = std::env::temp_dir().join(format!("hc-gone-{}", platform::random_hex()));
++        let paths = crate::paths::Paths {
++            state: root.join("state"),
++            config: root.join("config.toml"),
++            socket: root.join("run/core.sock"),
++            holder_socket: root.join("run/core.holder.sock"),
++        };
++        paths.create_dirs().unwrap();
++        let core = Core::start(paths, crate::api::CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
++        let id = {
++            let mut st = core.lock();
++            let id = st.reg.create(crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() }, 0).unwrap();
++            st.screens.insert(id, ghostty_vt::Terminal::new(80, 24, 1 << 20));
++            id
++        };
++        let registered = |core: &Core| {
++            let st = core.lock();
++            (st.events.subs.len(), st.viewers.len())
++        };
++        let subscribe = br#"{"jsonrpc":"2.0","id":1,"method":"events.subscribe","params":{}}"#;
++        let attach = || crate::viewers::AttachRequest {
++            observe: true,
++            resize_notifications: false,
++            history: 0,
++            size: (80, 24),
++            display: Default::default(),
++            resumed: false,
++        };
++
++        // Control: the same calls on an open connection register.
++        let open = Arc::new(Conn::default());
++        let reply = handle(&core, Some(&open), None, None, subscribe).await.reply.unwrap();
++        assert!(reply["result"].is_object(), "{reply}");
++        core.attach(&open, id, attach()).unwrap();
++        assert_eq!(registered(&core), (1, 1));
++        core.detach(&open, None);
++        assert_eq!(registered(&core), (0, 0));
++
++        let closed = Arc::new(Conn::default());
++        closed.gone.store(true, Ordering::SeqCst);
++        let reply = handle(&core, Some(&closed), None, None, subscribe).await.reply.unwrap();
++        assert_eq!(reply["error"]["data"]["kind"], "unavailable", "{reply}");
++        assert_eq!(core.attach(&closed, id, attach()).unwrap_err().kind, "unavailable");
++        assert_eq!(registered(&core), (0, 0));
++        drop(core);
++        let _ = std::fs::remove_dir_all(&root);
++    }
++
+     #[test]
+     fn a_disk_under_another_machine_id_is_a_new_machine_without_the_old_ones_life() {
+         let dir = std::env::temp_dir().join(format!("hc-identity-{}", platform::random_hex()));
+diff -ruN a/crates/herdr-core/src/viewers.rs b/crates/herdr-core/src/viewers.rs
+--- a/crates/herdr-core/src/viewers.rs
++++ b/crates/herdr-core/src/viewers.rs
+@@ -70,6 +70,9 @@
+     /// Adds a viewer: queues the first paint, then every live byte follows in order.
+     pub fn attach(&self, conn: &Arc<Conn>, id: u32, req: AttachRequest) -> Result<u32, RpcError> {
+         let mut st = self.lock();
++        if conn.gone.load(std::sync::atomic::Ordering::SeqCst) {
++            return Err(RpcError::new("unavailable", "its connection closed", ""));
++        }
+         if let Some(t) = st.reg.terminals.get(&id) {
+             t.check_program()?;
+         }
+diff -ruN a/crates/herdr-core/src/wire.rs b/crates/herdr-core/src/wire.rs
+--- a/crates/herdr-core/src/wire.rs
++++ b/crates/herdr-core/src/wire.rs
+@@ -175,6 +175,12 @@
+     overflowed: bool,
+     streams: BTreeMap<u32, Stream>,
+     turn: u32,
++    /// Held until the control frame queued with it (counted from 1) has been written.
++    holds: VecDeque<(u64, Box<dyn std::any::Any + Send>)>,
++    control_queued: u64,
++    control_taken: u64,
++    /// The connection is over: nothing more is written, so nothing waits for it.
++    closed: bool,
+ }
+
+ impl Outbox {
+@@ -188,6 +194,29 @@
+             return;
+         }
+         self.control.push_back(frame);
++        self.control_queued += 1;
++    }
++
++    /// Queues a control frame and keeps `hold` until the writer has finished writing it.
++    pub fn control_held(&mut self, frame: Vec<u8>, hold: Box<dyn std::any::Any + Send>) {
++        self.control(frame);
++        if !self.overflowed && !self.closed {
++            self.holds.push_back((self.control_queued, hold));
++        }
++    }
++
++    /// The writer wrote every frame it took so far: let go of what they held.
++    pub fn written(&mut self) {
++        while self.holds.front().is_some_and(|(n, _)| *n <= self.control_taken) {
++            self.holds.pop_front();
++        }
++    }
++
++    /// The connection is over: nothing more will be written. Holds taken so
++    /// far are let go, and any later one is dropped as it is offered.
++    pub fn end(&mut self) {
++        self.closed = true;
++        self.holds.clear();
+     }
+
+     pub fn open(&mut self, channel: u32) {
+@@ -308,6 +337,7 @@
+
+     pub fn next_frame(&mut self) -> Option<Vec<u8>> {
+         if let Some(frame) = self.control.pop_front() {
++            self.control_taken += 1;
+             self.control_bytes -= frame.len();
+             return Some(frame);
+         }
+@@ -346,6 +376,30 @@
+     use super::*;
+
+     #[test]
++    fn a_hold_lasts_until_the_writer_is_done_with_its_frame() {
++        let mut out = Outbox::default();
++        let held = std::sync::Arc::new(());
++        out.control(encode(0, DATA, b"before"));
++        out.control_held(encode(0, DATA, b"reply"), Box::new(held.clone()));
++        out.control(encode(0, DATA, b"after"));
++        let alive = || std::sync::Arc::strong_count(&held) == 2;
++        out.written();
++        out.next_frame().unwrap();
++        out.written();
++        assert!(alive(), "its frame is not even taken yet");
++        assert_eq!(&out.next_frame().unwrap()[HEADER..], b"reply");
++        out.written();
++        assert!(!alive(), "the writer came back for the next frame: the reply is out");
++        out.control_held(encode(0, DATA, b"late"), Box::new(held.clone()));
++        out.next_frame().unwrap();
++        out.next_frame().unwrap();
++        out.end();
++        assert!(!alive(), "a finished connection holds nothing");
++        out.control_held(encode(0, DATA, b"after the end"), Box::new(held.clone()));
++        assert!(!alive(), "and takes nothing it could never release");
++    }
++
++    #[test]
+     fn resize_replaces_stalled_and_partially_sent_paints_atomically() {
+         let mut out = Outbox::default();
+         out.open(1);
+diff -ruN a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -1704,6 +1704,86 @@
+               "null"
+             ]
+           }
++        },
++        {
++          "description": "Only for `server.restart_if_idle`: the live terminals on this machine that\nthe caller saw, address to the pid of its program. The restart is refused\nas busy when the live terminals are not exactly these with these pids: one\nthat started since, one still starting or waiting to be recovered, and one\nrecovered with another program all count.",
++          "name": "programs",
++          "required": false,
++          "schema": {
++            "additionalProperties": {
++              "format": "uint32",
++              "minimum": 0,
++              "type": "integer"
++            },
++            "default": null,
++            "description": "Only for `server.restart_if_idle`: the live terminals on this machine that\nthe caller saw, address to the pid of its program. The restart is refused\nas busy when the live terminals are not exactly these with these pids: one\nthat started since, one still starting or waiting to be recovered, and one\nrecovered with another program all count.",
++            "type": [
++              "object",
++              "null"
++            ]
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {
++          "$ref": "#/components/schemas/StopResult"
++        }
++      }
++    },
++    {
++      "description": "Like server.restart, but only while no exec, file transfer or terminal start is active, so an exec still owes its reply or a put in pieces still waits for its next piece. With `programs`, the live terminals on this machine that the caller saw (address to the pid of its program), it also requires them to be exactly the live terminals with those pids. It checks and closes admission together: when it succeeds, every later exec, transfer or terminal start is refused as unavailable before it starts. When work is active or the terminals differ it changes nothing and fails as busy; retry after the work ends. A core without this method answers unknown_method.",
++      "errors": [
++        {
++          "code": -32000,
++          "data": {
++            "kind": "busy"
++          },
++          "message": "busy"
++        },
++        {
++          "code": -32602,
++          "data": {
++            "kind": "invalid_params"
++          },
++          "message": "invalid_params"
++        }
++      ],
++      "name": "server.restart_if_idle",
++      "paramStructure": "by-name",
++      "params": [
++        {
++          "description": "Replacement environment for the next core; requires PATH. Omit to preserve\nthis core's environment. Normal startup filtering applies; session paths\nand service bookkeeping still belong to the next launcher.",
++          "name": "environment",
++          "required": false,
++          "schema": {
++            "additionalProperties": {
++              "type": "string"
++            },
++            "description": "Replacement environment for the next core; requires PATH. Omit to preserve\nthis core's environment. Normal startup filtering applies; session paths\nand service bookkeeping still belong to the next launcher.",
++            "type": [
++              "object",
++              "null"
++            ]
++          }
++        },
++        {
++          "description": "Only for `server.restart_if_idle`: the live terminals on this machine that\nthe caller saw, address to the pid of its program. The restart is refused\nas busy when the live terminals are not exactly these with these pids: one\nthat started since, one still starting or waiting to be recovered, and one\nrecovered with another program all count.",
++          "name": "programs",
++          "required": false,
++          "schema": {
++            "additionalProperties": {
++              "format": "uint32",
++              "minimum": 0,
++              "type": "integer"
++            },
++            "default": null,
++            "description": "Only for `server.restart_if_idle`: the live terminals on this machine that\nthe caller saw, address to the pid of its program. The restart is refused\nas busy when the live terminals are not exactly these with these pids: one\nthat started since, one still starting or waiting to be recovered, and one\nrecovered with another program all count.",
++            "type": [
++              "object",
++              "null"
++            ]
++          }
+         }
+       ],
+       "result": {
