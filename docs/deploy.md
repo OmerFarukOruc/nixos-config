@@ -131,6 +131,21 @@ removing it. Until `direnv allow <worktree>` and a first
 after that step; `PREK_ALLOW_NO_CONFIG=1` skips the hooks and with them every
 check.
 
+A script that prek 0.6.0 wrote differs from what 0.6.1 writes only in the
+quotes around the path to prek, so it counts as a hook of another prek. Any
+other edit of that line, such as a variable in the path, still stops the shell.
+To move a clone with such scripts to the pinned prek, run
+`direnv exec <main checkout> true`: the main checkout's shell rewrites both
+scripts in place, and until then a linked worktree's shell keeps them and
+prints a note. The rewrite keeps `<event>.legacy`, the earlier hook that prek
+moved aside at its first install and still runs, the scripts of other events
+and every other registration in Git config. Afterwards
+`git hook list --show-scope <event>` shows `hook from hookdir` in every
+checkout and no local or worktree `prek-managed-<event>`. A global
+`prek-managed-<event>` can stay, because it does nothing while the script
+exists. The `PREK=` line of each script in the main checkout's `.git/hooks`
+names the pinned prek.
+
 To check without a loaded shell, these scripts copy the working tree to `/tmp`
 on the host that runs them and run Nix there, under `heavy` where the host has
 it:
