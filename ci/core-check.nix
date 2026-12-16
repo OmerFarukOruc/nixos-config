@@ -10,6 +10,7 @@ in
   # Redirect only the published check's file locations. A nested mount
   # namespace requires permissions that a hosted builder may not have.
   core-check = pkgs.runCommand "core-check" { } ''
+    test -x ${check}
     reconcile=$(awk '$1 == "exec" {print $2}' ${check})
     test -x "$reconcile"
     substitute "$reconcile" ./reconcile \
@@ -26,6 +27,11 @@ in
         printf '%s\n' "$2" >config.toml
       fi
       out=$(env -i HOME=/empty XDG_CONFIG_HOME=/elsewhere ./check 2>&1) || status=$?
+      if [ -n "$2" ]; then
+        printf '%s\n' "$2" | cmp - config.toml
+      else
+        test ! -e config.toml
+      fi
       if [ "$status" != "$3" ]; then
         printf '%s: exit %s, expected %s\n%s\n' "$1" "$status" "$3" "$out" >&2
         exit 1
