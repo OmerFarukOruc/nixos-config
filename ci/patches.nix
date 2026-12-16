@@ -46,7 +46,7 @@ let
     )).overrideAttrs
       { installPhase = "touch $out"; };
   unchecked = {
-    deskflow = "it only drops the patches of libportal, which libportal 0.10.0 already contains";
+    deskflow = "it only drops the patches of libportal, which libportal 0.11.0 already contains";
   };
   patchingFiles =
     lib.filter
