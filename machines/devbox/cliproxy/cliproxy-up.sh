@@ -82,6 +82,19 @@ if [ -z "${CLIPROXY_TS_AUTHKEY:-}" ]; then
   echo "cliproxy-up: CLIPROXY_TS_AUTHKEY empty, share sidecar skipped" >&2
 fi
 
+# A failed pull or build leaves that image as it is. The update still does the
+# rest, then exits 75, so the reload and cliproxy-update.service fail.
+update_failures=()
+finish() {
+  local failed
+  if [ "${#update_failures[@]}" -gt 0 ]; then
+    printf -v failed '%s, ' "${update_failures[@]}"
+    echo "cliproxy-up: error: these update steps failed: ${failed%, }" >&2
+    exit 75
+  fi
+  exit 0
+}
+
 declare -A replaced=()
 case "${1:-}" in
   stop)
@@ -90,9 +103,11 @@ case "${1:-}" in
   update)
     if ! docker compose pull; then
       echo "cliproxy-up: warning: an image pull failed, keeping the local images" >&2
+      update_failures+=("image pull")
     fi
     if ! build_tls_proxy --pull; then
       echo "cliproxy-up: warning: the tls-proxy build failed, keeping the local image" >&2
+      update_failures+=("tls-proxy build")
     fi
     containers=$(docker compose ps -a -q)
     for c in $containers; do
@@ -108,7 +123,7 @@ case "${1:-}" in
     if [ "${#replaced[@]}" = 0 ] && [ -n "$expected" ] && [ "$expected" = "$started" ]; then
       echo "cliproxy-up: the containers run and already use the local images"
       ensure_dns
-      exit 0
+      finish
     fi
     ;;
   "") ;;
@@ -168,3 +183,4 @@ done
 if [ "${#replaced[@]}" -gt 0 ]; then
   docker image prune -f --filter label=dev.risoluto.cliproxy.build-stage=tls-proxy >/dev/null || true
 fi
+finish

@@ -926,8 +926,9 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   so `-u` missed the `updated` line of a run on 2026-11-07, and the unit sets
   `SyslogIdentifier=` to its name.
 - The failure marker. Every unit built with
-  `home-manager/modules/scheduled-unit.nix`, and the six Status Lantern units
-  above through `failureMarker` in `machines/devbox/home.nix`, run a
+  `home-manager/modules/scheduled-unit.nix`, the Status Lantern units above
+  and `cliproxy-update` ([CLIProxyAPI](#cliproxyapi)) through `failureMarker`
+  in `machines/devbox/home.nix`, run a
   marker command as `ExecStopPost=`, which systemd runs after every run with
   `$SERVICE_RESULT` set ([systemd.service(5)](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)).
   The marker is `~/.local/state/<unit>/failed`. Any result except `success`
@@ -1115,7 +1116,18 @@ before its config exists.
   reload pulls the CLIProxyAPI and Tailscale images, rebuilds `tls-proxy`, and
   recreates the containers whose image changed. When a container of the stack
   is stopped or missing, the reload starts the whole stack again, as a start
-  does. The images float (`env.public`, `tls-proxy/Dockerfile`), so the reload
+  does. A failed pull or `tls-proxy` build leaves that image as it is. The
+  reload still recreates each container whose image did change, then exits 75,
+  so the reload fails. `cliproxy.service` stays active and does not restart.
+  The containers whose image did not change keep running.
+  `cliproxy-update.service` fails instead. `systemctl --user --failed` lists
+  it, and it writes the failure marker `~/.local/state/cliproxy-update/failed`,
+  which each new shell prints. The next successful run of
+  `cliproxy-update.service` deletes the marker. That run is the timer's or a
+  `systemctl --user start cliproxy-update.service`. A
+  `systemctl --user reload cliproxy.service` by hand leaves the marker.
+  `journalctl --user -u cliproxy.service` holds the warning of the failed
+  step. The images float (`env.public`, `tls-proxy/Dockerfile`), so the reload
   logs each image id it replaces and its successor to
   `journalctl --user -u cliproxy.service`, and tags the replaced image
   `localhost/cliproxy-previous/<container>:latest` until the next replacement.

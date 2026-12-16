@@ -89,6 +89,7 @@ let
   fixedMarker = failureMarker "statuslantern-factory-fixed" "journalctl --user -u statuslantern-factory-fixed -n 40";
   warningIntakeMarker = failureMarker "statuslantern-factory-warning-intake" "journalctl --user -u statuslantern-factory-warning-intake -n 40";
   digestMarker = failureMarker "statuslantern-tracker-digest" "journalctl --user -u statuslantern-tracker-digest -n 40";
+  cliproxyUpdateMarker = failureMarker "cliproxy-update" "journalctl --user -u cliproxy.service -n 40";
   factoryService =
     {
       description,
@@ -446,7 +447,8 @@ in
     Service = {
       Type = "oneshot";
       ExecStart = "${pkgs.systemd}/bin/systemctl --user reload cliproxy.service";
-    };
+    }
+    // cliproxyUpdateMarker.service;
   };
   systemd.user.timers.cliproxy-update = {
     Unit.Description = "Daily CLIProxyAPI image update";
@@ -694,6 +696,7 @@ in
     fixedMarker
     warningIntakeMarker
     digestMarker
+    cliproxyUpdateMarker
   ];
   systemd.user.services.statuslantern-factory-warning-intake = factoryService {
     description = "Collect warnings for the Status Lantern factory";
