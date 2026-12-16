@@ -3,10 +3,10 @@
   llm-agents,
 }:
 let
-  version = "2.1.348";
+  version = "2.1.349";
   src = fetchurl {
     url = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/${version}/linux-x64/claude";
-    hash = "sha256-S52RxDn+YTZ9BseXqJSlmDi4K4s4FCVmA2HPBM/MUlc=";
+    hash = "sha256-hgpLo+IyppzI0d8IcKlHXQsAq6u+1PrWkuSfgqjEcMQ=";
   };
   passthru.releasePointer = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases";
 in
