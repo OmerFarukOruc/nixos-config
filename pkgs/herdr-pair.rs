@@ -46,12 +46,13 @@ struct Packet {
     body: Body,
 }
 
-#[derive(Eq, PartialEq, Clone, Copy)]
+#[derive(Eq, PartialEq, Clone)]
 struct Agent {
     pid: i32,
     start: u64,
     program: Option<u64>,
-    executable: (u64, u64),
+    command: Vec<u8>,
+    executable: Option<(u64, u64)>,
 }
 
 pub(crate) struct Grant {
@@ -90,14 +91,17 @@ fn process(pid: i32) -> Option<(i32, i32, u64)> {
 fn agent(st: &State, id: u32) -> Option<Agent> {
     let t = st.reg.terminals.get(&id)?;
     let pid = t.pid? as i32;
-    if !t.is_live() || !t.reported || t.foreground.as_ref()?.pid != pid {
+    if !t.is_live() || !t.reported {
         return None;
     }
     let (_, fg, start) = process(pid)?;
     use std::os::unix::fs::MetadataExt;
-    let exe = std::fs::metadata(format!("/proc/{pid}/exe")).ok()?;
+    // Non-dumpable agents hide exe and cwd. Read the foreground group
+    // directly from stat even when Core has no cached cwd-based record.
+    let exe = std::fs::metadata(format!("/proc/{pid}/exe")).ok();
     (fg == pid).then_some(Agent {
-        executable: (exe.dev(), exe.ino()),
+        command: std::fs::read(format!("/proc/{pid}/comm")).ok()?,
+        executable: exe.map(|e| (e.dev(), e.ino())),
         pid,
         start,
         program: t.program_started_ms,
@@ -105,7 +109,7 @@ fn agent(st: &State, id: u32) -> Option<Agent> {
 }
 
 // The socket peer must descend from the agent. HC_TERMINAL_ID alone is a hint.
-fn owns(mut pid: i32, agent: Agent) -> bool {
+fn owns(mut pid: i32, agent: &Agent) -> bool {
     for _ in 0..64 {
         let Some((parent, _, start)) = process(pid) else {
             return false;
@@ -121,15 +125,22 @@ fn owns(mut pid: i32, agent: Agent) -> bool {
     false
 }
 
+// A remote close ends delivery. Only the local owner can discard
+// reports already accepted into its inbox before the local deadline.
+fn readable(st: &State, id: u32) -> bool {
+    st.pairs
+        .get(&id)
+        .is_some_and(|g| g.expires > Instant::now() && agent(st, id).as_ref() == Some(&g.agent))
+}
+
+fn connected(g: &Grant) -> bool {
+    g.line
+        .upgrade()
+        .is_some_and(|line| !line.closed.load(Ordering::Acquire))
+}
+
 fn current(st: &State, id: u32) -> bool {
-    let Some(g) = st.pairs.get(&id) else {
-        return false;
-    };
-    g.expires > Instant::now()
-        && g.line
-            .upgrade()
-            .is_some_and(|l| !l.closed.load(Ordering::Acquire))
-        && agent(st, id) == Some(g.agent)
+    readable(st, id) && st.pairs.get(&id).is_some_and(connected)
 }
 
 fn token(s: &str) -> bool {
@@ -201,7 +212,8 @@ pub(super) fn incoming(core: &Core, line: &Arc<Line>, params: Value) -> Result<V
             }
         }
         Body::Revoke => {
-            st.pairs.remove(&p.to);
+            g.line = Weak::new();
+            g.changed.send_replace(());
         }
         _ => return Err(denied()),
     }
@@ -230,7 +242,7 @@ fn inbox(g: &Grant) -> Value {
         .iter()
         .map(|(id, text)| json!({"from":g.target,"id":id,"text":text}))
         .collect();
-    json!({"channel":g.channel,"target":g.target,"paired":g.remote.is_some(),"reports":reports})
+    json!({"channel":g.channel,"target":g.target,"paired":g.remote.is_some() && connected(g),"closed":!connected(g),"reports":reports})
 }
 
 pub(crate) async fn local(core: &Core, pid: Option<i32>, params: Value) -> Result<Value, RpcError> {
@@ -240,32 +252,41 @@ pub(crate) async fn local(core: &Core, pid: Option<i32>, params: Value) -> Resul
         .ok_or_else(denied)?;
     let action: Action = serde_json::from_value(params["action"].clone()).map_err(|_| denied())?;
     if let Action::Wait { channel, after } = &action {
-        let (mut changed, timeout) = {
+        let (mut changed, mut disconnected, timeout) = {
             let st = core.lock();
             let g = st
                 .pairs
                 .get(&id)
                 .filter(|g| g.channel == *channel)
                 .ok_or_else(denied)?;
-            if !current(&st, id)
-                || !owns(pid.ok_or_else(denied)?, g.agent)
+            if !readable(&st, id)
+                || !owns(pid.ok_or_else(denied)?, &g.agent)
                 || *after > g.reports.len()
             {
                 return Err(denied());
             }
-            if g.reports.len() > *after {
+            let Some(line) = g.line.upgrade() else {
+                return Ok(inbox(g));
+            };
+            let disconnected = line.disconnected.subscribe();
+            if g.reports.len() > *after || !connected(g) {
                 return Ok(inbox(g));
             }
             (
                 g.changed.subscribe(),
+                disconnected,
                 g.expires
                     .saturating_duration_since(Instant::now())
                     .min(Duration::from_secs(300)),
             )
         };
-        let _ = tokio::time::timeout(timeout, changed.changed()).await;
+        tokio::select! {
+            _=changed.changed()=>(),
+            _=disconnected.changed()=>(),
+            _=tokio::time::sleep(timeout)=>(),
+        }
         let st = core.lock();
-        if !current(&st, id) {
+        if !readable(&st, id) {
             return Err(denied());
         }
         return st
@@ -278,19 +299,42 @@ pub(crate) async fn local(core: &Core, pid: Option<i32>, params: Value) -> Resul
     let (line, packet) = {
         let mut st = core.lock();
         let me = agent(&st, id).ok_or_else(denied)?;
-        if !owns(pid.ok_or_else(denied)?, me) {
+        if !owns(pid.ok_or_else(denied)?, &me) {
             return Err(denied());
         }
-        st.pairs
-            .retain(|_, g| g.expires > Instant::now() && g.line.strong_count() > 0);
-        if !current(&st, id) {
+        st.pairs.retain(|_, g| g.expires > Instant::now());
+        if !readable(&st, id) {
             st.pairs.remove(&id);
         }
+        if let Some(g) = st.pairs.get(&id).filter(|g| !connected(g)) {
+            match &action {
+                Action::Inbox => return Ok(inbox(g)),
+                Action::Revoke { channel } if channel == &g.channel => {
+                    st.pairs.remove(&id);
+                    return Ok(json!({"revoked":true,"peer_confirmed":false}));
+                }
+                Action::Open { .. } => {
+                    return Err(RpcError::new(
+                        "closed",
+                        "previous inbox retained",
+                        "read it and revoke locally before pairing again",
+                    ));
+                }
+                _ => return Err(denied()),
+            }
+        }
         if let Action::Open { target, ttl } = &action {
-            let (prefix, addr) = target.split_once('/').ok_or_else(denied)?;
-            let other = crate::terminals::parse_id(addr).ok_or_else(denied)?;
+            let invalid = || {
+                RpcError::new(
+                    "invalid",
+                    "invalid pair target or lifetime",
+                    "use machine/tID and --ttl 1..3600",
+                )
+            };
+            let (prefix, addr) = target.split_once('/').ok_or_else(invalid)?;
+            let other = crate::terminals::parse_id(addr).ok_or_else(invalid)?;
             if !(1..=3600).contains(ttl) {
-                return Err(denied());
+                return Err(invalid());
             }
             let line = match named(core, &st, prefix)? {
                 Some(To::Machine(m)) => match st.lines.get(&m.id) {

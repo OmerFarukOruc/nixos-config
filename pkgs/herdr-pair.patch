@@ -46,7 +46,22 @@
  mod put;
  mod run;
  mod viewers;
-@@ -633,6 +634,13 @@
+@@ -60,3 +61,4 @@
+     features: Vec<String>,
+     closed: AtomicBool,
++    disconnected: tokio::sync::watch::Sender<()>,
+     /// Puts in pieces take turns on it.
+@@ -74,3 +76,4 @@
+             frames,
+             closed: AtomicBool::new(false),
++            disconnected: tokio::sync::watch::channel(()).0,
+             pending: Mutex::default(),
+@@ -86,3 +89,4 @@
+         let mut pending = lock(&self.pending);
+         self.closed.store(true, Ordering::Relaxed);
++        self.disconnected.send_replace(());
+         pending.clear();
+@@ -633,6 +637,13 @@
  async fn from_machine(core: Arc<Core>, m: Machine, line: Arc<Line>, message: Value) {
      let method = message["method"].as_str().unwrap_or_default();
      let mut params = message["params"].clone();

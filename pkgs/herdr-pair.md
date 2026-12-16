@@ -45,12 +45,14 @@ dots, underscores or hyphens. Text is 1–4096 UTF-8 bytes and allows tabs
 and newlines. Changing text under an existing ID fails. Start a fresh
 pair when full.
 
-Revoke removes local access immediately and attempts to clear the
-other end. If confirmation fails, the other agent can revoke its own
-grant. A grant expires after at most 3600 seconds. Either deadline stops
-delivery. The other end can still read already received reports until
-its own grant ends. A disconnected line or replaced terminal needs a
-fresh grant. Reports are in memory only.
+Revoke deletes your local inbox and stops delivery. It also asks the
+peer to stop sending. If confirmation fails, the other agent can revoke
+its own grant. A peer revoke or disconnect marks your inbox closed.
+Read any remaining reports and revoke locally before opening another
+pair. A grant expires after at most 3600 seconds. Either deadline stops
+delivery. Only your own deadline, local revoke, agent replacement or
+local Core shutdown ends access to your received reports. Reports are
+in memory only.
 
 The two Cores and their OS accounts are trusted. The check ties a local
 request to the agent's process tree and a remote request to the selected

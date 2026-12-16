@@ -1,6 +1,7 @@
 """Run inside sandbox-run with the standalone Core built in herdr-pair.md."""
 
 from concurrent.futures import ThreadPoolExecutor
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -26,18 +27,24 @@ def wait(predicate):
 
 def agent(folder):
     # A status-reporting PTY leader. Commands use a separate test control path.
+    # Codex also hides /proc/<pid>/exe from other processes.
+    assert ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) == 0
     print("\033]7501;state=blocked\033\\", flush=True)
     for i in range(100):
         request = folder / f"{i}.cmd"
-        wait(request.exists)
+        while not request.exists():
+            time.sleep(0.03)
         args = json.loads(request.read_text())
         if args == ["quit"]:
             return
         if args == ["draft"]:
             result = [0, input()]
         else:
-            p = subprocess.run([HC, "pair", *args], capture_output=True, text=True)
-            result = [p.returncode, p.stdout or p.stderr]
+            with subprocess.Popen([HC, "pair", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as p:
+                if args[0] == "wait":
+                    (folder / "waiting").touch()
+                out, err = p.communicate()
+                result = [p.returncode, out or err]
         tmp = folder / "result"
         tmp.write_text(json.dumps(result))
         tmp.rename(folder / f"{i}.out")
@@ -84,7 +91,7 @@ class Core:
         def ready():
             row = self.call("terminal.get", terminal=terminal)
             if row.get("state") == "finished": raise RuntimeError(self.call("terminal.read", terminal=terminal))
-            return row.get("reported") and row.get("foreground")
+            return row.get("reported")
         wait(ready)
 
         def run(*args, fail=False):
@@ -134,6 +141,8 @@ def check(a, b, right):
     a.call("terminal.keys", terminal="t1", keys=list("draft"))
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(left, "wait", x, "0")
+        wait((a.home / "t1/waiting").exists)
+        assert not pending.done()
         right("send", y, "proof", "finished")
         assert pending.result()["reports"][0]["id"] == "proof"
     right("send", y, "proof", "finished")
@@ -145,23 +154,43 @@ def check(a, b, right):
     assert left("draft") == "draft"
     left("send", x, "ack", "received")
     assert right("inbox")["reports"] == [{"from": back, "id": "ack", "text": "received"}]
+    left("send", x, "final", "done")
     assert left("revoke", x)["peer_confirmed"]
+    closed = right("inbox")
+    assert not closed["paired"] and closed["reports"][-1]["text"] == "done"
     right("send", y, "later", "after revoke", fail=True)
-    left("open", "peer/t1", "--ttl", "1")
-    new = right("open", back)["channel"]
+    right("revoke", y)
+    right("inbox", fail=True)
+    opened_before = left("open", "peer/t1", "--ttl", "3")
+    opened = right("open", back)
+    assert opened["paired"]
+    new = opened["channel"]
+    right("send", new, "early", "before expiry")
+    assert left("open", "peer/t1")["reports"][0]["id"] == "early"
     right("send", y, "proof", "stale retry", fail=True)
-    time.sleep(1.1)
+    left("wait", opened_before["channel"], "1", fail=True)
     left("inbox", fail=True)
     right("send", new, "late", "expired", fail=True)
     right("revoke", new)
     left("open", "peer/t1")
-    last = right("open", back)["channel"]
+    opened = right("open", back)
+    assert opened["paired"]
+    last = opened["channel"]
+    right("send", last, "alive", "before exit")
+    assert left("inbox")["reports"][0]["id"] == "alive"
     left("quit")
     wait(lambda: a.call("terminal.get", terminal="t1")["state"] == "finished")
     right("send", last, "gone", "exited", fail=True)
     right("revoke", last)
     assert right("open", a.identity + "/t2")["paired"]
-    assert third("inbox")["reports"] == []
+    fresh = third("inbox")
+    assert fresh["reports"] == []
+    for i in range(31):
+        third("send", fresh["channel"], str(i), "report")
+    third("send", fresh["channel"], "bye", "before disconnect")
+    third("send", fresh["channel"], "bye", "before disconnect")
+    third("send", fresh["channel"], "extra", "too many", fail=True)
+    assert len(right("inbox")["reports"]) == 32
 
 
 if __name__ == "__main__":
@@ -177,7 +206,13 @@ if __name__ == "__main__":
                 check(a, b, right)
             finally:
                 a.stop()
-            right("inbox", fail=True)
+            def closed_inbox():
+                result = right("inbox")
+                return result if result["closed"] else None
+
+            closed = wait(closed_inbox)
+            assert closed["reports"][-1]["id"] == "bye"
+            right("send", closed["channel"], "no", "after disconnect", fail=True)
             print("PASS consent, attribution, isolation, wait, draft, retries, revoke, expiry, exit, disconnect")
         finally:
             b.stop()
