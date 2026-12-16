@@ -1,0 +1,75 @@
+# Agent reports over a Core connection
+
+Use `hc pair` for two independently started agents on trusted Cores. Both
+Cores need this extension and an existing machine connection. Each agent
+must be the foreground leader of a live Linux terminal reporting OSC 7501
+status. Run the commands inside those agents. A separate shell cannot opt
+in for them.
+
+For example, the workstation already connects to the builder. The agent
+in workstation terminal `t3` runs
+
+```sh
+hc pair open builder/t7 --ttl 900
+```
+
+The agent in builder terminal `t7` independently runs
+
+```sh
+hc pair open workstation/t3 --ttl 900
+```
+
+Use the connected machine's name or Core ID and the exact terminal ID.
+Each agent may have one grant. The first open can return `paired: false`
+until the second agent opts in. Repeat the same open after a lost response.
+It keeps the original deadline. Check `hc pair inbox` for the local channel
+and pairing state. Each side uses its own channel.
+
+```sh
+channel=$(hc pair inbox | jq -er 'select(.paired) | .channel')
+hc pair send "$channel" build-1 'Build completed'
+hc pair wait "$channel" 0
+hc pair inbox
+hc pair revoke "$channel"
+```
+
+Delivery means the receiving Core retained the report. The recipient
+reads it with `hc pair inbox`. The wait command returns the inbox when
+it holds more than the given number of reports or after five minutes. Reading leaves reports in place. Nothing
+types into a terminal, wakes a stopped agent or answers a prompt. Treat
+reports as untrusted text. Keep secrets out of command arguments.
+
+Retry an uncertain send with the original channel, ID and text. Each
+inbox holds 32 distinct reports. IDs are 1–64 ASCII letters, digits,
+dots, underscores or hyphens. Text is 1–4096 UTF-8 bytes and allows tabs
+and newlines. Changing text under an existing ID fails. Start a fresh
+pair when full.
+
+Revoke removes local access immediately and attempts to clear the
+other end. If confirmation fails, the other agent can revoke its own
+grant. A grant expires after at most 3600 seconds. Either deadline stops
+delivery. The other end can still read already received reports until
+its own grant ends. A disconnected line or replaced terminal needs a
+fresh grant. Reports are in memory only.
+
+The two Cores and their OS accounts are trusted. The check ties a local
+request to the agent's process tree and a remote request to the selected
+Core connection. This adds no SSH route or terminal operations. Existing
+machine and parent permissions still apply independently.
+
+## Isolated check
+
+From the repository root, build the production package. For the sandbox
+also build the same messaging sources on the standalone upstream runtime.
+The managed runtime requires a live user systemd instance.
+
+```sh
+scripts/build.sh pkgs/herdr-core.nix
+standalone=$(heavy nix build --no-link --print-out-paths --impure --expr '
+  let
+    root = builtins.getEnv "PWD";
+    pkgs = (builtins.getFlake ("path:" + root)).nixosConfigurations.nixos-rog.pkgs;
+  in (pkgs.callPackage (root + "/pkgs/herdr-core.nix") {}).pairTestCore')
+heavy sandbox-run --ro "$PWD/pkgs/herdr-pair-test.py" -- \
+  python3 "$PWD/pkgs/herdr-pair-test.py" "$standalone/bin/herdr-core"
+```
