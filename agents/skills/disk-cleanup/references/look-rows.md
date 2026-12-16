@@ -4,7 +4,7 @@ A look row goes only after Omer has seen its evidence and a later message names 
 
 Contents: [Nix store rows](#nix-store-rows), [Podman and Docker](#podman-and-docker), [Work containers and snapshot images](#work-containers-and-snapshot-images), [Package stores](#package-stores), [Backups and archived homes](#backups-and-archived-homes), [`/tmp/agents` folders](#tmpagents-folders), [Agent work folders](#agent-work-folders), [Copied login files](#copied-login-files), [Transcripts](#transcripts), [Unreadable directories](#unreadable-directories).
 
-Before you quote what a deletion frees, check for hard links: `find PATH -type f -links 1 -printf '%s\n' | awk '{s+=$1} END{print s}'` sums the files only this path holds. On devbox on 15-12-2026 a 583 MB `node_modules` freed almost nothing, because pnpm links each file from its store, and a hard-link copy of 43 scratch folders freed 8.7 GiB against an estimate of 7.4 GiB, because the originals had expired in between. Report the `df` reading before and after each deletion beside the estimate.
+Before you quote what a deletion frees, check for hard links: `find PATH -type f -links 1 -printf '%s\n' | awk '{s+=$1} END{print s}'` sums the files only this path holds. Links from a package store keep files on disk, and links outside the folder can expire between measurement and deletion. Report the `df` reading before and after each deletion beside the estimate.
 
 ## Nix store rows
 
@@ -17,7 +17,7 @@ Before you quote what a deletion frees, check for hard links: `find PATH -type f
 - Files of a rootless engine belong to a subordinate uid, so the survey cannot read them as you. `podman unshare du -sh PATH` reads them.
 - When the survey says `podman` is not on PATH, call a binary by its path (`ls -d /nix/store/*-podman-[0-9]*/bin/podman`; newest version) with `PATH=/run/wrappers/bin:$PATH`, because it needs the setuid `newuidmap`. Check that `CONTAINER_HOST` and `CONTAINER_CONNECTION` are unset and that `podman info --format '{{.Store.GraphRoot}}'` prints the path the survey named, so the command acts on this host's storage. Gather `system df`, `ps -a`, `images` and `volume ls`: names, ages, and whether any container runs.
 - `podman system prune -a --volumes -f` removes every stopped container, unused image, unused volume, and also unused pods and networks and the build cache, in one command (`man podman-system-prune`). Run it only after Omer approves all of those; list pods and networks (`podman pod ls`, `podman network ls`) beside the other evidence. A volume's data does not come back; say what each volume held.
-- A named Podman volume stays on look whatever its age. Show what it holds before Omer chooses: `podman unshare ls "$(podman volume inspect -f '{{.Mountpoint}}' NAME)"` lists it and `podman unshare du -sm` sizes it; `podman ps -a --filter volume=NAME` shows whether a container uses it. Name database files and login files by name and size only. On devbox on 15-12-2026, 13 named test volumes from November held an empty config folder for each agent CLI and a test database under 1 MiB; Omer deleted them with `podman volume rm NAME`, one name at a time.
+- A named Podman volume stays on look whatever its age. Show what it holds before Omer chooses: `podman unshare ls "$(podman volume inspect -f '{{.Mountpoint}}' NAME)"` lists it and `podman unshare du -sm` sizes it; `podman ps -a --filter volume=NAME` shows whether a container uses it. Name database files and login files by name and size only.
 - Docker: `docker system df` and `docker images` size what the survey could not (it prints "layer graph could not be read" for such an image). `docker builder prune -a -f` costs only rebuild time. `docker rmi` of a local build tag (such as `ci-*`) costs a rebuild; a pulled base image costs a pull.
 
 ## Work containers and snapshot images
@@ -29,7 +29,7 @@ Before you quote what a deletion frees, check for hard links: `find PATH -type f
 3. In each checkout keep each command's exit code: `git remote -v`, `git status --porcelain` (changed and untracked files), `git stash list`, and `git log --oneline HEAD --branches --tags --not --remotes=REMOTE` with one `--remotes=REMOTE` for each remote whose URL names a host (commits no hosted remote has, a detached `HEAD` and tags included). A remote that is a path on the container holds nothing elsewhere, so it gets no `--remotes`; when a remote's name has a `/` in it, its branches can sit among another remote's, so that checkout counts as holding work.
 4. A container is clean when, in every checkout, a remote names a host and the other three commands exited 0 and printed nothing: `docker rm NAME` then loses nothing a remote lacks. A checkout with no hosted remote holds work. Any output holds work; list the branch, the changed files and the commits, and leave the container until Omer decides.
 
-A container whose export fails or lists no checkout, one that does not start, and a `git` command that fails each count as holding work. A Podman work container (`group:podman-work-containers`) takes the same steps with `podman`. On devbox on 15-12-2026, 29 of 35 exited orbs were clean and freed 28.0 GiB; the other 6 held a dirty tree, a stash, or 14 to 19 unpushed commits.
+A container whose export fails or lists no checkout, one that does not start, and a `git` command that fails each count as holding work. A Podman work container (`group:podman-work-containers`) takes the same steps with `podman`.
 
 A snapshot image (`snapshot_images` prefix, such as `snap-<project>-<hash>`) is what a new work container of that project starts from. Its row says how many newer snapshots of the project exist. One with a newer sibling serves only containers that still exist, and `docker rmi` refuses an image a container uses, so it can go once Omer names it. The newest of a project costs the next container a start from the base image, which is slower and loses what the snapshot had installed.
 
@@ -87,7 +87,7 @@ tr '\0' '\n' < LIST
 xargs -0 -a LIST rm -f --
 ```
 
-A file of any other type stays unless Omer names it after seeing what it is: a `.jsonl`, `.html`, database or source file can be the run's only record. On devbox on 15-12-2026 a list built the other way round, everything except six text types, took 31,381 files and 2.4 GiB out of one handoff folder, and with the captures it took 5,216 `.jsonl` and 859 `.html` files that nobody had looked at. A folder Omer keeps gets a leave entry on that host: `learn.py leave PATH REASON`.
+A file of any other type stays unless Omer names it after seeing what it is: a `.jsonl`, `.html`, database or source file can be the run's only record. A folder Omer keeps gets a leave entry on that host: `learn.py leave PATH REASON`.
 
 ## Copied login files
 
@@ -95,7 +95,7 @@ A file of any other type stays unless Omer names it after seeing what it is: a `
 
 ## Transcripts
 
-The leave row `Agent transcripts last written 30+ days ago` gives each store's total and how much of it is that old, and Claude Code's own `cleanupPeriodDays`. They stay by default: on 15-12-2026 the handoffs on devbox named 605 session IDs, a dataset had been mined from the transcripts a week earlier, and a three-day-old transcript identified the command behind a disk problem. When Omer asks for an age cut, report by age band (under 14 days, 14 to 30, over 30), split main transcripts from `subagents/` and `tool-results/`, and count the files whose session ID a handoff names (`grep -rhoE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' ~/handoffs --include='*.md' | sort -u`). A session that still runs keeps its transcript whatever its age.
+The leave row `Agent transcripts last written 30+ days ago` gives each store's total and how much of it is that old, and Claude Code's own `cleanupPeriodDays`. Keep transcripts by default. Handoffs can depend on them for evidence. When Omer asks for an age cut, report by age band (under 14 days, 14 to 30, over 30), split main transcripts from `subagents/` and `tool-results/`, and count the files whose session ID a handoff names (`grep -rhoE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' ~/handoffs --include='*.md' | sort -u`). A session that still runs keeps its transcript whatever its age.
 
 ## Unreadable directories
 

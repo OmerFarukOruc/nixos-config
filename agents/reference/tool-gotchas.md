@@ -4,10 +4,10 @@ Facts the tools do not print. Confirm a flag with `--help` before relying on it.
 
 ## gh
 
-- To check how GitHub renders a Markdown file, run `gh api markdown -F text=@<file> -f mode=gfm -f context=<owner>/<repo>` and count the tags you expect, such as `<table`. It needs no browser. A headless Chrome screenshot of the blob page loaded without styles and cut off before the table. The output carries no heading ids, so check anchors with a link checker.
+- To check how GitHub renders a Markdown file, run `gh api markdown -F text=@<file> -f mode=gfm -f context=<owner>/<repo>` and count the tags you expect, such as `<table`. The output carries no heading ids, so check anchors with a link checker.
 - To read an issue as a spec or campaign, run `gh-issue-tree <owner/repo> <n> <dir>`. It saves the body, every comment, and every sub-issue from the sub_issues API, and owners record scope decisions in comments. `gh issue view` leaves comments out unless `--json` names `comments` or the plain view gets `--comments`.
 - `gh search issues` does not search GitHub Discussions. Search them with `gh api graphql -f q='repo:<owner>/<repo> <words>' -f query='query($q:String!){search(query:$q,type:DISCUSSION,first:10){nodes{... on Discussion{number title url closed}}}}' --jq '.data.search.nodes[]'`.
-- `gh issue list --author app/<name>` misses a GitHub App's issues, though the same filter works on `gh pr list`. Use `--author '<name>[bot]'`. (unchecked on 2026-11-23)
+- If `gh issue list --author app/<name>` misses a GitHub App's issues, try `--author '<name>[bot]'`.
 - `gh issue create --parent N` creates a sub-issue. `gh issue edit N --add-sub-issue M` links an existing issue.
 - Run `gh secret set` in an interactive terminal, or pipe the value from a 0600 file. Through the `!` prefix it stores what stdin holds and never prompts, so the secret can be empty.
 - `gh api` prints the error body on stdout when the request fails, with or without `--jq`. A missing ref prints `{"message":"Not Found",...,"status":"404"}` and exits 1. Use the output only when the exit code is 0, so a check that tests for non-empty output does not read a missing tag as present.
@@ -36,7 +36,7 @@ Facts the tools do not print. Confirm a flag with `--help` before relying on it.
 
 ## Codex app threads
 
-- `codex_app__list_threads` rejects `limit` above 50. (unchecked on 2026-11-23)
+- If `codex_app__list_threads` rejects a large `limit`, retry with 50. If the response includes a cursor, use it for the next page.
 - Before archiving a session, check its status and the linked tracker issue's state, never the title alone. Keep active, deferred, pinned, and unrelated work.
 - A remote task inventory shows title, status, cwd, task id, and host, filtered to the requested host: active work first, then loaded idle work, then historical entries.
 - A result left only in a delegated thread may not reach the parent. When the parent asks, send it a direct message with the pointer.
@@ -48,7 +48,7 @@ Facts the tools do not print. Confirm a flag with `--help` before relying on it.
 
 ## Bash tool shell
 
-- To pause inside a loop, run `sleep 0.5`. (unchecked on 2026-11-23)
+- To pause inside a loop, run `sleep 0.5`.
 
 ## Shell of Codex and SSH commands
 
@@ -70,7 +70,7 @@ Claude Code's Bash tool runs bash. Codex runs `zsh -lc`, and a remote login shel
 - `ssh <host> bash -s < file` and `ssh <host> 'bash -s' <<'EOF'` feed the script on stdin, so a command in it that reads stdin, such as `ssh`, `cat`, `read`, or another `bash -s`, reads the rest of the script and the run ends there with exit 0, so a proof script can run only its first step and still report success. In a here-doc, give each such command `</dev/null`; for a script file, use the `scp` form above.
 - `data | ssh <host> bash -s <<'EOF'` runs the data as code: zsh joins a pipe and a heredoc into one stdin, pipe first, so the remote bash reads the data as script lines; a `git archive` stream, for example, runs line by line until a line in it calls `exit`. Send the data and the script in separate `ssh` calls.
 - `timeout N ssh <host> '<cmd>'` stops only the local `ssh`; the remote command keeps running. Put the timeout on the remote side: `ssh <host> 'timeout -k 5 N <cmd>'`.
-- `timeout N nix fmt` can leave treefmt running past the SIGTERM. `timeout -k 5 N` adds a SIGKILL and stopped it at N + 5 s.
+- `timeout N nix fmt` can leave treefmt running past the SIGTERM. `timeout -k 5 N` sends SIGKILL if the command is still running 5 s after SIGTERM.
 
 ## wl-copy
 

@@ -19,7 +19,7 @@ Only fill choices Omer left open, after any ask-first step. Filter the live cata
 
 | Request | Selection | Single turn |
 | --- | --- | --- |
-| Gemini | Use Antigravity. Check `agy models` for the latest generation of the selected line. For example, prefer Neon for a long design while it remains the leading line. Keep an effort suffix when present, as in `gemini-4-neon-high`. Reserve Hydrogen for simple lookups. | `agy --model "$model" --output-format json -p "$brief"` |
+| Gemini | Use Antigravity. Check `agy models` for the latest generation of the selected line. For example, prefer Neon for a long design while it remains the leading line. Keep an effort suffix when present, as in `gemini-4-neon-high`. Keep Argon retired even if listed. Reserve Hydrogen for simple lookups. | `agy --model "$model" --output-format json -p "$brief"` |
 | Claude Opus or Sonnet | For an ordinary opinion use an available Antigravity variant such as `claude-opus-5-5-high` or `claude-sonnet-5-5-medium`. Use Claude Code for a Claude Code request, its profiles or its tools. | Use the Antigravity command above or the Claude Code command below. |
 | Claude Code or Fable | Check the Claude model configuration reference in the operational notes. Check `claude --help` for the latest-model alias of the selected tier, for example `fable`. For a named tier such as `opus` honor that tier. Use an exact version when requested. | `claude --model "$model" --output-format json -p "$brief"` |
 | Grok | Check the Grok entries in `grok models`. For example, when both are available prefer `grok-4.7` over `grok-4.6`. For a requested effort check `--reasoning-effort` against the chosen model. | `grok --model "$model" -p "$brief"` |
@@ -27,16 +27,18 @@ Only fill choices Omer left open, after any ask-first step. Filter the live cata
 
 For Antigravity, check the catalog and the selected group's remaining windows with `agy usage --json` as described in the operational notes. Use the entire listed slug including any effort suffix. A Grok credit error on Gemini leaves Antigravity availability unknown. For example, repeating an unpinned `grok -p` can keep selecting the wrong family. For Gemini, check Antigravity and pin a listed Gemini slug. For Grok, pin a Grok ID in the Grok CLI.
 
-For Kimi, check `pi auth check --provider opencode-go` and the provider note before using it. Oracle requires Omer's explicit approval under `asking-omer.md`.
+Oracle requires Omer's explicit approval under `asking-omer.md`.
+
+**Kimi provider note.** Use this route only when `pi auth check --provider opencode-go` reports ready. Verify the provider’s current model ID before the first call. Use `pi --provider opencode-go --model "$model" -p "$brief"` and include the relevant artifacts inline.
 
 ## Send the brief
 
 State the question, relevant inputs, constraints, and what would count as proof. Specify the answer format. For example, “Review the attached cutover order. Use only the supplied service definitions. List each job that can start during the pause, cite its trigger and give the smallest fix. Do not edit anything.”
 
-Give a text reviewer the necessary excerpt in a disposable directory. Keep credentials, unrelated files and raw account data out. For file access use the CLI's read-only restrictions in the operational notes. If no such restriction is available, pass the excerpt inline. Use independent calls in parallel for requested comparisons or distinct subtasks. Never duplicate a running request to hedge against a slow answer.
+Give a text reviewer the necessary excerpt in a disposable directory. For a text-only `codex-ask` run, use that directory as the checkout. The wrapper passes `--skip-git-repo-check`. Keep credentials, unrelated files and raw account data out. For file access use the CLI's read-only restrictions in the operational notes. If no such restriction is available, pass the excerpt inline. Use independent calls in parallel for requested comparisons or distinct subtasks. Never duplicate a running request to hedge against a slow answer.
 
 ## Check the result
 
-- Require the process result, a substantive reply and evidence for the requested check. Review diagnostics for a denied tool, login request or limit message even on exit 0. On Antigravity require `SUCCESS` and a completed model turn for an opinion. A local `/model` report only proves selection.
+- Require the process result, a substantive reply and evidence for the requested check. Check the reply and diagnostics even on exit 0. A usage limit, login prompt or denied required tool leaves the consultation incomplete. On Antigravity require `SUCCESS` and a completed model turn for an opinion. A local `/model` report only proves selection.
 - Attribute failures to the specific CLI, account, model and quota group. On an invalid ID refresh the catalog. For an automatic choice, use another available option within the same authorization and report the change. Keep explicit selections fixed. If Omer left a variant open, choose among available variants within his request. If the requested model or provider is unavailable, report the evidence and continue independent work. Do not buy credits or enable paid fallback.
 - Check the answer against primary evidence. Report the CLI and model used, the conclusion and any unresolved check. Keep useful, dated, non-sensitive observations in `notes.md`. Leave account state and transient quota readings out of the repository.
