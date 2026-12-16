@@ -137,6 +137,14 @@ pins and runs the check with the synthetic secrets of
 `ci/server-boot/secrets.yaml` as a fixture in `ci/checks.sh`. The two locks
 move separately, so their tools can differ.
 
+Each host's main user (Omer's account) gets `package` from the hosts'
+nixpkgs too (`home-manager/modules/applications.nix`), so `age`, `sops` and
+`secretspec` outside a dev shell are the ones the flake check proves. devenv
+ships an older `secretspec` in its own `bin`; the toolchain outranks it on
+that user's `PATH`, and devenv itself still runs its own copy. Other accounts
+such as `sl-factory` on devbox, which install devenv, still reach devenv's
+`secretspec` outside a dev shell.
+
 The check does not cover sops-nix's `sops-install-secrets`, which decrypts at
 activation with the age library sops-nix pins; this repository's flake check
 `hybrid-secrets` (`ci/hybrid-secrets.sh`) runs the hosts' own one in user

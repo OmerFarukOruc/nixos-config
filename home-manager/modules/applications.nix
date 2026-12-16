@@ -98,6 +98,10 @@ let
       exec ${lib.getExe' pkgs.xdg-utils "xdg-open"} "$@"
     '';
   };
+  # age, sops and secretspec at the releases secrets-toolchain/ proves. devenv
+  # ships an older secretspec in its own bin, so the toolchain outranks it on
+  # PATH; devenv's wrapper still runs the copy it ships.
+  secretsToolchain = lib.hiPrio (import ../../secrets-toolchain { inherit pkgs; }).package;
   # Skipped without a graphical user. They stay in the list below, and the list
   # is filtered, so that the order of the packages on a desktop stays as it is.
   desktopPackages = [
@@ -138,6 +142,7 @@ in
     ++ [
       agents.agentsview
       agents.codex
+      secretsToolchain
     ]
     ++ lib.optional (osConfig.oruc.machine.name == "nixos-latitude") agents.herdr
     ++ [ agents.herdr-core ]

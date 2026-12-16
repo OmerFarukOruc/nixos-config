@@ -116,11 +116,13 @@ share host from the fourth, and Threadsift's
 tunnel connector token, secret key, setup code and Claude Code token from the
 fifth. `machines/devbox/services.nix` declares the secrets of the last three
 files. On the box, `sudo` with that key decrypts and edits all five without Omer's
-key. Neither `sops` nor `ssh-to-age` is on the box's PATH, so build them as
+key. omer's PATH on the box has `sops` from `secrets-toolchain/`, but root's
+does not, and neither has `ssh-to-age`, so build it as
 `scripts/check-secrets.sh` does
-(`nix build --no-link --print-out-paths nixpkgs#sops nixpkgs#ssh-to-age`), pass
+(`nix build --no-link --print-out-paths nixpkgs#ssh-to-age`), give `sudo` the
+full path `$(command -v sops)`, pass
 `SOPS_AGE_KEY_CMD="<ssh-to-age> -private-key -i /etc/ssh/ssh_host_ed25519_key"` to
-`sops`, and give `sops set` the value with `--value-file`, so it never sits on a
+it, and give `sops set` the value with `--value-file`, so it never sits on a
 command line.
 An install that makes new host keys boots with no address, no password and no
 certificates. For a reinstall, keep the running box's own
