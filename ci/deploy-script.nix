@@ -160,7 +160,16 @@ import ./upgrade-accept.nix { inherit inputs; }
         };
         specialisation = lib.mapAttrs (_: configuration: { inherit configuration; }) {
           good = { };
-          good2.environment.etc.candidate.text = "good2";
+          good2.environment.etc = {
+            candidate.text = "good2";
+            "nixos-config-deploy/core-check/${user}".source = pkgs.writeShellScript "core-check" ''
+              [[ $HOME == /home/${user} && $XDG_RUNTIME_DIR == /run/user/$UID && $UID != 0 ]] || exit 2
+              if [[ -e /run/deploy-test-core-busy ]]; then
+                echo "Core fixture still busy" >&2
+                exit 1
+              fi
+            '';
+          };
           good3.environment.etc.candidate.text = "good3";
           broken.systemd.services.sshd.preStart = lib.mkAfter "exit 1";
           restorefail.systemd.services = {

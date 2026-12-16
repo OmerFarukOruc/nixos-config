@@ -97,10 +97,14 @@ upgrade = "/var/lib/nixos-upgrade"
 machine.succeed(f"mkdir -p {upgrade} && git init -q --bare -b main {upgrade}/repo.git")
 
 
-def hourly(name, success=False, hold=False):
+def stage_hourly(name):
     publish(name)
     machine.succeed(f"git -C {upgrade}/repo.git -c safe.directory={checkout}/.git fetch {checkout} +main:main")
     machine.succeed(f"git -C {upgrade}/repo.git rev-parse main > {upgrade}/candidate")
+
+
+def hourly(name, success=False, hold=False):
+    stage_hourly(name)
     status, _ = machine.execute("systemctl start hourly-test.service")
     print(machine.succeed("journalctl -u hourly-test.service -n 18 -o cat"))
     assert (status == 0) == success, f"unexpected hourly result for {name}"
@@ -110,6 +114,21 @@ def hourly(name, success=False, hold=False):
     else:
         machine.fail(f"test -e {upgrade}/transaction")
 
+
+print("phase: a busy Core refuses a test deploy and defers the hourly install")
+stage_hourly("good2")
+machine.succeed("touch /run/deploy-test-core-busy")
+status, out = deploy("test")
+assert status == 86 and "Core fixture still busy" in out, f"unexpected Core refusal: {status}"
+assert_on_good("Core refusal")
+machine.fail(f"test -e {upgrade}/transaction")
+machine.succeed("systemctl start hourly-test.service")
+machine.succeed(f"grep -qx deferred {upgrade}/phase")
+machine.succeed("journalctl -u hourly-test.service -o cat | grep -F 'Core fixture still busy'")
+machine.fail(f"test -e {upgrade}/transaction")
+machine.succeed(f"grep -qx 'system={systems['good']}' {upgrade}/accepted")
+assert_on_good("hourly deferral")
+machine.succeed("unlink /run/deploy-test-core-busy")
 
 print("phase: hourly candidate fails during activation")
 hourly("broken")
