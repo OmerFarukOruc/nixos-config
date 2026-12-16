@@ -752,6 +752,11 @@ covered once its running system has this check, since the hourly install runs
 the lifecycle of the running system, while `deploy.sh` runs the check of the
 checkout it deploys from. `nixos-rebuild` here takes only `--rollback`.
 
+[`secrets-snapshot/`](../secrets-snapshot/README.md) holds the tools of that
+layout, which no host uses yet: per-host bundles of the private ciphertext, a
+lock that binds each host's bundle to a public revision by digest, the staging
+of a verified bundle on a host, and the evaluation guard.
+
 A system built with public synthetic secrets imports
 `nixosModules/secrets-fixture.nix`, which no host imports. It writes that
 file with `kind=fixture`, and it replaces four programs of the system, in
