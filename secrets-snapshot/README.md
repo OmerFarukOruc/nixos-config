@@ -186,8 +186,11 @@ store under the build directory. It shows that:
   next run, offline where it can be, ends with the read-only snapshot and no
   partial copy.
 - A STATE whose `snapshots`, `quarantine` or `lock` cannot be created exits
-  46. A failed write inside STATE, a failed copy of a readable bundle
-  included, exits 47 and leaves nothing behind.
+  46. A run that cannot create its temporary directory in `STATE/snapshots`,
+  or cannot copy a readable bundle into STATE, exits 47 and leaves nothing
+  behind. A run that fails to make a snapshot read-only after its rename also
+  exits 47, and keeps the snapshot under its final name for the next run to
+  finish; the check does not provoke that failure.
 - A run that cannot take `STATE/lock` stages nothing, and four parallel runs
   end with one verified snapshot.
 - A synthetic public flake that imports `default.nix` without `pkgs` and
