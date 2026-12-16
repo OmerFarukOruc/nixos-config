@@ -116,8 +116,16 @@ sets `core.sshCommand` to `ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=
 Ten missed keepalives in a row, 300 s, end the connection, so the connection
 holds for a hook of any length while GitHub answers the keepalives.
 
-A worktree gets the hooks from the shared `.git/hooks`, but their config is a
-link that the devenv shell writes. Until `direnv allow <worktree>` and a first
+Every worktree runs the same repository hooks: prek registers them in the
+shared `.git/config`, and a clone from before prek 0.6.1 keeps prek's scripts
+in `.git/hooks`. A worktree can also carry a registration of its own. Each
+hook reads the config link that the devenv shell writes in the worktree where
+Git runs. The shell's install step, `ci/install-git-hooks.sh`, adds a missing
+repository hook, lets only the main checkout refresh a shared hook of another
+prek, and stops the shell with a message when the hook Git runs differs from
+what `prek install` writes for this config. Other worktrees may depend on a
+shared hook, so agree a compatible replacement with its owner rather than
+removing it. Until `direnv allow <worktree>` and a first
 `direnv exec <worktree> true` have run there, a commit in it fails with
 `config file not found: .pre-commit-config.yaml`. Commit from a worktree only
 after that step; `PREK_ALLOW_NO_CONFIG=1` skips the hooks and with them every

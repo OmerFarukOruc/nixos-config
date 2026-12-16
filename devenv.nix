@@ -1,10 +1,14 @@
 {
   config,
   inputs,
+  lib,
   pkgs,
   ...
 }:
 let
+  hooks = config.git-hooks;
+  git = lib.getExe hooks.gitPackage;
+  prek = lib.getExe hooks.package;
   llmAgents = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system};
   secretsToolchain = import ./secrets-toolchain { inherit pkgs; };
   heavy =
@@ -49,6 +53,17 @@ in
   };
 
   tasks = {
+    # devenv's installer looks only for hook files, which prek 0.6.1 no longer always writes
+    # (ci/install-git-hooks.sh).
+    "devenv:git-hooks:install".exec =
+      let
+        events = lib.remove "manual" hooks.installStages;
+      in
+      lib.mkForce ''
+        GIT=${git} PREK=${prek} ${lib.getExe pkgs.bash} ${./ci/install-git-hooks.sh} ${lib.escapeShellArg hooks.configPath} ${
+          lib.escapeShellArgs (if events == [ ] then [ "pre-commit" ] else events)
+        }
+      '';
     "ci:gate" = {
       exec = heavy "ci/gate.sh";
       cwd = config.devenv.root;
