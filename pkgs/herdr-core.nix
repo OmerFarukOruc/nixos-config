@@ -33,7 +33,8 @@ withPairs.overrideAttrs (old: {
     They never type into the terminal. Run `hc pair revoke CHANNEL` when done.
     A disconnect or peer revoke stops delivery and ends the wait. Read the
     closed inbox and revoke locally before pairing again. Reports expire
-    within one hour or when your agent ends or is replaced.
+    within one hour or when your Core terminal program ends. Revoke before
+    reusing the same process for another task.
     MANUAL
   '';
   env = (old.env or { }) // {
