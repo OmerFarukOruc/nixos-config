@@ -39,11 +39,61 @@ zapret2 is in [DPI bypass](architecture.md#dpi-bypass).
 
 ## Diagnose
 
-Work through the steps in order; a step is done when its expected output shows.
+### Several unrelated sites fail
+
+Check the route before changing DNS or restarting equipment. On nixos-desktop,
+Ethernet and home Wi-Fi normally share one fiber line. A phone hotspot gives
+an independent comparison. A connected hotspot alone says nothing about
+which connection carried a request.
+
+```sh
+nmcli -f DEVICE,STATE,CONNECTION device
+ip -4 route get 1.1.1.1
+resolvectl query example.com
+for dev in enp14s0 wlp15s0; do
+  curl -q -4 --noproxy '*' --interface "$dev" --max-time 6 -sS -o /dev/null -w "$dev %{http_code} %{time_connect} %{time_appconnect}\n" https://1.1.1.1/
+done
+```
+
+Test only connected interfaces. The last check skips DNS and prints the
+HTTP status and seconds to TCP and TLS completion. A redirect counts as
+a response. Repeat with a second destination and record the time. A ping
+can succeed while new TCP connections fail. A rejection before TCP connects
+cannot be explained by the lookup for that request. ICMP type 3 code 13
+reports a filtering decision. It does not identify the policy or prove a
+CGNAT fault.
+
+If only name lookups fail, compare `resolvectl domain`, `tailscale dns status`
+and the router's `show dns-proxy` locally. Test a public name and a tailnet
+name separately. Record the current settings and change one client at a time.
+Turning off DNS acceptance on one client also affects MagicDNS there.
+Changing the global override affects other clients too.
+
+### Desktop connection preferences
+
+NetworkManager stores the saved Wi-Fi profiles on the desktop. After a
+reinstall or a profile change, check them with
+`nmcli -f NAME,AUTOCONNECT,ACTIVE connection show`. Home Wi-Fi should
+reconnect automatically. The phone hotspot should require manual selection.
+To repair existing profiles, substitute the saved connection names below.
+
+```sh
+nmcli connection modify '<hotspot>' connection.autoconnect no
+nmcli connection modify '<home-wifi>' connection.autoconnect yes
+```
+
+With both home links healthy, check that `ip -4 route get 1.1.1.1` selects
+Ethernet. The lower route metric wins. NetworkManager can temporarily add
+20000 to a route's metric when its connectivity check fails. Wi-Fi
+autoconnect priority only selects among candidates for the Wi-Fi device.
+
+### DNS and Discord
+
+For a problem specific to Discord or a DNS profile, work through these steps.
 
 1. DNS reaches NextDNS. From the device, open
    `https://x<random>.test.nextdns.io/` in a browser or with curl. Expect
-   `"status": "ok"`, with `"protocol": "DOT"` from a NixOS host, `"DOH"` from
+   `"status": "ok"`, with `"protocol": "DOT"` from the NixOS resolver, `"DOH"` from
    the Windows PC, `"DOT"` or `"DOH"` from a device that uses the router's
    DNS, and `"DOH"` with `"clientName": "tailscale"` from a device that
    resolves through Tailscale ([Tailnet names](#tailnet-names)).
@@ -63,8 +113,9 @@ Work through the steps in order; a step is done when its expected output shows.
    sudo systemctl start nfqws2@default && systemctl is-active nfqws2@default
    ```
 
-   Any code but `000` passes; 403 and 404 are normal. `000 ... Connection reset`
-   is the ISP block. Run the loop several times, because a strategy that works
+   An HTTP response such as 403 or 404 confirms TLS completed. For `000`,
+   check curl's error. A reset alone does not identify its source.
+   Run the loop several times, because a strategy that works
    only in part fails some runs. The step is done when the last command prints
    `active`. curl with OpenSSL 3.5 sends a post-quantum key share, which makes
    the ClientHello as large as a browser's; `--curves X25519` gives the small
@@ -91,13 +142,23 @@ storage. Its address is the default gateway (`ip route show default`), written
 `<router-ip>` below. The web panel is `http://<router-ip>`, its command line is
 `http://<router-ip>/a`.
 
-Entware's SSH server (dropbear) listens on port 222 for `root`. Agents use the
-key `C:\Users\Oruc\.ssh\keenetic_entware` on the Windows PC; nixos-rog's
-`~/.ssh` and `/root/.ssh` held no router key on 2026-11-18.
+Entware's SSH server (dropbear) listens on port 222 for `root`. The router
+web login and Entware login are separate. Check that the current Windows
+account has the expected key before relying on SSH. Verify the host key
+against a trusted record before accepting a new fingerprint.
 
+```powershell
+$key = Join-Path $HOME '.ssh\keenetic_entware'
+if (Test-Path -LiteralPath $key -PathType Leaf) {
+  ssh -i $key -p 222 -o BatchMode=yes -o IdentitiesOnly=yes 'root@<router-ip>' /opt/etc/init.d/S51nfqws2 status
+}
 ```
-ssh -i C:\Users\Oruc\.ssh\keenetic_entware -p 222 -o BatchMode=yes -o IdentitiesOnly=yes root@<router-ip>
-```
+
+Without the key, search for `nfqws2` in the web CLI's `show processes`.
+That confirms the process exists. Keep the full output private. Before a
+router change, save `startup-config` under General System Settings → System
+Files. Back up the Entware files separately. Verify access to the backup
+before disabling anything. Disabling OPKG also stops Entware SSH.
 
 The public key is in `/opt/etc/dropbear/authorized_keys`, with a copy in
 `/opt/root/.ssh/authorized_keys`. Agents never type the router's passwords:
@@ -131,8 +192,9 @@ nixos-rog.
 | `/opt/var/log/nfqws2.log` | auto-list decisions |
 | `/opt/etc/init.d/S51nfqws2` | `start`, `stop`, `restart`, `reload`, `status` |
 
-Master copies of the config and lists are on the Windows PC in
-`C:\zapret\user\router\`; only that PC holds them.
+The original Windows installation kept copies of the config and lists in
+`C:\zapret\user\router\`. Verify they exist and match the router before
+using them for recovery.
 
 In force:
 
@@ -202,8 +264,8 @@ works, compare the voice rule with the last profile of upstream
 Install facts: the router already had OPKG, Netfilter modules, Xtables-addons,
 Traffic Control and the SSH server. Entware's `opkg` fetched its HTTPS feed only
 after the busybox `wget` link at `/opt/usr/bin/wget`, which shadowed
-`/opt/bin/wget` (wget-ssl), was removed. To remove Entware, run `no opkg disk`,
-`no system mount storage:` and `erase storage:` in the web command line.
+`/opt/bin/wget` (wget-ssl), was removed. Keep internal storage mounted and
+intact when troubleshooting. Erasing it destroys the Entware installation.
 Verified after a router reboot (2026-11-18, reported by Omer; router uptime
 and `S51nfqws2 status` were not read): from nixos-rog with its own bypass
 stopped, requests to `discord.com`, `gateway.discord.gg` and
@@ -416,7 +478,7 @@ its next start.
 | Decision | Detail |
 |---|---|
 | Tool | zapret2 from the official `bol-van` repositories; community forks are reference only |
-| Scope | Discord in browser, app and voice, plus an auto-list; Microsoft, banks, payment sites, `gov.tr` and the work domain are never treated |
+| Scope | Discord in browser, app and voice, plus an auto-list. Keep Microsoft, banks, payment sites, `gov.tr` and the work domain excluded. Verify both layers. The NixOS module explicitly excludes only `microsoft.com` and `microsoftonline.com`. |
 | DNS | Omer's NextDNS profile, natively on each device, through the router and through Tailscale's DNS, with no helper software ([Tailnet names](#tailnet-names)) |
 | Updates | by hand only |
 | VPN | Cloudflare WARP or another VPN is not a workaround for Discord; a broken strategy gets a new strategy |
