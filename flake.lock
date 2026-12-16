@@ -936,11 +936,11 @@
     "skills-security-audit": {
       "flake": false,
       "locked": {
-        "lastModified": 1797418584,
-        "narHash": "sha256-A7jlcEBMasYPQPFZ4aUKKKaS9Wtgf0TH2GSbqPqcH88=",
+        "lastModified": 1797429328,
+        "narHash": "sha256-mvyjD9vrbSYPYedUkB9/Msc4eWJBN2rlD5w4Ec6O2zE=",
         "owner": "cloudflare",
         "repo": "security-audit-skill",
-        "rev": "512c2791ffe1cbef03f9bef93b028b100f1c9e4d",
+        "rev": "1a5ad720191a34d5dee2ea9f269949a94f674960",
         "type": "github"
       },
       "original": {
