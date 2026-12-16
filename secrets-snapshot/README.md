@@ -107,8 +107,11 @@ step is completed by the next one, online or offline. A run takes
 Nothing deletes a verified snapshot. A staged copy that no longer matches its
 digest moves to `STATE/quarantine/<digest>.<time>.<pid>` and is never used;
 the next delivery stages it again. The only thing a run removes is a
-`.partial-*` directory that a stopped run left before its rename. It may hold
-a verified copy, but it never had a final name, so no run printed it.
+`.partial-*` directory that a stopped run left. A run stopped before its
+rename can leave part or all of the copied bundle and a verified copy there;
+one stopped after it leaves only the copied bundle, since the snapshot already
+has its final name. Nothing in that directory ever had a final name, so no run
+printed it.
 
 `secrets-snapshot verify DIR HOST DIGEST KIND` checks a directory without
 changing anything, against the program's own schema.
@@ -182,8 +185,9 @@ store under the build directory. It shows that:
   final name; one stopped after it leaves a complete, still writable one. The
   next run, offline where it can be, ends with the read-only snapshot and no
   partial copy.
-- A STATE where those cannot be created exits 46. A failed write inside STATE, a failed copy of
-  a readable bundle included, exits 47 and leaves nothing behind.
+- A STATE whose `snapshots`, `quarantine` or `lock` cannot be created exits
+  46. A failed write inside STATE, a failed copy of a readable bundle
+  included, exits 47 and leaves nothing behind.
 - A run that cannot take `STATE/lock` stages nothing, and four parallel runs
   end with one verified snapshot.
 - A synthetic public flake that imports `default.nix` without `pkgs` and

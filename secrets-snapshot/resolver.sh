@@ -267,8 +267,10 @@ cmd_stage() {
   digest=$(jq -er --arg h "$host" '.hosts[$h] | strings' "$lock") || fail 41 "$lock names no snapshot for $host"
   [[ $digest =~ $digest_re ]] || fail 41 "$lock names a malformed digest for $host"
 
-  # A .partial-* directory is what a run stopped before its rename left. It may
-  # hold a verified copy, but it never had a final name, so no run printed it.
+  # A .partial-* directory is what a stopped run left. Stopped before its
+  # rename, it may hold part or all of the copied bundle and a verified copy;
+  # stopped after it, only the copied bundle, since the snapshot already has
+  # its final name. Nothing in it ever had a final name, so no run printed it.
   for tmp in "$state/snapshots"/.partial-*; do
     [[ -e $tmp ]] || continue
     { chmod -R u+w -- "$tmp" && rm -rf -- "$tmp"; } || fail 47 "cannot clear the leftover $tmp"
