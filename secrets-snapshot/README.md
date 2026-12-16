@@ -13,8 +13,11 @@ migration steps that remain are under [Integration](#integration).
 
 ## Files
 
+- `schema.nix`: the schema number, read by `verify.nix` and built into the
+  program.
 - `default.nix`: `import ./secrets-snapshot { inherit pkgs; }` gives `schema`,
-  `verify` and `resolver`, the `secrets-snapshot` program.
+  `verify` and `resolver`, the `secrets-snapshot` program. `verify` needs no
+  `pkgs`.
 - `verify.nix`: the evaluation guard. It uses builtins only.
 - `resolver.sh`: the program's source.
 - [`ci/secrets-snapshot.nix`](../ci/secrets-snapshot.nix) and
@@ -23,9 +26,10 @@ migration steps that remain are under [Integration](#integration).
 
 ## Formats
 
-All three formats carry `schema`, now 1. A change to any of them raises
-`schema` in `default.nix`, and the program and `verify.nix` accept only that
-one, so a revision never reads a snapshot made for another format.
+All three formats carry `schema`, now 1. A change to any of them raises it in
+`schema.nix`. The program and `verify.nix` accept only that one, and neither a
+caller's argument nor the environment changes it, so a revision never reads a
+snapshot made for another format.
 
 The **policy** is private. It names each administrator's and each host's
 recipient, and the readers of each file:
@@ -63,24 +67,37 @@ The **lock** is public, committed as reviewed:
 
 `secrets-snapshot bundle [--kind live|fixture] POLICY STORE OUT` runs on the
 private side. STORE holds the sops files. It writes a new directory OUT with
-one bundle per host and `lock.json`. A host's bundle holds exactly the files
-whose readers name it. A shared file is the same bytes in every bundle. It
-refuses a file whose sops recipients are not exactly the administrators plus
-its readers, a file that is not sops ciphertext for age recipients alone, a
-file in STORE that the policy lacks, and the reverse. The output depends only
-on the policy's content and the files' bytes. Key order, umask, time zone and
-file times do not change it.
+one bundle per host and `lock.json`. It reads the policy and each file once,
+into a private copy, checks the copies and builds every bundle from them, so a
+change to the originals while it runs reaches no bundle. A host's bundle holds
+exactly the files whose readers name it. A shared file is the same bytes in
+every bundle.
+
+It refuses a file whose sops recipients are not exactly the administrators
+plus its readers, a file in STORE that the policy lacks, and the reverse. It
+accepts only sops YAML (`.yaml`, `.yml`) or JSON (`.json`) whose metadata
+names age recipients and no other kind of key, whose every value is an
+`ENC[AES256_GCM,...]` string and, in YAML, whose every comment is
+encrypted. That refuses a value an `_unencrypted` key or an `encrypted_regex`
+left in plaintext. Keys stay readable, as in every sops file. Without a key it
+cannot check the sops MAC, so it proves the form of a file, not that its
+ciphertext decrypts. The output depends only on the policy's content and the
+files' bytes. Key order, umask, time zone and file times do not change it.
 
 `secrets-snapshot stage LOCK HOST INBOX STATE` runs on the host. INBOX is
 where the trusted delivery path leaves bundles. STATE is an existing private
 directory given by an absolute path. The command reads the digest that LOCK
 names for HOST. When `STATE/snapshots/<digest>` exists, it checks the copy
-again and prints its path without reading INBOX, so a rollback works offline.
+again, makes sure it is read-only and synced, and prints its path without
+reading INBOX, so a rollback works offline.
 Otherwise it copies `INBOX/<host>-<digest>.tar` into a temporary directory
 inside `STATE/snapshots`, checks that the bundle holds only `manifest.json`
-and regular files in `files/`, unpacks it and verifies it. It then makes it
-read-only, syncs it, renames it to `STATE/snapshots/<digest>` and prints that
-path. A run takes `STATE/lock` first, so runs never overlap.
+and regular files in `files/`, unpacks it and verifies it. It then renames it to
+`STATE/snapshots/<digest>`, makes it read-only, syncs it and the directory that
+names it, checks that nothing in it is writable and prints that path. The reuse
+above runs the same last step, so a run stopped between the rename and that
+step is completed by the next one, online or offline. A run takes
+`STATE/lock` first, so runs never overlap.
 
 Nothing deletes a verified snapshot. A staged copy that no longer matches its
 digest moves to `STATE/quarantine/<digest>.<time>.<pid>` and is never used;
@@ -91,35 +108,43 @@ held a verified snapshot.
 `secrets-snapshot verify DIR HOST DIGEST SCHEMA KIND` checks a directory
 without changing anything.
 
-| Exit | Meaning | What the host keeps |
+| Exit | Meaning | What stays |
 |---|---|---|
-| 0 | Printed the verified staged path. | |
-| 2 | Usage error, or a host name with characters outside `[a-z0-9-]`. | Everything. |
+| 0 | Printed the verified, read-only staged path. | |
+| 2 | Usage error, or a host name with characters outside `[a-z0-9-]`. | STATE. |
 | 40 | `bundle` refused the policy, the store or OUT. | OUT is not created. |
-| 41 | The lock is unreadable, has another schema or no kind, or names no snapshot or a malformed digest for HOST; or the staged snapshot under that digest was made for another host or kind. | Everything, the staged snapshot included. |
-| 42 | The bundle has not been delivered yet. The revision is not eligible on this host. | Everything. |
-| 43 | INBOX or the bundle cannot be read, such as when the delivery's credentials are missing. | Everything. |
-| 44 | The bundle is truncated, holds other entries, or does not match the digest, host, kind or schema. | Everything. Nothing is staged. |
-| 45 | Another run held `STATE/lock` for `SECRETS_SNAPSHOT_LOCK_SECONDS` (default 300). | Everything. |
-| 46 | STATE is relative, `/`, a symlink, missing or not writable. | Everything. |
-| 47 | A write in STATE failed, such as on a full disk. | Every verified snapshot. The next run clears a partial copy. |
+| 41 | The lock is unreadable, has another schema or no kind, or names no snapshot or a malformed digest for HOST; or the staged snapshot under that digest was made for another host or kind. | STATE, that staged snapshot included. |
+| 42 | The bundle has not been delivered yet. The revision is not eligible on this host. | Every verified snapshot. |
+| 43 | INBOX or the bundle cannot be read, such as when the delivery's credentials are missing. | Every verified snapshot. |
+| 44 | The bundle is truncated, holds other entries, or does not match the digest, host, kind or schema. | Every verified snapshot. Nothing is staged. |
+| 45 | Another run held `STATE/lock` for `SECRETS_SNAPSHOT_LOCK_SECONDS` (default 300). | STATE. |
+| 46 | STATE is relative, `/`, a symlink or missing, or its `snapshots`, `quarantine` or `lock` cannot be created. | STATE. |
+| 47 | A write in STATE failed, such as on a full disk, including the copy of a readable bundle into STATE. | Every verified snapshot. The next run clears a partial copy and completes a snapshot it could not make read-only. |
 
-Before it reads INBOX, every run has moved a staged copy that no longer
-matches its digest to quarantine, whatever its exit.
+Before it reads INBOX, a run that finds a staged copy that no longer matches
+its digest moves it to quarantine, whatever its exit. So exits 42 to 44 and 47
+can leave STATE changed by that move, never by a change to a verified
+snapshot.
 
-`SECRETS_SNAPSHOT_CRASH_AT` exists only for the test. It stops the program
-with SIGKILL at a named point to stand in for a power cut.
+`SECRETS_SNAPSHOT_CRASH_AT` and `SECRETS_SNAPSHOT_PAUSE_AT` exist only for the
+test. The first stops the program with SIGKILL at a named point, the way an
+interrupted run stops; the page cache survives, so it is not a power cut. The
+second makes `bundle` wait after its first host until the test lets it go.
 
 ## The evaluation guard
 
-`verify { lock; host; kind; src; needs; }`, from `default.nix`, returns
+`verify { lock; host; kind; src; needs; }`, from `default.nix` or
+`verify.nix` alike, takes no other argument, so a caller cannot pass its own
+schema. It returns
 `{ digest, host, kind, schema, files.<name>, marker }` or throws. It throws
 unless the lock has this revision's schema and the expected kind and names a
 digest for the host; `src` holds exactly `manifest.json` and `files/`; the
 manifest's sha256 is that digest; the manifest names this schema, kind and
 host; the files are exactly the manifest's regular files at its hashes; and
-every name in `needs` is among them. `marker` is the text a system writes to
-`etc/secrets-snapshot`: `kind=`, `host=` and `digest=` lines.
+every name in `needs` is among them. `marker` is the text a system will write
+to `etc/secrets-snapshot`: `kind=`, `host=` and `digest=` lines. Today
+`check_secrets_layout` refuses any system that carries that file; the
+installers accept the marker only after step 3 of [Integration](#integration).
 
 A system makes every use of its toplevel depend on the result with
 `builtins.seq`, so an evaluation without the reviewed snapshot reaches no
@@ -135,17 +160,28 @@ store under the build directory. It shows that:
 - Each host's bundle holds exactly the files that name it, readable with that
   host's key, and no host's key opens a file outside its bundle.
 - A second bundle of the same inputs, with keys reordered and another umask,
-  time zone and file times, is byte-identical.
-- `bundle` refuses each policy and store fault listed above.
+  time zone and file times, is byte-identical. A bundle paused after its
+  first host, while the shared file and the policy change, still writes the
+  same bundles.
+- `bundle` refuses each policy and store fault listed above, including a
+  value left in plaintext in YAML or JSON, a plaintext comment on its own line
+  or after a value, and an unsupported format.
 - `stage` stages, reuses offline and refuses each lock, delivery, bundle and
-  STATE fault in the exit table, with STATE unchanged.
+  STATE fault in the exit table. A refused lock leaves STATE unchanged; the
+  other refusals leave every verified snapshot unchanged. A schema in the
+  environment does not change what it reads.
 - A damaged staged copy is never used and stays in quarantine.
-- A SIGKILL before the rename leaves no snapshot under its final name; one
-  after it leaves a complete one. The next run clears the partial copy.
+- A run stopped with SIGKILL before the rename leaves no snapshot under its
+  final name; one stopped after it leaves a complete, still writable one. The
+  next run, offline where it can be, ends with the read-only snapshot and no
+  partial copy.
+- A STATE where those cannot be created exits 46. A failed write inside STATE, a failed copy of
+  a readable bundle included, exits 47 and leaves nothing behind.
 - A run that cannot take `STATE/lock` stages nothing, and four parallel runs
   end with one verified snapshot.
-- A synthetic public flake whose `secrets` input defaults to a placeholder
-  refuses to evaluate without `--override-input secrets path:<staged>`, and
+- A synthetic public flake that imports `default.nix` without `pkgs` and
+  whose `secrets` input defaults to a placeholder refuses a `schema` argument
+  and refuses to evaluate without `--override-input secrets path:<staged>`, and
   refuses another host's snapshot, a changed or extra file, a missing needed
   file, another schema, a fixture snapshot or lock, and a lock that names
   another host's snapshot.
@@ -193,11 +229,15 @@ review.
 
 - Durability rests on fsync and rename. The test stops the program with
   SIGKILL, which keeps the page cache, so it does not prove a real power cut.
+- `bundle` checks the form of each file, not its MAC or that it decrypts,
+  because the private side need not hold a host key. Keys in a sops file stay
+  readable.
 - The lock is per STATE. Two runs with different STATE directories for one
   host are not serialized.
 - INBOX stands in for the delivery path. A real transport, its credentials and
   their failure modes are not tested.
-- `bundle` reads only age recipients in YAML or JSON sops files. A file with
-  PGP, cloud KMS, Vault or key groups is refused.
+- `bundle` accepts only age recipients in YAML or JSON sops files. A file
+  with PGP, cloud KMS, Vault or key groups, or a dotenv, INI or binary sops
+  file, is refused.
 - The evaluation proof uses a synthetic flake, not a NixOS system with
   sops-nix. Hosts' activation, boot and the installers are unchanged.

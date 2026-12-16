@@ -3,13 +3,13 @@
 # recipient or policy. See README.md.
 { pkgs }:
 let
-  # The format of policy, manifest and lock. A change of any of them raises it,
-  # and a revision accepts only its own.
-  schema = 1;
+  schema = import ./schema.nix;
 in
 {
   inherit schema;
-  verify = args: import ./verify.nix ({ inherit schema; } // args);
+  # A function of { lock, host, kind, src, needs }; see verify.nix. It needs no
+  # pkgs.
+  verify = import ./verify.nix;
   resolver = pkgs.writeShellApplication {
     name = "secrets-snapshot";
     runtimeInputs = with pkgs; [

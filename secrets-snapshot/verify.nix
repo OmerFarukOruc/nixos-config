@@ -3,8 +3,6 @@
 # evaluation that lacks the reviewed snapshot reaches no derivation. Uses
 # builtins only; see README.md for the formats.
 {
-  # The schema this revision reads; default.nix passes its own.
-  schema,
   # The parsed lock the revision commits: { schema, kind, hosts.<host> = digest }.
   lock,
   host,
@@ -17,6 +15,9 @@
   needs ? [ ],
 }:
 let
+  # The one schema this revision reads. It is not an argument, so no caller
+  # can make this guard accept another.
+  schema = import ./schema.nix;
   inherit (builtins)
     attrNames
     filter
@@ -90,6 +91,8 @@ else
         value = "${dir}/files/${n}";
       }) names
     );
-    # What check_secrets_layout reads in etc/secrets-snapshot.
+    # The text a system writes to etc/secrets-snapshot. Today
+    # check_secrets_layout refuses any system that carries that file; the
+    # installers accept this marker only once they verify it against the lock.
     marker = "kind=${kind}\nhost=${host}\ndigest=${digest}\n";
   }

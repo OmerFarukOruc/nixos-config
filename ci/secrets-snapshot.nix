@@ -21,7 +21,7 @@ in
           pkgs.util-linux
         ];
         RESOLVER = "${snapshot.resolver}/bin/secrets-snapshot";
-        VERIFY = ../secrets-snapshot/verify.nix;
+        SNAPSHOT = ../secrets-snapshot;
         SCHEMA = snapshot.schema;
       }
       ''

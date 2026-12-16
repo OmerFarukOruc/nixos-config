@@ -5,12 +5,13 @@
 # it had: no snapshot staged in part, none deleted, and no evaluation without
 # the snapshot the lock names.
 #
-# Environment: RESOLVER (the secrets-snapshot program), VERIFY (verify.nix),
-# SCHEMA (the schema they read). age, age-keygen, sops, jq, yq, flock, tar and
-# nix on PATH.
+# Environment: RESOLVER (the secrets-snapshot program), SNAPSHOT (the
+# secrets-snapshot directory, whose default.nix the synthetic flake imports),
+# SCHEMA (the schema they read). The test itself runs age, age-keygen, sops,
+# jq, flock, tar and nix from PATH; the program brings its own tools.
 set -euo pipefail
 export LC_ALL=C
-: "${RESOLVER:?}" "${VERIFY:?}" "${SCHEMA:?}"
+: "${RESOLVER:?}" "${SNAPSHOT:?}" "${SCHEMA:?}"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/secrets-snapshot-test.XXXXXX")
 export HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_CACHE_HOME=$T/home/.cache
@@ -21,7 +22,12 @@ use-registries = false
 flake-registry =
 warn-dirty = false'
 store="local?root=$T/nix"
+# Background processes this test starts, stopped on any exit.
+bg=()
 cleanup() {
+  local pid
+  for pid in "${bg[@]}"; do kill "$pid" 2>/dev/null || true; done
+  wait 2>/dev/null || true
   chmod -R u+w -- "$T" 2>/dev/null || true
   rm -rf -- "$T"
 }
@@ -80,6 +86,7 @@ cat >"$T/readers.json" <<'EOF'
   "host-a.yaml": ["host-a"],
   "host-b.yaml": ["host-b"],
   "server.yaml": ["server"],
+  "server.json": ["server"],
   "workstations.yaml": ["host-a", "host-b"],
   "shared.yaml": ["host-a", "host-b", "server", "laptop"]
 }
@@ -89,6 +96,8 @@ jq -n --argjson s "$SCHEMA" --slurpfile r "$T/readers.json" \
   --arg server "$(recipient server)" --arg laptop "$(recipient laptop)" \
   '{schema: $s, admins: [$admin], hosts: {"host-a": $a, "host-b": $b, server: $server, laptop: $laptop}, files: $r[0]}' \
   >"$T/policy.json"
+# Extra sops options for encrypt, and extra tar options for forge below.
+SOPS_EXTRA=() TAR_EXTRA=()
 # encrypt FILE GENERATION [READER...]: synthetic ciphertext for the administrator
 # and the readers (the policy's readers when none are given).
 encrypt() {
@@ -97,11 +106,19 @@ encrypt() {
   local -a readers=("$@")
   ((${#readers[@]})) || mapfile -t readers < <(jq -r --arg f "$file" '.[$f][]' "$T/readers.json")
   recipients=$(for r in admin "${readers[@]}"; do recipient "$r"; done | paste -sd,)
-  printf 'token: synthetic-%s-%s\nnote: synthetic test data, not a secret\n' "${file%.yaml}" "$generation" >"$T/plain.yaml"
-  sops --config /dev/null encrypt --age "$recipients" --input-type yaml --output-type yaml "$T/plain.yaml" >"$STORE/$file"
+  if [[ $file == *.json ]]; then
+    printf '{"token": "synthetic-%s-%s", "port": 8080}\n' "${file%.*}" "$generation" >"$T/plain.json"
+    sops --config /dev/null encrypt "${SOPS_EXTRA[@]}" --age "$recipients" --input-type json --output-type json "$T/plain.json" >"$STORE/$file"
+    rm "$T/plain.json"
+    return
+  fi
+  printf '# synthetic comment\ntoken: synthetic-%s-%s\nnote: synthetic test data, not a secret\n%s' \
+    "${file%.*}" "$generation" "${PLAIN_EXTRA:-}" >"$T/plain.yaml"
+  sops --config /dev/null encrypt "${SOPS_EXTRA[@]}" --age "$recipients" --input-type yaml --output-type yaml "$T/plain.yaml" >"$STORE/$file"
   rm "$T/plain.yaml"
 }
 for file in $(jq -r 'keys[]' "$T/readers.json"); do encrypt "$file" 1; done
+grep -q '^#ENC\[AES256_GCM,' "$STORE/shared.yaml" || die "sops left the comment unencrypted"
 ok "synthetic hybrid keys and sops files"
 
 echo "== bundle: per-host mapping"
@@ -112,7 +129,7 @@ jq -e --argjson s "$SCHEMA" '.schema == $s and .kind == "live" and (.hosts | key
 declare -A expect=(
   ["host-a"]=$'host-a.yaml\nshared.yaml\nworkstations.yaml'
   ["host-b"]=$'host-b.yaml\nshared.yaml\nworkstations.yaml'
-  ["server"]=$'server.yaml\nshared.yaml'
+  ["server"]=$'server.json\nserver.yaml\nshared.yaml'
   ["laptop"]='shared.yaml'
 )
 digest() { jq -r --arg h "$2" '.hosts[$h]' "$1/lock.json"; }
@@ -150,6 +167,28 @@ diff -r "$R1" "$T/r1-again" >/dev/null || die "a second bundle of the same input
   die "a second bundle of the same inputs differs in mode"
 ok "the same policy and store, reordered, under another umask, time zone and file times, give byte-identical bundles and lock"
 
+# A run pauses after host-a's bundle, the first. Meanwhile the shared file gets
+# other valid ciphertext and the policy drops a host. The run must still write
+# what it read at its start, the same as R1.
+cp -r "$STORE" "$T/store-live"
+cp "$T/policy.json" "$T/policy-live.json"
+mkdir "$T/pause"
+SECRETS_SNAPSHOT_PAUSE_AT=after-first-host SECRETS_SNAPSHOT_PAUSE_DIR=$T/pause \
+  "$RESOLVER" bundle "$T/policy-live.json" "$T/store-live" "$T/r1-during-edit" >"$T/pause/out" 2>&1 &
+paused=$!
+bg+=("$paused")
+for _ in $(seq 300); do
+  [[ -e $T/pause/reached ]] && break
+  sleep 0.1
+done
+[[ -e $T/pause/reached ]] || die "the paused bundle never reached its pause: $(cat "$T/pause/out")"
+STORE=$T/store-live encrypt shared.yaml 9
+jq 'del(.hosts.laptop) | .files["shared.yaml"] -= ["laptop"]' "$T/policy.json" >"$T/policy-live.json"
+touch "$T/pause/go"
+wait "$paused" || die "the paused bundle failed: $(cat "$T/pause/out")"
+diff -r "$R1" "$T/r1-during-edit" >/dev/null || die "a change to the store or policy during a bundle reached its output"
+ok "a bundle reads the policy and every file once: edits made while it runs reach none of its bundles"
+
 echo "== bundle: refusals"
 refuse_bundle() {
   local why=$1 policy=$2 store=$3
@@ -173,6 +212,29 @@ refuse_bundle "server.yaml is in the policy but not a regular file" "$T/policy.j
 cp -r "$STORE" "$T/store-plain"
 printf 'token: plaintext\n' >"$T/store-plain/host-b.yaml"
 refuse_bundle "host-b.yaml is not sops ciphertext" "$T/policy.json" "$T/store-plain"
+cp -r "$STORE" "$T/store-suffix"
+STORE=$T/store-suffix PLAIN_EXTRA=$'extra_unencrypted: visible\n' encrypt host-b.yaml 1
+grep -q '^extra_unencrypted: visible' "$T/store-suffix/host-b.yaml" || die "sops encrypted the _unencrypted key"
+refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-suffix"
+cp -r "$STORE" "$T/store-regex"
+SOPS_EXTRA=(--encrypted-regex '^token$')
+STORE=$T/store-regex encrypt host-b.yaml 1
+refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-regex"
+cp -r "$STORE" "$T/store-json-regex"
+STORE=$T/store-json-regex encrypt server.json 1
+SOPS_EXTRA=()
+refuse_bundle "server.json is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-json-regex"
+cp -r "$STORE" "$T/store-comment"
+printf '# a plaintext comment\n' >>"$T/store-comment/host-b.yaml"
+refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-comment"
+cp -r "$STORE" "$T/store-inline-comment"
+sed -i 's/^\(token: ENC\[.*\]\)$/\1 # a plaintext comment/' "$T/store-inline-comment/host-b.yaml"
+grep -q '# a plaintext comment$' "$T/store-inline-comment/host-b.yaml" || die "the inline comment was not added"
+refuse_bundle "host-b.yaml is not sops ciphertext with every value encrypted" "$T/policy.json" "$T/store-inline-comment"
+cp -r "$STORE" "$T/store-env"
+cp "$STORE/server.yaml" "$T/store-env/notes.env"
+jq '.files["notes.env"] = ["server"]' "$T/policy.json" >"$T/policy-env.json"
+refuse_bundle "notes.env is not sops ciphertext" "$T/policy-env.json" "$T/store-env"
 jq '.files["shared.yaml"] += ["ghost"]' "$T/policy.json" >"$T/policy-ghost.json"
 refuse_bundle "shared.yaml names ghost, which the policy does not list" "$T/policy-ghost.json" "$STORE"
 jq '.hosts.laptop = .hosts.server' "$T/policy.json" >"$T/policy-shared-identity.json"
@@ -183,7 +245,7 @@ mkdir "$T/refused"
 run 40 "$RESOLVER" bundle "$T/policy.json" "$STORE" "$T/refused"
 [[ -z $(ls -A "$T/refused") ]] || die "bundle wrote into an existing directory"
 rmdir "$T/refused"
-ok "bundle refuses a reader set other than the policy's, a file outside the policy, a missing file, plaintext, an unknown host, a shared identity, another schema and an existing output"
+ok "bundle refuses a reader set other than the policy's, a file outside the policy, a missing file, plaintext, a value left in plaintext by an _unencrypted key or an encrypted_regex in YAML or JSON, a plaintext comment on its own line or after a value, an unsupported format, an unknown host, a shared identity, another schema and an existing output"
 
 echo "== stage: fresh, reuse, offline"
 S=$T/state
@@ -205,7 +267,9 @@ run 0 "$RESOLVER" stage "$lock1" host-a "$inbox" "$S"
 [[ $(cat "$T/out") == "$staged" ]] || die "a second stage printed another path"
 same "$staged" "$T/staged-before" || die "a second stage changed the staged snapshot"
 mv "$T/inbox-away" "$inbox"
-ok "a second stage reuses the verified snapshot without the inbox"
+run 0 env SECRETS_SNAPSHOT_SCHEMA=$((SCHEMA + 1)) "$RESOLVER" stage "$lock1" host-a "$inbox" "$S"
+[[ $(cat "$T/out") == "$staged" ]] || die "a schema from the environment changed what stage reads"
+ok "a second stage reuses the verified snapshot without the inbox, and the environment cannot change its schema"
 
 echo "== stage: lock refusals"
 before=$(listing "$S")
@@ -262,28 +326,28 @@ head -c "$(($(stat -c %s "$inbox/host-a-$da.tar") / 2))" "$inbox/host-a-$da.tar"
 expect_refused truncated "is truncated"
 cp "$inbox/host-b-$db.tar" "$T/bad.tar"
 expect_refused other-host "does not match the digest"
-mkdir -p "$T/forge/files"
-tar -C "$T/forge" -xf "$inbox/host-a-$da.tar"
-printf 'tampered\n' >>"$T/forge/files/host-a.yaml"
-tar --sort=name -C "$T/forge" -cf "$T/bad.tar" manifest.json files
-expect_refused tampered-file "does not match the digest"
-rm -rf "$T/forge"
-mkdir -p "$T/forge"
-tar -C "$T/forge" -xf "$inbox/host-a-$da.tar"
-printf 'stray\n' >"$T/forge/files/stray.yaml"
-tar --sort=name -C "$T/forge" -cf "$T/bad.tar" manifest.json files
-expect_refused extra-file "does not match the digest"
-rm -rf "$T/forge"
-mkdir -p "$T/forge"
-tar -C "$T/forge" -xf "$inbox/host-a-$da.tar"
-ln -s /etc/passwd "$T/forge/files/link.yaml"
-tar --sort=name -C "$T/forge" -cf "$T/bad.tar" manifest.json files
-expect_refused symlink "holds entries other than"
-rm "$T/forge/files/link.yaml"
-tar -C "$T/forge" -cf "$T/bad.tar" manifest.json files --transform 's|^files/host-a.yaml|../escape.yaml|'
-expect_refused escape "holds entries other than"
+# forge NAME WHY COMMAND...: host-a's bundle, unpacked into $F, changed by
+# COMMAND and packed again with TAR_EXTRA, must be refused with WHY.
+forge() {
+  local name=$1 why=$2
+  shift 2
+  F=$T/forge-$name
+  mkdir "$F"
+  tar -C "$F" -xf "$inbox/host-a-$da.tar"
+  "$@"
+  tar --sort=name -C "$F" -cf "$T/bad.tar" "${TAR_EXTRA[@]}" manifest.json files
+  expect_refused "$name" "$why"
+}
+tamper() { printf 'tampered\n' >>"$F/files/host-a.yaml"; }
+add_stray() { printf 'stray\n' >"$F/files/stray.yaml"; }
+add_link() { ln -s /etc/passwd "$F/files/link.yaml"; }
+forge tampered-file "does not match the digest" tamper
+forge extra-file "does not match the digest" add_stray
+forge symlink "holds entries other than" add_link
+TAR_EXTRA=(--transform 's|^files/host-a.yaml|../escape.yaml|')
+forge escape "holds entries other than" true
+TAR_EXTRA=()
 [[ ! -e $S2/escape.yaml && ! -e $S2/snapshots/escape.yaml ]] || die "a bundle wrote outside its directory"
-rm -rf "$T/forge"
 # A lock that wrongly names host-b's digest for host-a.
 jq --arg d "$db" '.hosts["host-a"] = $d' "$lock1" >"$T/lock-crossed.json"
 mkdir "$T/inbox-crossed"
@@ -313,35 +377,44 @@ same "$S3/snapshots/$da" "$T/x-host-a" || die "the restaged snapshot differs fro
 [[ -z $(find "$S3/snapshots/$da" -perm /222) ]] || die "the restaged snapshot is writable"
 ok "a damaged staged copy is never used: offline it fails closed, it is kept in quarantine, and the next delivery restages it"
 
-echo "== stage: power cut"
+echo "== stage: interrupted runs"
+# read_only DIR: nothing in DIR is writable.
+read_only() {
+  [[ -z $(find "$1" -perm /222 -print -quit) ]]
+}
 for point in after-copy after-verify after-rename; do
   S4=$T/state-cut-$point
   mkdir "$S4"
   run 137 env SECRETS_SNAPSHOT_CRASH_AT=$point "$RESOLVER" stage "$lock1" host-a "$inbox" "$S4"
   if [[ $point == after-rename ]]; then
-    same "$S4/snapshots/$da" "$T/x-host-a" || die "the snapshot renamed before the cut is not complete"
-  else
-    [[ ! -e $S4/snapshots/$da ]] || die "a cut $point left a snapshot under its final name"
-  fi
-done
-for point in after-copy after-verify after-rename; do
-  S4=$T/state-cut-$point
-  if [[ $point == after-rename ]]; then
+    same "$S4/snapshots/$da" "$T/x-host-a" || die "the snapshot renamed before the stop is not complete"
+    # The run stopped before it made the snapshot read-only, so the retry has work to do.
+    ! read_only "$S4/snapshots/$da" || die "the stop after the rename came after the snapshot was made read-only"
     run 0 "$RESOLVER" stage "$lock1" host-a "$T/no-inbox" "$S4"
   else
+    [[ ! -e $S4/snapshots/$da ]] || die "a stop $point left a snapshot under its final name"
     run 43 "$RESOLVER" stage "$lock1" host-a "$T/no-inbox" "$S4"
+    [[ ! -e $S4/snapshots/$da ]] || die "an offline retry after a stop $point staged something"
     run 0 "$RESOLVER" stage "$lock1" host-a "$inbox" "$S4"
   fi
-  same "$S4/snapshots/$da" "$T/x-host-a" || die "the stage after a cut $point did not end with the verified snapshot"
-  [[ -z $(find "$S4/snapshots" -maxdepth 1 -name '.partial-*') ]] || die "the stage after a cut $point left a partial directory"
+  [[ $(cat "$T/out") == "$S4/snapshots/$da" ]] || die "the retry after a stop $point printed another path"
+  same "$S4/snapshots/$da" "$T/x-host-a" || die "the retry after a stop $point did not end with the verified snapshot"
+  read_only "$S4/snapshots/$da" || die "the retry after a stop $point left the snapshot writable"
+  [[ -z $(find "$S4/snapshots" -maxdepth 1 -name '.partial-*') ]] || die "the retry after a stop $point left a partial directory"
 done
-ok "a cut before the rename leaves no snapshot under its final name, one after it a complete one; the next run clears the partial copy"
+ok "a run stopped before the rename leaves no snapshot under its final name, one stopped after it a complete one; the next run, offline included, clears the partial copy and ends with a read-only snapshot"
 
 echo "== stage: one writer at a time"
 S5=$T/state5
 mkdir "$S5"
-flock "$S5/lock" -c "touch '$T/held'; sleep 60" &
+(
+  exec 9>>"$S5/lock"
+  flock 9
+  touch "$T/held"
+  exec sleep 60
+) &
 holder=$!
+bg+=("$holder")
 for _ in $(seq 100); do
   [[ -e $T/held ]] && break
   sleep 0.1
@@ -357,6 +430,7 @@ pids=()
 for i in 1 2 3 4; do
   "$RESOLVER" stage "$lock1" host-a "$inbox" "$S6" >"$T/par-$i" 2>"$T/par-$i.err" &
   pids+=($!)
+  bg+=($!)
 done
 for i in 1 2 3 4; do
   wait "${pids[$((i - 1))]}" || die "parallel stage $i failed: $(cat "$T/par-$i.err")"
@@ -371,13 +445,29 @@ run 46 "$RESOLVER" stage "$lock1" host-a "$inbox" /
 run 46 "$RESOLVER" stage "$lock1" host-a "$inbox" "$T/no-state"
 ln -s "$S" "$T/state-link"
 run 46 "$RESOLVER" stage "$lock1" host-a "$inbox" "$T/state-link"
-ok "stage refuses a relative, missing, symlinked or root STATE"
+mkdir "$T/state-ro"
+chmod 555 "$T/state-ro"
+run 46 "$RESOLVER" stage "$lock1" host-a "$inbox" "$T/state-ro"
+ok "stage refuses a relative, missing, symlinked, unwritable or root STATE"
+S9=$T/state9
+mkdir -p "$S9/snapshots"
+chmod 555 "$S9/snapshots"
+run 47 "$RESOLVER" stage "$lock1" host-a "$inbox" "$S9"
+err_has "cannot create a directory in"
+chmod 755 "$S9/snapshots"
+[[ -z $(ls -A "$S9/snapshots") ]] || die "a refused write left something in STATE/snapshots"
+# A file size limit makes the local copy fail while the bundle stays readable.
+run 47 bash -c 'ulimit -f 4; trap "" XFSZ; exec "$@"' _ "$RESOLVER" stage "$lock1" host-a "$inbox" "$S9"
+err_has "cannot copy"
+[[ -z $(ls -A "$S9/snapshots") ]] || die "a failed copy left something in STATE/snapshots"
+run 0 "$RESOLVER" stage "$lock1" host-a "$inbox" "$S9"
+ok "a write that fails in STATE exits 47, apart from an unreadable bundle (43), and leaves nothing behind"
 
 echo "== evaluation through --override-input"
 P=$T/public
 mkdir -p "$P/snapshot-absent"
 printf 'synthetic public placeholder\n' >"$P/snapshot-absent/ABSENT"
-cp "$VERIFY" "$P/verify.nix"
+cp -r "$SNAPSHOT" "$P/secrets-snapshot"
 printf 'application 1\n' >"$P/app"
 jq -n '{"host-a": ["host-a.yaml", "workstations.yaml", "shared.yaml"], "host-b": ["host-b.yaml", "workstations.yaml", "shared.yaml"], server: ["server.yaml", "shared.yaml"], laptop: ["shared.yaml"]}' >"$P/needs.json"
 cat >"$P/flake.nix" <<EOF
@@ -391,11 +481,12 @@ cat >"$P/flake.nix" <<EOF
     let
       lock = builtins.fromJSON (builtins.readFile ./secrets-lock.json);
       needs = builtins.fromJSON (builtins.readFile ./needs.json);
+      # The exported guard. It must need no pkgs.
+      inherit (import ./secrets-snapshot { pkgs = throw "verify needs no pkgs"; }) verify;
       system =
         host:
         let
-          snapshot = import ./verify.nix {
-            schema = $SCHEMA;
+          snapshot = verify {
             inherit lock host;
             kind = "live";
             src = secrets;
@@ -414,6 +505,15 @@ cat >"$P/flake.nix" <<EOF
     in
     {
       systems = builtins.mapAttrs (host: _: system host) needs;
+      # A caller that tries to pass its own schema.
+      withSchema =
+        (verify {
+          schema = $((SCHEMA + 1));
+          inherit lock;
+          host = "host-a";
+          kind = "live";
+          src = secrets;
+        }).digest;
     };
 }
 EOF
@@ -433,6 +533,8 @@ run 0 nix --store "$store" derivation show "$drv1"
 jq -e --arg d "$d1" '[.. | strings | select(. == "kind=live\nhost=host-a\ndigest=\($d)\n")] | length > 0' "$T/out" >/dev/null ||
   die "the system does not carry the marker with the digest"
 ok "the public output refuses to evaluate without a snapshot, and with the staged one carries kind, host and digest"
+run 1 nix --store "$store" eval --raw --offline --no-write-lock-file --override-input secrets "path:$staged" "path:$P#withSchema"
+err_has "unexpected argument 'schema'"
 run 1 evaluate host-a "$keep_b"
 err_has "differs from"
 mkdir -p "$T/x-host-a-extra/files"
@@ -471,7 +573,7 @@ err_has "was not made for host host-a and kind live"
 cp "$T/lock-crossed.json" "$P/secrets-lock.json"
 run 1 evaluate host-a "$keep_b"
 err_has "the snapshot was made for host-b"
-ok "evaluation refuses another host's snapshot, an extra or changed file, a missing needed file, another lock schema, a lock that names another host's snapshot and a fixture snapshot or lock"
+ok "the exported verify takes no schema from its caller; evaluation refuses another host's snapshot, an extra or changed file, a missing needed file, another lock schema, a lock that names another host's snapshot and a fixture snapshot or lock"
 
 echo "== a changed secret, the same code, then a rollback"
 cp -r "$STORE" "$T/store2"
