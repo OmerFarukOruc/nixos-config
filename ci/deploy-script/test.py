@@ -181,6 +181,23 @@ assert status == 80, f"an ordering cycle gave exit {status}, not 80"
 assert "would not finish booting" in out
 assert_on_good("cycle")
 
+print("phase: systems built by the private secrets snapshot layout")
+for name, kind in [("fixture", "fixture"), ("snapshot", "live")]:
+    marker = f"{systems[name]}/etc/secrets-snapshot"
+    # hourly publishes the system, and each deploy below takes that commit.
+    hourly(name)
+    machine.succeed(f"grep -qx preflight {upgrade}/phase")
+    machine.succeed(
+        "journalctl _SYSTEMD_INVOCATION_ID=$(systemctl show -P InvocationID hourly-test.service) -o cat"
+        f" | grep -qF '{marker}'"
+    )
+    for action in ["switch", "boot", "test"]:
+        status, out = deploy(action)
+        assert status == 86, f"a {kind} system gave exit {status} for {action}, not 86"
+        assert marker in out, f"the refusal of {action} does not name the {kind} marker"
+        assert "kind=" not in out, f"the refusal of {action} printed the marker's contents"
+        assert_on_good(f"{name} {action}")
+
 print("phase: a system that breaks sshd")
 publish("broken")
 status, out = deploy("switch")

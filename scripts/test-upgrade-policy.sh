@@ -1797,6 +1797,160 @@ SH
 }
 fresh
 run_case "a recovery writes the boot entries again over a staged install" recovery_rewrites_staged
+# A system built by the private secrets snapshot layout, for public CI
+# (kind=fixture) or for a host (kind=live), carries etc/secrets-snapshot. This
+# installer knows only the layout with ciphertext in the tree, whose systems
+# carry no marker, so check_candidate refuses one by its name alone, in the
+# system or in any specialisation, in every mode, before anything else, and
+# refuses a system or specialisation whose etc it cannot look into.
+layout_system() {
+  rm -rf "sys/$1"
+  mkdir -p "sys/$1/bin" "sys/$1/etc" "sys/$1/sw/bin"
+  printf '#!/usr/bin/env bash\necho "switched $1" >>"%s/log"\n' "$WORK" >"sys/$1/bin/switch-to-configuration"
+  printf '#!/usr/bin/env bash\n' >"sys/$1/sw/bin/systemd-analyze"
+  touch "sys/$1/sw/bin/sign-installed-limine" "sys/$1"/{kernel,initrd}
+  chmod +x "sys/$1/bin/switch-to-configuration" "sys/$1/sw/bin/systemd-analyze"
+}
+layout_markers_refused() {
+  local name subject mode status out
+  layout_system plain
+  layout_system plain-child
+  mkdir sys/plain/specialisation
+  ln -s "$WORK/sys/plain-child" sys/plain/specialisation/child
+  ln -s "$WORK/sys/plain-child" sys/plain/specialisation/.hidden
+  layout_system fixture
+  printf 'kind=fixture\nhost=h\ndigest=0\n' >sys/fixture/etc/secrets-snapshot
+  layout_system live
+  printf 'kind=live\nhost=h\ndigest=0\n' >sys/live/etc/secrets-snapshot
+  layout_system dangling
+  ln -s "$WORK/nowhere" sys/dangling/etc/secrets-snapshot
+  layout_system directory
+  mkdir sys/directory/etc/secrets-snapshot
+  # Reading a FIFO would wait for a writer forever; the check never reads.
+  layout_system fifo
+  mkfifo sys/fifo/etc/secrets-snapshot
+  layout_system marked-child
+  printf 'kind=fixture\n' >sys/marked-child/etc/secrets-snapshot
+  layout_system nested
+  mkdir sys/nested/specialisation
+  ln -s "$WORK/sys/plain-child" sys/nested/specialisation/a
+  ln -s "$WORK/sys/marked-child" sys/nested/specialisation/b
+  layout_system hidden
+  mkdir sys/hidden/specialisation
+  ln -s "$WORK/sys/marked-child" sys/hidden/specialisation/.quiet
+  layout_system broken-child
+  mkdir sys/broken-child/specialisation
+  ln -s "$WORK/nowhere" sys/broken-child/specialisation/gone
+  layout_system file-list
+  touch sys/file-list/specialisation
+  layout_system etc-dangling-child
+  rm -r sys/etc-dangling-child/etc
+  ln -s "$WORK/nowhere" sys/etc-dangling-child/etc
+  layout_system etc-dangling
+  mkdir sys/etc-dangling/specialisation
+  ln -s "$WORK/sys/etc-dangling-child" sys/etc-dangling/specialisation/child
+  layout_system etc-file-child
+  rm -r sys/etc-file-child/etc
+  printf '#!/usr/bin/env bash\n' >sys/etc-file-child/etc
+  chmod +x sys/etc-file-child/etc
+  layout_system etc-file
+  mkdir sys/etc-file/specialisation
+  ln -s "$WORK/sys/etc-file-child" sys/etc-file/specialisation/child
+  layout_system no-etc
+  rm -r sys/no-etc/etc
+  # Each refused system, and the path its refusal names.
+  local -a refused=(
+    fixture/etc/secrets-snapshot
+    live/etc/secrets-snapshot
+    dangling/etc/secrets-snapshot
+    directory/etc/secrets-snapshot
+    fifo/etc/secrets-snapshot
+    nested/specialisation/b/etc/secrets-snapshot
+    hidden/specialisation/.quiet/etc/secrets-snapshot
+    broken-child/specialisation/gone/etc
+    file-list/specialisation
+    etc-dangling/specialisation/child/etc
+    etc-file/specialisation/child/etc
+    no-etc/etc
+  )
+  for mode in test switch boot; do
+    # The control without a marker passes the layout check: test mode passes
+    # every check, and switch and boot stop at the fake ESP's free space (74).
+    status=0
+    check_candidate "$WORK/sys/plain" "$mode" h >/dev/null 2>&1 || status=$?
+    if [[ $mode == test ]]; then test "$status" = 0; else test "$status" = 74; fi
+    for subject in "${refused[@]}"; do
+      name=${subject%%/*}
+      status=0
+      out=$(timeout 10 bash -c "$(declare -f check_candidate check_secrets_layout check_esp_space); check_candidate \"\$@\"" _ "$WORK/sys/$name" "$mode" h 2>&1) || status=$?
+      echo "$name $mode $status" >>"$WORK/layout-statuses"
+      test "$status" = 86
+      # It names what it refused by path, and prints nothing of the file.
+      [[ $out == *"$WORK/sys/$subject"* && $out != *kind=* ]]
+    done
+  done
+  test "$(grep -c ' 86$' "$WORK/layout-statuses")" = 36
+  # A caller may run check_candidate in a condition, where errexit is off.
+  status=0
+  check_candidate "$WORK/sys/fixture" test h >/dev/null 2>&1 || status=$?
+  test "$status" = 86
+  test ! -e "$WORK/log"
+}
+fresh
+run_case "a candidate built by the secrets snapshot layout, or with such a specialisation, is refused in every mode" layout_markers_refused
+# The hourly install stops at its preflight on such a system: no pin, no
+# transaction, no activation and no profile change. The same run without the
+# marker goes on to pin the previous system, so the marker alone stops it.
+# install runs outside any condition, with errexit, as the unit runs it.
+layout_hourly_refused() {
+  layout_system f
+  printf 'kind=fixture\nhost=h\ndigest=0\n' >sys/f/etc/secrets-snapshot
+  cat >fakes/nix <<SH
+#!/usr/bin/env bash
+if [[ \$1 == build ]]; then ln -sfnT "$WORK/sys/f" "$WORK/upgrade/built"; fi
+echo "$WORK/sys/f"
+SH
+  printf '#!/usr/bin/env bash\necho 99999999999\n' >fakes/df
+  printf '#!/usr/bin/env bash\nexit 0\n' >fakes/mountpoint
+  chmod +x fakes/nix fakes/df fakes/mountpoint
+  ln -sfnT "$WORK/sys/b" profiles/system
+  sed -i 's/^boot_id=.*/boot_id=now/' upgrade/pending
+  baseline() { echo baseline >>"$WORK/log"; }
+  boot_matches() { return 1; }
+  pin() {
+    echo "pin $1" >>"$WORK/log"
+    exit 9
+  }
+  local status
+  set +e
+  (
+    set -e
+    HOST=h revision=r PATH=$WORK/fakes:$PATH install
+  ) 2>"$WORK/err"
+  status=$?
+  set -e
+  test "$status" = 86
+  grep -qx preflight upgrade/phase
+  grep -qF "$WORK/sys/f/etc/secrets-snapshot" "$WORK/err"
+  [[ $(<"$WORK/err") != *kind=* ]]
+  test ! -e upgrade/transaction
+  test ! -e log
+  test "$(readlink profiles/system)" = "$WORK/sys/b"
+  test "$(readlink run2/current-system)" = "$WORK/sys/b"
+  rm sys/f/etc/secrets-snapshot
+  set +e
+  (
+    set -e
+    HOST=h revision=r PATH=$WORK/fakes:$PATH install
+  )
+  status=$?
+  set -e
+  rm fakes/df fakes/mountpoint
+  test "$status" = 9
+  grep -qx 'pin previous' log
+}
+fresh
+run_case "an hourly install refuses a system built by the secrets snapshot layout before it changes anything" layout_hourly_refused
 lock_refusal_from_output() {
   mkdir -p sys/a/bin
   local out status

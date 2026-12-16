@@ -231,6 +231,10 @@ import ./upgrade-accept.nix { inherit inputs; }
           '';
           bootfail.boot.loader.limine.extraInstallCommands = "exit 1";
           unsigned.boot.loader.limine.extraInstallCommands = lib.mkForce "";
+          # What the private secrets snapshot layout writes into every system it
+          # builds; no installer of this layout may activate either.
+          fixture.environment.etc.secrets-snapshot.text = "kind=fixture\nhost=${host}\ndigest=0\n";
+          snapshot.environment.etc.secrets-snapshot.text = "kind=live\nhost=${host}\ndigest=0\n";
           cycle.systemd.services = {
             cycle-a = {
               wantedBy = [ "multi-user.target" ];

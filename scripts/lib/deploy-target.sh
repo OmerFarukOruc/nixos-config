@@ -89,9 +89,46 @@ check_esp_space() {
   fi
 }
 
+# A system built by the private secrets snapshot layout carries
+# etc/secrets-snapshot: kind=fixture for public CI, which never runs on a host,
+# or kind=live, whose snapshot only an installer that verifies it may activate.
+# This installer knows only the layout with the ciphertext in the tree, whose
+# systems carry no such file, so it refuses a candidate whose system or any
+# specialisation, hidden names included, has one, in every mode. It goes by
+# the name alone and never reads the file, which could be a link, a FIFO or a
+# device. It also refuses what it cannot check: a system or specialisation
+# whose etc is not a directory it can search, such as a dangling link or a
+# file, and a specialisation list it cannot read.
+check_secrets_layout() (
+  shopt -s nullglob dotglob
+  local part refusal='' subject=''
+  local -a parts=("$1")
+  if [[ -e $1/specialisation || -L $1/specialisation ]]; then
+    if [[ -d $1/specialisation && -r $1/specialisation && -x $1/specialisation ]]; then
+      parts+=("$1"/specialisation/*)
+    else
+      refusal='This installer cannot list' subject=$1/specialisation
+    fi
+  fi
+  for part in "${parts[@]}"; do
+    [[ -z $refusal ]] || break
+    if [[ ! -d $part/etc || ! -x $part/etc ]]; then
+      refusal='This installer cannot look into' subject=$part/etc
+    elif [[ -e $part/etc/secrets-snapshot || -L $part/etc/secrets-snapshot ]]; then
+      refusal='The candidate carries' subject=$part/etc/secrets-snapshot
+    fi
+  done
+  [[ -n $refusal ]] || return 0
+  printf '%s %q.\n' "$refusal" "$subject" >&2
+  printf '%s\n' 'A system built by the private secrets snapshot layout carries etc/secrets-snapshot, and this installer does not recognize that layout.' \
+    'Nothing on the target changed.' >&2
+  exit 86
+)
+
 check_candidate() (
   set -euo pipefail
   local new=$1 mode=$2 target_host=$3
+  check_secrets_layout "$new" || exit $?
   signer=sw/bin/sign-installed-limine
   secure_boot=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
   if [[ $mode != test && ! -e $new/$signer && -e /sys/firmware/efi ]] &&

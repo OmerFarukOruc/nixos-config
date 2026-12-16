@@ -739,6 +739,19 @@ secretspec work with them. `ci/checks.sh` runs it as the flake check
 `devenv tasks run secrets:interop` on the dev shell's, which `devenv.lock`
 pins ([Secrets toolchain](../secrets-toolchain/README.md)).
 
+No production system built from this tree, that is no host in
+`nixosConfigurations`, carries `/etc/secrets-snapshot`. The private
+secrets snapshot layout writes that file into every system it builds:
+`kind=fixture` for public CI and `kind=live` for a host. `check_secrets_layout`
+in `scripts/lib/deploy-target.sh` refuses a candidate whose system or any
+specialisation carries it, by its name alone, or whose system or
+specialisation it cannot check, before the hourly install's
+trial and before any action of `deploy.sh` (exit 86), so neither installer
+activates such a system until it learns to verify the snapshot. A host is
+covered once its running system has this check, since the hourly install runs
+the lifecycle of the running system, while `deploy.sh` runs the check of the
+checkout it deploys from. `nixos-rebuild` here takes only `--rollback`.
+
 The flake check `hybrid-secrets` (`ci/hybrid-secrets.sh`) covers what the
 toolchain cannot: the hosts' own `sops-install-secrets`, from the `sops-nix`
 input, installs files whose data key `age-inspect` reads as wrapped in a
