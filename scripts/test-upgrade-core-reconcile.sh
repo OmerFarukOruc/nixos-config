@@ -114,6 +114,8 @@ kept = (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.ClassDef, ast.Assign)
 tree.body = [node for node in tree.body if isinstance(node, kept)]
 names = {"__name__": "core_reconcile"}
 exec(compile(tree, script, "exec"), names)
+# A task name can contain a closing parenthesis and incomplete UTF-8.
+Path("/proc/self/comm").write_bytes(b"scan)\xff")
 try:
     names[step](Path(path), Path(binary), names["version"](target), mode == "check")
 except Exception as exc:
@@ -239,6 +241,8 @@ fi
 
 # A local program that runs until the test ends, at most 300 seconds.
 "$work/new/herdr-core" -c 'import os, sys, time
+with open("/proc/self/comm", "wb") as comm:
+    comm.write(b"program)\xff")
 deadline = time.time() + 300
 while not os.path.exists(sys.argv[1]) and time.time() < deadline:
     time.sleep(0.05)' "$work/stop-fixtures" &

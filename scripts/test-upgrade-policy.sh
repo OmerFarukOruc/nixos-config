@@ -2079,6 +2079,11 @@ SH
   out=$(check_core sys/b) || status=$?
   test "$status" = 1
   test "$out" = "$user: the account lookup found no such user, but /etc/passwd lists it"
+  printf '#!/usr/bin/env bash\nexit 1\n' >corebin/getent
+  status=0
+  out=$(check_core sys/b) || status=$?
+  test "$status" = 1
+  test "$out" = "$user: the account lookup failed with exit 1"
   rm -r sys/b/etc corebin runuser.log
 }
 fresh

@@ -171,7 +171,7 @@ check_candidate() (
 # user who does not exist yet runs no Core.
 check_core() (
   set -uo pipefail
-  local check user entry uid home out caller lookup name listed status=0
+  local check user entry uid home out caller lookup listed status=0
   local -a run
   caller=$(id -u) || exit 1
   for check in "$1"/etc/nixos-config-deploy/core-check/*; do
@@ -180,13 +180,10 @@ check_core() (
     lookup=0
     entry=$(timeout 10 getent passwd "$user") || lookup=$?
     if ((lookup == 2)); then
-      listed=false
-      if ! { while IFS=: read -r name _ || [[ -n $name ]]; do
-        [[ $name != "$user" ]] || listed=true
-      done </etc/passwd; } 2>/dev/null; then
+      if ! listed=$(cut -d: -f1 /etc/passwd); then
         printf '%s: the account lookup found no such user, and /etc/passwd cannot be read\n' "$user"
         status=1
-      elif $listed; then
+      elif [[ $'\n'$listed$'\n' == *$'\n'"$user"$'\n'* ]]; then
         printf '%s: the account lookup found no such user, but /etc/passwd lists it\n' "$user"
         status=1
       fi

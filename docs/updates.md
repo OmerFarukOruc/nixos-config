@@ -386,16 +386,18 @@ to drain every exec this Core runs, a child of the Core in a scope under
 still be starting, and every `hc exec` or `hc put` client whose socket is
 this session's socket file. An older note whose program is gone is left over
 from a request that ended before its program started, so it does not hold
-activation. Home Manager finds a client's socket as Core does, from
+activation. Home Manager looks for the client socket using
 `HC_SOCKET`, else `XDG_RUNTIME_DIR` or `/run/user/<uid>` with `HC_SESSION`,
-from the client's working directory, and compares files, not paths. It
-cannot see a program that sends `machine.exec` over the socket itself. The
-updater's work probe needs no such rule: Core runs each exec in a job scope,
-which defers the reboot.
-Core has no way to refuse new work while it is checked, so the restart ends an
-agent turn, exec or put that starts between Home Manager's `terminal.list`
-request and its `server.restart` request, a window as long as two scans of
-`/proc`.
+relative to the client’s working directory. It compares socket files.
+A client configuration can override the default socket. The scan can miss
+that client, direct RPC requests and incoming file transfers held only
+in server memory.
+
+Core 0.1.23 cannot refuse new work while Home Manager checks a session.
+A terminal query can wait on remote machines after reading local state.
+An exec or transfer that starts before the restart can be disconnected,
+even if it starts after the last scan. Terminal programs have a separate
+handover path. The reboot probe also checks job scopes for running execs.
 The check before writing settings also refuses a session it cannot inspect,
 such as one whose socket is missing, or any session while the user manager
 is unavailable, because the step after the switch might reach it. That step

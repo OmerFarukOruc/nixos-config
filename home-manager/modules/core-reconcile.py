@@ -45,7 +45,7 @@ def programs(rows):
                 not row["pid"]):
             raise Deferred("unresolved program")
         proc = Path("/proc") / str(row["pid"])
-        start = (proc / "stat").read_text().rsplit(")", 1)[1].split()[19]
+        start = (proc / "stat").read_bytes().rsplit(b")", 1)[1].split()[19]
         result[row["address"]] = (row["pid"], start)
     return result
 
@@ -80,7 +80,7 @@ def running_execs(server):
         if not proc.name.isdecimal():
             continue
         try:
-            parent = (proc / "stat").read_text().rsplit(")", 1)[1].split()[1]
+            parent = (proc / "stat").read_bytes().rsplit(b")", 1)[1].split()[1]
             if (int(parent) == server and
                     "/app-jobs.slice/" in (proc / "cgroup").read_text()):
                 return True
