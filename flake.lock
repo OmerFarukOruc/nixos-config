@@ -506,11 +506,11 @@
     },
     "nodepkgs": {
       "locked": {
-        "lastModified": 1797494180,
-        "narHash": "sha256-4fUpL8ydIGWVdyiUrhWx7wtTk2+FklPfg4/CV9MS2T0=",
+        "lastModified": 1797509101,
+        "narHash": "sha256-CM6RyLSeSMkeKF5oiH79t3nBGmgF0mpKzbCdq61GN3o=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "b9dd39d76f0a58ba23e9f8a954c600dc6a9dc792",
+        "rev": "6769eeb3abfe52dea7577fec0d0735e1425ddaec",
         "type": "github"
       },
       "original": {
@@ -949,11 +949,11 @@
     "skills-security-audit": {
       "flake": false,
       "locked": {
-        "lastModified": 1797430242,
-        "narHash": "sha256-8Yb/+bbFfbwg5OQdQAMkIwhsqme8i1/58flnPYahq/s=",
+        "lastModified": 1797511839,
+        "narHash": "sha256-Q1M/AmIcco/0g8SUjOsh2ySOx/I0bWPSLvU85pMOVTY=",
         "owner": "cloudflare",
         "repo": "security-audit-skill",
-        "rev": "0f8d276b99c3d6ad50bd37c919d8ee76f92c5ba9",
+        "rev": "ff8913ca900023b4b50b7d0db54fb9c321d7d29f",
         "type": "github"
       },
       "original": {
