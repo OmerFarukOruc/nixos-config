@@ -7,10 +7,10 @@
   commandLineArgs ? "",
 }:
 let
-  version = "3.34.23-1797264405";
+  version = "3.35.4-1797385830";
   deb = fetchurl {
     url = "https://downloads.cursor.com/aptrepo/pool/stable/c/cu/cursor_${upstreamVersion}_amd64.deb";
-    hash = "sha256-Q1g0deA4Y7ebBNfKicLHhY8JBf1fy/23FaPt5yi6N38=";
+    hash = "sha256-ImK02MqGNbSC65UtHOET4+5KpTW/QezbwqHh+L2f8s0=";
   };
   passthru.aptIndex = "https://downloads.cursor.com/aptrepo/dists/stable/main/binary-amd64/Packages";
   passthru.aptPackage = "cursor";
