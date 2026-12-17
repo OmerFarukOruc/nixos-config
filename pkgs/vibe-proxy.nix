@@ -16,6 +16,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   cargoHash = "sha256-PtC6DCv4oNTtNuytRUsPMEXE1LJV0g/XZ/VsYW5Tgoc=";
 
+  passthru.githubRepo = "pinion05/vibe-proxy";
+
   meta = {
     description = "Local reverse proxy that sends Mistral API requests as the Vibe CLI";
     homepage = "https://github.com/pinion05/vibe-proxy";

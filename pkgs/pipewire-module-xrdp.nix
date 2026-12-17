@@ -65,6 +65,8 @@ stdenv.mkDerivation (finalAttrs: {
       --set PIPEWIRE_MODULE_DIR $out/lib/pipewire-0.3:${pipewire}/lib/pipewire-0.3
   '';
 
+  passthru.githubRepo = "neutrinolabs/pipewire-module-xrdp";
+
   meta = {
     description = "PipeWire sink and source that carry sound over an xrdp session";
     homepage = "https://github.com/neutrinolabs/pipewire-module-xrdp";
