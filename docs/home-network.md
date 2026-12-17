@@ -494,7 +494,15 @@ nixos-desktop, nixos-rog and nixos-latitude run Tailscale with
 NextDNS. On nixos-desktop and nixos-rog, which run systemd-resolved,
 `tailscale0` carries `100.100.100.100` with the routing domain `~.`, so every
 lookup goes there; when `tailscaled` stops or Tailscale's DNS is off, the
-link's own DNS from DHCP answers, which is the router at home. nixos-latitude
+link's own DNS from DHCP answers, which is the router at home. That needs the
+NetworkManager profile to accept the network's DNS: a profile with
+`ipv4.ignore-auto-dns yes` leaves the link without servers, and
+systemd-resolved then falls back to its public fallback servers, outside
+NextDNS. On 2026-12-17 nixos-rog's `Oruc` profile had it set and was changed
+to `no`; one other saved profile there, for a network away from home, still
+has it. Check with
+`nmcli -f NAME,TYPE connection show` and
+`nmcli -g ipv4.ignore-auto-dns connection show '<name>'`. nixos-latitude
 runs no systemd-resolved, so Tailscale writes its DNS settings without it;
 nobody has read that host's DNS since this design (it was offline on
 2026-12-17).
