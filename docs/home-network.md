@@ -35,7 +35,7 @@ tailnet device ── Tailscale DNS (100.100.100.100) ── DoH ──► NextD
 nixos-rog, nixos-desktop: own zapret2 on their uplink, DNS from Tailscale
 Windows on the laptop:    DNS from the router, own winws2 bypass stopped
 Windows on the PC:        own NextDNS DoH until its next boot, winws2 stopped
-iPhone:                   NextDNS DNS profile until Omer removes it
+iPhone:                   its own NextDNS DNS profile, always
 ```
 
 Every LAN device goes through the router's bypass. The NixOS hosts' own
@@ -43,18 +43,19 @@ zapret2 is in [DPI bypass](architecture.md#dpi-bypass).
 
 ## DNS design
 
-The NextDNS profile ID is set in two places, and devices inherit it. Two
-devices still hold their own copy until Omer's next step: the Windows
-installation on nixos-desktop's second SSD ([Windows PC](#windows-pc)) and the
-iPhone ([Tailnet names](#tailnet-names)). Blocklists, the Allowlist and every other filter setting live in the
+The NextDNS profile ID is set in two places, and devices inherit it. The
+iPhone keeps its own copy on purpose: Omer does not keep Tailscale connected
+on it, and only a setting on the phone filters it on mobile data
+([Tailnet names](#tailnet-names)). The Windows installation on nixos-desktop's
+second SSD still holds a copy until its next boot ([Windows PC](#windows-pc)). Blocklists, the Allowlist and every other filter setting live in the
 profile itself ([NextDNS profile](#nextdns-profile)).
 
 The target, with the exceptions above:
 
 | Source | Serves | Set in |
 |---|---|---|
-| Router DNS proxy | every device on the home LAN that does not take Tailscale's DNS: guests, the TV, both Windows installations, the iPhone with Tailscale off | `dns-proxy` upstreams ([Router DNS](#router-dns)) |
-| Tailscale's global nameserver | every device that takes Tailscale's DNS, at home and away: nixos-desktop, nixos-rog, nixos-latitude, devbox, the iPhone with Tailscale on | the tailnet's DNS page in the admin console ([Tailnet names](#tailnet-names)) |
+| Router DNS proxy | every device on the home LAN that does not take Tailscale's DNS: guests, the TV, both Windows installations | `dns-proxy` upstreams ([Router DNS](#router-dns)) |
+| Tailscale's global nameserver | every device that takes Tailscale's DNS, at home and away: nixos-desktop, nixos-rog, nixos-latitude, devbox | the tailnet's DNS page in the admin console ([Tailnet names](#tailnet-names)) |
 
 Two is the least that covers every device: a device that never runs Tailscale
 can only inherit from the network, and a device that leaves home needs a
@@ -69,7 +70,7 @@ names it.
 | devbox | Tailscale (`nixosModules/server-access.nix`) | netcup's resolvers |
 | Windows on the ROG laptop (`windows-rog`) | the router, over DHCP | the network's DNS, without NextDNS, away from home |
 | Windows on nixos-desktop's second SSD | its own NextDNS DoH, until its next boot ([Windows PC](#windows-pc)) | — |
-| iPhone | its NextDNS DNS profile, which overrides Tailscale, until Omer removes it; then Tailscale while the app runs ([Tailnet names](#tailnet-names)) | the router at home, the mobile network's DNS away |
+| iPhone | its own NextDNS DNS profile, at home and away, which also overrides Tailscale's DNS ([Tailnet names](#tailnet-names)) | the same profile |
 
 Until 2026-12-17 the NixOS hosts also sent DNS over TLS straight to the
 profile, and Windows carried the profile in its adapter DoH settings. On the
@@ -110,7 +111,7 @@ public: it holds the public IP.
 | devbox, or another tailnet device | the same, over `ssh omer@devbox` | `ok`, `DOH`, `tailscale`, `devbox` |
 | The router, as any LAN device sees it | the `kdig` command in [Router](#router), from a NixOS host | `ok`, `DOT` or `DOH`, and the same `profile` as the line above |
 | windows-rog | `windows-rog`, then in PowerShell `$h = 'x' + [guid]::NewGuid().ToString('N').Substring(0,12) + '.test.nextdns.io'; curl.exe -s "https://$h/"` | `ok`, `DOT` or `DOH`, `unknown-dot` or `unknown-doh` (the router) |
-| iPhone, after its DNS profile is removed | Safari on `https://test.nextdns.io` | Tailscale on: `ok`, `DOH`, `tailscale`, `omer-iphone`; off at home: `ok` from the router |
+| iPhone | Safari on `https://test.nextdns.io`, on Wi-Fi and on mobile data | `ok` both times |
 
 Tailnet short names:
 
@@ -393,8 +394,8 @@ this repository. The dashboard is `https://my.nextdns.io/<profile-id>/` and
 needs Omer's login, which his Brave and a PC's box browser hold and devbox's box browser does not.
 
 Tailscale passes each device's Tailscale name in the DoH address
-(`device_name=`), so the Logs tab names nixos-desktop, nixos-rog, devbox and
-the iPhone. Devices behind the router share its upstreams, so NextDNS cannot
+(`device_name=`), so the Logs tab names nixos-desktop, nixos-rog and devbox.
+The iPhone's DNS profile names it separately. Devices behind the router share its upstreams, so NextDNS cannot
 tell them apart.
 
 Settings, read from the dashboard on 2026-11-18. Every setting not named here
@@ -476,16 +477,17 @@ name:
   `<tailnet-name>.ts.net` as its connection-specific DNS suffix, so a short
   name such as `devbox` resolves (set 2026-12-17; it stayed after a
   Tailscale service restart).
-- **The iPhone's DNS profile.** The iPhone still holds the NextDNS DNS profile
-  (Settings → General → VPN & Device Management → DNS). That profile
-  overrides Tailscale's DNS, and tailnet names then failed with "server
+- **The iPhone's DNS profile.** The iPhone keeps the NextDNS DNS profile
+  (Settings → General → VPN & Device Management → DNS), so it filters at home
+  and on mobile data whether or not Tailscale runs. That profile overrides
+  Tailscale's DNS, and tailnet names then failed with "server
   can't be found" in Safari and `ERR_NAME_NOT_RESOLVED` in Brave, so the
   profile's Settings → Rewrites maps `devbox.<tailnet-name>.ts.net` to
   devbox's Tailscale address, and the Allowlist holds `<tailnet-name>.ts.net`
-  so the rebinding protection lets the `100.x` answer through. The design
-  removes the profile: delete it on the iPhone, keep the Tailscale app
-  connected, then check it as [How to check](#how-to-check) says and delete
-  the Rewrite.
+  so the rebinding protection lets the `100.x` answer through. Another
+  tailnet host the iPhone should open needs its own Rewrite; the Allowlist
+  entry already covers it. The profile's ID never changes, so the copy needs
+  no upkeep unless the profile itself is replaced.
 
 ## NixOS hosts
 
@@ -584,7 +586,7 @@ windows-rog 'powershell -NoProfile -Command "tailscale set --accept-dns=true; St
 |---|---|
 | Tool | zapret2 from the official `bol-van` repositories; community forks are reference only |
 | Scope | Discord in browser, app and voice, plus an auto-list. Keep Microsoft, banks, payment sites, `gov.tr` and the work domain excluded. Verify both layers. The NixOS module explicitly excludes only `microsoft.com` and `microsoftonline.com`. |
-| DNS | Omer's NextDNS profile, set on the router and in Tailscale's DNS settings, which devices inherit; the copies left on two devices go ([DNS design](#dns-design)) |
+| DNS | Omer's NextDNS profile, set on the router and in Tailscale's DNS settings, which devices inherit; the iPhone keeps its own DNS profile so it filters without Tailscale ([DNS design](#dns-design)) |
 | Updates | by hand only |
 | VPN | Cloudflare WARP or another VPN is not a workaround for Discord; a broken strategy gets a new strategy |
 | Anti-cheat | never disguise or hide WinDivert from an anti-cheat |
