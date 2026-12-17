@@ -5,6 +5,9 @@
 SECRETS_LOCK=secrets-snapshot/lock.json
 SECRETS_FIXTURES=ci/secrets-fixtures
 SECRETS_INPUT=()
+# The digest of the snapshot that secrets_input gave, for check_candidate in
+# deploy-target.sh. Empty for a revision without a lock.
+SECRETS_DIGEST=
 
 # has_secrets_lock [REVISION]: whether the source that Nix evaluates has a lock:
 # the commit REVISION, or else this checkout, whose untracked files Nix ignores.
@@ -28,18 +31,30 @@ secrets_snapshot() {
   SECRETS_SNAPSHOT_SCHEMA=$schema bash -euo pipefail "$dir/resolver.sh" "$@"
 }
 
+# secrets_program FLAKE HOST: makes the functions here use the snapshot program
+# that FLAKE builds for HOST, which needs no tool on PATH and reads the schema
+# of the lock beside it. It evaluates no secret.
+secrets_program() {
+  local built
+  built=$(nix build --no-link --print-out-paths --no-write-lock-file \
+    "$1#nixosConfigurations.$2.config.oruc.secretsSnapshotProgram") || return
+  SECRETS_SNAPSHOT_PROGRAM=$built/bin/secrets-snapshot
+}
+
 # secrets_input LOCK HOST STATE: the verified snapshot that LOCK names for HOST,
 # staged in STATE from SECRETS_SNAPSHOT_INBOX. Gives no argument when LOCK does
 # not exist, which is right for a revision that tracks its secrets: one that has
 # a lock refuses to evaluate without the input. Returns the exit code of
-# `stage`, or 47 when the input cannot be written.
+# `stage`, or 47 when the input cannot be written. An installer calls it once
+# per run and passes the same arguments to everything that run evaluates or
+# builds.
 #
 # Nix gets a store path, which nobody can change between an evaluation, its
 # build and the activation. The root in STATE keeps garbage collection away
 # from it in between.
 secrets_input() {
   local lock=$1 host=$2 state=$3 staged folder input
-  SECRETS_INPUT=()
+  SECRETS_INPUT=() SECRETS_DIGEST=
   [[ -e $lock ]] || return 0
   staged=$(secrets_snapshot stage "$lock" "$host" "${SECRETS_SNAPSHOT_INBOX:-/var/lib/secrets-snapshot/inbox}" "$state") || return
   folder=$(mktemp -d) || return 47
@@ -52,6 +67,19 @@ secrets_input() {
   fi
   rm -rf -- "$folder"
   SECRETS_INPUT=(--override-input secrets "path:$input")
+  SECRETS_DIGEST=${staged##*/}
+}
+
+# secrets_failure STATUS: says in one line what the exit code of secrets_input
+# means for the host.
+secrets_failure() {
+  case $1 in
+    41) echo "this host's snapshot program cannot use the lock of this revision" ;;
+    42) echo "the bundle that this revision names has not been delivered" ;;
+    43) echo "the inbox or the delivered bundle cannot be read" ;;
+    44) echo "the delivered bundle is damaged or was made for another host or revision" ;;
+    *) echo "the bundle could not be staged (exit $1)" ;;
+  esac
 }
 
 # secrets_fixtures ROOT: the public fixtures of the checkout ROOT, with which

@@ -6,6 +6,7 @@
   config,
   inputs,
   lib,
+  pkgs,
   ...
 }:
 let
@@ -45,7 +46,33 @@ in
     description = "The host's sops files by name, for sopsFile.";
   };
 
+  # deploy.sh and scripts/install-host.sh build it from the revision they
+  # install, so it reads the schema of that revision's lock.
+  options.oruc.secretsSnapshotProgram = lib.mkOption {
+    type = lib.types.package;
+    readOnly = true;
+    default = (import ../secrets-snapshot { inherit pkgs; }).resolver;
+    description = "The secrets-snapshot program of this revision.";
+  };
+
   config = {
+    # Every host has the program and the inbox before the first lock exists, so
+    # the lock is only data.
+    environment.systemPackages = [ config.oruc.secretsSnapshotProgram ];
+    systemd.tmpfiles.settings.secrets-snapshot =
+      lib.genAttrs
+        [
+          "/var/lib/secrets-snapshot"
+          "/var/lib/secrets-snapshot/inbox"
+        ]
+        (_: {
+          d = {
+            mode = "0755";
+            user = "root";
+            group = "root";
+          };
+        });
+
     oruc.secretFiles = if useTracked then trackedFiles else snapshot.files;
     environment.etc = lib.mkIf (!useTracked) {
       secrets-snapshot.text = snapshot.marker;
