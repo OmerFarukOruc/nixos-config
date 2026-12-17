@@ -501,7 +501,7 @@ def failed_replacement(alpha: Domain) -> None:
 def broken_after_rename(alpha: Domain) -> None:
     """The stick fails once the new kit has its name: the command says so, and the earlier kit is back."""
     before = tree(STICK)
-    fault = {"FAULT": "broken-after-rename"}
+    fault = {"FAULT": "broken-after-rename:README.txt"}
     command = kit_command("refresh", alpha.description, STICK)
     result = subprocess.run(command, env={**os.environ, **fault}, capture_output=True, text=True, check=False)
     back = ("README.txt reads back different", "The earlier kit is back in place")
@@ -513,6 +513,28 @@ def broken_after_rename(alpha: Domain) -> None:
     terminal = create(Domain("zeta"), first="zeta second garden window stone", env=fault)
     check("a first kit that breaks at the end", terminal.finish(), 1, terminal.text(), back[0], "was not written")
     assert tree(STICK) == before, "a broken kit stayed"
+
+    # Without its list the new kit cannot be told from other files. It stays, and the earlier kit has its name.
+    fault = {"FAULT": "broken-after-rename:files.txt"}
+    work = STICK / ".recovery-kit-alpha"
+    stays = ("files.txt reads back different", "The earlier kit is back in place", f"Move {work} off the stick")
+    kit = tree(STICK / "alpha")
+    for name in ("refresh", "replacement"):
+        if name == "refresh":
+            result = subprocess.run(command, env={**os.environ, **fault}, capture_output=True, text=True, check=False)
+            status, shown = result.returncode, result.stdout + result.stderr
+        else:
+            terminal = create(alpha, "--replace", first="alpha second garden window stone", env=fault)
+            status, shown = terminal.finish(), terminal.text()
+        check(f"a {name} that loses its list at the end", status, 1, shown, *stays)
+        assert tree(STICK / "alpha") == kit, "the earlier kit does not have its name"
+        left = tree(STICK)
+        assert (work / "new/files/main/secrets/one.yaml").is_file() and not (work / "old").exists()
+        refused(f"a refresh next to what the {name} left", command, stays[2])
+        assert tree(STICK) == left, "a refused refresh changed the stick"
+        shutil.rmtree(work)
+    assert tree(STICK) == before
+    refresh("a refresh after the leftover is gone", alpha)
 
 
 def rows_of(identity: str) -> list[tuple[str, str]]:

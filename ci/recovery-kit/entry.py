@@ -33,13 +33,13 @@ if fault == "another-key":
     keys.encrypt_identity = lambda _, passphrase: encrypt(keys.new_identity(), passphrase)
 
 if fault == "broken-after-rename":
-    # The stick returns something else as soon as the new kit has its name.
+    # The stick returns one file empty as soon as the new kit has its name.
     rename = Path.rename
 
     def rename_then_break(path: Path, target: Path) -> Path:
         result = rename(path, target)
         if path.name == "new":
-            (target / "README.txt").write_text("something else")
+            (target / detail).write_text("")
         return result
 
     Path.rename = rename_then_break

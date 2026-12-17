@@ -21,7 +21,8 @@ SPARE_BYTES = 4 * 1024 * 1024
 GONE = {errno.EIO, errno.ENODEV, errno.ENOENT, errno.ENXIO, errno.EROFS, errno.ESTALE, errno.ENOTDIR}
 # What systems put on a new stick by themselves.
 NOT_OURS = re.compile(r"System Volume Information|\.Trash-.*|lost\+found")
-# The work folder holds this file, which no other program writes. Without it nothing in the folder is touched.
+# The work folder holds this file, which no other program writes. Without it a folder that holds anything is not touched.
+# A run that was cut off at once leaves the folder empty or with a part of this file, and such a folder is removed.
 MARKER = "made-by-recovery-kit"
 WORK = ".recovery-kit-"
 _libc = ctypes.CDLL(None, use_errno=True)
@@ -176,14 +177,6 @@ def _strangers(kit: Path) -> list[str]:
     ]
 
 
-def _refuse(strangers: list[str]) -> None:
-    if strangers:
-        raise KitError(
-            f"recovery-kit did not write this and would have to remove it: {', '.join(strangers)}. "
-            "Move it away, then run this again"
-        )
-
-
 class Stick:
     def __init__(self, folder: Path, stick_test: Callable[[str], bool]) -> None:
         self.folder = folder.resolve()
@@ -232,7 +225,12 @@ class Stick:
 
     def refuse_strangers(self, name: str) -> None:
         """A kit that gets new files is removed at the end, so it may hold nothing that recovery-kit did not write."""
-        _refuse([path for kit in (self.folder / name, _work_folder(self.folder, name) / "old") for path in _strangers(kit)])
+        kits = (self.folder / name, _work_folder(self.folder, name) / "old")
+        if strangers := [path for kit in kits for path in _strangers(kit)]:
+            raise KitError(
+                f"recovery-kit did not write this and would have to remove it: {', '.join(strangers)}. "
+                "Move it away, then run this again"
+            )
 
     def settle(self, name: str, proven: bool = False) -> None:
         """End a run for the kit NAME, also one that was cut off.
@@ -246,20 +244,24 @@ class Stick:
         if not _made_by_us(work):
             raise KitError(f"{work} was not made by recovery-kit. Move it away first. Nothing was changed")
         new, old = work / "new", work / "old"
-        half = old.is_dir() and final.exists() and not new.exists() and not proven and not _is_whole(final)
-        another_key = old.is_dir() and final.exists() and not half and _key_of(old) != _key_of(final)
-        strangers = [str(path) for path in work.iterdir() if path not in (work / MARKER, new, old)]
-        # What is removed below: never an earlier kit that gets its name back or is set aside.
-        for kit in (new, *((final,) if half else () if another_key or not final.exists() else (old,))):
-            strangers += [str(kit)] if kit.is_symlink() or kit.is_file() else _strangers(kit)
-        _refuse(strangers)
         if old.is_dir():
-            if half:
+            if final.exists() and not new.exists() and not proven and not _is_whole(final):
                 final.rename(new)
+            # Before anything below can refuse, so that the earlier kit does not stay without its name.
             if not final.exists():
                 old.rename(final)
-            elif another_key:
-                old.rename(self.folder / f"{name}.replaced-{time.strftime('%Y%m%d-%H%M%S')}")
+                _syncfs(self.folder)
+        another_key = old.is_dir() and _key_of(old) != _key_of(final)
+        strangers = [str(path) for path in work.iterdir() if path not in (work / MARKER, new, old)]
+        for kit in (new,) if another_key else (new, old):
+            strangers += [str(kit)] if kit.is_symlink() or kit.is_file() else _strangers(kit)
+        if strangers:
+            raise KitError(
+                f"{work} holds what is left of an earlier run, and recovery-kit does not recognise this in it: "
+                f"{', '.join(strangers)}. Move {work} off the stick, then run this again"
+            )
+        if another_key:
+            old.rename(self.folder / f"{name}.replaced-{time.strftime('%Y%m%d-%H%M%S')}")
             _syncfs(self.folder)
         for part in (new, old):
             if part.exists():
@@ -312,8 +314,14 @@ class Stick:
             if named:
                 final.rename(_work_folder(self.folder, name) / "new")
             self.settle(name)
-        except (OSError, KitError):
+        except OSError:
             return "The kit was not written. Plug the stick in and run the same command again, which clears up first"
+        except KitError as error:
+            return f"{self._now(final)}. {error}"
+        return self._now(final)
+
+    @staticmethod
+    def _now(final: Path) -> str:
         return "The earlier kit is back in place" if final.exists() else "The kit was not written"
 
 
