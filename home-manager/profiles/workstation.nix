@@ -138,7 +138,12 @@ in
       (pkgs.symlinkJoin {
         inherit (agents.claude-desktop) name meta;
         paths = [ agents.claude-desktop ];
+        nativeBuildInputs = [ pkgs.makeWrapper ];
+        # Claude Code turns off feature flags under DO_NOT_TRACK, which blocks Remote Control.
+        # The Claude Code that the app downloads and starts inherits this environment.
         postBuild = ''
+          rm $out/bin/claude-desktop
+          makeWrapper ${agents.claude-desktop}/bin/claude-desktop $out/bin/claude-desktop --unset DO_NOT_TRACK
           desktop=$out/share/applications/com.anthropic.Claude.desktop
           rm $out/share
           cp -rs --no-preserve=mode "$(readlink -f ${agents.claude-desktop}/share)" $out/share
