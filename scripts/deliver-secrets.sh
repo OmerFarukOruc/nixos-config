@@ -98,7 +98,8 @@ on_host() {
     # An installer has no key of ours, so ssh may ask for its password.
     ssh -o ConnectTimeout=15 "${installer[$1]}" bash -s
   elif [[ $1 == "$this_host" ]]; then
-    (cd && bash -s)
+    # With CDPATH set, cd prints the folder, which would spoil the status.
+    (cd >/dev/null && bash -s)
   else
     login=$(jq -r --arg h "$1" '.[$h] // empty' <<<"$logins")
     ssh "${SSH_OPTS[@]}" "${login:+$login@}$1" bash -s

@@ -91,8 +91,8 @@ else
         value = "${dir}/files/${n}";
       }) names
     );
-    # The text a system writes to etc/secrets-snapshot. Today
-    # check_secrets_layout refuses any system that carries that file; the
-    # installers accept this marker only once they verify it against the lock.
+    # The text a system writes to etc/secrets-snapshot. The installers accept a
+    # system only when this is, byte for byte, the live snapshot that the lock
+    # names for the host (check_secrets_layout in scripts/lib/deploy-target.sh).
     marker = "kind=${kind}\nhost=${host}\ndigest=${digest}\n";
   }
