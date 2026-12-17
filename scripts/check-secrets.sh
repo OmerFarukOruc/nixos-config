@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # usage: scripts/check-secrets.sh [FILE]
-# Proves that this host's SSH host key decrypts its sops files and that each
-# file's keys are the secrets the configuration declares. Run it on the host
-# after an edit of one of its files.
+# Proves that this host's own keys, its SSH host key and its age identity
+# (nixosModules/host-identity.nix), decrypt its sops files and that each file's
+# keys are the secrets the configuration declares. Run it on the host after an
+# edit of one of its files.
 #
 # It reads the files the host's configuration names: those in secrets/, or once
 # secrets-snapshot/lock.json exists those of the staged snapshot. It exits 1
@@ -50,6 +51,10 @@ jq -se --arg name "$main_file" 'any(.name == $name)' <<<"$declared" >/dev/null |
 sops=$("${nix[@]}" build --no-link --print-out-paths nixpkgs#sops)/bin/sops
 s2a=$("${nix[@]}" build --no-link --print-out-paths nixpkgs#ssh-to-age)/bin/ssh-to-age
 
+keys=("SOPS_AGE_KEY_CMD=$s2a -private-key -i /etc/ssh/ssh_host_ed25519_key")
+identity=/var/lib/sops-nix/key.txt
+if sudo -n test -e "$identity"; then keys+=("SOPS_AGE_KEY_FILE=$identity"); fi
+
 status=0
 while IFS= read -r entry; do
   file=$(jq -r .file <<<"$entry")
@@ -63,11 +68,11 @@ while IFS= read -r entry; do
 
   err=$(mktemp)
   if ! have=$(
-    sudo -n env SOPS_AGE_KEY_CMD="$s2a -private-key -i /etc/ssh/ssh_host_ed25519_key" \
+    sudo -n env "${keys[@]}" \
       "$sops" decrypt --input-type yaml --output-type json "$path" 2>"$err" |
       jq -c 'keys - ["sops"]'
   ) || [[ -z $have ]]; then
-    echo "$name: decryption with the host key failed:" >&2
+    echo "$name: decryption with the host's keys failed:" >&2
     head -n 5 "$err" >&2
     rm -f "$err"
     status=1

@@ -7,8 +7,9 @@
 # scripts/check.sh makes: it checks the staged tree of the copy and treats every path as changed. Unless every path
 # they touch is under agents/, named by no .nix file, and neither inside a skill folder nor a Codex agent file that only one of the two revisions holds (home-manager/modules/agent-skills lists agents/skills and
 # home-manager/modules/agents.nix lists agents/codex/agents at evaluation), it then runs ci/checks.sh. Before that it
-# runs the deploy-script and secrets-fixture VM tests and the script tests whose paths changed, or all of them when no
-# merge base exists; --no-private-scan skips deploy-script and the lifecycle script tests, not secrets-fixture.
+# runs the deploy-script, host-identity and secrets-fixture VM tests and the script tests whose paths changed, or all of
+# them when no merge base exists; --no-private-scan skips deploy-script, host-identity and the lifecycle script tests,
+# not secrets-fixture.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -107,6 +108,10 @@ fi
 # published.
 if changed nixosModules/secrets-fixture.nix ci/secrets-fixture.nix ci/secrets-fixture/ scripts/lib/deploy-target.sh flake.lock; then
   scripts/build.sh .#checks.x86_64-linux.secrets-fixture
+fi
+
+if $scan && changed nixosModules/host-identity.nix ci/host-identity.nix ci/host-identity/ scripts/host-identity.sh; then
+  scripts/build.sh .#checks.x86_64-linux.host-identity
 fi
 
 if command -v heavy >/dev/null; then

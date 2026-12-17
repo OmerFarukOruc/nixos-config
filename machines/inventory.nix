@@ -137,6 +137,7 @@ let
       modules = [
         ../nixosModules/default.nix
         ../nixosModules/secrets.nix
+        ../nixosModules/host-identity.nix
         { oruc.machine = machine; }
       ]
       ++ hostModules;

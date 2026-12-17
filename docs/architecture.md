@@ -729,6 +729,17 @@ nixos-desktop and nixos-rog decrypt `secrets/workstations.yaml`, whose
 `ssh-config` key is Omer's SSH client config; `nixosModules/ssh-hosts.nix`
 links `~/.ssh/config` to the decrypted file, because its host names, addresses
 and users are private.
+
+Each host also makes an age identity of its own, `/var/lib/sops-nix/key.txt`, at
+the first activation that finds none (`nixosModules/host-identity.nix`). It is a
+hybrid post-quantum key, and no copy of it exists anywhere else. sops-nix reads
+both keys, so a host keeps its secrets while a file moves from the SSH-derived
+recipient to this one, and an older generation still opens its older files. Once
+every file of a host names the identity, `sops.age.sshKeyPaths = [ ]` in the
+host's configuration ends the use of the SSH host key for secrets.
+`scripts/host-identity.sh` prints the recipient and shows which key opens each
+file. The VM test `host-identity` (`ci/host-identity.nix`) takes a host through
+the whole change, with reboots, a lost identity and a rollback.
 [Secrets](nixos-rog.md#secrets) says how to edit a file.
 A module names a file as `config.oruc.secretFiles."<name>"`
 (`nixosModules/secrets.nix`), and a new file or key also goes into the public

@@ -234,6 +234,7 @@
           inherit inputs;
           host = box;
         }
+        // import ./ci/host-identity.nix { inherit inputs; }
         // import ./ci/theme-contrast.nix {
           inherit inputs;
           host = inventory.nixosConfigurations.nixos-rog;
