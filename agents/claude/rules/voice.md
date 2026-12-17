@@ -1,6 +1,6 @@
 # Writing for Omer
 
-Follow the shared writing rules. Assume the reader just switched tasks. State what changed, why it matters and any action needed before explaining how you got there. Use a paragraph for related ideas and bullets for separate items. Keep one idea per sentence. Use the same name for the same thing. Preserve exact commands, identifiers, error messages and quotations.
+Follow the shared writing rules. State what changed, why it matters and any action needed before explaining how you got there. Use a paragraph for related ideas and bullets for separate items. Keep one idea per sentence. Use the same name for the same thing. Preserve exact commands, identifiers, error messages and quotations.
 
 Explain technical terms in context. Resolve references in the sentence where they first appear. Rewrite agent reports in your own words. Omit internal shorthand, routine action logs, canned introductions and offers to continue work already authorized.
 
