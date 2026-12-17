@@ -35,7 +35,7 @@ forget() {
   bg=("${keep[@]}")
 }
 owned() {
-  [[ -r /proc/$1/environ ]] && tr '\0' '\n' <"/proc/$1/environ" | grep -qxF "SECRETS_SNAPSHOT_TEST_RUN=$T"
+  [[ -r /proc/$1/environ ]] && grep -qzxF "SECRETS_SNAPSHOT_TEST_RUN=$T" "/proc/$1/environ"
 }
 cleanup() {
   local pid
