@@ -1974,6 +1974,52 @@ lock_markers() {
 }
 fresh
 run_case "a revision with a lock accepts only its own live snapshot, in the system and every specialisation" lock_markers
+# The system and each specialisation bring the check that this host's keys open
+# their secrets. A part that installs secrets without it gets the check of the
+# running system, with its own manifests, and is refused when there is none. A part
+# without secrets needs none.
+secrets_open() {
+  local name status out
+  mkdir -p sys/{none,open,shut,child,bare}/etc/nixos-config-deploy sys/child/specialisation/b/etc/nixos-config-deploy
+  for name in open shut child bare child/specialisation/b; do
+    echo '/nix/store/x/bin/sops-install-secrets manifest' >"sys/$name/activate"
+  done
+  for name in open child; do printf '#!/bin/sh\necho "$0" >>"%s/opened"\n' "$WORK" >"sys/$name/etc/nixos-config-deploy/secrets-readable"; done
+  for name in shut child/specialisation/b; do
+    printf '#!/bin/sh\necho "No key of this host opens the secret file x.yaml." >&2\nexit 1\n' >"sys/$name/etc/nixos-config-deploy/secrets-readable"
+  done
+  chmod +x sys/{open,shut,child,child/specialisation/b}/etc/nixos-config-deploy/secrets-readable
+  printf '#!/bin/sh\n[ "$1" = -n ] && shift\nexec "$@"\n' >fakes/sudo
+  chmod +x fakes/sudo
+  for name in none:0 open:0 shut:89 child:89 bare:89; do
+    status=0
+    out=$(PATH=$WORK/fakes:$PATH check_secrets_open "$WORK/sys/${name%:*}" 2>&1) || status=$?
+    if [[ $status != "${name#*:}" ]]; then
+      echo "check_secrets_open of ${name%:*} exited $status: $out"
+      return 1
+    fi
+    ((status == 0)) || [[ $out == *'Nothing on the target changed'* ]]
+  done
+  test "$(wc -l <opened)" = 2
+  mkdir -p sys/b/etc/nixos-config-deploy
+  printf '#!/bin/sh\necho "$@" >"%s/manifests"\n' "$WORK" >sys/b/etc/nixos-config-deploy/secrets-readable
+  chmod +x sys/b/etc/nixos-config-deploy/secrets-readable
+  local users=/nix/store/00000000000000000000000000000000-manifest-for-users.json
+  local regular=/nix/store/11111111111111111111111111111111-manifest.json
+  if PATH=$WORK/fakes:$PATH check_secrets_open "$WORK/sys/bare" 2>/dev/null; then return 1; fi
+  printf '%s\n' "x/bin/sops-install-secrets $regular" "x/bin/sops-install-secrets -ignore-passwd $users" >sys/bare/activate
+  PATH=$WORK/fakes:$PATH check_secrets_open "$WORK/sys/bare"
+  test "$(<manifests)" = "$users $regular"
+  echo '/nix/store/x-age/bin/age-keygen -o /var/lib/sops-nix/key.txt' >>sys/bare/activate
+  PATH=$WORK/fakes:$PATH check_secrets_open "$WORK/sys/bare"
+  test "$(<manifests)" = "--generates-key $users $regular"
+  status=0
+  out=$(PATH=$WORK/fakes:$PATH check_candidate "$WORK/sys/shut" test h 2>&1) || status=$?
+  test "$status" = 89
+  [[ $out == *'secret file x.yaml.'* ]]
+}
+fresh
+run_case "an installer refuses a system whose secrets this host's keys do not open, or that does not bring the check" secrets_open
 # The hourly install stops at its preflight on such a system: no pin, no
 # transaction, no activation and no profile change. The same run without the
 # marker goes on to pin the previous system, so the marker alone stops it.

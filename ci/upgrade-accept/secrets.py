@@ -13,6 +13,7 @@ digests = {
     version: json.loads(sh(f"cat {snapshots}/{version}/bundles/lock.json"))["hosts"][HOST] for version in ("one", "two")
 }
 FAILED_UNITS = "nixos-upgrade-failed.service"
+IDENTITY = "/var/lib/sops-nix/key.txt"
 
 
 def bundle(version, host=HOST):
@@ -70,6 +71,31 @@ def deliver(options=""):
     )
     print(f"deliver-secrets.sh {options} exited {status}:\n{out}")
     return status, dict(line.split("\t") for line in out.splitlines() if "\t" in line), out
+
+
+def lock_to(version, name):
+    """Delivers a snapshot to every host and pushes a main whose lock names it."""
+    private_folder(version)
+    as_user(f"cd {private} && git add -A && git commit -q -m {version}")
+    status, hosts, out = deliver()
+    assert status == 0 and set(hosts.values()) <= {"delivered", "already there"}, f"exit {status}, hosts {hosts}"
+    push(name)
+
+
+def keys_refused(why, timer=False):
+    """Neither installer activates a system that the host's keys do not serve."""
+    before, key = state_of_host(), sh(f"stat -c '%a %i %F' {IDENTITY} 2>&1 || true")
+    for action in ("switch", "boot", "test"):
+        status, out = deploy(action)
+        assert status == 89 and why in out, f"a deploy with such keys gave exit {status}"
+        assert state_of_host() == before, f"the refused {action} changed the host"
+    if timer:
+        phases = timer_run()
+        assert phases[-1] == "failed-preflight" and "activation" not in phases and "boot" not in phases, f"phases: {phases}"
+        assert state_of_host() == before, "the refused hourly run changed the host"
+        assert record("failure")["check"].startswith("secrets check: "), f"the failure record reads {record('failure')}"
+        machine.fail(f"test -e {state}/transaction -o -e {state}/hold")
+    assert sh(f"stat -c '%a %i %F' {IDENTITY} 2>&1 || true") == key, "the refusal changed the identity file"
 
 
 def private_folder(version):
@@ -169,7 +195,49 @@ push("live2")
 status, out = deploy("switch")
 assert status == 0 and running() == boot_profile() == systems["live2"], f"the deploy of a locked revision gave exit {status}"
 
+print("phase: a snapshot for a key this host does not have")
+lock_to("own", "own1")
+sh(f"rm -f {state}/outbox/*.json")
+keys_refused(f"No key of this host opens the secret file {HOST}.yaml.", timer=True)
+push("ownbare")
+keys_refused(f"No key of this host opens the secret file {HOST}.yaml.")
+assert running() == systems["live2"] and probe() == "two"
+machine.fail(f"test -e {IDENTITY}")
+
+print("phase: the identity that opens the files lets the same system in")
+sh(f"install -D -m 0600 {snapshots}/keys/{HOST}.identity {IDENTITY}")
+status, out = deploy("switch")
+assert status == 0 and running() == systems["ownbare"] and probe() == "own", f"the deploy gave exit {status}"
+push("own1")
+status, out = deploy("switch")
+assert status == 0 and running() == boot_profile() == loader_default() == systems["own1"], f"the deploy gave exit {status}"
+assert probe() == "own"
+
+print("phase: a host that lost its identity keeps its system and its secrets, and makes no other key")
+push("own2")
+sh(f"mv {IDENTITY} /root/identity")
+keys_refused(f"No key of this host opens the secret file {HOST}.yaml.", timer=True)
+assert running() == systems["own1"] and probe() == "own"
+report = json.loads(sh(f"jq -s 'map(select(.mode == \"failed\")) | last' {state}/outbox/*.json"))
+assert "(secrets check)" in report["title"] and "age key file cannot be used" in report["body"], f"the report reads {report}"
+assert ".yaml" not in report["body"] and IDENTITY not in report["body"], "the public report names a private file"
+
+print("phase: an identity that others can read, a link to one and a file that age cannot read")
+for command, why in (
+    (f"install -m 0640 /root/identity {IDENTITY}", "is open to other users than root"),
+    (f"ln -s /root/identity {IDENTITY}", "is not a regular file"),
+    (f"install -m 0600 /dev/null {IDENTITY}", "holds no key that age can read"),
+):
+    sh(f"rm -f {IDENTITY} && {command}")
+    keys_refused(why)
+sh(f"rm {IDENTITY} && mv /root/identity {IDENTITY}")
+status, out = deploy("switch")
+assert status == 0 and running() == boot_profile() == systems["own2"] and probe() == "own", f"the deploy gave exit {status}"
+
 print("phase: an update cut off by a power loss resumes from the staged snapshot")
+lock_to("two", "live2")
+status, out = deploy("switch")
+assert status == 0 and running() == systems["live2"] and probe() == "two", f"the deploy gave exit {status}"
 push("live2block")
 sh("touch /run/block-activation")
 start_upgrade()

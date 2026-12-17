@@ -361,6 +361,21 @@ if grep -rE 'clinic-notes|unusual-name' "$HOME/state/outbox" "$HOME/state/incide
 if grep -q 'deliver-secrets' "$HOME"/state/outbox/*.json; then expect false; fi
 expect grep -q "Snapshot: $one.nReason: the inbox or the delivered bundle cannot be read" "$HOME"/state/outbox/*.json
 
+fresh 'a failed secrets check is reported once, without a line of the journal'
+touch "$HOME/online" "$HOME/stale"
+echo preflight >"$HOME/state/phase"
+echo 'No key of this host opens the secret file unusual-name.yaml.' >"$HOME/journal"
+for revision in "$A" "$A" "$B" "$C"; do
+  MONITOR_EXIT_STATUS=89 fails "$revision"
+  install-report drain
+done
+expect is "$(paste -sd ' ' "$HOME/actions")" create
+expect grep -q 'secrets check' "$HOME/issue"
+if grep -rq unusual-name "$HOME/issue" "$HOME/state/outbox" "$HOME/state/incidents" "$HOME/state/failure"; then expect false; fi
+installs "$C" build
+install-report drain
+expect is "$(paste -sd ' ' "$HOME/actions")" 'create comment close'
+
 fresh 'an open snapshot failure gets one public post, and its recovery another'
 touch "$HOME/online" "$HOME/stale"
 lacks 42 "$one"

@@ -109,7 +109,12 @@ classify() {
     step=build
     if [[ $check == 'build '* ]]; then drv=${check#build }; fi
     [[ -z $drv || $(private_filter <<<"$drv") == "$drv" ]] || drv=''
-    if [[ $check == preflight ]]; then
+    if [[ $check == 'secrets check: '* ]]; then
+      # No journal line, which can name a private file.
+      step=secrets
+      what='secrets check'
+      details=$(printf 'Host: %s\nReason: %s' "$host" "${check#secrets check: }")
+    elif [[ $check == preflight ]]; then
       step=switch
       what=preflight
       details=$(tail -n 12 <<<"$log" | public_text)
@@ -234,6 +239,8 @@ reproduce() {
     echo "No build failed: $host has no usable secrets bundle for this revision. Omer delivers it with \`scripts/deliver-secrets.sh\` from the PC that holds the private folder, and the next hourly run on $host then installs \`main\` by itself. Change code only when a bundle was delivered and is still refused."
   elif [[ $step == snapshot ]]; then
     echo "No build failed: $host could not stage the secrets bundle for this revision. Read the cause on $host: \`ssh $SSH_LOGIN\`, then \`journalctl -u nixos-upgrade\`. It can name private files, so keep it out of this issue. \`secrets-snapshot/README.md\` lists the exit codes."
+  elif [[ $step == secrets ]]; then
+    echo "No build failed, and no code change helps: $host kept its running system, because its own keys would not install the secrets of this revision. Omer reads the cause on $host: \`ssh $SSH_LOGIN\`, then \`journalctl -u nixos-upgrade\`. It names private files, so keep it out of this issue. Either the files name the wrong recipient, or the host lost or damaged a key. Do not make a new key on the host before he decides."
   elif [[ $step == switch ]]; then
     echo "Read the failed units on $host: \`ssh $SSH_LOGIN\`, then \`journalctl -u nixos-upgrade -b\` and \`systemctl --failed\`."
   else
@@ -253,6 +260,7 @@ failure_body() {
   local candidate=$1 good=$2 heading='Log (last 40 lines)'
   [[ $step != switch ]] || heading='Switch diagnostics (failed units may predate this attempt)'
   [[ $step != snapshot ]] || heading='Secrets snapshot'
+  [[ $step != secrets ]] || heading='Secrets check'
   cat <<EOF
 ## What failed
 $host could not install \`main\` at $candidate ($(date -u '+%F %H:%M UTC')). Check for a recovery hold before retrying.
@@ -432,11 +440,12 @@ enqueue() {
     recorded=$(sed -n 's/^system=//p' "$state/installed" 2>/dev/null || true)
     classify
     key=$(printf '%s\n%s' "$class" "$check${digest:+ $digest}" | sha256sum | cut -c1-16)
-    # A snapshot that stays unusable fails every few hours until someone acts.
+    # A snapshot that stays unusable, or keys that stay wrong, fail every few
+    # hours until someone acts.
     # Its event keeps the id of the open incident, so the issue that already
     # shows it gets no second post.
     first=$(awk -F '\t' -v key="$key" '$4 == key { print $1 }' "$incidents")
-    if [[ $step == snapshot && -n $first ]]; then id=$first; fi
+    if [[ $step == snapshot || $step == secrets ]] && [[ -n $first ]]; then id=$first; fi
     # A failure that comes back keeps every proof it still needed.
     needs=$({
       needs_of "$class" "$check" | tr ' ' '\n'

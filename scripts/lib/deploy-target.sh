@@ -131,12 +131,54 @@ check_secrets_layout() (
   exit 86
 )
 
+# check_secrets_open SYSTEM: refuses a candidate that installs a sops file which
+# the keys this host has now do not open, or a host whose age key file cannot be
+# used. An activation would find that out too late: it fails, but the system
+# already runs, and before that it makes a new key where the old one is lost. The
+# system and each specialisation bring the check for their own files
+# (nixosModules/secrets-readable.nix), which prints names and fixed reasons. A
+# revision from before that check, such as after a revert, gets the check of the
+# running system, on the manifests that its activation names. Without either it is
+# refused. Run check_secrets_layout first, which refuses a part that cannot be
+# read.
+check_secrets_open() (
+  shopt -s nullglob dotglob
+  local part program check own=etc/nixos-config-deploy/secrets-readable
+  local -a as_root=() arguments
+  local -A checked=()
+  ((EUID == 0)) || as_root=(sudo -n)
+  for part in "$1" "$1"/specialisation/*; do
+    grep -qs sops-install-secrets "$part/activate" "$part"/etc/systemd/system/sops-install-secrets*.service || continue
+    arguments=()
+    program=$(readlink -f -- "$part/$own") || program=''
+    if [[ ! -x $program ]]; then
+      program=/run/current-system/$own
+      mapfile -t arguments < <(grep -ohsE '/nix/store/[0-9a-z]{32}-manifest(-for-users)?\.json' \
+        "$part/activate" "$part"/etc/systemd/system/sops-install-secrets*.service | sort -u)
+      ((${#arguments[@]})) || program=''
+      ! grep -qs 'age-keygen -o ' "$part/activate" || arguments=(--generates-key "${arguments[@]}")
+    fi
+    check="$program ${arguments[*]}"
+    [[ -z ${checked[$check]:-} ]] || continue
+    if [[ ! -x $program ]]; then
+      printf 'Nothing here can check the secret files of %q.\n' "$part" >&2
+    elif "${as_root[@]}" "$program" "${arguments[@]}"; then
+      checked[$check]=1
+      continue
+    fi
+    printf '%s\n' 'The keys of this host would not install the secrets of the new system.' \
+      'Nothing on the target changed. It keeps its running system, its boot default and its secrets.' >&2
+    exit 89
+  done
+)
+
 # check_candidate SYSTEM MODE HOST [DIGEST]: DIGEST as check_secrets_layout
 # takes it.
 check_candidate() (
   set -euo pipefail
   local new=$1 mode=$2 target_host=$3
   check_secrets_layout "$new" "$target_host" "${4:-}" || exit $?
+  check_secrets_open "$new" || exit $?
   signer=sw/bin/sign-installed-limine
   secure_boot=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
   if [[ $mode != test && ! -e $new/$signer && -e /sys/firmware/efi ]] &&

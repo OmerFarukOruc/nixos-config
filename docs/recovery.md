@@ -7,6 +7,7 @@
 - [A generation the boot menu does not list](#a-generation-the-boot-menu-does-not-list)
 - [Keep a generation on a Limine host](#keep-a-generation-on-a-limine-host)
 - [Boot the recovery entry](#boot-the-recovery-entry)
+- [A host that lost its age identity](#a-host-that-lost-its-age-identity)
 - [Repair the bootloader](#repair-the-bootloader)
 - [Swap on nixos-latitude](#swap-on-nixos-latitude)
 - [Out of memory](#out-of-memory)
@@ -249,6 +250,39 @@ load a different kernel, so recovery needs a reboot:
 4. To stay on the recovery entry past the next hourly run, pause
    `nixos-upgrade.timer` ([Updater](workstations.md#updater)), because that run
    switches the host to `main`.
+
+## A host that lost its age identity
+
+A host decrypts its secrets with `/var/lib/sops-nix/key.txt`
+([Secrets](architecture.md#secrets)). When that file is lost or damaged, the hourly
+install and `deploy.sh` refuse every new system (exit 89). The running system keeps
+its secrets in memory until it stops, so **do not restart the host**, and do not run
+`switch-to-configuration` by hand: an activation makes a new key that opens nothing.
+
+1. Look at the file: `sudo ls -l /var/lib/sops-nix/key.txt`. If only its owner or
+   mode is wrong, `sudo chown root:root` and `sudo chmod 600` repair it, and
+   nothing below is needed.
+2. Otherwise make a new identity on the running host. It prints the public key:
+
+   ```sh
+   sudo mv /var/lib/sops-nix/key.txt /var/lib/sops-nix/key.damaged   # when it exists
+   sudo sh -c 'umask 077; mkdir -p /var/lib/sops-nix
+     nix shell nixpkgs#age --command age-keygen -pq -o /var/lib/sops-nix/key.txt'
+   ```
+
+3. In the private folder, name the new public key for the host in place of the lost
+   one, and make the files follow. Deliver them, then commit and push
+   `secrets-snapshot/lock.json` ([Delivery](../secrets-snapshot/README.md#delivery)).
+4. Deploy: `./deploy.sh HOST switch`. `scripts/host-identity.sh HOST` then shows
+   that the new identity opens each file.
+
+When the host already restarted, it runs without its secrets. devbox then has no
+network and no password. If the boot menu still lists a generation whose files the
+SSH host key opens, start that one and go on with step 2. Otherwise boot a NixOS
+installer, mount the host's file systems at `/mnt` without formatting them, move the
+old `/mnt/var/lib/sops-nix/key.txt` aside, and follow
+[A new host key](install-nixos-latitude.md#a-new-host-key). On devbox, Omer attaches
+the installer in netcup's panel ([devbox](#devbox)).
 
 ## Repair the bootloader
 

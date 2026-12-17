@@ -624,6 +624,12 @@ The deploy runs these steps in order:
    specialisation it cannot check: an `etc` that is not a directory it can
    search, or a specialisation list it cannot read. The hourly install runs the
    same check before its trial ([Secrets](architecture.md#secrets)).
+   Next, also in every action and in the hourly install, the keys that the host
+   has now must open every sops file of the candidate and of its
+   specialisations, and an existing `/var/lib/sops-nix/key.txt` must be a
+   regular file that only root can read and that age reads (exit 89). Nothing
+   makes a missing key at this point, so a host that lost its identity keeps its
+   running system, its boot default and its secrets.
    Then, for `switch` and `boot`, on a host whose firmware enforces Secure Boot and
    whose running or boot-default system signs Limine, it refuses a candidate
    that does not sign it (exit 81). For `switch`, the deploy activates before
@@ -828,6 +834,7 @@ such as 1.
 | 86 | The `/etc/secrets-snapshot` of the candidate or of one of its specialisations does not match the secrets lock of the candidate: it is missing or names another host, digest or kind, or it exists although there is no lock. Or the candidate or a specialisation cannot be checked. | Unchanged. |
 | 87 | The new system's Core check refuses activation because settings are invalid or specify a custom socket, a session holds work, or the check cannot inspect a session or account. A `boot` deploy does not run it. | Unchanged. |
 | 88 | The candidate has a secrets lock, and the bundle it names for the host is not delivered, damaged or cannot be staged. The output says which. | Unchanged; the candidate release stays. |
+| 89 | The keys the host has now do not open every sops file that the candidate or a specialisation installs, the host's age identity is not a regular file that only root can read and that age reads, or the candidate installs secrets without that check. The output names the file and the reason ([A host that lost its age identity](recovery.md#a-host-that-lost-its-age-identity)). | Unchanged; the candidate release stays. |
 
 ## Test deploy.sh in a VM
 

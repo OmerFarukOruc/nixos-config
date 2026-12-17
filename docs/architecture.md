@@ -732,9 +732,13 @@ and users are private.
 
 Each host also makes an age identity of its own, `/var/lib/sops-nix/key.txt`, at
 the first activation that finds none (`nixosModules/host-identity.nix`). It is a
-hybrid post-quantum key, and no copy of it exists anywhere else. sops-nix reads
-both keys, so a host keeps its secrets while a file moves from the SSH-derived
-recipient to this one, and an older generation still opens its older files. Once
+hybrid post-quantum key that the host makes itself, and nothing here sends its
+private half to another machine. At each activation sops-nix copies it, with the
+key derived from the SSH host key, into `age-keys.txt`, which only root can read,
+beside the decrypted secrets in `/run/secrets.d`, which is in memory. sops-nix
+uses both keys, so a host keeps its secrets while a file moves from the
+SSH-derived recipient to this one, and an older generation still opens its older
+files. Once
 every file of a host names the identity, `sops.age.sshKeyPaths = [ ]` in the
 host's configuration ends the use of the SSH host key for secrets.
 `scripts/host-identity.sh` prints the recipient and shows which key opens each
@@ -767,7 +771,14 @@ a lock no host in `nixosConfigurations` carries it. `check_secrets_layout` in
 `scripts/lib/deploy-target.sh` refuses a candidate before the hourly install's
 trial and before any action of `deploy.sh` (exit 86), unless the file in the
 system and in every specialisation is exactly what the candidate's lock asks
-for, or is absent when there is no lock. The hourly install runs the lifecycle
+for, or is absent when there is no lock. At the same point `check_secrets_open`
+refuses a candidate whose sops files the host's keys do not all open, and a host
+whose age identity is not a regular file that only root can read and that age
+reads (exit 89). The candidate brings that check with its own sops-nix manifests
+(`nixosModules/secrets-readable.nix`), so it covers a revision without a lock too.
+An activation would notice too late: it reports the failure after the system
+runs, and where the identity is lost it first makes a new one, which opens
+nothing. The hourly install runs the lifecycle
 of the running system, while `deploy.sh` runs the check of the checkout it
 deploys from. `nixos-rebuild` here takes only `--rollback`, which activates a
 system that is already built and needs no bundle.

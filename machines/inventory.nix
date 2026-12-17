@@ -138,6 +138,7 @@ let
         ../nixosModules/default.nix
         ../nixosModules/secrets.nix
         ../nixosModules/host-identity.nix
+        ../nixosModules/secrets-readable.nix
         { oruc.machine = machine; }
       ]
       ++ hostModules;

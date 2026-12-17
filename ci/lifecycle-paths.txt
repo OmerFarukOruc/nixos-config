@@ -17,6 +17,8 @@ ci/locked-flake.nix
 secrets-snapshot/*.nix
 secrets-snapshot/resolver.sh
 nixosModules/secrets.nix
+nixosModules/secrets-readable.nix
+nixosModules/host-identity.nix
 nixosModules/auto-upgrade.nix
 nixosModules/bootloader.nix
 machines/inventory.nix
@@ -35,6 +37,7 @@ scripts/lib/running-revision.sh
 scripts/lib/secrets-input.sh
 scripts/deliver-secrets.sh
 scripts/install-host.sh
+scripts/secrets-readable.sh
 scripts/upgrade-*.sh
 scripts/reboot-*.sh
 scripts/install-report.sh

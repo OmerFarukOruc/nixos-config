@@ -314,11 +314,22 @@ let
         environment.etc.secrets-snapshot.source = "${snapshots}/${version}/${secretsHost}.marker";
         specialisation.child.configuration.environment.etc.child.text = "child";
       };
+      ownIdentity = name: {
+        imports = [ ../nixosModules/host-identity.nix ];
+        environment.etc.candidate.text = name;
+      };
     in
     {
       live1 = live "one" { environment.etc.candidate.text = "live1"; };
       live2 = live "two" { environment.etc.candidate.text = "live2"; };
       live2block = live "two" blockActivation;
+      own1 = live "own" (ownIdentity "own1");
+      own2 = live "own" (ownIdentity "own2");
+      # As a revision from before the check of the keys, such as after a revert.
+      ownbare = live "own" {
+        imports = [ (ownIdentity "ownbare") ];
+        environment.etc."nixos-config-deploy/secrets-readable".enable = false;
+      };
       live2broken = live "two" {
         imports = [ (newInitrd [ "ifb" ]) ];
         systemd.services.sshd.preStart = lib.mkAfter "exit 1";
@@ -333,6 +344,7 @@ let
       secrets = inputs.sops-nix.nixosModules.sops;
     })
     (secretsFrom "${snapshots}/tracked/${secretsHost}.yaml")
+    ../nixosModules/secrets-readable.nix
     (
       {
         config,

@@ -5,7 +5,7 @@
 # failures record: a check that failed already within six hours, or a temporary failure for the third time, reaches
 # the limit, which marks the revision in failed only after any configured INSTALL_REPORT has saved the failure
 # locally. A failed boot check, or any failure while the host holds, charges nothing and reports at once.
-# Reads MONITOR_SERVICE_RESULT and MONITOR_INVOCATION_ID from systemd on failure.
+# Reads MONITOR_SERVICE_RESULT, MONITOR_EXIT_STATUS and MONITOR_INVOCATION_ID from systemd on failure.
 set -euo pipefail
 # shellcheck source=/dev/null
 . "${SECRETS_LIB:?}"
@@ -67,6 +67,10 @@ classify() {
       ;;
     preflight)
       class=build check=preflight
+      # check_secrets_open names private files in the journal, so only its exit
+      # code reaches the public issue.
+      [[ ${MONITOR_EXIT_STATUS:-} != 89 ]] ||
+        check="secrets check: the keys of this host do not open every secret file of the new system, or its age key file cannot be used"
       return
       ;;
     activation | boot)

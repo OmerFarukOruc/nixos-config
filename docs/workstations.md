@@ -303,7 +303,9 @@ failure's class and the step or check that failed, and records both in
 - `build`: the host's secrets snapshot, evaluation, build, or the preflight
   check before activation. The check is the reason the snapshot cannot be used
   ([Delivery](../secrets-snapshot/README.md#delivery)), the failed derivation's
-  whole store path, the last `error:` line of the evaluation, or `preflight`.
+  whole store path, the last `error:` line of the evaluation, `secrets check`
+  when the host's keys do not open the new system's secrets
+  ([exit 89](deploy.md#exit-codes)), or `preflight`.
 - `activation`: the switch to the new system. The check names the units that
   failed.
 - `health`: the checks after the switch. The check is the last check line
@@ -352,9 +354,9 @@ watch the repository, so the assignment is what makes GitHub notify him; it neve
 of their own activity. The App can write only issues of this repository. A later
 failure comments on the open issue. A secrets snapshot that stays unusable for
 the same reason and digest is one failure and adds no second comment while the
-issue is open. Its report quotes no log line, which could name a private file:
-it holds a fixed reason, the host and the digest, and the rest stays in the
-host's journal. The issue holds what an agent needs to fix
+issue is open, and so is a failed secrets check. Their reports quote no log line,
+which could name a private file: they hold a fixed reason, the host and, for a
+snapshot, the digest, and the rest stays in the host's journal. The issue holds what an agent needs to fix
 the failure without asking: the failed step (build or switch), the failure
 class, the failed check and what closes it, the failed package and its last 40 log lines from `nix log`, or the units that failed
 after the switch, the commits since the last installed revision, the command

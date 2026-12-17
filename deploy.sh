@@ -545,7 +545,7 @@ build_candidate() {
   local output
   output=$(
     {
-      declare -f check_candidate check_esp_space check_secrets_layout check_core
+      declare -f check_candidate check_esp_space check_secrets_layout check_secrets_open check_core
       cat <<'REMOTE'
 set -euo pipefail
 
