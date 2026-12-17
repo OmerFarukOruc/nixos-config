@@ -30,10 +30,10 @@ policy. [The switch](#the-switch) says how the hosts move to it.
 ## Formats
 
 All three formats carry `schema`, now 1. A change to any of them raises it in
-`schema.nix`, except one that no host sees: a policy may name two recipients for
-a host since the first release of schema 1. Only `bundle` reads the policy. A
-program from before that refuses such a policy (exit 40) and writes nothing, and
-the bundles and locks of both are the same format. The program and `verify.nix` accept only that one, and neither a
+`schema.nix`. One extension of the policy did not: two recipients for a host whose
+key changes. Only `bundle` reads the policy, on the private side. A program from
+before the extension refuses such a policy (exit 40) and writes nothing, and
+bundles and locks keep their format, so every program of schema 1 reads them. The program and `verify.nix` accept only that one, and neither a
 caller's argument nor the environment changes it: `verify` has no `schema`
 parameter, and the wrapper that `default.nix` builds sets
 `SECRETS_SNAPSHOT_SCHEMA` from `schema.nix` whatever the caller's environment
