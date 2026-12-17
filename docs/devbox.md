@@ -1227,9 +1227,10 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
   the app's sign-in page. The application must exist before the tunnel gets
   the hostname. `my-api.threadsift.app` is the token address, for the
   Extension, the Threadsift bot and every agent, which send an agent token and
-  cannot pass an Access login. It has no Access application. Three rules of the
-  zone keep it to token requests, and the tunnel must not get the hostname
-  before they exist. The condition of each rule starts with the hostname
+  cannot pass an Access login. Agents send the agent token in the Infisical
+  record `/threadsift` `THREADSIFT_OWNER_AGENT_TOKEN`. The token address
+  has no Access application. Three rules of the zone keep it to token
+  requests, and the tunnel must not get the hostname before they exist. The condition of each rule starts with the hostname
   `my-api.threadsift.app` (`http.host`), because a rule of the zone without it
   also acts on the library address, where it would block the owner's browser:
   - A Single Redirect sends a request with no `Authorization: Bearer` header to
