@@ -32,6 +32,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "${tmp:?}"' EXIT
 mkdir -p "$tmp"/{bin,ci,scripts}
 cp ci/{gate,build-hosts}.sh ci/lifecycle-paths.txt "$tmp/ci"
+# The gate runs this guard on the staged tree; this stand-in fails unless it gets
+# the tree id that the git stub below prints for write-tree.
+printf 'import sys\nsys.exit(sys.argv[1:] != ["tree0123"])\n' >"$tmp/ci/public-ciphertext.py"
 cp -r scripts/lib scripts/affected-hosts.sh "$tmp/scripts"
 cd "$tmp"
 export PATH="$tmp/bin:$PATH" XDG_CACHE_HOME="$tmp" TEST_DIR="$tmp"
@@ -41,6 +44,7 @@ case "$1 ${2:-}" in
   'fetch -q') ;;
   'rev-parse --is-shallow-repository') echo false ;;
   'rev-parse --verify') echo abc ;;
+  'write-tree ') echo tree0123 ;;
   'branch -r') echo origin/main ;;
   'remote get-url') echo https://github.com/example/test.git ;;
   *) exit 1 ;;
@@ -93,16 +97,23 @@ echo "$stub \$*" | sed 's/ \$//' >>"\$TEST_DIR/gate-calls"
 STUB
 done
 chmod +x bin/* ci/checks.sh scripts/build.sh
-ci/gate.sh || {
+ci/gate.sh --working-copy || {
   echo "gate ran checks outside heavy" >&2; exit 1
 }
-# Without a merge base nothing shows what changed, so the gate runs every test;
-# the updater's --no-private-scan run leaves out the VM test.
-printf '%s\n' 'build .#checks.x86_64-linux.deploy-script' test-install-report test-upgrade-policy test-update-fixer |
+# In a working copy nothing shows what changed, so the gate runs every test;
+# the updater's --no-private-scan run leaves out the deploy-script VM test.
+printf '%s\n' 'build .#checks.x86_64-linux.deploy-script' test-install-report test-upgrade-policy test-update-fixer \
+  'build .#checks.x86_64-linux.secrets-fixture' |
   cmp - gate-calls
 rm gate-calls
-ci/gate.sh --no-private-scan
-echo test-update-fixer | cmp - gate-calls
+ci/gate.sh --working-copy --no-private-scan
+printf '%s\n' test-update-fixer 'build .#checks.x86_64-linux.secrets-fixture' | cmp - gate-calls
+# A push whose merge base is unknown is refused, not checked as a bare tree.
+if ci/gate.sh >refusal 2>&1; then
+  echo "The gate passed without a merge base" >&2
+  exit 1
+fi
+grep -q 'no merge base' refusal
 if FAIL_NAMES=1 ci/build-hosts.sh; then
   echo "Host discovery failed but the build succeeded" >&2
   exit 1

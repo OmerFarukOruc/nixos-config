@@ -757,6 +757,44 @@ layout, which no host uses yet: per-host bundles of the private ciphertext, a
 lock that binds each host's bundle to a public revision by digest, the staging
 of a verified bundle on a host, and the evaluation guard.
 
+This repository is public and keeps every pushed commit, so no new encrypted or
+private secret file may enter it. `ci/public-ciphertext.py` reads the content
+of every file, never its name, in the pushed tree and in each commit of the
+push, so a file that one commit adds and a later one deletes is still found. It
+refuses sops files (YAML, JSON, dotenv, INI and binary envelopes), age armor and
+binary age files, also as base64 text, age private keys, classic and
+post-quantum, PEM and OpenSSH private keys, and secrets-snapshot manifests and
+bundles, also inside tar, zip, gzip, xz, bzip2 and zstd archives. An archive it
+cannot read in full, because it nests deeper than four levels, unpacks to more
+than 256 MiB or is zstd on a Python without that module, is refused too; a
+damaged archive is not read. It decrypts nothing, and a report names only paths,
+labels and commits.
+`ci/public-ciphertext-allow.txt` holds the only exceptions; it guards against
+accidents by a trusted committer, not against someone who edits the list. An
+`existing` entry excuses a file that holds a sops token and no other finding,
+and only when the commit that adds it has a parent that already tracked the file
+under an entry of its own list. The ten files that were tracked when the guard
+arrived may still be edited. An entry added together with its file excuses
+nothing, and an entry whose file is gone is refused, so remove each entry in the
+commit that removes its file. A
+`fixture ci/FILE` or `fixture ci/FOLDER/` entry allows synthetic data that a
+`ci/` check commits, never a live snapshot or an unreadable archive. Add one
+for a new fixture folder.
+
+`ci/gate.sh` runs the guard before every push on `origin/main..` the pushed
+revision, also with `--no-private-scan`, since it needs no private value. It
+refuses a push whose merge base with `origin/main` it cannot find, because the
+commits in between would stay unchecked; `--working-copy`, which
+`scripts/check.sh` passes for its copy without commits, checks the staged tree
+instead. The `public-ciphertext` job of the `validate` workflow runs it on the
+range `github.event.before..sha` of a push, so a push that skipped the hook is
+reported after the fact, since GitHub blocks nothing. A run for another event
+has no range and checks the tree only, since the push run has already reported
+the publication. The flake check `public-ciphertext`
+(`ci/public-ciphertext/test.sh`) proves each refused and allowed kind on
+throwaway repositories. A secret file that must exist goes in the private store,
+as [`secrets-snapshot/`](../secrets-snapshot/README.md) describes.
+
 A system built with public synthetic secrets imports
 `nixosModules/secrets-fixture.nix`, which no host imports. It writes that
 file with `kind=fixture`, and it replaces four programs of the system, in

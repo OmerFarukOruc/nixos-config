@@ -1,0 +1,23 @@
+# Files that stay in this public repository although they hold ciphertext or a
+# private key. ci/public-ciphertext.py reads this list from the revision it checks.
+#
+# existing FILE: one of the sops files that were already tracked when the guard
+#   arrived. A commit may change it, as long as it still holds a sops token and
+#   its parent already tracked it under an entry of its own list. An entry leaves
+#   with its file, in the same commit: the guard refuses an entry whose file is
+#   gone. Never add an entry; a new one is a deliberate change for review.
+# fixture ci/FILE or ci/FOLDER/: synthetic ciphertext or keys that a ci/ check
+#   needs. A name ending in / covers the folder. It never covers a live
+#   secrets-snapshot, whichever lock.json sits beside it. A check that makes its
+#   data while it runs needs no entry.
+fixture ci/secrets-fixtures/
+existing secrets/agents.yaml
+existing secrets/devbox-acme.yaml
+existing secrets/devbox-cliproxy.yaml
+existing secrets/devbox-services.yaml
+existing secrets/devbox-threadsift.yaml
+existing secrets/devbox.yaml
+existing secrets/install-reports.yaml
+existing secrets/nixos-desktop.yaml
+existing secrets/nixos-rog.yaml
+existing secrets/workstations.yaml

@@ -58,7 +58,7 @@ exact commit, and a manual `upgrade` does not wait ([Updater](workstations.md#up
 | Hook | Runs | Took |
 | --- | --- | --- |
 | pre-commit | `nix fmt`; a file it rewrites stops the commit until a second `git add` | under 2 s of formatting on nixos-rog, as treefmt reports it (2026-11-01) |
-| pre-push | `ci/gate.sh` under `heavy` where it exists: the private-value scan and the `agents/` checks on the pushed commits ([agents/README.md](../agents/README.md#checks)), then `ci/checks.sh` on the working tree, which a push that changes only `agents/` skips | 153 s alone on nixos-rog with a 10.4 GiB peak (`ci/checks.sh` under `heavy`, 2026-11-13); it built no host's system. Before the job pool, the same checks took 389 s alone and 11 min 47 s beside the hourly install and another session's gate |
+| pre-push | `ci/gate.sh` under `heavy` where it exists: the private-value scan, the public-ciphertext guard ([Secrets](architecture.md#secrets)) and the `agents/` checks on the pushed commits ([agents/README.md](../agents/README.md#checks)), then `ci/checks.sh` on the working tree, which a push that changes only `agents/` skips | 153 s alone on nixos-rog with a 10.4 GiB peak (`ci/checks.sh` under `heavy`, 2026-11-13); it built no host's system. Before the job pool, the same checks took 389 s alone and 11 min 47 s beside the hourly install and another session's gate |
 
 Both times come from a test clone. The same checks run with one
 command, and `devenv tasks run ci` also builds every host's system with
@@ -77,6 +77,14 @@ run for a commit that already has a successful `validate` run, which a push
 followed by the `update` workflow's run produces, ends after a lookup of that
 run. A run for a commit without one validates in full, also when an earlier run
 of that commit failed or was cancelled.
+
+The workflow's `public-ciphertext` job runs `ci/public-ciphertext.py` on the
+pushed commits and tree, with no secret and no Nix, so a push that skipped the
+hooks is still reported ([Secrets](architecture.md#secrets)). It runs for every
+commit, also one whose `validate` run is skipped, and a failure fails the run,
+so no host installs that commit. A push whose previous tip is missing from the
+history fails it, because the commits in between could not be checked. It
+reports after the push: the files are already public.
 
 The hooks check the working tree. prek sets unstaged edits aside while a hook
 runs only when something is staged, and then the hooks check the staged tree.
@@ -156,7 +164,8 @@ scripts/check.sh --fix
 scripts/eval.sh '.#nixosConfigurations.nixos-latitude.config.system.build.toplevel.drvPath'
 ```
 
-`check.sh` runs `ci/gate.sh`, the checks of the pre-push hook, with
+`check.sh` runs `ci/gate.sh --working-copy`, the checks of the pre-push hook on
+the staged tree of a copy without commits, with
 import from derivation forbidden. With `--fix` it formats first
 and copies the changed files back before it checks. `eval.sh` evaluates
 one attribute and does not forbid import from derivation.
@@ -244,7 +253,10 @@ job per host (check 4) and one job that runs checks 5 to 9 in order.
    workflows skip it, and so does `scripts/check.sh`, whose fresh copy has no
    merge base), so a
    `sops-nix` move whose installer no longer reads hybrid keys, or a gitleaks
-   move that stops catching a hybrid identity, fails here.
+   move that stops catching a hybrid identity, fails here. The
+   `public-ciphertext` check (`ci/public-ciphertext/test.sh`) runs
+   `ci/public-ciphertext.py` on throwaway repositories that hold real sops and
+   age files, keys and snapshot bundles ([Secrets](architecture.md#secrets)).
 6. `box browser feature`: evaluates the box browser of devbox, nixos-rog and
    nixos-desktop (`ci/box-browser.nix`), to check its units, the display's
    command line and where each keeps its passwords

@@ -74,6 +74,38 @@ jobs:
           echo "vm=$vm" >>"$GITHUB_OUTPUT"
           echo "validated=$validated vm=$vm base=${base:-none} sha=$GITHUB_SHA branch=$BRANCH" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # Reports a push that skipped the local hook: the same ci/public-ciphertext.py
+  # check that ci/gate.sh runs, on the pushed range and tree. It needs no secret
+  # and no Nix. Only a push event has a range; a rerun of a push keeps it, and a
+  # push whose range cannot be found fails. Another event checks the tree only:
+  # the push run has already reported the publication, so blocking a later run
+  # would protect nothing and could stall fleet updates after a network error.
+  public-ciphertext:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse ciphertext and private keys in the public tree
+        env:
+          BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            if [[ ! $BEFORE =~ ^[0-9a-f]{40}$ || $BEFORE == 0000000000000000000000000000000000000000 ]] ||
+              ! git cat-file -e "$BEFORE^{commit}"; then
+              echo "::error::The previous tip '$BEFORE' of this push is not in the history, so its commits cannot be checked."
+              exit 1
+            fi
+            python3 -I ci/public-ciphertext.py --base "$BEFORE" "$GITHUB_SHA"
+          else
+            python3 -I ci/public-ciphertext.py "$GITHUB_SHA"
+          fi
+
   validate:
     needs: plan
     if: needs.plan.outputs.validated != 'true'

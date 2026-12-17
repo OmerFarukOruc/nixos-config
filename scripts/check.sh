@@ -37,5 +37,5 @@ copy_run <<'EOF'
 set -e
 cd "$1"
 git add -A
-ci/gate.sh
+ci/gate.sh --working-copy
 EOF

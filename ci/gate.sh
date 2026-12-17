@@ -1,27 +1,37 @@
 #!/usr/bin/env bash
-# usage: ci/gate.sh [--no-private-scan]
+# usage: ci/gate.sh [--no-private-scan] [--working-copy]
 # Checks the commits from origin/main to the pushed revision (PRE_COMMIT_TO_REF in the pre-push hook, else HEAD):
-# ci/private-scan.sh on them unless --no-private-scan is given, and ci/agents-checks.sh on the agents/ paths they
-# touch. Unless every path they touch is under agents/, named by no .nix file, and neither inside a skill folder nor a
-# Codex agent file that only one of the two revisions holds (home-manager/modules/agent-skills lists agents/skills and
+# ci/private-scan.sh on them unless --no-private-scan is given, ci/public-ciphertext.py on them and the pushed tree
+# always, and ci/agents-checks.sh on the agents/ paths they touch. Without a merge base with origin/main the pushed
+# range is unknown and the gate refuses, except with --working-copy, for a copy without commits such as the one
+# scripts/check.sh makes: it checks the staged tree of the copy and treats every path as changed. Unless every path
+# they touch is under agents/, named by no .nix file, and neither inside a skill folder nor a Codex agent file that only one of the two revisions holds (home-manager/modules/agent-skills lists agents/skills and
 # home-manager/modules/agents.nix lists agents/codex/agents at evaluation), it then runs ci/checks.sh. Before that it
 # runs the deploy-script and secrets-fixture VM tests and the script tests whose paths changed, or all of them when no
 # merge base exists; --no-private-scan skips deploy-script and the lifecycle script tests, not secrets-fixture.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-scan=true
-case "$*" in
-  '') ;;
-  --no-private-scan) scan=false ;;
-  *)
-    echo "usage: $0 [--no-private-scan]" >&2
-    exit 2
-    ;;
-esac
+scan=true copy=false
+for arg in "$@"; do
+  case $arg in
+    --no-private-scan) scan=false ;;
+    --working-copy) copy=true ;;
+    *)
+      echo "usage: $0 [--no-private-scan] [--working-copy]" >&2
+      exit 2
+      ;;
+  esac
+done
 
 head=${PRE_COMMIT_TO_REF:-HEAD}
-base=$(git merge-base origin/main "$head" 2>/dev/null) || base=
+base=
+if ! $copy; then
+  base=$(git merge-base origin/main "$head" 2>/dev/null) || {
+    echo "gate: $head has no merge base with origin/main, so the pushed commits are unknown; fetch origin and push again" >&2
+    exit 1
+  }
+fi
 agents=() nix=0
 if [[ -n $base ]]; then
   while IFS= read -r -d '' path; do
@@ -53,6 +63,14 @@ if [[ -n $base ]]; then
   fi
 fi
 
+# Needs no private value, so --no-private-scan keeps it.
+if [[ -n $base ]]; then
+  python3 -I ci/public-ciphertext.py --base "$base" "$head"
+else
+  tree=$(git write-tree)
+  python3 -I ci/public-ciphertext.py "$tree"
+fi
+
 if ((${#agents[@]})); then
   mapfile -d '' -t agents < <(printf '%s\0' "${agents[@]}" | sort -zu)
   ci/agents-checks.sh "$head" "${agents[@]}"
@@ -62,9 +80,9 @@ if ((${#agents[@]})); then
   fi
 fi
 
-# changed PATHSPEC...: whether the pushed commits touch a path. Without a merge
-# base, as in the fresh copy that scripts/check.sh makes, nothing shows what
-# changed, so every path counts as changed.
+# changed PATHSPEC...: whether the pushed commits touch a path. In a working
+# copy, as scripts/check.sh makes, nothing shows what changed, so every path
+# counts as changed.
 changed() {
   [[ -z $base ]] || ! git diff --quiet "$base" "$head" -- "$@"
 }
