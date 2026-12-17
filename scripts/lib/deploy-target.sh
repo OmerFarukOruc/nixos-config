@@ -89,20 +89,22 @@ check_esp_space() {
   fi
 }
 
-# A system built by the private secrets snapshot layout carries
-# etc/secrets-snapshot: kind=fixture for public CI, which never runs on a host,
-# or kind=live, whose snapshot only an installer that verifies it may activate.
-# This installer knows only the layout with the ciphertext in the tree, whose
-# systems carry no such file, so it refuses a candidate whose system or any
-# specialisation, hidden names included, has one, in every mode. It goes by
-# the name alone and never reads the file, which could be a link, a FIFO or a
-# device. It also refuses what it cannot check: a system or specialisation
-# whose etc is not a directory it can search, such as a dangling link or a
-# file, and a specialisation list it cannot read.
+# check_secrets_layout SYSTEM [HOST DIGEST]: refuses a candidate built with
+# other secrets than the ones its revision names for this host. A system built
+# from a secrets snapshot carries etc/secrets-snapshot (secrets-snapshot/README.md).
+# DIGEST is the snapshot that the revision's lock names for HOST and that this
+# run staged. With it, the system and every specialisation, hidden names
+# included, must carry exactly the marker of that live snapshot, so a system
+# with the public fixtures, another host's snapshot or no marker is refused.
+# Without it, the revision tracks its secrets and no part may carry a marker.
+# Only a regular file is read, since the name could be a FIFO or a device. A
+# part it cannot check is refused too: an etc that is not a directory it can
+# search, or a specialisation list it cannot read.
 check_secrets_layout() (
   shopt -s nullglob dotglob
-  local part refusal='' subject=''
+  local part marker want refusal='' subject='' host=${2:-} digest=${3:-}
   local -a parts=("$1")
+  printf -v want 'kind=live\nhost=%s\ndigest=%s\n' "$host" "$digest"
   if [[ -e $1/specialisation || -L $1/specialisation ]]; then
     if [[ -d $1/specialisation && -r $1/specialisation && -x $1/specialisation ]]; then
       parts+=("$1"/specialisation/*)
@@ -112,23 +114,30 @@ check_secrets_layout() (
   fi
   for part in "${parts[@]}"; do
     [[ -z $refusal ]] || break
+    marker=$part/etc/secrets-snapshot
     if [[ ! -d $part/etc || ! -x $part/etc ]]; then
       refusal='This installer cannot look into' subject=$part/etc
-    elif [[ -e $part/etc/secrets-snapshot || -L $part/etc/secrets-snapshot ]]; then
-      refusal='The candidate carries' subject=$part/etc/secrets-snapshot
+    elif [[ -z $digest ]]; then
+      [[ ! -e $marker && ! -L $marker ]] ||
+        refusal='This revision has no secrets lock, but the candidate carries' subject=$marker
+    elif [[ ! -f $marker ]]; then
+      refusal='This revision has a secrets lock, but the candidate lacks the file' subject=$marker
+    elif [[ $(head -c 300 -- "$marker" && echo .) != "$want." ]]; then
+      refusal="The candidate was not built with the live secrets snapshot that this revision names for $host:" subject=$marker
     fi
   done
   [[ -n $refusal ]] || return 0
   printf '%s %q.\n' "$refusal" "$subject" >&2
-  printf '%s\n' 'A system built by the private secrets snapshot layout carries etc/secrets-snapshot, and this installer does not recognize that layout.' \
-    'Nothing on the target changed.' >&2
+  printf '%s\n' 'Nothing on the target changed.' >&2
   exit 86
 )
 
+# check_candidate SYSTEM MODE HOST [DIGEST]: DIGEST as check_secrets_layout
+# takes it.
 check_candidate() (
   set -euo pipefail
   local new=$1 mode=$2 target_host=$3
-  check_secrets_layout "$new" || exit $?
+  check_secrets_layout "$new" "$target_host" "${4:-}" || exit $?
   signer=sw/bin/sign-installed-limine
   secure_boot=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
   if [[ $mode != test && ! -e $new/$signer && -e /sys/firmware/efi ]] &&

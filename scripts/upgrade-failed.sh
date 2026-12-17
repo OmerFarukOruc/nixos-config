@@ -51,6 +51,11 @@ classify() {
     log=$(journalctl -u nixos-upgrade "_SYSTEMD_INVOCATION_ID=$MONITOR_INVOCATION_ID" -o cat --no-pager 2>/dev/null || true)
   fi
   case $step in
+    snapshot)
+      class=build
+      check="secrets snapshot: $(sed -n 's/^Secrets snapshot: //p' <<<"$log" | tail -n 1 | unhashed)"
+      return
+      ;;
     preflight)
       class=build check=preflight
       return

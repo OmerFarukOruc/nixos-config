@@ -93,7 +93,17 @@ if ! $now && cause=$(install_skip_cause "$repo" main "$revision" "$dirty" "$acti
   skip "This host runs $cause, so this run skips. Run upgrade to replace it with main."
 fi
 
-if ! $now && [[ -f $state/failed && $(<"$state/failed") == "$main" ]] && (($(date +%s) - $(stat -c %Y "$state/failed") < 21600)); then
+# A run that lacked a usable secrets bundle waits for one, not for six hours.
+bundle_arrived() {
+  local bundle
+  [[ -e $state/snapshot-wait ]] || return 1
+  for bundle in "${SECRETS_SNAPSHOT_INBOX:-/var/lib/secrets-snapshot/inbox}"/*.tar; do
+    [[ ! $bundle -nt $state/snapshot-wait ]] || return 0
+  done
+  return 1
+}
+
+if ! $now && [[ -f $state/failed && $(<"$state/failed") == "$main" ]] && (($(date +%s) - $(stat -c %Y "$state/failed") < 21600)) && ! bundle_arrived; then
   skip "Installing main at ${main:0:12} is marked as failed, so this run skips for up to six hours. Run upgrade to try again."
 fi
 available=$(awk '$1 == "MemAvailable:" { print $2 }' /proc/meminfo)

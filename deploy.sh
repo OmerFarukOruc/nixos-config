@@ -555,7 +555,24 @@ action=$3
 
 nix=(nix)
 if command -v heavy >/dev/null; then nix=(heavy nix); fi
-new=$("${nix[@]}" build --no-link --print-out-paths \
+# A release without a lock tracks its secrets and needs no snapshot.
+SECRETS_INPUT=() SECRETS_DIGEST=
+lock=$release_dir/secrets-snapshot/lock.json
+if [[ -e $lock ]]; then
+  # shellcheck source=/dev/null
+  . "$release_dir/scripts/lib/secrets-input.sh"
+  secrets_program "$release_dir" "$host"
+  secrets_state=$HOME/.local/state/secrets-snapshot
+  mkdir -p -- "$secrets_state"
+  snapshot_status=0
+  secrets_input "$lock" "$host" "$secrets_state" || snapshot_status=$?
+  if ((snapshot_status != 0)); then
+    printf 'Secrets snapshot: %s. Nothing on the target changed.\n' "$(secrets_failure "$snapshot_status")" >&2
+    printf '%s\n' 'Deliver the bundle with scripts/deliver-secrets.sh, then deploy again.' >&2
+    exit 88
+  fi
+fi
+new=$("${nix[@]}" build --no-link --print-out-paths "${SECRETS_INPUT[@]}" \
   "$release_dir#nixosConfigurations.$host.config.system.build.toplevel")
 
 if command -v dix >/dev/null; then
@@ -569,7 +586,7 @@ if command -v dix >/dev/null; then
   fi
 fi
 
-check_candidate "$new" "$action" "$host"
+check_candidate "$new" "$action" "$host" "$SECRETS_DIGEST"
 if [[ $action != boot ]] && ! core=$(check_core "$new"); then
   printf '%s\n' "$core" "The Core check on $host refused activation. Nothing on the target changed. Resolve the cause above before retrying." >&2
   exit 87

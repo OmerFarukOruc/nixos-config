@@ -300,9 +300,10 @@ On failure, `nixos-upgrade-failed.service`
 failure's class and the step or check that failed, and records both in
 `/var/lib/nixos-upgrade/failure`:
 
-- `build`: evaluation, build, or the preflight check before activation. The
-  check is the failed derivation's whole store path, the last `error:` line
-  of the evaluation, or `preflight`.
+- `build`: the host's secrets snapshot, evaluation, build, or the preflight
+  check before activation. The check is the reason the snapshot cannot be used
+  ([Delivery](../secrets-snapshot/README.md#delivery)), the failed derivation's
+  whole store path, the last `error:` line of the evaluation, or `preflight`.
 - `activation`: the switch to the new system. The check names the units that
   failed.
 - `health`: the checks after the switch. The check is the last check line
@@ -330,7 +331,9 @@ records the candidate output in `rejected` when known, and shows a critical
 "Update failed" popup through systembus-notify. A failed boot check, and any
 failure while the host holds, charge nothing and report at once: the hold
 already stops every install until someone recovers it. An unchanged output is deferred for six hours even if
-`main` moves. A new output is eligible immediately. The module that enables
+`main` moves. A new output is eligible immediately. A `main` that waits for its
+secrets bundle (`/var/lib/nixos-upgrade/snapshot-wait`) is also eligible at the
+next hourly run after any bundle arrives. The module that enables
 systembus-notify is `nixosModules/monitoring.nix`. The first
 `error:` line is in `journalctl -u nixos-upgrade`. `upgrade` tries that `main`
 again, and its failure reports at once when that check failed within six hours. A run that a signal stopped,

@@ -2,8 +2,11 @@
 set -euo pipefail
 # shellcheck source=/dev/null
 . "${DEPLOY_LIB:?}"
+# shellcheck source=/dev/null
+. "${SECRETS_LIB:?}"
 
 state=/var/lib/nixos-upgrade
+secrets_state=/var/lib/secrets-snapshot
 profile=/nix/var/nix/profiles/system
 roots=/nix/var/nix/gcroots
 boot=$(</proc/sys/kernel/random/boot_id)
@@ -1122,6 +1125,29 @@ migrate() {
   echo "upgrade: accepted the running system $system from the records of the installer before"
 }
 
+# Sets SECRETS_INPUT and SECRETS_DIGEST to the secrets snapshot that the lock
+# of $revision names for this host, once for the whole run. A revision without
+# a lock tracks its secrets and needs none. A failure ends the run before it
+# evaluates anything, and leaves the marker snapshot-wait: a bundle newer than
+# it lets the next hourly run try again at once (upgrade-condition.sh).
+stage_secrets() {
+  local lock=$state/secrets-lock.json tracked status=0
+  rm -f "$lock" "$state/snapshot-wait"
+  tracked=$(git -C "$state/repo.git" ls-tree --name-only "$revision" -- "$SECRETS_LOCK")
+  [[ -n $tracked ]] || return 0
+  record snapshot
+  git -C "$state/repo.git" show "$revision:$SECRETS_LOCK" >"$lock"
+  touch "$state/snapshot-wait"
+  mkdir -p "$secrets_state"
+  secrets_input "$lock" "${HOST:?}" "$secrets_state" || status=$?
+  if ((status != 0)); then
+    echo "Secrets snapshot: $(secrets_failure "$status")." >&2
+    echo "This host keeps its running system and its boot default. scripts/deliver-secrets.sh delivers the bundle." >&2
+    return "$status"
+  fi
+  rm -f "$state/snapshot-wait"
+}
+
 install() {
   local reason recovering=false
   if [[ -e $state/recovering && $(<"$state/recovering") == "${INVOCATION_ID:?}" ]]; then
@@ -1136,9 +1162,10 @@ install() {
     migrate || echo "upgrade: could not record the running system as accepted" >&2
     unlock
   fi
+  stage_secrets
   record evaluation
   ref="git+file://$state/repo.git?rev=$revision#nixosConfigurations.${HOST:?}.config.system.build.toplevel"
-  target=$(nix eval --raw --no-write-lock-file --apply builtins.toString "$ref")
+  target=$(nix eval --raw --no-write-lock-file "${SECRETS_INPUT[@]}" --apply builtins.toString "$ref")
   [[ $target == /nix/store/* ]]
   echo "$target" >"$state/target"
   # Telemetry only: a run of a main without a validation, such as a manual
@@ -1162,7 +1189,7 @@ install() {
   fi
   record build
   new=$(nix build --print-out-paths --out-link "$state/built" --no-write-lock-file \
-    "$ref")
+    "${SECRETS_INPUT[@]}" "$ref")
   [[ $target == "$new" && -x $new/bin/switch-to-configuration && $state/built -ef $new ]]
   # Nix writes its fetched Git objects without fsync. A power cut later in
   # this run must not leave them empty, or every evaluation of this revision
@@ -1171,7 +1198,7 @@ install() {
   previous=$(readlink -e /run/current-system)
   boot_before=$(readlink -e "$profile")
   record preflight
-  check_candidate "$new" switch "$HOST"
+  check_candidate "$new" switch "$HOST" "$SECRETS_DIGEST"
   baseline
   # A boot-only install can wait for an idle night. Live activation needs
   # exclusive admission before the transaction makes recovery necessary.

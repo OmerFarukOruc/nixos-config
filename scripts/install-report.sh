@@ -103,6 +103,10 @@ classify() {
       step=switch
       what=preflight
       details=$(tail -n 12 <<<"$log" | public_text)
+    elif [[ $check == 'secrets snapshot: '* ]]; then
+      step=snapshot
+      what='secrets snapshot'
+      details=$(tail -n 12 <<<"$log" | public_text)
     elif [[ -n $drv ]]; then
       what="build of $(basename "$drv" .drv | cut -d- -f2-)"
       build_log=$(nix log --offline "$drv" 2>/dev/null | tail -n 40 || true)
@@ -220,7 +224,9 @@ commits_since() {
 
 reproduce() {
   local candidate=$1
-  if [[ $step == switch ]]; then
+  if [[ $step == snapshot ]]; then
+    echo "No build failed: $host has no usable secrets bundle for this revision. Omer delivers it with \`scripts/deliver-secrets.sh\` from the PC that holds the private folder, and the next hourly run on $host then installs \`main\` by itself. Change code only when a bundle was delivered and is still refused."
+  elif [[ $step == switch ]]; then
     echo "Read the failed units on $host: \`ssh $SSH_LOGIN\`, then \`journalctl -u nixos-upgrade -b\` and \`systemctl --failed\`."
   else
     echo "Reproduce the build on the host you work on, never over SSH: in a worktree at $candidate, run \`scripts/build.sh\` on the failed package's attribute, such as \`.#nixosConfigurations.$host.pkgs.<name>\`, and on \`.#nixosConfigurations.$host.config.system.build.toplevel\` only when the package has no attribute of its own."

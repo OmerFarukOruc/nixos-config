@@ -323,6 +323,21 @@ fails "$B"
 fails "$B"
 expect is "$(queued)" 'failed failed'
 
+fresh 'a missing secrets bundle is reported as one check, with what to do'
+echo snapshot >"$HOME/state/phase"
+printf '%s\n' 'secrets-snapshot: the snapshot 0123 for test has not been delivered' \
+  'Secrets snapshot: the bundle that this revision names has not been delivered.' >"$HOME/journal"
+fails "$A"
+expect is "$(queued)" ''
+sed -i 's/0123/4567/' "$HOME/journal"
+fails "$B"
+expect is "$(queued)" failed
+expect queued_as '.class == "build" and .needs == "build" and (.title | endswith("(secrets snapshot)"))'
+expect queued_as '.check == "secrets snapshot: the bundle that this revision names has not been delivered."'
+expect queued_as '.body | contains("the snapshot 4567 for test has not been delivered") and contains("deliver-secrets.sh")'
+installs "$B" build
+expect is "$(queued)" 'failed installed'
+
 fresh 'a failure ages out of the limit after six hours'
 echo build >"$HOME/state/phase"
 echo "$step" >"$HOME/journal"

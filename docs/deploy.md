@@ -281,8 +281,9 @@ job per host (check 4) and one job that runs checks 5 to 9 in order.
    per-interface port), what the schema accepts and rejects, and that
    nixos-desktop and nixos-rog keep the fallback copy of their EFI binary.
 8. `VM tests`: the flake still defines the `devbox-boot-bios`,
-   `deploy-script`, `recovery-kit-stick` and `secrets-fixture` VM checks, by
-   name. It evaluates and runs none; a `deploy.sh` change runs `deploy-script` ([Test deploy.sh in a VM](#test-deploysh-in-a-vm)),
+   `deploy-script`, `secrets-fixture`, `recovery-kit-stick`, `fresh-install` and
+   `upgrade-*` VM checks, by name. It evaluates and runs none; a `deploy.sh`
+   change runs `deploy-script` ([Test deploy.sh in a VM](#test-deploysh-in-a-vm)),
    `recovery-kit-stick` is run by hand before a change of `pkgs/recovery-kit` or `ci/recovery-kit` lands
    (`scripts/build.sh .#checks.x86_64-linux.recovery-kit-stick`),
    `ci/gate.sh` runs `secrets-fixture` before a push that changes its files,
@@ -606,22 +607,23 @@ The deploy runs these steps in order:
 3. It copies the source-controlled files to a new release, the candidate.
 4. It stops before it changes anything when a rollback timer from an earlier
    run is still pending (exit 70).
-5. It builds the candidate on the target. When the build fails, the running
-   system stays as it was, and the candidate release stays for inspection.
+5. It builds the candidate on the target. When the candidate has a secrets
+   lock, the deploy first verifies the bundle that the lock names for the host
+   and builds with it. A missing or damaged bundle ends the deploy (exit 88)
+   ([Delivery](../secrets-snapshot/README.md#delivery)). When the build fails,
+   the running system stays as it was, and the candidate release stays for
+   inspection.
 6. It prints dix's comparison of the running and the new system. A failed
    comparison does not stop the deploy.
-7. In every action, it refuses a candidate whose system or one of whose
-   specialisations, hidden names included, carries `/etc/secrets-snapshot`,
-   or whose system or specialisation it cannot check: an `etc` that is not
-   a directory it can search, or a specialisation list it cannot read
-   (exit 86). It goes by the
-   name alone and never reads the file. The private
-   secrets snapshot layout writes that file into each system it builds:
-   `kind=fixture` for public CI, which never runs on a host, and `kind=live`,
-   whose snapshot only an installer that verifies it may activate. Systems
-   with the encrypted files in this tree carry no such file. The hourly install
-   runs the same check before its trial
-   ([Secrets](architecture.md#secrets)).
+7. In every action, it refuses a candidate whose secrets are not the ones its
+   revision names (exit 86). With a secrets lock, the system and each
+   specialisation, hidden names included, must carry `/etc/secrets-snapshot`
+   with `kind=live`, this host and the digest the lock names for it. Without a
+   lock none may carry the file. So a system with the public fixtures of CI
+   (`kind=fixture`) never activates. It also refuses a system or
+   specialisation it cannot check: an `etc` that is not a directory it can
+   search, or a specialisation list it cannot read. The hourly install runs the
+   same check before its trial ([Secrets](architecture.md#secrets)).
    Then, for `switch` and `boot`, on a host whose firmware enforces Secure Boot and
    whose running or boot-default system signs Limine, it refuses a candidate
    that does not sign it (exit 81). For `switch`, the deploy activates before
@@ -823,8 +825,9 @@ such as 1.
 | 83 | The host's installers hold: an interrupted install, a staged system that failed or has not yet passed its boot check, or an unreadable record. The output names the hold; `--recover` deploys over it ([A held host](recovery.md#a-held-host)). | Unchanged. |
 | 84 | After activation, a required check (access units, SSH, network) or a capability that the accepted system had fails on the candidate. | Previous system restored, unless the output says `THE ROLLBACK FAILED`. |
 | 85 | The boot entry install refused to start: this deploy no longer owns the target's install transaction (another deploy took it, or this deploy's rollback already ran and ended it), the target rebooted since the transaction began, the target does not record its rollback timer as stopped, or the host holds. | The boot entries are unchanged. The candidate runs until a rollback timer that is still armed restores the previous system; the timer may already have restored it and ended the transaction. Both installers hold until `--recover`, unless another deploy took over the transaction or the rollback ended it; then that run decides. |
-| 86 | The candidate or one of its specialisations carries `/etc/secrets-snapshot`, so the private secrets snapshot layout built it and this deploy does not recognize that layout, or the candidate or a specialisation cannot be checked. | Unchanged. |
+| 86 | The `/etc/secrets-snapshot` of the candidate or of one of its specialisations does not match the secrets lock of the candidate: it is missing or names another host, digest or kind, or it exists although there is no lock. Or the candidate or a specialisation cannot be checked. | Unchanged. |
 | 87 | The new system's Core check refuses activation because settings are invalid or specify a custom socket, a session holds work, or the check cannot inspect a session or account. A `boot` deploy does not run it. | Unchanged. |
+| 88 | The candidate has a secrets lock, and the bundle it names for the host is not delivered, damaged or cannot be staged. The output says which. | Unchanged; the candidate release stays. |
 
 ## Test deploy.sh in a VM
 
@@ -853,8 +856,8 @@ directly, and the VM's specialisations are the candidates; each phase of
 `ci/deploy-script/test.py` commits a `flake.nix` whose system is one of them
 and checks the exit code, the running system and the boot default. The phases
 cover a good switch, the lock, a pending rollback timer, an ordering cycle,
-a fixture and a live system of the secrets snapshot layout, each of which
-every action and the hourly install refuse,
+a fixture and a live system of the secrets snapshot layout on a revision
+without a lock, each of which every action and the hourly install refuse,
 the rollback after a failed activation or a broken user service, a restore
 that fails, `oruc.deploy.sessionIgnore`, a failed boot entry install, an
 install that leaves a boot loader unsigned, a checkout that would drop a file
@@ -873,11 +876,11 @@ a deploy that does not own the transaction writes no boot entry (exit 85). Every
 install in the VM signs Limine with a key that the test makes, and the
 `unsigned` candidate drops that step.
 
-Three more checks in `ci/upgrade-accept.nix` boot a VM from a disk image with
+Four more checks in `ci/upgrade-accept.nix` boot a VM from a disk image with
 its own boot loader, so a reboot and a power cut (the VM killed and started
 again) reach the boot entries the installers wrote. The `deploy-vm` job of
-the `validate` workflow runs all four VM tests, one job each, under the same
-rule as `deploy-script`; `ci/gate.sh` runs only `deploy-script` before a
+the `validate` workflow runs all of them and `fresh-install`, one job each,
+under the same rule as `deploy-script`; `ci/gate.sh` runs only `deploy-script` before a
 push:
 
 - `upgrade-boot-check` (Limine) shows that Limine boots the system installed
@@ -900,6 +903,18 @@ push:
   back after its two tries. It also keeps the accepted generation in the menu
   below six newer generations, and cuts the power at each step between a boot
   entry install and the accepted record.
+- `upgrade-secrets` (Limine) runs a host with sops-nix and synthetic keys
+  through a secrets lock: `scripts/deliver-secrets.sh`; the first snapshot by
+  the hourly install once a late bundle arrives; a missing, damaged and
+  wrong-host bundle in both installers; a stock `nixos-rebuild switch` and
+  `boot`; a second snapshot installed by an unattended run; an install that
+  loses power and its recovery without the inbox; a boot check that falls back
+  to the earlier snapshot; and an offline start and rollback.
+
+`fresh-install` (`ci/fresh-install.nix`) follows
+[install-nixos-latitude.md](install-nixos-latitude.md) on an empty disk, from
+the unpacked archive of a commit, with a host key and a delivered bundle, and
+boots the result.
 
 ```sh
 scripts/build.sh .#checks.x86_64-linux.upgrade-boot-check

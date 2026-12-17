@@ -16,7 +16,7 @@ sed -e "s|^state=.*|state=$work|" -e "s|/proc/meminfo|$work/memory|" upgrade-con
 sed -e "s|/var/lib/nixos-upgrade|$work|" -e "s|/proc/sys/kernel/random/boot_id|$work/boot-id-now|" \
   -e "s|/sys/firmware/efi/efivars|$work/no-efivars|" \
   -e "s|/etc/nixos-config-deploy/upgrade-lifecycle|$work/no-lifecycle|" lib/deploy-target.sh >"$work/deploy-lib"
-export DEPLOY_LIB=$work/deploy-lib
+export DEPLOY_LIB=$work/deploy-lib SECRETS_LIB=$PWD/lib/secrets-input.sh SECRETS_SNAPSHOT_INBOX=$work/inbox
 cd "$work"
 echo 'running_revision() { echo "unknown false switch main"; }; install_skip_cause() { return 1; }' >revision
 echo 'MemAvailable: 20480000 kB' >memory
@@ -66,6 +66,18 @@ mv systemctl.real systemctl
 bash condition
 mv candidate failed
 blocked
+# A bundle that arrived after the run that lacked one ends the wait; an older
+# one, or any bundle after another failure, does not.
+mkdir inbox
+touch -d '-2 minutes' inbox/h-old.tar
+touch -d '-1 minute' snapshot-wait
+blocked
+touch inbox/h-new.tar
+bash condition
+unlink candidate
+unlink snapshot-wait
+blocked
+rm -r inbox
 touch transaction now
 status=0
 bash condition || status=$?
@@ -350,6 +362,7 @@ sed -e "s|/var/lib/nixos-upgrade|$work/upgrade|" -e "s|/nix/var/nix/profiles/sys
 grep -q "store='^/'" lifecycle-target
 sed -e "s|^state=.*|state=$work/upgrade|" -e "s|^profile=.*|profile=$work/profiles/system|" \
   -e "s|^roots=.*|roots=$work/roots|" -e "s|/proc/sys/kernel/random/boot_id|$work/boot-id-now|" \
+  -e "s|^secrets_state=.*|secrets_state=$work/secrets|" \
   -e "s|/proc/uptime|$work/uptime|" -e "s|/run/booted-system|$work/run2/booted-system|g" \
   -e "s|/run/current-system|$work/run2/current-system|g" -e "s|/boot/|$work/boot/|g" \
   -e "s|/sys/firmware/efi/efivars|$work/efivars|" -e "s|/sys/bus/pci/devices|$work/pci|" \
@@ -374,6 +387,15 @@ efivar() {
     printf '%s' "$2" | sed 's/./&\x00/g'
     printf '\x00\x00'
   } >"efivars/$1-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f"
+}
+
+# The lifecycle asks git only for the secrets lock of a revision. LOCK holds one
+# for a case that has it.
+git() {
+  case $3 in
+    ls-tree) [[ -z ${LOCK:-} ]] || echo secrets-snapshot/lock.json ;;
+    show) printf '%s\n' "$LOCK" ;;
+  esac
 }
 
 # A fresh state directory: A accepted, B staged in an earlier boot and booted
@@ -1798,12 +1820,11 @@ SH
 }
 fresh
 run_case "a recovery writes the boot entries again over a staged install" recovery_rewrites_staged
-# A system built by the private secrets snapshot layout, for public CI
-# (kind=fixture) or for a host (kind=live), carries etc/secrets-snapshot. This
-# installer knows only the layout with ciphertext in the tree, whose systems
-# carry no marker, so check_candidate refuses one by its name alone, in the
-# system or in any specialisation, in every mode, before anything else, and
-# refuses a system or specialisation whose etc it cannot look into.
+# A system built with a secrets snapshot, for public CI (kind=fixture) or for a
+# host (kind=live), carries etc/secrets-snapshot. For a revision without a
+# lock, check_candidate refuses one by its name alone, in the system or in any
+# specialisation, in every mode, before anything else, and refuses a system or
+# specialisation whose etc it cannot look into.
 layout_system() {
   rm -rf "sys/$1"
   mkdir -p "sys/$1/bin" "sys/$1/etc" "sys/$1/sw/bin"
@@ -1898,7 +1919,59 @@ layout_markers_refused() {
   test ! -e "$WORK/log"
 }
 fresh
-run_case "a candidate built by the secrets snapshot layout, or with such a specialisation, is refused in every mode" layout_markers_refused
+run_case "a revision without a lock refuses a candidate with a secrets marker, or with such a specialisation, in every mode" layout_markers_refused
+# For a revision with a lock, the system and every specialisation must carry
+# the marker of the live snapshot that the lock names for this host.
+lock_markers() {
+  local name subject mode status out digest
+  digest=$(printf 'a%.0s' {1..64})
+  marked() {
+    layout_system "$1"
+    printf '%b' "$2" >"sys/$1/etc/secrets-snapshot"
+  }
+  with_child() {
+    marked "$1" "$good"
+    mkdir "sys/$1/specialisation"
+    ln -s "$WORK/sys/$2" "sys/$1/specialisation/$3"
+  }
+  local good="kind=live\nhost=h\ndigest=$digest\n"
+  marked live-child "$good"
+  with_child live live-child child
+  ln -s "$WORK/sys/live-child" sys/live/specialisation/.hidden
+  marked fixture "kind=fixture\nhost=h\ndigest=$digest\n"
+  marked other-host "kind=live\nhost=other\ndigest=$digest\n"
+  marked other-digest "kind=live\nhost=h\ndigest=${digest/a/b}\n"
+  marked no-digest 'kind=live\nhost=h\n'
+  marked longer "${good}kind=fixture\n"
+  marked empty ''
+  layout_system unmarked
+  layout_system fifo
+  mkfifo sys/fifo/etc/secrets-snapshot
+  with_child unmarked-child unmarked child
+  with_child fixture-child fixture child
+  with_child old-child other-digest .quiet
+  local -a refused=(
+    fixture/etc other-host/etc other-digest/etc no-digest/etc longer/etc empty/etc unmarked/etc fifo/etc
+    unmarked-child/specialisation/child/etc fixture-child/specialisation/child/etc old-child/specialisation/.quiet/etc
+  )
+  for mode in test switch boot; do
+    status=0
+    check_candidate "$WORK/sys/live" "$mode" h "$digest" >/dev/null 2>&1 || status=$?
+    if [[ $mode == test ]]; then test "$status" = 0; else test "$status" = 74; fi
+    for subject in "${refused[@]}"; do
+      name=${subject%%/*}
+      status=0
+      out=$(timeout 10 bash -c "$(declare -f check_candidate check_secrets_layout check_esp_space); check_candidate \"\$@\"" _ "$WORK/sys/$name" "$mode" h "$digest" 2>&1) || status=$?
+      if [[ $status != 86 || $out != *"$WORK/sys/$subject/secrets-snapshot"* ]]; then
+        echo "$name in mode $mode: exit $status: $out" >&2
+        return 1
+      fi
+    done
+  done
+  test ! -e "$WORK/log"
+}
+fresh
+run_case "a revision with a lock accepts only its own live snapshot, in the system and every specialisation" lock_markers
 # The hourly install stops at its preflight on such a system: no pin, no
 # transaction, no activation and no profile change. The same run without the
 # marker goes on to pin the previous system, so the marker alone stops it.
@@ -1952,6 +2025,66 @@ SH
 }
 fresh
 run_case "an hourly install refuses a system built by the secrets snapshot layout before it changes anything" layout_hourly_refused
+# An install of a revision with a lock stages once, gives the evaluation and the
+# build the same input, and checks the system against the staged digest. Without
+# a usable bundle it stops before Nix runs.
+hourly_with_lock() {
+  local LOCK='{"schema":1}' status
+  layout_system f
+  printf 'kind=live\nhost=h\ndigest=d1\n' >sys/f/etc/secrets-snapshot
+  cat >fakes/nix <<SH
+#!/usr/bin/env bash
+printf 'nix %s %s\n' "\$1" "\$(grep -o -- '--override-input secrets [^ ]*' <<<"\$*")" >>"$WORK/log"
+if [[ \$1 == build ]]; then ln -sfnT "$WORK/sys/f" "$WORK/upgrade/built"; fi
+echo "$WORK/sys/f"
+SH
+  printf '#!/usr/bin/env bash\necho 99999999999\n' >fakes/df
+  printf '#!/usr/bin/env bash\nexit 0\n' >fakes/mountpoint
+  chmod +x fakes/nix fakes/df fakes/mountpoint
+  ln -sfnT "$WORK/sys/b" profiles/system
+  sed -i 's/^boot_id=.*/boot_id=now/' upgrade/pending
+  baseline() { :; }
+  boot_matches() { return 1; }
+  pin() { exit 9; }
+  secrets_input() {
+    echo "stage $(<"$1") $2" >>"$WORK/log"
+    SECRETS_INPUT=(--override-input secrets "path:/staged") SECRETS_DIGEST=$digest
+    return "$stage_status"
+  }
+  attempt() {
+    rm -f log
+    set +e
+    (
+      set -e
+      HOST=h revision=r PATH=$WORK/fakes:$PATH install
+    ) 2>"$WORK/err"
+    status=$?
+    set -e
+  }
+  local digest=d1 stage_status=42
+  attempt
+  test "$status" = 42
+  test "$(<log)" = 'stage {"schema":1} h'
+  grep -qx snapshot upgrade/phase
+  test -e upgrade/snapshot-wait
+  test ! -e upgrade/transaction
+  grep -qx 'Secrets snapshot: the bundle that this revision names has not been delivered.' err
+  stage_status=0
+  attempt
+  test "$status" = 9
+  test ! -e upgrade/snapshot-wait
+  diff - log <<'EOF'
+stage {"schema":1} h
+nix eval --override-input secrets path:/staged
+nix build --override-input secrets path:/staged
+EOF
+  digest=d2
+  attempt
+  test "$status" = 86
+  rm fakes/df fakes/mountpoint
+}
+fresh
+run_case "an hourly install of a revision with a lock stages once and stops without its bundle" hourly_with_lock
 # The candidate's own Core check, the one its Home Manager activation runs
 # first, as the user it names: here the user who runs the test, whom the real
 # id names, not the fixture's.
