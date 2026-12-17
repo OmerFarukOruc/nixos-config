@@ -18,7 +18,9 @@ what you keep first. Before you start, have these ready:
   host to another, or from a host to itself, need no key accepted by hand.
   Putting the old keys back keeps both files valid. A host reinstalled with
   new keys needs its `.sops.yaml` entry re-derived and its `knownHosts` line
-  changed.
+  changed. Once `secrets-snapshot/lock.json` exists, the files and their
+  recipients are in the private folder instead, and
+  [A new host key](install-nixos-latitude.md#a-new-host-key) has the steps.
 - The commit to install, pushed to GitHub. The ISO downloads it over HTTPS,
   because the repository is public and nixos-rog accepts nothing from the LAN.
 
@@ -86,6 +88,18 @@ what you keep first. Before you start, have these ready:
    chmod 644 /mnt/etc/ssh/ssh_host_*_key.pub
    ```
 
+   Once the commit to install has `secrets-snapshot/lock.json`, also deliver
+   the host's bundle to the new disk, from an up-to-date checkout on nixos-rog
+   ([Delivery](../secrets-snapshot/README.md#delivery)):
+
+   ```
+   scripts/deliver-secrets.sh --installer nixos-desktop=root@<installer-ip> <private folder>
+   ```
+
+   It prints `delivered` for nixos-desktop and says that the lock already names
+   these bundles. When it writes a new lock instead, commit and push that, and
+   install that commit.
+
 5. Download the commit and install. `NIX_CONFIG` turns on flakes and this
    repository's caches, so the CachyOS kernel downloads instead of compiling;
    the keys are copies of the ones in `nixosModules/kernel.nix` and
@@ -102,8 +116,11 @@ what you keep first. Before you start, have these ready:
    nix shell nixpkgs#openssl --command openssl req -new -x509 -newkey rsa:2048 -nodes -sha256 -days 10950 \
      -subj '/CN=nixos-desktop Secure Boot/' \
      -keyout /mnt/var/lib/secure-boot/db.key -out /mnt/var/lib/secure-boot/db.pem
-   nixos-install --flake /mnt/etc/nixos#nixos-desktop
+   /mnt/etc/nixos/scripts/install-host.sh nixos-desktop
    ```
+
+   `scripts/install-host.sh` runs `nixos-install`. With a secrets lock it first
+   checks the host key and the bundle, and installs nothing without them.
 
    The boot loader install signs Limine with the key in
    `/mnt/var/lib/secure-boot` and fails without it. The firmware still holds
@@ -151,7 +168,8 @@ what you keep first. Before you start, have these ready:
    ```
 
    When the secret is missing, the host keys of step 4 are not the ones the
-   file is encrypted to.
+   file is encrypted to. With a secrets lock, `cat /etc/secrets-snapshot` on the
+   host names the digest that the lock has for it.
 
 9. Delete the generation that `nixos-install` made, as step 9 of
    [install-nixos-latitude.md](install-nixos-latitude.md) explains:

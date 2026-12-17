@@ -3,7 +3,9 @@
 Run on nixos-latitude from the NixOS minimal ISO. Before you start, push the
 commit to install to GitHub. The ISO downloads it over HTTPS in step 5, because
 the repository is public and nixos-desktop and nixos-rog accept nothing from
-the LAN.
+the LAN. Once `secrets-snapshot/lock.json` exists, the host also needs its SSH
+host key and its secrets bundle on the new disk before step 5
+([A new host key](#a-new-host-key)).
 
 1. Open the BIOS setup with F2 at the Dell logo. Disable Secure Boot, and set the
    boot mode to UEFI. nixos-latitude uses systemd-boot
@@ -42,7 +44,7 @@ the LAN.
 
 5. Download this repository, replace its
    `machines/nixos-latitude/hardware-configuration.nix` with one generated for
-   this disk, check that the flake evaluates and builds, and install. The ISO
+   this disk, and install. The ISO
    enables neither flakes nor this repository's binary caches. `NIX_CONFIG`
    turns both on, so the CachyOS kernel downloads instead of compiling on the
    live system. The keys are copies of the ones in `nixosModules/kernel.nix`
@@ -55,12 +57,12 @@ the LAN.
    mkdir -p /mnt/etc/nixos
    curl -L https://github.com/OmerFarukOruc/nixos-config/archive/<commit>.tar.gz | tar xz -C /mnt/etc/nixos --strip-components=1
    nixos-generate-config --root /mnt --show-hardware-config > /mnt/etc/nixos/machines/nixos-latitude/hardware-configuration.nix
-   nix flake check --no-build --no-write-lock-file /mnt/etc/nixos
-   nix build --no-link --no-write-lock-file /mnt/etc/nixos#nixosConfigurations.nixos-latitude.config.system.build.toplevel
-   nixos-install --flake /mnt/etc/nixos#nixos-latitude
+   /mnt/etc/nixos/scripts/install-host.sh nixos-latitude
    ```
 
-   `nixos-install` asks for the root password at the end.
+   `scripts/install-host.sh` runs `nixos-install`, which asks for the root
+   password at the end. With a secrets lock it first checks the host key and the
+   bundle, and installs nothing without them.
 
 6. Set the user password, reboot, and remove the USB stick:
 
@@ -117,3 +119,47 @@ the LAN.
 
 Hardware facts and measured dead ends for this laptop are in
 [nixos-latitude.md](nixos-latitude.md).
+
+## A new host key
+
+A host decrypts its secrets with its SSH host key. With a secrets lock, a
+reinstalled host needs that key and its bundle under `/mnt` before
+`scripts/install-host.sh` runs. These steps are the same for every host, after
+its disk is mounted. Copy the old key to `/mnt/etc/ssh/` when you have it, and
+skip steps 1 and 3 and the recipient in step 4.
+
+1. On the ISO, make the key and print its public half:
+
+   ```
+   mkdir -p /mnt/etc/ssh
+   ssh-keygen -q -t ed25519 -N '' -C root@<host> -f /mnt/etc/ssh/ssh_host_ed25519_key
+   cat /mnt/etc/ssh/ssh_host_ed25519_key.pub
+   ```
+
+2. On the ISO, let the PC in over SSH with a temporary root password:
+
+   ```
+   passwd
+   systemctl start sshd
+   ip -4 -br addr
+   ```
+
+3. On the PC, put the public half in `programs.ssh.knownHosts`
+   (`nixosModules/common.nix`) when the host is listed there.
+4. In the private folder, replace the host's recipient in `policy.json` with
+   what `ssh-to-age` prints for the public half. Encrypt each file that names
+   the host to the new recipients, with `sops rotate --in-place` and its
+   `--add-age` and `--rm-age` options, and commit.
+5. From an up-to-date checkout on the PC, deliver the bundle to the new disk:
+
+   ```
+   scripts/deliver-secrets.sh --installer <host>=root@<installer-ip> <private folder>
+   ```
+
+   A file that several hosts share changes their bundles too, so the command
+   delivers those as well.
+6. Commit `secrets-snapshot/lock.json` with the change of step 3, push it, and
+   install that commit.
+
+The installed host keeps the bundle in `/var/lib/secrets-snapshot/inbox`, so its
+next update finds it there.

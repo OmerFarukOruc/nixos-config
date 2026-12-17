@@ -237,6 +237,8 @@ checkout with Nix. `scripts/prepare-update.sh` runs them
 | `scripts/affected-hosts.sh [--running] [REV \| OLD..REV]` | list the hosts whose system a commit on `main`, or a push from OLD to REV, changes, or with `--running` the hosts whose running system differs from `main` or whose hourly install skips |
 | `scripts/check-theme.sh [--host HOST] [--contrast] SCHEME...` | run `theme SCHEME` for each scheme on this host or on HOST, check that the colour files and a running tmux and Neovim follow it, then switch back; `--contrast` first checks the contrast of every scheme in the pack |
 | `scripts/check-secrets.sh [FILE]` | on a host with a `secrets/<host>.yaml` (nixos-desktop, nixos-rog, devbox), decrypt that host's `secrets/<host>.yaml` (or FILE) with its host key and compare its keys with the secrets the configuration declares |
+| `scripts/deliver-secrets.sh [--offline-ok HOST]... FOLDER` | send each host its bundle of the encrypted secrets in the private FOLDER, then write the secrets lock to commit ([Delivery](secrets-snapshot/README.md#delivery)) |
+| `scripts/install-host.sh HOST` | on a NixOS installer with the new disk at `/mnt`, check the host's secrets bundle and run `nixos-install` |
 | `scripts/verify-nixos-rog.sh` | check the running laptop and write a JSON report |
 | `scripts/screenshot-nixos-rog.sh [--window] [--crop WxH+X+Y] OUTPUT.png` | take a screenshot of the Plasma session on nixos-rog, or of one area of it |
 | `scripts/kwin-windows-on-rog.sh [--titles]` | print each window's class and name on nixos-rog as JSON, and its title with `--titles` |
