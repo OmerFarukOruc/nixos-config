@@ -16,14 +16,14 @@ let
         enable = lib.mkOption { default = false; };
         localOtlpPort = lib.mkOption { default = 4318; };
       };
-      sops.secrets = lib.mkOption {
-        type = lib.types.attrsOf (
-          lib.types.submodule { options.path = lib.mkOption { default = "/run/no-secret"; }; }
-        );
-        default = { };
-      };
     };
     config._module.args.sessions.hasAnyDesktop = _: false;
+  };
+  noSecrets.options.sops.secrets = lib.mkOption {
+    type = lib.types.attrsOf (
+      lib.types.submodule { options.path = lib.mkOption { default = "/run/no-secret"; }; }
+    );
+    default = { };
   };
 
   sleeper = {
@@ -44,6 +44,7 @@ let
       hostName,
       bootloader,
       specialisations,
+      secrets ? noSecrets,
     }:
     {
       config,
@@ -57,6 +58,7 @@ let
         ../nixosModules/upgrade.nix
         ../nixosModules/deploy-host.nix
         stubs
+        secrets
       ];
 
       networking.hostName = hostName;
@@ -193,6 +195,18 @@ let
       specialisation = lib.mapAttrs (_: configuration: { inherit configuration; }) specialisations;
     };
 
+  # Lets a test stop an activation at a known point.
+  blockActivation.systemd.services.activation-blocker = {
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig.Type = "oneshot";
+    script = ''
+      while [ -e /run/block-activation ]; do
+        touch /run/activation-blocked
+        sleep 1
+      done
+    '';
+  };
+
   limineNode.imports = [
     switchableTailnet
     (node {
@@ -209,16 +223,7 @@ let
         ];
         # Fails like broken, with the boot files of the accepted system.
         brokenuser.systemd.services.sshd.preStart = lib.mkAfter "exit 1";
-        trialblock.systemd.services.activation-blocker = {
-          wantedBy = [ "multi-user.target" ];
-          serviceConfig.Type = "oneshot";
-          script = ''
-            while [ -e /run/block-activation ]; do
-              touch /run/activation-blocked
-              sleep 1
-            done
-          '';
-        };
+        trialblock = blockActivation;
       };
     })
   ];
@@ -279,11 +284,97 @@ let
     })
   ];
 
+  # A host that decrypts real sops files with its SSH host key: at first the one
+  # its revision tracks, then those of a live secrets snapshot. The candidates
+  # are systems of their own, not specialisations, so each can have one.
+  secretsHost = "upgrade-target";
+  snapshots = import ./live-snapshots.nix {
+    inherit pkgs;
+    hosts = [
+      secretsHost
+      "other-host"
+    ];
+  };
+  secretsFrom = file: {
+    sops = {
+      defaultSopsFile = file;
+      # The file comes from a build, which an evaluation cannot read.
+      validateSopsFiles = false;
+      age.sshKeyPaths = [ "${snapshots}/keys/${secretsHost}" ];
+      secrets.probe = { };
+    };
+  };
+  secretsCandidates =
+    let
+      live = version: module: {
+        imports = [
+          module
+          (secretsFrom (lib.mkForce "${snapshots}/${version}/${secretsHost}/files/${secretsHost}.yaml"))
+        ];
+        environment.etc.secrets-snapshot.source = "${snapshots}/${version}/${secretsHost}.marker";
+        specialisation.child.configuration.environment.etc.child.text = "child";
+      };
+    in
+    {
+      live1 = live "one" { environment.etc.candidate.text = "live1"; };
+      live2 = live "two" { environment.etc.candidate.text = "live2"; };
+      live2block = live "two" blockActivation;
+      live2broken = live "two" {
+        imports = [ (newInitrd [ "ifb" ]) ];
+        systemd.services.sshd.preStart = lib.mkAfter "exit 1";
+      };
+    };
+  secretsNode.imports = [
+    switchableTailnet
+    (node {
+      hostName = secretsHost;
+      bootloader = "limine";
+      specialisations = { };
+      secrets = inputs.sops-nix.nixosModules.sops;
+    })
+    (secretsFrom "${snapshots}/tracked/${secretsHost}.yaml")
+    (
+      {
+        config,
+        extendModules,
+        lib,
+        pkgs,
+        ...
+      }:
+      {
+        options.test.candidates = lib.mkOption { type = lib.types.lazyAttrsOf lib.types.package; };
+        config = {
+          test.candidates = lib.mapAttrs (
+            _: module:
+            (extendModules {
+              modules = [
+                module
+                { system.extraDependencies = lib.mkForce [ ]; }
+              ];
+            }).config.system.build.toplevel
+          ) secretsCandidates;
+          system.extraDependencies = lib.attrValues config.test.candidates ++ [
+            snapshots
+            (import ./locked-flake.nix { inherit pkgs; })
+            config.system.build.nixos-rebuild
+          ];
+          # What a run adds to the Nix store must outlive a reboot, so the store
+          # is the one on the disk image.
+          virtualisation.mountHostNixStore = false;
+          environment.systemPackages = [ pkgs.jq ];
+          # A test node can switch by default only when it has a specialisation.
+          system.switch.enable = true;
+        };
+      }
+    )
+  ];
+
   test =
     {
       name,
       node,
       script,
+      arguments ? _: "",
     }:
     pkgs.testers.runNixOSTest {
       inherit name;
@@ -309,6 +400,7 @@ let
           signing_key = "${signingKey}"
           signing_certificate = "${signingCertificate}"
           loader = "${loader}"
+          ${arguments nodes.machine}
           ${builtins.readFile ./upgrade-accept/common.py}
           ${builtins.readFile script}
         '';
@@ -329,5 +421,16 @@ in
     name = "upgrade-boot-counting";
     node = systemdBootNode;
     script = ./upgrade-accept/boot-counting.py;
+  };
+  upgrade-secrets = test {
+    name = "upgrade-secrets";
+    node = secretsNode;
+    script = ./upgrade-accept/secrets.py;
+    arguments = machine: ''
+      candidates = ${builtins.toJSON machine.test.candidates}
+      snapshots = "${snapshots}"
+      locked_flake = "${import ./locked-flake.nix { inherit pkgs; }}"
+      stock_rebuild = "${machine.system.build.nixos-rebuild}/bin/nixos-rebuild"
+    '';
   };
 }

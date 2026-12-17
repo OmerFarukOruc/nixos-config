@@ -143,7 +143,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [deploy-script, upgrade-boot-check, upgrade-power-cut, upgrade-boot-counting]
+        check: [deploy-script, upgrade-boot-check, upgrade-power-cut, upgrade-boot-counting, upgrade-secrets, fresh-install]
     name: deploy-vm (${{ matrix.check }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -1,6 +1,7 @@
 # Git pathspecs, one per line, of the files whose change needs the upgrade VM tests:
 # ci/gate.sh runs deploy-script before a push, and the validate workflow runs
-# deploy-script, upgrade-boot-check, upgrade-power-cut and upgrade-boot-counting on GitHub.
+# deploy-script, upgrade-boot-check, upgrade-power-cut, upgrade-boot-counting, upgrade-secrets and
+# fresh-install on GitHub.
 # The workflow and this list are named so that a change to how the test is chosen runs it too.
 .github/workflows/validate.yml
 ci/lifecycle-paths.txt
@@ -9,6 +10,13 @@ ci/deploy-script.nix
 ci/deploy-script/
 ci/upgrade-accept.nix
 ci/upgrade-accept/
+ci/fresh-install.nix
+ci/fresh-install/
+ci/live-snapshots.nix
+ci/locked-flake.nix
+secrets-snapshot/*.nix
+secrets-snapshot/resolver.sh
+nixosModules/secrets.nix
 nixosModules/auto-upgrade.nix
 nixosModules/bootloader.nix
 machines/inventory.nix
@@ -24,6 +32,9 @@ scripts/core-work.py
 home-manager/modules/core-reconcile.py
 scripts/lib/deploy-target.sh
 scripts/lib/running-revision.sh
+scripts/lib/secrets-input.sh
+scripts/deliver-secrets.sh
+scripts/install-host.sh
 scripts/upgrade-*.sh
 scripts/reboot-*.sh
 scripts/install-report.sh

@@ -50,6 +50,10 @@ let
       "${secrets}/secrets.yaml";
 in
 {
+  # A revision with a secrets lock evaluates the host with the public fixtures,
+  # whose module stops the boot that this VM is for.
+  disabledModules = [ ../../../nixosModules/secrets-fixture.nix ];
+
   sops = {
     validateSopsFiles = false;
     defaultSopsFile = lib.mkForce fixture;

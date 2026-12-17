@@ -34,6 +34,7 @@ let
   };
 in
 import ./upgrade-accept.nix { inherit inputs; }
+// import ./fresh-install.nix { inherit inputs; }
 // {
   deploy-script = pkgs.testers.runNixOSTest {
     name = "deploy-script";
