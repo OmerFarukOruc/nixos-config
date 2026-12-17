@@ -24,13 +24,13 @@
 let
   dryer = python3.pkgs.buildPythonPackage {
     pname = "dryer";
-    version = "0.1.0-unstable-2026-10-03";
+    version = "0.1.0-unstable-2026-11-25";
     pyproject = true;
     src = fetchFromGitHub {
       owner = "unclebob";
       repo = "dryer";
-      rev = "66ff6d21a42c04afcad89c78a80066176d1294b0";
-      hash = "sha256-EwoP89k6YllcN6dmn/rxbeqDoAMOQsKfjpzfykD6PKA=";
+      rev = "ad371d460854b937039410d2c3889a4da94a753a";
+      hash = "sha256-kNe/rYIa7eRrrq3xDEJDIdLXzl9o4iAy4iRDj87tXnk=";
     };
     build-system = [ python3.pkgs.setuptools ];
     dependencies = [
