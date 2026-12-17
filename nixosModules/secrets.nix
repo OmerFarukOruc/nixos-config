@@ -14,8 +14,10 @@ let
   # Only the tracked fixtures carry their own lock beside the host folders.
   fixture = builtins.pathExists "${inputs.secrets}/lock.json";
   liveLock = ../secrets-snapshot/lock.json;
-  # Until a lock exists, every host reads the files tracked in secrets/. To
-  # delete with that folder: trackedFiles, its branch below and the mkIf.
+  # Until secrets-snapshot/lock.json exists, a host whose input `secrets` is not
+  # the fixtures, so also the default one, ignores that input and reads the files
+  # tracked in secrets/. To delete with that folder: trackedFiles, its branch
+  # below and the mkIf.
   useTracked = !fixture && !builtins.pathExists liveLock;
   trackedFiles = lib.mapAttrs (name: _: ../secrets + "/${name}") (builtins.readDir ../secrets);
 

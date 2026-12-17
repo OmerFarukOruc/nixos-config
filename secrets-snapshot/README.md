@@ -192,8 +192,10 @@ it verifies against depends on the input and the revision:
 Committing `lock.json` is therefore the switch. Only a read of a secret file or
 of the system itself runs the check, so every other option evaluates without a
 snapshot. The boot test `devbox-boot-bios` is the one flake check that runs it.
-`--override-input` does not reach `builtins.getFlake`, and no caller of it in
-this repository reads a secret file or a system.
+`builtins.getFlake` does not see `--override-input`, so what calls it, such as
+the unit-cycle check of `ci/checks.sh`, evaluates each host with the default
+input: with the tracked files until the lock exists. No such caller reads a
+secret file or a system, so each also evaluates with a lock and no snapshot.
 
 Scripts take the arguments from `scripts/lib/secrets-input.sh`:
 
