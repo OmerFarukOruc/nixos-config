@@ -229,6 +229,7 @@
         // import ./ci/secrets-fixture.nix { inherit inputs; }
         // import ./ci/secrets-snapshot.nix { inherit inputs; }
         // import ./ci/public-ciphertext.nix { inherit inputs; }
+        // import ./ci/recovery-kit.nix { inherit inputs; }
         // import ./ci/hybrid-secrets.nix {
           inherit inputs;
           host = box;

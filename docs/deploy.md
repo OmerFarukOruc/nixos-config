@@ -264,6 +264,10 @@ job per host (check 4) and one job that runs checks 5 to 9 in order.
    `public-ciphertext` check (`ci/public-ciphertext/test.sh`) runs
    `ci/public-ciphertext.py` on throwaway repositories that hold real sops and
    age files, keys and snapshot bundles ([Secrets](architecture.md#secrets)).
+   The `recovery-kit` check (`ci/recovery-kit.nix`) makes, refreshes, prints and
+   restores offline recovery kits of synthetic domains, so an age, sops or CUPS
+   move that breaks a kit fails here
+   ([Recovery kits](../pkgs/recovery-kit/README.md#tests)).
 6. `box browser feature`: evaluates the box browser of devbox, nixos-rog and
    nixos-desktop (`ci/box-browser.nix`), to check its units, the display's
    command line and where each keeps its passwords
@@ -277,8 +281,9 @@ job per host (check 4) and one job that runs checks 5 to 9 in order.
    per-interface port), what the schema accepts and rejects, and that
    nixos-desktop and nixos-rog keep the fallback copy of their EFI binary.
 8. `VM tests`: the flake still defines the `devbox-boot-bios`,
-   `deploy-script` and `secrets-fixture` VM checks, by name. It evaluates and
-   runs none; a `deploy.sh` change runs `deploy-script` ([Test deploy.sh in a VM](#test-deploysh-in-a-vm)),
+   `deploy-script`, `recovery-kit-stick` and `secrets-fixture` VM checks, by
+   name. It evaluates and runs none; a `deploy.sh` change runs `deploy-script` ([Test deploy.sh in a VM](#test-deploysh-in-a-vm)),
+   a `pkgs/recovery-kit` change runs `recovery-kit-stick`,
    `ci/gate.sh` runs `secrets-fixture` before a push that changes its files,
    `scripts/lib/deploy-target.sh` or `flake.lock` ([Secrets](architecture.md#secrets)),
    and a nixpkgs move that breaks a VM test's evaluation shows up at that run.

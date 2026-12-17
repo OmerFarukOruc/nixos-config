@@ -1,0 +1,11 @@
+{
+  NAME "The printer accepts PDF"
+  OPERATION Get-Printer-Attributes
+  GROUP operation-attributes-tag
+  ATTR charset attributes-charset utf-8
+  ATTR naturalLanguage attributes-natural-language en
+  ATTR uri printer-uri $uri
+  ATTR keyword requested-attributes document-format-supported
+  STATUS successful-ok
+  EXPECT document-format-supported OF-TYPE mimeMediaType WITH-VALUE "application/pdf"
+}

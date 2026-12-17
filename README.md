@@ -282,6 +282,7 @@ when someone needs a move now ([Update by hand](docs/updates.md#update-by-hand))
 | [Deploy](docs/deploy.md) | evaluation checks, the deploy and rollback steps, exit codes, release records |
 | [Agent browsers](docs/box-browser.md) | the signed-in browsers coding agents drive: the box browsers on devbox and the PCs, Omer's Brave, the Grok Bot app on devbox, the `box-browser`, `box-view` and `login-code` commands, and their security model |
 | [Updates](docs/updates.md) | the update by hand, the kernel, release-tagged inputs and app packages |
+| [Recovery kits](pkgs/recovery-kit/README.md) | the offline USB kits and printed pages that open the encrypted files when every host is gone |
 | [Recovery](docs/recovery.md) | rollback, older generations, the recovery kernel, bootloader repair, swap on nixos-latitude |
 | [Secure Boot playbook](docs/secure-boot-playbook.md) | a procedure for a coding agent that turns Secure Boot on for a Linux and Windows dual boot on any distribution, with what was tested on nixos-desktop |
 | [Workstations](docs/workstations.md) | the hourly updater and its failures, heavy commands, switching the scheme on every PC, dictation, and gaming |

@@ -102,6 +102,8 @@ let
   # ships an older secretspec in its own bin, so the toolchain outranks it on
   # PATH; devenv's wrapper still runs the copy it ships.
   secretsToolchain = lib.hiPrio (import ../../secrets-toolchain { inherit pkgs; }).package;
+  # Omer runs it at a PC, where a USB stick can be plugged in.
+  recoveryKit = pkgs.callPackage ../../pkgs/recovery-kit.nix { };
   # Skipped without a graphical user. They stay in the list below, and the list
   # is filtered, so that the order of the packages on a desktop stays as it is.
   desktopPackages = [
@@ -154,6 +156,7 @@ in
     ]
     ++ lib.optionals hasDesktop [
       agents.herdr-app
+      recoveryKit
       xdgOpen
     ]
   );

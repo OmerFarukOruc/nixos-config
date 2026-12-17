@@ -1,0 +1,104 @@
+# recovery-kit
+
+`recovery-kit` makes and tests offline kits that open a domain's sops files when every computer that normally opens
+them is gone. A domain is a set of encrypted files that one recovery key opens, such as one person's configuration or
+one product. Each domain has two copies of its key:
+
+- a kit, a folder on a USB stick: the key encrypted with a passphrase, the encrypted files, static `age` and `sops`,
+  and instructions. One stick can hold the kits of several domains, each with its own key and passphrase.
+- a printed page with the key itself, kept sealed and away from the stick.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `recovery-kit create DESCRIPTION STICK` | makes a new post-quantum key and its kit on the mounted stick |
+| `recovery-kit refresh DESCRIPTION STICK` | copies the current encrypted files and tools to the kit; it needs no passphrase and leaves the key as it is |
+| `recovery-kit page KIT --printer ipps://ADDRESS/ipp/print` | prints the page straight on a network printer |
+| `recovery-kit page KIT --by-hand PAGE.pdf` | writes a page with blanks, which is no secret, and shows the key once to copy |
+| `recovery-kit verify KIT` | tests the kit alone; the other kits on the stick must stay shut |
+| `recovery-kit verify --page DESCRIPTION --other OTHER` | tests the page alone: you type the key from the paper |
+
+A new key opens nothing until someone who can open the files adds it to them. So the order is `create`, add the key in
+`recipient.txt` to the repository's `.sops.yaml` and files, `refresh`, `page`, `verify`. Until then the kit holds a
+`NOT-READY.txt`, `verify` prints `NOT YET` for each file and exits 3, and `refresh` refuses files the kit cannot open
+unless `--not-ready` is given. The same refusal catches a file that is added later without the recovery key.
+
+`verify` exits 0 when every file of the domain opens and every file of the others stays shut, 1 when something fails and
+3 when something is not tested yet. It prints names, never values.
+
+## Domain description
+
+The description is a TOML file that names repositories and files, so keep it outside public repositories. Text is plain
+ASCII, because the page shows it.
+
+```toml
+version = 1
+domain = "example"              # folder name of the kit: a-z, 0-9 and -
+title = "Example configuration" # heading of the instructions and the page
+
+[[source]]                      # one or more
+name = "config"                 # folder of these files in the kit
+path = "~/src/config"           # local checkout; a relative path starts at this file
+files = ["secrets/*.yaml"]      # patterns below path; each must match, and every match must be encrypted
+repository = "https://github.com/example/config"
+branch = "main"                 # default
+note = "Sign in as example."    # optional line for the page
+```
+
+`create` and `refresh` copy the files as they are in `path`, and record its commit. Pull first.
+
+## What protects the key
+
+- The key and passphrase go between processes through pipes and memory. They are never in an argument, an environment
+  variable or a file on a disk, and the passphrase is never shown. The stick only gets the encrypted key.
+- The commands that handle a key run with core dumps off and in a systemd scope that may not swap. When that is not
+  possible and the computer swaps to a disk, they refuse, unless `--allow-swap` is given. Python, age and sops do not
+  erase memory they release, so restart the computer if that matters.
+- `create` refuses a passphrase under 20 characters or one that opens another kit on the stick.
+- `verify` runs the kit's own `restore.sh` in a namespace without a network, home, Nix store or other key.
+- A kit is written under a temporary name, synced, read back from the device and only then renamed, so a full or pulled
+  stick leaves the old kit or none. `create` and `refresh` refuse a folder that is not the top of a mounted USB or
+  removable disk; `--any-disk` lifts the last part.
+
+SHA256SUMS finds damage, not tampering: whoever can write to the stick can also write new sums.
+
+## Why the page holds the bare key
+
+The page could hold the key encrypted with the passphrase instead. It does not, because then one forgotten passphrase
+would take both copies, and a passphrase used about once a year is the likeliest thing to be lost.
+
+| Event | Bare key on the page (chosen) | Encrypted key on the page |
+| --- | --- | --- |
+| Passphrase forgotten | the page opens everything | both copies are lost |
+| Stick found or stolen | useless without the passphrase | the same |
+| Page found or copied | opens every file the finder can get | useless without the passphrase |
+| Fire destroys the stick and the computers | the page and a GitHub sign-in are enough | also needs the passphrase |
+| Typing it in by hand | 58 characters, with a checksum in the key | about 350 characters of base64 |
+
+The price is the third row, so the page belongs in a sealed envelope where a passport would be safe, in another building
+than the stick. An envelope that is open or missing means a new kit (`create --replace`), removing the old key from the
+files, and replacing every secret in them: whoever has the key can still open old versions in the Git history.
+
+Where the repository is private, the finder of the page also needs a GitHub sign-in. So does its owner: after a fire the
+GitHub password and a recovery code must still be at hand, and they must not exist only inside the encrypted files.
+
+## How the page reaches the paper
+
+`page --printer` builds the PDF in memory and hands it to the printer over IPP with TLS. It uses no print queue, so no
+spool file is made. It refuses `ipp://` to another computer, because that sends the key readable over the network, and a
+printer that does not take PDF. The connection does not check who the printer is, and a printer can keep jobs in its own
+memory or disk. For a shared, rented or unknown printer use `--by-hand`: the key then never leaves the terminal, and
+`verify --page` finds a letter copied wrong.
+
+## Tests
+
+The flake check `recovery-kit` (`ci/recovery-kit/test.py`) runs every command on two synthetic domains with the
+passphrases typed on a pseudo terminal. It restores from the kit, and runs the commands printed on the page, in a root
+that holds only busybox. The VM check `recovery-kit-stick` (`ci/recovery-kit/stick.py`) uses a USB stick, and pulls it
+out during a write:
+
+```sh
+scripts/build.sh .#checks.x86_64-linux.recovery-kit
+scripts/build.sh .#checks.x86_64-linux.recovery-kit-stick
+```

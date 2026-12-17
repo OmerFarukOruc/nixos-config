@@ -150,7 +150,7 @@ host_job() {
 
 other_job() {
   step "flake checks" nix build "${NIX_OPTS[@]}" --no-link --no-write-lock-file \
-    .#checks.x86_64-linux.{scheme-catalogue,secrets-toolchain,secrets-snapshot,public-ciphertext,hybrid-secrets,theme-contrast,patches,core-check,upgrade-command} &&
+    .#checks.x86_64-linux.{scheme-catalogue,secrets-toolchain,secrets-snapshot,public-ciphertext,recovery-kit,hybrid-secrets,theme-contrast,patches,core-check,upgrade-command} &&
     step "box browser feature" box_browser &&
     step "server record" server_record &&
     step "VM tests" vm_tests &&
@@ -331,8 +331,8 @@ vm_tests() {
   out=$(nix eval "${NIX_OPTS[@]}" --json --no-write-lock-file .#checks.x86_64-linux \
     --apply builtins.attrNames) || return 1
   # Exact names: contains() would accept any name that holds one as a substring.
-  jq -e '["devbox-boot-bios", "deploy-script", "secrets-fixture", "upgrade-boot-check", "upgrade-power-cut", "upgrade-boot-counting"] - . == []' <<<"$out" >/dev/null || {
-    echo "The flake checks lack the boot test of devbox, the deploy.sh test, the fixture system test or an upgrade VM test: $out" >&2
+  jq -e '["devbox-boot-bios", "deploy-script", "recovery-kit-stick", "secrets-fixture", "upgrade-boot-check", "upgrade-power-cut", "upgrade-boot-counting"] - . == []' <<<"$out" >/dev/null || {
+    echo "The flake checks lack the boot test of devbox, the deploy.sh test, the recovery kit stick test, the fixture system test or an upgrade VM test: $out" >&2
     return 1
   }
 }
