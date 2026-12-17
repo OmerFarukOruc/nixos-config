@@ -11,6 +11,14 @@ TOOLS = Path(BUILD["tools"])
 CLEAN_ENV = {"PATH": str(TOOLS), "HOME": "/homeless", "LC_ALL": "C.UTF-8"}
 
 
+# Every file that recovery-kit writes into a kit, apart from the encrypted ones below files/.
+TOOL_NAMES = ("age", "age-keygen", "sops")
+KIT_FILES = frozenset(
+    ("README.txt", "recipient.txt", "identity.age", "files.txt", "kit.json", "NOT-READY.txt", "SHA256SUMS", "restore.sh")
+    + tuple(f"tools/{name}" for name in TOOL_NAMES)
+)
+
+
 class KitError(Exception):
     """A refusal whose text tells the owner what to do."""
 

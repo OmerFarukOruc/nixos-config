@@ -4,19 +4,18 @@ import json
 import os
 import re
 import subprocess
-from pathlib import PurePath
 from typing import Any
 
 import yaml
 from common import CLEAN_ENV, TOOLS, KitError
 
-# sops picks the format by the end of the name, and anything else is binary.
+# sops picks the format by the end of the name, which can be all of it, as in ".env". Anything else is binary.
 FORMATS = {".yaml": "yaml", ".yml": "yaml", ".json": "json", ".env": "dotenv", ".ini": "ini"}
 DOTENV_RECIPIENT = re.compile(rb"^sops_age__list_\d+__map_recipient=(\S+)$", re.MULTILINE)
 
 
 def _format(name: str) -> str:
-    return FORMATS.get(PurePath(name).suffix, "binary")
+    return next((kind for end, kind in FORMATS.items() if name.endswith(end)), "binary")
 
 
 def is_encrypted(name: str, content: bytes) -> bool:

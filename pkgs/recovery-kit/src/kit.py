@@ -16,13 +16,12 @@ from typing import Any
 import domain as domains
 import keys
 import sopsfile
-from common import BUILD, CLEAN_ENV, HERE, TOOLS, KitError, checksums, fingerprint
+from common import BUILD, CLEAN_ENV, HERE, TOOL_NAMES, TOOLS, KitError, checksums, fingerprint
 from domain import Domain
-from stick import WORK, Staged, Stick, intact, read_kit
+from stick import WORK, Staged, Stick, has_kit_name, intact, read_kit
 
-TOOL_NAMES = ("age", "age-keygen", "sops")
 # A folder with one of these is a kit, also when another part of it is lost.
-KIT_PARTS = ("kit.json", "SHA256SUMS", "files.txt", "identity.age", "restore.sh")
+KIT_PARTS = ("kit.json", "SHA256SUMS", "files.txt", "identity.age", "recipient.txt", "restore.sh")
 
 
 def _runtime() -> dict[str, bytes]:
@@ -113,7 +112,7 @@ def create(description: Path, stick: Stick, replace: bool) -> None:
         _fill(staged, domain, files, keys.encrypt_identity(identity, passphrase), recipient, created="")
         # Before the kit gets its name, so that a kit that does not open never takes the place of one that does.
         if keys.decrypt_identity((staged.folder / "identity.age").read_bytes(), passphrase) != identity:
-            raise KitError("the key on the stick does not open with its passphrase. The kit was not written")
+            raise KitError("the key on the stick does not open with its passphrase")
     print(f"The kit is in {final}. Its fingerprint is {fingerprint(recipient)}.")
     print(f"It cannot open any file yet. Add the public key in {final / 'recipient.txt'} to the files of this domain,")
     print("then run: recovery-kit refresh")
@@ -122,12 +121,12 @@ def create(description: Path, stick: Stick, replace: bool) -> None:
 def refresh(description: Path, stick: Stick) -> None:
     domain = domains.load(description)
     files = domains.encrypted_files(domain)
+    stick.kits()
+    stick.refuse_strangers(domain.name)
     # An earlier run that was cut off may have set the kit aside.
     stick.settle(domain.name)
     final = stick.folder / domain.name
     kit = read_kit(final)
-    if kit["domain"] != domain.name:
-        raise KitError(f"{final} belongs to the domain {kit['domain']}")
     identity, recipient = intact(final, "identity.age"), intact(final, "recipient.txt")
     if waiting := _not_encrypted_to(recipient, files):
         raise KitError(
@@ -160,11 +159,24 @@ def _neighbours(kit: Path, domain: str) -> dict[str, Path]:
             raise KitError(f"a run was cut off and left {path}. Run recovery-kit refresh for that domain first")
         if path == kit or path.name.startswith(WORK) or not any(os.path.lexists(path / part) for part in KIT_PARTS):
             continue
-        if read_kit(path)["domain"] == domain:
+        other = _proven_domain(path)
+        if not has_kit_name(path, other):
+            raise KitError(f"FAILED: {path} says that it is the domain {other}, so nothing here proves its files")
+        if other == domain:
             print(f"{path.name} is another kit of the same domain, so it is not part of this test.")
         else:
             found[path.name] = path
     return found
+
+
+def _proven_domain(kit: Path) -> str:
+    """The domain in a kit's own description. A damaged one could hide the kit from the test."""
+    domain = read_kit(kit)["domain"]
+    try:
+        intact(kit, "kit.json")
+    except (OSError, ValueError, KitError):
+        raise KitError(f"FAILED: kit.json of {kit} does not match its checksum, so its domain is unknown") from None
+    return domain
 
 
 def _named_others(paths: list[Path], domain: str, known: dict[str, Path], scratch: Path) -> dict[str, Path]:
@@ -172,7 +184,7 @@ def _named_others(paths: list[Path], domain: str, known: dict[str, Path], scratc
     others, seen = dict(known), set()
     for path in paths:
         described = None if path.is_dir() else domains.load(path)
-        name = described.name if described else read_kit(path)["domain"]
+        name = described.name if described else _proven_domain(path)
         if name == domain:
             raise KitError(f"--other {path} is the domain {domain} itself")
         if name in seen:

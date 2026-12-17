@@ -1,5 +1,6 @@
 """The whole path of recovery-kit on two synthetic domains. ci/recovery-kit.nix mounts the two sticks."""
 
+import hashlib
 import os
 import re
 import shutil
@@ -298,6 +299,38 @@ def bad_copies(alpha: Domain, beta: Domain) -> None:
     shutil.rmtree(kit)
 
 
+def mislabelled_kit(alpha: Domain) -> None:
+    """A kit that calls itself the tested domain would stay out of the test, although the tested key opens its file."""
+    with stick_put_back():
+        kit, leaking, third = STICK / "alpha", STICK / "beta", STICK / "gamma"
+        shutil.copytree(leaking, third)
+        good = (leaking / "kit.json").read_text()
+        (third / "kit.json").write_text(good.replace('"domain": "beta"', '"domain": "gamma"'))
+        reseal(third)
+        shutil.copy(alpha.repository / "secrets/one.yaml", leaking / "files/main/secrets/shared.yaml")
+        with (leaking / "files.txt").open("a") as listing:
+            listing.write("main/secrets/shared.yaml\n")
+        reseal(leaking)
+        verify(
+            *("the leak of a second kit", 1, kit),
+            texts=("FAILED /other/beta main/secrets/shared.yaml", "stays shut /other/gamma"),
+            passphrase=PASSPHRASES["alpha"],
+        )
+        (leaking / "kit.json").write_text(good.replace('"domain": "beta"', '"domain": "alpha"'))
+        for name, text in (
+            ("a kit whose domain is damaged", "FAILED: kit.json of /build/stick/beta does not match its checksum"),
+            ("a kit under the name of another domain", "FAILED: /build/stick/beta says that it is the domain alpha"),
+        ):
+            terminal = Terminal(kit_command("verify", kit))
+            try:
+                terminal.answer("Enter passphrase", PASSPHRASES["alpha"])
+            except AssertionError:
+                pass
+            check(name, terminal.finish(), 1, terminal.text(), text)
+            assert "GOOD" not in terminal.text()
+            reseal(leaking)
+
+
 def lost_files(alpha: Domain, beta: Domain) -> None:
     """A copy whose list, files and checksums disagree is never GOOD, whether it is the tested one or the other."""
     pair = ROOT / "pair"
@@ -382,6 +415,7 @@ def unrelated_contents(alpha: Domain) -> None:
     """Nothing that recovery-kit did not write is ever removed, whatever its name is."""
     gamma = Domain("gamma")
     command = kit_command("create", gamma.description, STICK)
+    again = kit_command("refresh", alpha.description, STICK)
     with stick_put_back():
         photo = STICK / "holiday.jpg"
         photo.write_text("photo")
@@ -395,13 +429,28 @@ def unrelated_contents(alpha: Domain) -> None:
             photo = STICK / name / "new" / "holiday.jpg"
             photo.parent.mkdir(parents=True)
             photo.write_text("photo")
+            before = tree(STICK)
             refused(f"a folder {name} of someone else", command, f"no recovery kit: {name}")
-            without_terminal(kit_command("refresh", alpha.description, STICK))
-            assert photo.is_file(), f"{name} was removed"
+            refused(f"a refresh next to a folder {name}", again, f"no recovery kit: {name}")
+            assert tree(STICK) == before, f"{name} was changed"
             shutil.rmtree(STICK / name)
         assert on_stick() == ["alpha", "beta"]
         refresh("a refresh after all that", alpha)
     print("ok: what others wrote stays", flush=True)
+
+
+def strangers_at(alpha: Domain, *names: str) -> None:
+    """A refresh removes the earlier copy of the kit, so it refuses a file that it did not write."""
+    with stick_put_back():
+        for name in names:
+            photo = STICK / name
+            photo.parent.mkdir(exist_ok=True)
+            photo.write_text("photo")
+            before = tree(STICK)
+            command = kit_command("refresh", alpha.description, STICK)
+            refused(f"a refresh that finds {name}", command, name, "Move it away" if "/" in name else "move that away")
+            assert tree(STICK) == before, f"a refused refresh changed the stick that holds {name}"
+            photo.unlink()
 
 
 def recipient_elsewhere(alpha: Domain) -> None:
@@ -447,6 +496,49 @@ def failed_replacement(alpha: Domain) -> None:
     terminal = create(alpha, "--replace", first="alpha second garden window stone", env={"FAULT": "another-key"})
     check("a new kit that does not open", terminal.finish(), 1, terminal.text(), "does not open")
     assert tree(STICK) == before, "the earlier kit is not back in place"
+
+
+def broken_after_rename(alpha: Domain) -> None:
+    """The stick fails once the new kit has its name: the command says so, and the earlier kit is back."""
+    before = tree(STICK)
+    fault = {"FAULT": "broken-after-rename"}
+    command = kit_command("refresh", alpha.description, STICK)
+    result = subprocess.run(command, env={**os.environ, **fault}, capture_output=True, text=True, check=False)
+    back = ("README.txt reads back different", "The earlier kit is back in place")
+    check("a refresh that breaks at the end", result.returncode, 1, result.stdout + result.stderr, *back)
+    assert tree(STICK) == before, "the earlier kit is not back in place"
+    terminal = create(alpha, "--replace", first="alpha second garden window stone", env=fault)
+    check("a replacement that breaks at the end", terminal.finish(), 1, terminal.text(), *back)
+    assert tree(STICK) == before, "the earlier kit is not back in place"
+    terminal = create(Domain("zeta"), first="zeta second garden window stone", env=fault)
+    check("a first kit that breaks at the end", terminal.finish(), 1, terminal.text(), back[0], "was not written")
+    assert tree(STICK) == before, "a broken kit stayed"
+
+
+def rows_of(identity: str) -> list[tuple[str, str]]:
+    """The rows and check numbers as the page has them."""
+    letters = identity.removeprefix("AGE-SECRET-KEY-PQ-1")
+    rows = [letters[start : start + 16] for start in range(0, len(letters), 16)]
+    return [(row, re.sub("[^0-9]", "", hashlib.sha256(row.encode()).hexdigest())[:4]) for row in rows]
+
+
+def plain_dot_env() -> None:
+    """A file whose whole name is .env, with the kit and with the page."""
+    eta = Domain("eta")
+    eta.add(".env", f"TOKEN={SECRET}\n")
+    passphrase = "eta paper window candle four"
+    with stick_put_back():
+        check("create with .env", (terminal := create(eta, first=passphrase)).finish(), 0, terminal.text())
+        kit = STICK / "eta"
+        eta.allow((kit / "recipient.txt").read_text().strip())
+        refresh("refresh with .env", eta)
+        opens = ("opens main/secrets/.env", "RESULT: GOOD")
+        verify("a kit with .env", 0, kit, texts=opens, passphrase=passphrase)
+        identity = run("age", "-d", "-j", "batchpass", kit / "identity.age", env={"AGE_PASSPHRASE": passphrase})
+        terminal = Terminal(kit_command("verify", "--page", eta.description, "--other", STICK / "beta"))
+        for index, (row, number) in enumerate(rows_of(identity.strip()), 1):
+            terminal.answer(f"Row {index}: ", f"{row} {number}")
+        check("the page with .env", terminal.finish(), 0, terminal.text(), *opens)
 
 
 def interrupted(alpha: Domain) -> None:
@@ -639,7 +731,7 @@ def pages(alpha: Domain, beta: Domain, identity: str) -> None:
         terminal.answer(f"Row {index}: ", f"{row.lower()} {number}")
     check("verify the page", terminal.finish(), 0, terminal.text(), "opens main/secrets/one.yaml", "stays shut", "GOOD")
     exported_names(rows)
-    page_with_swap(text)
+    page_guards(text)
     page_commands(alpha, text, rows)
 
     blank = ROOT / "blank.pdf"
@@ -675,28 +767,42 @@ def computer(*binds: str | Path, sudo: str) -> Terminal:
     return terminal
 
 
-def commands_of(text: str) -> tuple[list[str], str, str]:
-    """The commands on the paper, and the two of them that turn swap off and read the key."""
-    commands = [line.strip().removeprefix("$ ") for line in text.splitlines() if line.strip().startswith("$ ")]
-    assert commands[0].startswith("sh restore.sh") and len(commands) == 9, commands
-    (swapoff,) = (command for command in commands if "swapoff" in command)
-    (read_key,) = (command for command in commands if "tr a-z" in command)
-    return commands[1:], swapoff, read_key
+def commands_of(text: str) -> list[str]:
+    """The commands on the paper for a computer without the stick. A line that ends with && goes on in the next one."""
+    lines = iter(line.strip() for line in text.splitlines())
+    commands = []
+    for line in lines:
+        if line.startswith("$ "):
+            while line.endswith("&&"):
+                line += "\n" + next(lines)
+            commands.append(line.removeprefix("$ "))
+    assert commands[0].startswith("sh restore.sh"), commands
+    return commands[1:]
 
 
-def page_with_swap(text: str) -> None:
-    _, swapoff, read_key = commands_of(text)
-    terminal = computer(sudo="return 1")
-    for command in (swapoff, read_key, "ls /dev/shm/key"):
-        terminal.answer("ready> ", command)
-    terminal.expect("/dev/shm/key: No such file", seconds=20)
-    terminal.answer("ready> ", "exit 0")
-    check("the page reads no key when swap stays on", terminal.finish(), 0, terminal.text())
+def page_guards(text: str) -> None:
+    """The page reads no key while swap stays on, or into a folder that it did not make."""
+    commands = commands_of(text)
+    (first,) = (number for number, command in enumerate(commands) if "swapoff" in command)
+    (last,) = (number for number, command in enumerate(commands) if "tr a-z" in command)
+    for name, sudo, setup in (
+        ("swap stays on", "return 1", "true"),
+        ("swap stays on and the folder exists", "return 1", "mkdir /dev/shm/key"),
+        ("the folder exists", "true", "mkdir /dev/shm/key"),
+    ):
+        terminal = computer(sudo=sudo)
+        for command in (setup, *commands[first : last + 1], "cat /dev/shm/key/rows"):
+            terminal.expect("ready> ", seconds=20)
+            terminal.type(command + "\n")
+        terminal.expect("rows': No such file", seconds=20)
+        terminal.answer("ready> ", "exit 0")
+        check(f"the page reads no key when {name}", terminal.finish(), 0, terminal.text())
 
 
 def page_commands(alpha: Domain, text: str, rows: list[tuple[str, str]]) -> None:
     """Types the commands that the paper shows, on a computer that has only the downloads the paper names."""
-    commands, _, read_key = commands_of(text)
+    commands = commands_of(text)
+    (read_key,) = (command for command in commands if "tr a-z" in command)
     downloads = ROOT / "downloads"
     (downloads / "age").mkdir(parents=True)
     tools = STICK / "alpha" / "tools"
@@ -726,6 +832,8 @@ def page_commands(alpha: Domain, text: str, rows: list[tuple[str, str]]) -> None
             terminal.wait_until_hidden(seconds=20)
             terminal.type(f"{rows[0][0].lower()}\n\x03")
             typing_shows_again()
+            assert "rm -r /dev/shm/key" in text, "the page does not say how to start over"
+            terminal.answer("ready> ", "rm -r /dev/shm/key")
             terminal.answer("ready> ", read_key)
             terminal.wait_until_hidden()
             terminal.type("".join(f"{row.lower()}\n" for row, _ in rows) + "\x04")
@@ -756,11 +864,16 @@ def main() -> None:
     identity = lifecycle(alpha, beta)
     bad_copies(alpha, beta)
     lost_files(alpha, beta)
+    mislabelled_kit(alpha)
     replaced_kits(alpha, beta)
     unrelated_contents(alpha)
+    strangers_at(alpha, "holiday.jpg")
+    strangers_at(alpha, "alpha/holiday.jpg", "alpha/files/main/holiday.jpg", "alpha/photos/holiday.jpg")
     recipient_elsewhere(alpha)
     changed_source()
     failed_replacement(alpha)
+    broken_after_rename(alpha)
+    plain_dot_env()
     interrupted(alpha)
     swap_on_a_disk(alpha)
     recovery_without_nix(alpha)

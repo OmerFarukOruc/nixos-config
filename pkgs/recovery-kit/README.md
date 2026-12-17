@@ -29,7 +29,8 @@ the recovery key. Files can be YAML, JSON, `.env` or binary; `.ini` files and ke
 3 when something is not tested yet. It prints names, never values. A kit counts as tested only when `files.txt`, the files
 and their checksums name the same files, for the kit itself and for each other kit. `create --replace` sets the earlier
 kit aside as `DOMAIN.replaced-DATE-TIME`; `verify` tests that folder too, under its own name, when it belongs to another
-domain. `--other` adds a kit or a description from elsewhere, one per domain.
+domain. A neighbour whose `kit.json` does not match its checksum, or whose folder name does not fit its domain, fails the
+test, because its files would otherwise stay out of it. `--other` adds a kit or a description from elsewhere, one per domain.
 
 ## Domain description
 
@@ -59,18 +60,20 @@ and the bytes that sops recognised as encrypted are the bytes that go on the sti
   variable or a file on a disk, and the passphrase is never shown. The stick only gets the encrypted key.
 - The commands that handle a key run with core dumps off and in a systemd scope that may not swap. When that is not
   possible and the computer swaps to a disk, they refuse. `restore.sh` cannot make such a scope, so on a computer that
-  swaps to a disk it refuses before it asks for anything, and names the command that turns swap off. The commands on the
-  page stop when swap stays on. Swap on zram is allowed, because it stays in memory. Python, age and sops do not erase
+  swaps to a disk it refuses before it asks for anything, and names the command that turns swap off. The page reads the
+  key in the same command that turns swap off and makes a new private folder in memory, so it stops when one of them fails. Swap on zram is allowed, because it stays in memory. Python, age and sops do not erase
   memory they release, so restart the computer if that matters.
 - `create` refuses a passphrase under 20 characters or one that opens another kit on the stick.
 - `verify` runs the kit's own `restore.sh` in a namespace without a network, home, Nix store or other key.
 - A kit is written in the work folder `.recovery-kit-DOMAIN`, synced, read back, opened with its passphrase when it is new,
   and only then gets its name, so a full or pulled stick leaves the earlier kit or none. The read-back asks the kernel to
   forget its copy first, but a stick can still answer from a cache of its own.
-- `create` and `refresh` refuse a folder that is not the top of a mounted USB or removable disk. `create` takes a stick
-  that is empty or holds only kits, apart from what systems leave there (`System Volume Information`, `.Trash-*`,
-  `lost+found`). It names anything else and deletes nothing. A work folder is only removed when it holds the marker file
-  that recovery-kit wrote.
+  When the stick fails after that, the command fails too, and the earlier kit gets its name back.
+- `create` and `refresh` refuse a folder that is not the top of a mounted USB or removable disk. They take a stick that is
+  empty or holds only kits, apart from what systems leave there (`System Volume Information`, `.Trash-*`, `lost+found`).
+  They name anything else and change nothing. `refresh` removes the earlier copy of the kit, so it also refuses a kit
+  folder with a file that is neither in `files.txt` nor one that recovery-kit writes. A work folder is only touched when
+  it holds the marker file that recovery-kit wrote.
 
 SHA256SUMS finds damage, not tampering: whoever can write to the stick can also write new sums.
 

@@ -60,7 +60,7 @@ class Sheet:
         for line in lines:
             if len(line) > 98:
                 raise KitError(f"a command is too long for the page: {line}")
-            self.line(f"$ {line}", "code", 8.2, 12)
+            self.line(line if line.startswith(" ") else f"$ {line}", "code", 8.2, 12)
         self.y -= 3
 
     def qr(self, content: str, size: float, top: float) -> None:
@@ -154,20 +154,24 @@ def make_pdf(kit: dict[str, Any], rows: list[tuple[str, str]] | None, identity: 
             sheet.text(source["note"])
     sheet.y -= 4
     sheet.text(
-        "2. Disconnect from the internet. Open a terminal in that folder, unpack everything and keep the key in memory:"
+        "2. Disconnect from the internet. Open a terminal in that folder and unpack everything:"
     )
     sheet.code(
         f"tar xzf {age_file}; mv {sops_file} sops; chmod +x sops",
         'for zip in *.zip; do unzip -q "$zip"; done',
-        # Without this folder the next commands stop, so a computer that still swaps never reads the key.
-        "sudo swapoff -a && mkdir -m 700 /dev/shm/key",
     )
     sheet.text(
-        "3. Type the key. Run this, then type rows 1 to 4 without the check numbers. Nothing shows while you type. Press "
-        "Enter after each row and Ctrl+D at the end:"
+        "3. Type the key into memory. Run these two lines as one command, then type rows 1 to 4 without the check numbers. "
+        "Nothing shows while you type. Press Enter after each row and Ctrl+D at the end:"
     )
-    sheet.code("(cd /dev/shm/key && trap 'stty echo' 0 2 && stty -echo && tr -d ' ' | tr a-z A-Z > rows)")
-    sheet.text("4. Check what you typed. The numbers must equal the check numbers above:")
+    # One chain: the key is only read when swap is off and the folder is new, private and in memory.
+    sheet.code(
+        'sudo swapoff -a && [ "$(stat -f -c %T /dev/shm)" = tmpfs ] && mkdir -m 700 /dev/shm/key &&',
+        "  (trap 'stty echo' 0 2; stty -echo && tr -d ' ' | tr a-z A-Z > /dev/shm/key/rows)",
+    )
+    sheet.text(
+        "4. Check what you typed. The numbers must equal the check numbers above:"
+    )
     sheet.code(
         'while read -r r; do printf %s "$r" | sha256sum | tr -dc 0-9 | cut -c1-4; done < /dev/shm/key/rows',
         f"(printf {PREFIX}; tr -d '\\n' < /dev/shm/key/rows) > /dev/shm/key/key",
@@ -177,6 +181,7 @@ def make_pdf(kit: dict[str, Any], rows: list[tuple[str, str]] | None, identity: 
         "The last command must print the fingerprint. It prints an error for any wrong letter: the key has its own "
         "checksum, which catches every mistake of up to four letters."
     )
+    sheet.text('To type the key again, run "rm -r /dev/shm/key" first and then step 3.')
     sheet.y -= 4
     sheet.text("5. Open a file. Repeat it for each file, with these names:")
     for source in kit["sources"]:

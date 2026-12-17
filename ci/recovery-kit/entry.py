@@ -32,4 +32,16 @@ if fault == "another-key":
     encrypt = keys.encrypt_identity
     keys.encrypt_identity = lambda _, passphrase: encrypt(keys.new_identity(), passphrase)
 
+if fault == "broken-after-rename":
+    # The stick returns something else as soon as the new kit has its name.
+    rename = Path.rename
+
+    def rename_then_break(path: Path, target: Path) -> Path:
+        result = rename(path, target)
+        if path.name == "new":
+            (target / "README.txt").write_text("something else")
+        return result
+
+    Path.rename = rename_then_break
+
 sys.exit(cli.main(sys.argv[1:], lambda _: True, Path(os.environ["SWAPS"])))

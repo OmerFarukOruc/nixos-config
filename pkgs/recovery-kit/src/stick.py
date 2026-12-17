@@ -9,19 +9,19 @@ import re
 import shutil
 import time
 from collections.abc import Callable, Generator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
-from common import KitError, checksums
+from common import KIT_FILES, KitError, checksums
 
 # Room for the file system's own records, above the size of the files.
 SPARE_BYTES = 4 * 1024 * 1024
 GONE = {errno.EIO, errno.ENODEV, errno.ENOENT, errno.ENXIO, errno.EROFS, errno.ESTALE, errno.ENOTDIR}
 # What systems put on a new stick by themselves.
 NOT_OURS = re.compile(r"System Volume Information|\.Trash-.*|lost\+found")
-# A folder is only ever removed when it holds this file, which no other program writes.
+# The work folder holds this file, which no other program writes. Without it nothing in the folder is touched.
 MARKER = "made-by-recovery-kit"
 WORK = ".recovery-kit-"
 _libc = ctypes.CDLL(None, use_errno=True)
@@ -96,6 +96,8 @@ class Staged:
         self.whole = False
 
     def write(self, name: str, content: bytes) -> None:
+        if name not in KIT_FILES and not name.startswith("files/"):
+            raise ValueError(f"{name} is missing in KIT_FILES, so a later run would take it for someone else's")
         path = self.folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
         _write(path, content)
@@ -104,10 +106,14 @@ class Staged:
     def finish(self) -> None:
         self.write("SHA256SUMS", checksums(self.sums))
         _syncfs(self.folder)
-        for name, expected in self.sums.items():
-            if _read_again(self.folder / name) != expected:
-                raise KitError(f"{name} reads back different from the stick: the stick is failing, use another one")
+        self.read_back(self.folder)
         self.whole = True
+
+    def read_back(self, folder: Path) -> None:
+        """Compare FOLDER, where the kit is now, with what was meant."""
+        for name, expected in self.sums.items():
+            if _read_again(folder / name) != expected:
+                raise KitError(f"{name} reads back different from the stick: the stick is failing, use another one")
 
 
 def _write(path: Path, content: bytes) -> None:
@@ -158,6 +164,26 @@ def _made_by_us(work: Path) -> bool:
     return content == _marker(work) or (names <= {MARKER} and _marker(work).startswith(content))
 
 
+def _strangers(kit: Path) -> list[str]:
+    """What is in a kit's folder, or in what is written of it so far, but not in its list of files."""
+    listing = kit / "files.txt"
+    names = KIT_FILES | {f"files/{name}" for name in (listing.read_text().splitlines() if listing.is_file() else [])}
+    folders = {str(folder) for name in names for folder in PurePath(name).parents}
+    return [
+        str(path)
+        for path in sorted(kit.rglob("*"))
+        if str(path.relative_to(kit)) not in (folders if path.is_dir() and not path.is_symlink() else names)
+    ]
+
+
+def _refuse(strangers: list[str]) -> None:
+    if strangers:
+        raise KitError(
+            f"recovery-kit did not write this and would have to remove it: {', '.join(strangers)}. "
+            "Move it away, then run this again"
+        )
+
+
 class Stick:
     def __init__(self, folder: Path, stick_test: Callable[[str], bool]) -> None:
         self.folder = folder.resolve()
@@ -204,11 +230,15 @@ class Stick:
             )
         return kits
 
-    def settle(self, name: str) -> None:
+    def refuse_strangers(self, name: str) -> None:
+        """A kit that gets new files is removed at the end, so it may hold nothing that recovery-kit did not write."""
+        _refuse([path for kit in (self.folder / name, _work_folder(self.folder, name) / "old") for path in _strangers(kit)])
+
+    def settle(self, name: str, proven: bool = False) -> None:
         """End a run for the kit NAME, also one that was cut off.
 
         The earlier kit gets its name back unless a whole new kit has it. Then the earlier one is set aside when it has
-        another key, and removed when it has the same.
+        another key, and removed when it has the same. PROVEN says that the new kit has just been found whole.
         """
         work, final = _work_folder(self.folder, name), self.folder / name
         if not os.path.lexists(work):
@@ -216,12 +246,19 @@ class Stick:
         if not _made_by_us(work):
             raise KitError(f"{work} was not made by recovery-kit. Move it away first. Nothing was changed")
         new, old = work / "new", work / "old"
+        half = old.is_dir() and final.exists() and not new.exists() and not proven and not _is_whole(final)
+        another_key = old.is_dir() and final.exists() and not half and _key_of(old) != _key_of(final)
+        strangers = [str(path) for path in work.iterdir() if path not in (work / MARKER, new, old)]
+        # What is removed below: never an earlier kit that gets its name back or is set aside.
+        for kit in (new, *((final,) if half else () if another_key or not final.exists() else (old,))):
+            strangers += [str(kit)] if kit.is_symlink() or kit.is_file() else _strangers(kit)
+        _refuse(strangers)
         if old.is_dir():
-            if final.exists() and not new.exists() and not _is_whole(final):
+            if half:
                 final.rename(new)
             if not final.exists():
                 old.rename(final)
-            elif _key_of(old) != _key_of(final):
+            elif another_key:
                 old.rename(self.folder / f"{name}.replaced-{time.strftime('%Y%m%d-%H%M%S')}")
             _syncfs(self.folder)
         for part in (new, old):
@@ -254,24 +291,40 @@ class Stick:
             named = True
             _syncfs(self.folder)
             self.check_present()
-            named = ours = False
-            self.settle(name)
+            staged.read_back(final)
+        except BaseException as error:
+            outcome = self._undo(name, named) if ours else "The kit was not written"
+            if isinstance(error, OSError | KitError):
+                raise KitError(f"{_reason(error)}. {outcome}") from None
+            raise
+        try:
+            self.settle(name, proven=True)
         except OSError as error:
-            if error.errno == errno.ENOSPC:
-                raise KitError("the stick is full; the kit was not written") from None
-            if error.errno in GONE:
-                raise KitError(
-                    f"the stick was removed or is failing ({error.strerror}). The kit was not written. "
-                    "Plug the stick in and run the same command again"
-                ) from None
-            raise KitError(f"cannot write the kit: {error}") from None
-        finally:
-            # On a stick that is gone this fails, and the next run does it.
-            with suppress(OSError):
-                if named:
-                    final.rename(staged.folder)
-                if ours:
-                    self.settle(name)
+            raise KitError(
+                f"{_reason(error)}. The new kit is in place, but the earlier one is not cleared away. "
+                "Plug the stick in and run recovery-kit refresh"
+            ) from None
+
+    def _undo(self, name: str, named: bool) -> str:
+        """Take back a write that failed, and say what the stick holds now."""
+        final = self.folder / name
+        try:
+            if named:
+                final.rename(_work_folder(self.folder, name) / "new")
+            self.settle(name)
+        except (OSError, KitError):
+            return "The kit was not written. Plug the stick in and run the same command again, which clears up first"
+        return "The earlier kit is back in place" if final.exists() else "The kit was not written"
+
+
+def _reason(error: OSError | KitError) -> str:
+    if isinstance(error, KitError):
+        return str(error)
+    if error.errno == errno.ENOSPC:
+        return "the stick is full"
+    if error.errno in GONE:
+        return f"the stick was removed or is failing ({error.strerror})"
+    return f"cannot write the kit: {error}"
 
 
 def _is_kit(path: Path) -> bool:
@@ -280,9 +333,11 @@ def _is_kit(path: Path) -> bool:
         domain = read_kit(path)["domain"]
     except KitError:
         return False
-    return not path.is_symlink() and bool(
-        re.fullmatch(re.escape(domain) + r"(\.replaced-\d{8}-\d{6})?", path.name)
-    )
+    return not path.is_symlink() and has_kit_name(path, domain)
+
+
+def has_kit_name(path: Path, domain: str) -> bool:
+    return bool(re.fullmatch(re.escape(domain) + r"(\.replaced-\d{8}-\d{6})?", path.name))
 
 
 def _is_whole(kit: Path) -> bool:
