@@ -26,6 +26,8 @@
 # are refused, 2 for a usage error and 3 when a host lacks its bundle, which
 # leaves the lock as it was.
 set -euo pipefail
+# With CDPATH set, cd can print the folder it picks.
+unset CDPATH
 
 usage() {
   sed -n 's/^# usage: /usage: /p' "$0" >&2
@@ -98,8 +100,7 @@ on_host() {
     # An installer has no key of ours, so ssh may ask for its password.
     ssh -o ConnectTimeout=15 "${installer[$1]}" bash -s
   elif [[ $1 == "$this_host" ]]; then
-    # With CDPATH set, cd prints the folder, which would spoil the status.
-    (cd >/dev/null && bash -s)
+    (cd && bash -s)
   else
     login=$(jq -r --arg h "$1" '.[$h] // empty' <<<"$logins")
     ssh "${SSH_OPTS[@]}" "${login:+$login@}$1" bash -s
