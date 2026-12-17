@@ -40,25 +40,38 @@ host_systems_file() {
     "${XDG_CACHE_HOME:-$HOME/.cache}" "$1" "${version##* }" "${2:+-$2}"
 }
 
+# valid_host_systems [FIXTURES]: whether standard input holds systems that were
+# all evaluated the way the key FIXTURES says, by the marker each one carries.
 valid_host_systems() {
-  jq -e 'type == "object" and length > 0
-    and all(.[]; (.drv | type) == "string" and (.out | type) == "string" and has("deployUser"))' \
+  jq -e --arg fixtures "${1:-}" 'type == "object" and length > 0
+    and all(.[]; (.drv | type) == "string" and (.out | type) == "string" and has("deployUser")
+      and ((.snapshot // "" | startswith("kind=fixture\n")) == ($fixtures != "")))' \
     >/dev/null 2>&1
 }
 
 stored_host_systems() {
   local file
   file=$(host_systems_file "$1" "${2:-}")
-  [[ -s $file ]] && valid_host_systems <"$file" && cat "$file"
+  [[ -s $file ]] && valid_host_systems "${2:-}" <"$file" && cat "$file"
 }
 
 store_host_systems() {
   local file tmp
   file=$(host_systems_file "$1" "${3:-}")
-  valid_host_systems <<<"$2" || return 1
+  valid_host_systems "${3:-}" <<<"$2" || return 1
   mkdir -p "${file%/*}" && tmp=$(mktemp "${file%/*}/.$1.XXXXXX") || return 1
   { printf '%s\n' "$2" >"$tmp" && mv -f "$tmp" "$file"; } || {
     rm -f "$tmp"
     return 1
   }
+}
+
+# store_checked_systems ROOT RECORDS REVISION HOST...: stores the systems that
+# ci/checks.sh evaluated from the checkout ROOT, one RECORDS/HOST.json each.
+store_checked_systems() {
+  local root=$1 records=$2 revision=$3 key systems
+  shift 3
+  key=$(secrets_fixtures_key "$root") || return 1
+  systems=$(cd "$records" && jq -c -s add "${@/%/.json}") || return 1
+  store_host_systems "$revision" "$systems" "$key"
 }

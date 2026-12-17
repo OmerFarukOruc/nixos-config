@@ -151,7 +151,7 @@ job() {
 }
 
 pool() {
-  local revision names hosts systems
+  local revision names hosts
   revision=$(nix flake metadata "${NIX_OPTS[@]}" --json --no-write-lock-file . | jq -r '.revision // empty') || return 1
   [[ -z $revision ]] || flake="git+file://$PWD?rev=$revision"
   fetch_inputs "$flake" "${NIX_OPTS[@]}" --no-write-lock-file || return 1
@@ -159,8 +159,7 @@ pool() {
   mapfile -t hosts <<<"$names"
   parallel_each job "${hosts[@]/#/host:}" other || return 1
   [[ -n $revision ]] || return 0
-  systems=$(cd "$records" && jq -c -s add "${hosts[@]/%/.json}") || return 1
-  store_host_systems "$revision" "$systems" "$(secrets_fixtures_key "$PWD")" ||
+  store_checked_systems "$PWD" "$records" "$revision" "${hosts[@]}" ||
     echo "scripts/affected-hosts.sh will evaluate $revision again: its systems could not be stored." >&2
 }
 

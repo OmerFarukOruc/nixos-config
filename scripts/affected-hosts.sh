@@ -153,6 +153,7 @@ done | jq -s add
 REMOTE
 }
 
+# evaluated_systems COMMIT KEY: evaluates COMMIT and stores its systems under KEY.
 evaluated_systems() {
   local json
   json=$(systems "$1") || {
@@ -160,11 +161,11 @@ evaluated_systems() {
       echo "$1 is older than 3941e78, the first commit whose machine records define deployLogin, so this script cannot evaluate it." >&2
     return 1
   }
-  if ! valid_host_systems <<<"$json"; then
-    echo "The evaluation of $1 printed no systems." >&2
+  if ! valid_host_systems "$2" <<<"$json"; then
+    echo "The evaluation of $1 printed no valid systems." >&2
     return 1
   fi
-  store_host_systems "$1" "$json" "$(fixtures_key "$1")" || true
+  store_host_systems "$1" "$json" "$2" || true
   printf '%s\n' "$json"
 }
 
@@ -174,9 +175,10 @@ if ! $running && [[ -z $old_rev ]] && ! parent=$(git rev-parse --verify -q "$sha
 fi
 systems_dir=$(mktemp -d)
 trap 'rm -rf -- "$systems_dir"' EXIT
+# The key of each loaded commit's fixtures; empty for one that tracks its secrets.
+declare -A keys=()
 systems_of() {
-  local file lock key
-  key=$(fixtures_key "$1") || return 1
+  local file lock key=${keys[$1]}
   # Each parallel worker holds one commit lock until its cache write finishes.
   # Another checkout may have filled this entry while we were fetching inputs.
   file=$(host_systems_file "$1" "$key")
@@ -184,12 +186,12 @@ systems_of() {
     flock "$lock" || return 1
     if stored_host_systems "$1" "$key" >"$systems_dir/$1"; then return 0; fi
   fi
-  evaluated_systems "$1" >"$systems_dir/$1"
+  evaluated_systems "$1" "$key" >"$systems_dir/$1"
 }
 # load_systems COMMIT...: writes the systems of each COMMIT to its file in
 # systems_dir.
 load_systems() {
-  local commit key tree pending=()
+  local commit tree pending=()
   for commit; do
     [[ ! -s $systems_dir/$commit ]] || continue
     if git cat-file -e "$commit:$SECRETS_LOCK" 2>/dev/null; then
@@ -199,8 +201,8 @@ load_systems() {
       # on_host may evaluate as another user of this host.
       chmod -R a+rX "$systems_dir" || return 1
     fi
-    key=$(fixtures_key "$commit") || return 1
-    if ! stored_host_systems "$commit" "$key" >"$systems_dir/$commit"; then
+    keys[$commit]=$(fixtures_key "$commit") || return 1
+    if ! stored_host_systems "$commit" "${keys[$commit]}" >"$systems_dir/$commit"; then
       fetch_inputs "github:$repo/$commit" --no-update-lock-file || return 1
       pending+=("$commit")
     fi
@@ -223,8 +225,13 @@ secrets_digest() {
 system_of() {
   local digest
   digest=$(secrets_digest "$1" "$2")
-  jq -r --arg h "$2" --arg secrets "${digest:+ with secrets ${digest:0:12}}" \
+  jq -r --arg h "$2" --arg secrets "${digest:+ with secrets $digest}" \
     '(.[$h].drv // "none") + $secrets' "$systems_dir/$1"
+}
+
+# shown SYSTEM: what system_of printed, with a short digest.
+shown() {
+  sed -E 's/( with secrets .{12}).*/\1/' <<<"$1"
 }
 
 commits=("$sha")
@@ -240,9 +247,9 @@ if ! $running; then
     before=$(system_of "$parent" "$host")
     after=$(system_of "$sha" "$host")
     if [[ $before == "$after" ]]; then
-      printf '%s\tunchanged\t%s\n' "$host" "$after"
+      printf '%s\tunchanged\t%s\n' "$host" "$(shown "$after")"
     else
-      printf '%s\taffected\t%s -> %s\n' "$host" "$before" "$after"
+      printf '%s\taffected\t%s -> %s\n' "$host" "$(shown "$before")" "$(shown "$after")"
     fi
   done
   exit 0

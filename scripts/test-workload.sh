@@ -85,9 +85,12 @@ case "$1 ${2:-}" in
     else
       if [[ -n ${FAIL_EVAL:-} ]]; then exit 1; fi
       echo evaluation >> "$TEST_DIR/calls"
-      drv=drv
-      if [[ " $* " == *' --override-input secrets path:'* ]]; then drv=fixture; fi
-      echo '{"drv":"'"$drv"'","out":"out","deployUser":"test"}'
+      drv=drv snapshot=null
+      if [[ " $* " == *' --override-input secrets path:'* ]]; then
+        drv=fixture snapshot='"kind=fixture\nhost=desktop\n"'
+        if [[ -n ${BREAK_HASH:-} ]]; then touch "$TEST_DIR/hash-broken"; fi
+      fi
+      echo '{"drv":"'"$drv"'","out":"out","deployUser":"test","snapshot":'"$snapshot"'}'
     fi ;;
   'build --no-link')
     [[ ${TEST_SCOPE:-} == 1 ]]
@@ -96,6 +99,11 @@ case "$1 ${2:-}" in
   *) exit 1 ;;
 esac
 NIX
+cat >bin/sha256sum <<'SUM'
+#!/usr/bin/env bash
+[[ ! -e $TEST_DIR/hash-broken ]] || exit 1
+PATH=${PATH#"$TEST_DIR/bin:"} exec sha256sum "$@"
+SUM
 for stub in build test-install-report test-upgrade-policy test-update-fixer; do
   cat >"scripts/$stub.sh" <<STUB
 #!/usr/bin/env bash
@@ -155,18 +163,53 @@ cmp first-result retry-result
 
 # A commit with a secrets lock evaluates with its fixtures, apart from the
 # systems of the same commit without them, and its digests count.
-for commit in abc:1 same:1 moved:2; do
+# The digests share the 12 characters that the output shows.
+for commit in abc:1 same:1 moved:2 broken:1; do
   mkdir -p "commits/${commit%:*}"/{secrets-snapshot,ci/secrets-fixtures}
-  echo '{"hosts":{"desktop":"digest'"${commit#*:}"'"}}' >"commits/${commit%:*}/secrets-snapshot/lock.json"
+  echo '{"hosts":{"desktop":"0123456789ab'"${commit#*:}"'"}}' >"commits/${commit%:*}/secrets-snapshot/lock.json"
   echo fixtures >"commits/${commit%:*}/ci/secrets-fixtures/lock.json"
 done
 export CLIENT=f
-[[ $(scripts/affected-hosts.sh abc..same) == $'desktop\tunchanged\tfixture with secrets digest1' ]] || {
+[[ $(scripts/affected-hosts.sh abc..same) == $'desktop\tunchanged\tfixture with secrets 0123456789ab' ]] || {
   echo "the same code and snapshot must leave the host unchanged, and no cached system without fixtures may count" >&2; exit 1
 }
-[[ $(scripts/affected-hosts.sh abc..moved) == $'desktop\taffected\tfixture with secrets digest1 -> fixture with secrets digest2' ]] || {
+[[ $(scripts/affected-hosts.sh abc..moved) == $'desktop\taffected\tfixture with secrets 0123456789ab -> fixture with secrets 0123456789ab' ]] || {
   echo "a changed snapshot digest must affect its host" >&2; exit 1
 }
+# Systems with fixtures never enter the store of systems with tracked secrets,
+# not even when the key of the fixtures can no longer be computed.
+BREAK_HASH=1 scripts/affected-hosts.sh broken..broken >/dev/null
+rm hash-broken
+[[ ! -e nixos-config/affected-hosts/broken-nix-test.json ]] || {
+  echo "a failed hash stored fixture systems as tracked ones" >&2; exit 1
+}
+(
+  # shellcheck source=/dev/null
+  . scripts/lib/host-systems.sh
+  tracked='{"desktop":{"drv":"drv","out":"out","deployUser":"test","snapshot":null}}'
+  fixture=$(jq -c '.desktop.snapshot = "kind=fixture\nhost=desktop\n"' <<<"$tracked")
+  if store_host_systems mixed "$fixture" '' || store_host_systems mixed "$tracked" fixture-key; then
+    echo "the store took a system of the other kind" >&2; exit 1
+  fi
+  echo "$fixture" >nixos-config/affected-hosts/mixed-nix-test.json
+  echo "$tracked" >nixos-config/affected-hosts/mixed-nix-test-fixture-key.json
+  if stored_host_systems mixed || stored_host_systems mixed fixture-key; then
+    echo "the store returned a system of the other kind" >&2; exit 1
+  fi
+  # ci/checks.sh stores under the same rule.
+  # shellcheck source=/dev/null
+  . scripts/lib/secrets-input.sh
+  mkdir records
+  echo "$fixture" >records/desktop.json
+  touch hash-broken
+  if store_checked_systems commits/same records checked desktop; then
+    echo "ci/checks.sh stored systems without their key" >&2; exit 1
+  fi
+  rm hash-broken
+  store_checked_systems commits/same records checked desktop
+  [[ ! -e nixos-config/affected-hosts/checked-nix-test.json ]]
+  stored_host_systems checked "$(secrets_fixtures_key commits/same)" | cmp - records/desktop.json
+)
 # The host runs the revision abc, or the same with another snapshot.
 cat >bin/ssh <<'SSH'
 #!/usr/bin/env bash
@@ -175,10 +218,10 @@ echo "/nix/store/live $RUNS_DIGEST"
 echo 'abc false switch main'
 SSH
 chmod +x bin/ssh
-[[ $(RUNS_DIGEST=digest1 scripts/affected-hosts.sh --running same) == $'desktop\tcurrent\t/nix/store/live' ]] || {
+[[ $(RUNS_DIGEST=0123456789ab1 scripts/affected-hosts.sh --running same) == $'desktop\tcurrent\t/nix/store/live' ]] || {
   echo "a host that runs the same code and snapshot is current" >&2; exit 1
 }
-for state in digest1:moved digest2:same :same; do
+for state in 0123456789ab1:moved 0123456789ab2:same :same; do
   [[ $(RUNS_DIGEST=${state%:*} scripts/affected-hosts.sh --running "${state#*:}") == $'desktop\tbehind\t'* ]] || {
     echo "a host with snapshot '${state%:*}' is behind ${state#*:}" >&2; exit 1
   }
