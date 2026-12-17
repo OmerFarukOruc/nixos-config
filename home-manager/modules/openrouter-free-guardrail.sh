@@ -4,7 +4,7 @@ policy_name=threadsift-free-only
 key_name=threadsift-verify
 workspace_slug=default
 max_pages=10
-authorable_config='["allow_safety_retention_google","allow_safety_retention_other","allowed_data_regions","allowed_models","allowed_providers","enable_free_model_publication","enable_free_model_training","enable_paid_model_training","enforce_first_party_harness_models","enforce_zdr","enforce_zdr_anthropic","enforce_zdr_google","enforce_zdr_openai","enforce_zdr_other","enforce_zdr_xai","ignored_models","ignored_providers","platform_banned_authors","platform_banned_models","platform_banned_providers","require_eu_data_region"]'
+authorable_config='["allow_provisional_providers","allow_safety_retention_google","allow_safety_retention_openai","allow_safety_retention_other","allowed_data_regions","allowed_models","allowed_providers","enable_free_model_publication","enable_free_model_training","enable_paid_model_training","enforce_first_party_harness_models","enforce_zdr","enforce_zdr_anthropic","enforce_zdr_google","enforce_zdr_openai","enforce_zdr_other","enforce_zdr_xai","ignored_models","ignored_providers","platform_banned_authors","platform_banned_models","platform_banned_providers","require_eu_data_region"]'
 
 if [ -z "${OPENROUTER_MANAGEMENT_KEY:-}" ]; then
   echo "OPENROUTER_MANAGEMENT_KEY is not set" >&2
@@ -22,12 +22,23 @@ call() {
     "$@" "$api$path"
 }
 
-write() {
-  local out
-  if ! out=$(call "$@"); then
+# save_policy METHOD PATH BODY: write the policy and set allowed to the models it then holds. OpenRouter refuses the
+# whole policy when it does not know one of its models, so the write goes out again without the models it names.
+save_policy() {
+  local method=$1 path=$2 body=$3 out refused
+  while ! out=$(call "$method" "$path" --data "$body"); do
     printf '%s\n' "$out" >&2
-    return 1
-  fi
+    refused=$(jq -ce --argjson body "$body" '
+      (.error.message | strings | capture("^Invalid allowed_models: (?<names>.+)$").names | split(", ")) as $names
+      | $body.config.allowed_models | map(select(IN($names[]))) | select(length > 0)' <<<"$out" 2>/dev/null) || return 1
+    body=$(jq -c --argjson refused "$refused" '.config.allowed_models -= $refused' <<<"$body")
+    if jq -e '.config.allowed_models == []' <<<"$body" >/dev/null; then
+      echo "OpenRouter refuses every free model; the guardrail keeps its list, because an empty list allows every model" >&2
+      return 1
+    fi
+    echo "OpenRouter refuses $(jq -r 'join(", ")' <<<"$refused"); the guardrail goes without" >&2
+  done
+  allowed=$(jq -c .config.allowed_models <<<"$body")
 }
 
 list_all() {
@@ -47,8 +58,11 @@ list_all() {
   return 1
 }
 
+# Only names whose price cannot change: a free variant or the router over free models. An alias such as
+# ~z-ai/glm-latest:free moves to another model, and a policy takes no alias; the model behind it has its own entry.
 free_models=$(curl --silent --show-error --fail --max-time 30 --retry 3 --retry-max-time 60 "$api/models" | jq -c '
   [.data[]
+    | select(.alias_target == null and (.id | endswith(":free") or . == "openrouter/free"))
     | select((.canonical_slug | type) == "string" and (.canonical_slug | length) > 0)
     | select((.pricing | length) > 0 and ([.pricing[] | tonumber? // 1] | all(. == 0)))
     | select(.supported_parameters | index("structured_outputs"))
@@ -78,8 +92,8 @@ if [ -z "$policy" ]; then
     --argjson models "$free_models" \
     '{name: $name, policy_type: "model_availability", workspace_id: $workspace,
       config: {allowed_models: $models}, api_key_hashes: [$key], member_ids: []}')
-  retries=0 write POST /guardrails/policies/model-availability --data "$body"
-  echo "created $policy_name for $key_name with $(jq -r 'join(", ")' <<<"$free_models")"
+  retries=0 save_policy POST /guardrails/policies/model-availability "$body"
+  echo "created $policy_name for $key_name with $(jq -r 'join(", ")' <<<"$allowed")"
   exit 0
 fi
 
@@ -110,7 +124,7 @@ body=$(jq -c \
     member_ids: .member_ids,
     opted_out_api_key_hashes: .opted_out_api_key_hashes,
     opted_out_member_ids: (.opted_out_member_ids // [])}' <<<"$current")
-write PUT "/guardrails/policies/model-availability/$policy_id" --data "$body"
-jq -r -n --arg name "$policy_name" --argjson old "$(jq -c '.config.allowed_models // [] | sort' <<<"$current")" --argjson new "$free_models" '
+save_policy PUT "/guardrails/policies/model-availability/$policy_id" "$body"
+jq -r -n --arg name "$policy_name" --argjson old "$(jq -c '.config.allowed_models // [] | sort' <<<"$current")" --argjson new "$allowed" '
   def list: join(", ") | if . == "" then "none" else . end;
   "updated \($name): added \(($new - $old) | list); removed \(($old - $new) | list)"'

@@ -897,11 +897,17 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `journalctl --user -u infisical-agent -n 20`.
 - `openrouter-free-guardrail.timer` runs once a day
   (`home-manager/modules/openrouter-free-guardrail.nix`). A run reads OpenRouter's
-  public model list, keeps the models whose prices are all 0 and that support
-  structured outputs, and sets them as the allowed models of the
-  `threadsift-free-only` guardrail through the management API, creating the
-  guardrail when it is missing. A run refuses an empty list, because a guardrail
-  with no allowed models allows every model, and it fails before any write when
+  public model list, keeps the `:free` variants and `openrouter/free` whose
+  prices are all 0 and that support structured outputs, and sets them as the
+  allowed models of the `threadsift-free-only` guardrail through the management
+  API, creating the guardrail when it is missing. It skips an alias such as
+  `~z-ai/glm-latest:free`, because a policy takes only a model's fixed name and
+  the model behind the alias has its own entry. OpenRouter refuses a whole policy
+  when it does not know one of its models, so a run whose write is refused with
+  `Invalid allowed_models: <models>` logs those models and writes the policy
+  again without them. A run that fails leaves the stored list as it was. A run
+  refuses an empty list, because a guardrail with no allowed models allows every
+  model, and it fails before any write when
   the account has no workspace or key it expects once (the workspace `default`
   and the key `threadsift-verify`) or two policies named `threadsift-free-only`.
   The update (a PUT) replaces only `allowed_models`. It sends back every other
@@ -910,15 +916,17 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   the policy's members and opted-out lists, so a setting made in the
   OpenRouter dashboard survives. It adds `threadsift-verify` to the key
   assignment and removes no key, so a key added by hand stays assigned. The
-  create call (a POST) is not retried, because a retry after a server-side
-  commit would create a second policy. The unit reads `OPENROUTER_MANAGEMENT_KEY`
+  create call (a POST) is sent again only after such a refusal, because a retry
+  after a server-side commit would create a second policy. The unit reads `OPENROUTER_MANAGEMENT_KEY`
   from `%t/infisical-agent/openrouter-guardrail.env`, which the Infisical Agent
   writes. It wants and starts after `infisical-agent.service`; a missing file
   leaves the key unset, and the script then fails with
   `OPENROUTER_MANAGEMENT_KEY is not set`. Each call times out after 30 s and retries for at most 60 s, so a
   run can take 33 calls of at most 90 s each (the 10 pages each of the
   workspace, key and policy lists, the model list, the policy read and the
-  write), and the unit stops it after 1 hour. A run that changes nothing logs
+  write) and one more write for each refusal, and the unit stops it after 1
+  hour. `bash scripts/test-openrouter-free-guardrail.sh` runs the script against a
+  stand-in for the API. A run that changes nothing logs
   `threadsift-free-only unchanged: <models>`; read a run with
   `journalctl --user -t openrouter-free-guardrail -n 20`, because journald
   can drop the unit fields from the last line of a process that exits at once,
