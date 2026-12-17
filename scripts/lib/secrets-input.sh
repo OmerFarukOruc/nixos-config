@@ -6,6 +6,16 @@ SECRETS_LOCK=secrets-snapshot/lock.json
 SECRETS_FIXTURES=ci/secrets-fixtures
 SECRETS_INPUT=()
 
+# has_secrets_lock [REVISION]: whether the source that Nix evaluates has a lock:
+# the commit REVISION, or else this checkout, whose untracked files Nix ignores.
+has_secrets_lock() {
+  if [[ -n ${1:-} ]]; then
+    git cat-file -e "$1:$SECRETS_LOCK" 2>/dev/null
+  else
+    [[ -e $SECRETS_LOCK ]] && git ls-files --error-unmatch -- "$SECRETS_LOCK" >/dev/null 2>&1
+  fi
+}
+
 # secrets_snapshot ARG...: runs the snapshot program, SECRETS_SNAPSHOT_PROGRAM
 # where a package sets it, or else the one of this checkout.
 secrets_snapshot() {

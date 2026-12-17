@@ -36,6 +36,8 @@ cp ci/{gate,build-hosts}.sh ci/lifecycle-paths.txt "$tmp/ci"
 # the tree id that the git stub below prints for write-tree.
 printf 'import sys\nsys.exit(sys.argv[1:] != ["tree0123"])\n' >"$tmp/ci/public-ciphertext.py"
 cp -r scripts/lib scripts/affected-hosts.sh "$tmp/scripts"
+cp ci/checks.sh "$tmp/checks.sh"
+git=$(command -v git) sha256sum=$(command -v sha256sum)
 cd "$tmp"
 export PATH="$tmp/bin:$PATH" XDG_CACHE_HOME="$tmp" TEST_DIR="$tmp"
 cat >bin/git <<'GIT'
@@ -99,10 +101,10 @@ case "$1 ${2:-}" in
   *) exit 1 ;;
 esac
 NIX
-cat >bin/sha256sum <<'SUM'
+cat >bin/sha256sum <<SUM
 #!/usr/bin/env bash
-[[ ! -e $TEST_DIR/hash-broken ]] || exit 1
-PATH=${PATH#"$TEST_DIR/bin:"} exec sha256sum "$@"
+[[ ! -e "$tmp/hash-broken" ]] || exit 1
+exec "$sha256sum" "\$@"
 SUM
 for stub in build test-install-report test-upgrade-policy test-update-fixer; do
   cat >"scripts/$stub.sh" <<STUB
@@ -196,6 +198,11 @@ rm hash-broken
   if stored_host_systems mixed || stored_host_systems mixed fixture-key; then
     echo "the store returned a system of the other kind" >&2; exit 1
   fi
+  printf '%s\n' "$fixture" "$tracked" >nixos-config/affected-hosts/mixed-nix-test.json
+  printf '%s\n' "$tracked" "$fixture" >nixos-config/affected-hosts/mixed-nix-test-fixture-key.json
+  if stored_host_systems mixed || stored_host_systems mixed fixture-key; then
+    echo "the store returned systems of both kinds" >&2; exit 1
+  fi
   # ci/checks.sh stores under the same rule.
   # shellcheck source=/dev/null
   . scripts/lib/secrets-input.sh
@@ -203,22 +210,74 @@ rm hash-broken
   echo "$fixture" >records/fixture/desktop.json
   echo "$tracked" >records/tracked/desktop.json
   key=$(secrets_fixtures_key commits/same)
-  store_checked_systems commits/same records locked desktop
+  store_checked_systems commits/same records true locked desktop
   stored_host_systems locked "$key" | cmp - records/fixture/desktop.json
   if stored_host_systems locked; then
     echo "a commit with a lock has no system with tracked secrets to store" >&2; exit 1
   fi
-  rm commits/same/secrets-snapshot/lock.json
-  store_checked_systems commits/same records unlocked desktop
+  store_checked_systems commits/same records false unlocked desktop
   stored_host_systems unlocked "$key" | cmp - records/fixture/desktop.json
   stored_host_systems unlocked | cmp - records/tracked/desktop.json
   touch hash-broken
-  if store_checked_systems commits/same records keyless desktop; then
+  if store_checked_systems commits/same records false keyless desktop; then
     echo "ci/checks.sh stored systems without their key" >&2; exit 1
   fi
   rm hash-broken
   stored_host_systems keyless | cmp - records/tracked/desktop.json
-  echo '{"hosts":{"desktop":"0123456789ab1"}}' >commits/same/secrets-snapshot/lock.json
+)
+# ci/checks.sh evaluates the tracked secrets unless the source that Nix reads has
+# a lock; a lock that only lies in the checkout does not count.
+(
+  unset "${!GIT_@}"
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+  mkdir -p tree/{bin,ci/secrets-fixtures,scripts,secrets-snapshot}
+  ln -s "$git" tree/bin/git
+  cat >tree/bin/nix <<'NIX'
+#!/usr/bin/env bash
+case " $* " in
+  ' --version ') echo 'nix (Nix) test' ;;
+  *' prefetch-inputs '*) ;;
+  *' metadata '*) echo "{\"revision\":\"$REVISION\"}" ;;
+  *'#nixosConfigurations '*) echo '["desktop"]' ;;
+  *)
+    kind=tracked snapshot=null
+    if [[ " $* " == *' --override-input secrets '* ]]; then kind=fixture snapshot='"kind=fixture\n"'; fi
+    echo "$kind" >>evaluated
+    echo '{"desktop":{"drv":"drv","out":"out","deployUser":"test","snapshot":'"$snapshot"'}}' ;;
+esac
+NIX
+  chmod +x tree/bin/nix
+  export PATH="$tmp/tree/bin:$PATH"
+  cp checks.sh tree/ci/
+  cp -r scripts/lib tree/scripts/
+  echo fixtures >tree/ci/secrets-fixtures/lock.json
+  cd tree
+  git init -q
+  git add ci scripts
+  commit() { git -c user.name=test -c user.email=test@example.com commit -q "$@"; }
+  commit -m tracked
+  # kinds REVISION: what the host job evaluates; an empty REVISION is a dirty tree.
+  kinds() {
+    rm -f evaluated
+    # shellcheck disable=SC2016 # the inner shell expands it
+    REVISION=$1 bash -c '. <(sed "/^check /,\$d" "$0")
+      other_job() { :; }; secrets_manifest() { :; }; unit_cycles() { :; }
+      pool' ci/checks.sh >&2 || return 1
+    paste -sd ' ' evaluated
+  }
+  echo '{}' >secrets-snapshot/lock.json
+  unlocked=$(git rev-parse HEAD)
+  [[ $(kinds "$unlocked") == 'tracked fixture' &&
+    -s $tmp/nixos-config/affected-hosts/$unlocked-nix-test.json && $(kinds '') == 'tracked fixture' ]] || {
+      echo "an untracked lock must not stop the evaluation with the tracked secrets" >&2; exit 1
+    }
+  git add secrets-snapshot/lock.json
+  [[ $(kinds '') == fixture ]]
+  commit -m locked
+  locked=$(git rev-parse HEAD)
+  [[ $(kinds "$locked") == fixture && ! -e $tmp/nixos-config/affected-hosts/$locked-nix-test.json ]] || {
+    echo "a committed lock must end the evaluation with the tracked secrets" >&2; exit 1
+  }
 )
 # The host runs the revision abc, or the same with another snapshot.
 cat >bin/ssh <<'SSH'

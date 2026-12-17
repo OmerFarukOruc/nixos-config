@@ -194,7 +194,7 @@ load_systems() {
   local commit tree pending=()
   for commit; do
     [[ ! -s $systems_dir/$commit ]] || continue
-    if git cat-file -e "$commit:$SECRETS_LOCK" 2>/dev/null; then
+    if has_secrets_lock "$commit"; then
       tree=$systems_dir/tree-$commit
       mkdir -p "$tree" || return 1
       git archive "$commit" "$SECRETS_LOCK" "$SECRETS_FIXTURES" | tar -x -C "$tree" || return 1

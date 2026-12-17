@@ -40,11 +40,12 @@ host_systems_file() {
     "${XDG_CACHE_HOME:-$HOME/.cache}" "$1" "${version##* }" "${2:+-$2}"
 }
 
-# valid_host_systems [FIXTURES]: whether standard input holds systems that were
-# all evaluated the way the key FIXTURES says, by the marker each one carries.
+# valid_host_systems [FIXTURES]: whether standard input holds one JSON object
+# with systems that were all evaluated the way the key FIXTURES says, by the
+# marker each one carries.
 valid_host_systems() {
-  jq -e --arg fixtures "${1:-}" 'type == "object" and length > 0
-    and all(.[]; (.drv | type) == "string" and (.out | type) == "string" and has("deployUser")
+  jq -se --arg fixtures "${1:-}" 'length == 1 and (.[0] | type == "object" and length > 0)
+    and all(.[0][]; (.drv | type) == "string" and (.out | type) == "string" and has("deployUser")
       and ((.snapshot // "" | startswith("kind=fixture\n")) == ($fixtures != "")))' \
     >/dev/null 2>&1
 }
@@ -66,14 +67,14 @@ store_host_systems() {
   }
 }
 
-# store_checked_systems ROOT RECORDS REVISION HOST...: stores the systems that
-# ci/checks.sh evaluated from the checkout ROOT: RECORDS/fixture/HOST.json and,
-# without a lock in ROOT, RECORDS/tracked/HOST.json. Stores the one kind also
+# store_checked_systems ROOT RECORDS LOCKED REVISION HOST...: stores the systems
+# that ci/checks.sh evaluated from the checkout ROOT: RECORDS/fixture/HOST.json
+# and, unless LOCKED is true, RECORDS/tracked/HOST.json. Stores the one kind also
 # when the other fails.
 store_checked_systems() {
-  local root=$1 records=$2 revision=$3 key status=0
-  shift 3
-  if [[ ! -e $root/$SECRETS_LOCK ]]; then
+  local root=$1 records=$2 locked=$3 revision=$4 key status=0
+  shift 4
+  if ! $locked; then
     store_records "$records/tracked" "$revision" '' "$@" || status=1
   fi
   key=$(secrets_fixtures_key "$root") || return 1

@@ -322,5 +322,6 @@ review.
   with PGP, cloud KMS, Vault or key groups, or a dotenv, INI or binary sops
   file, is refused.
 - The evaluation proof of this check uses a synthetic flake. `ci/checks.sh`
-  evaluates the NixOS hosts with sops-nix, with the fixtures only. Hosts'
-  activation, boot and the installers are unchanged.
+  evaluates every NixOS host with the public fixtures and, until
+  `secrets-snapshot/lock.json` exists, with its tracked secrets. The manifest
+  builds use the fixtures. Hosts' activation, boot and installers are unchanged.
