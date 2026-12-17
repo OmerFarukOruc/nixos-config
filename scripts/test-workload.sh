@@ -199,16 +199,26 @@ rm hash-broken
   # ci/checks.sh stores under the same rule.
   # shellcheck source=/dev/null
   . scripts/lib/secrets-input.sh
-  mkdir records
-  echo "$fixture" >records/desktop.json
+  mkdir -p records/{fixture,tracked}
+  echo "$fixture" >records/fixture/desktop.json
+  echo "$tracked" >records/tracked/desktop.json
+  key=$(secrets_fixtures_key commits/same)
+  store_checked_systems commits/same records locked desktop
+  stored_host_systems locked "$key" | cmp - records/fixture/desktop.json
+  if stored_host_systems locked; then
+    echo "a commit with a lock has no system with tracked secrets to store" >&2; exit 1
+  fi
+  rm commits/same/secrets-snapshot/lock.json
+  store_checked_systems commits/same records unlocked desktop
+  stored_host_systems unlocked "$key" | cmp - records/fixture/desktop.json
+  stored_host_systems unlocked | cmp - records/tracked/desktop.json
   touch hash-broken
-  if store_checked_systems commits/same records checked desktop; then
+  if store_checked_systems commits/same records keyless desktop; then
     echo "ci/checks.sh stored systems without their key" >&2; exit 1
   fi
   rm hash-broken
-  store_checked_systems commits/same records checked desktop
-  [[ ! -e nixos-config/affected-hosts/checked-nix-test.json ]]
-  stored_host_systems checked "$(secrets_fixtures_key commits/same)" | cmp - records/desktop.json
+  stored_host_systems keyless | cmp - records/tracked/desktop.json
+  echo '{"hosts":{"desktop":"0123456789ab1"}}' >commits/same/secrets-snapshot/lock.json
 )
 # The host runs the revision abc, or the same with another snapshot.
 cat >bin/ssh <<'SSH'

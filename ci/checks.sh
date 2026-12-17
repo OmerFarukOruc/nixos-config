@@ -8,8 +8,7 @@ PARALLEL_EACH_JOBS=${PARALLEL_EACH_JOBS:-3}
 . scripts/lib/host-systems.sh
 # shellcheck source=/dev/null
 . scripts/lib/secrets-input.sh
-# Every host evaluates with the public fixtures, so no check needs a private
-# file.
+# Every check runs with the public fixtures, so none needs a private file.
 secrets_fixtures "$PWD"
 
 if (($#)); then
@@ -19,6 +18,7 @@ fi
 
 log=$(mktemp)
 records=$(mktemp -d)
+mkdir "$records"/{fixture,tracked}
 trap 'rm -rf -- "$log" "$records"' EXIT
 flake=.
 
@@ -56,20 +56,35 @@ flake_outputs() {
   }
 }
 
+# host_system HOST KIND NIX_ARG...: writes the host's system to
+# $records/KIND/HOST.json.
 host_system() {
+  local host=$1 kind=$2
+  shift 2
   {
-    nix eval "${NIX_OPTS[@]}" "${SECRETS_INPUT[@]}" --json --no-write-lock-file "$flake#nixosConfigurations.$1" --apply "
+    nix eval "${NIX_OPTS[@]}" "$@" --json --no-write-lock-file "$flake#nixosConfigurations.$host" --apply "
       h:
         let toplevel = h.config.system.build.toplevel; in
         if builtins.isAttrs toplevel && (toplevel.type or null) == \"derivation\"
-        then { \"$1\" = ($HOST_SYSTEM_EXPR) h; }
+        then { \"$host\" = ($HOST_SYSTEM_EXPR) h; }
         else throw \"The host toplevel must be a derivation.\"
-    " >"$records/$1.json"
+    " >"$records/$kind/$host.json"
   } 2>&1 || {
-    echo "$1: the evaluation failed." >&2
+    echo "$host: the evaluation with the $kind secrets failed." >&2
     return 1
   }
-  jq -e '.[].snapshot | startswith("kind=fixture\n")' "$records/$1.json" >/dev/null || {
+}
+
+# Until secrets-snapshot/lock.json exists, the host installs the system with the
+# files tracked in secrets/. With a lock, only the host itself can evaluate its
+# system, and this check ends.
+tracked_system_until_lock() {
+  [[ -e $SECRETS_LOCK ]] || host_system "$1" tracked
+}
+
+fixture_system() {
+  host_system "$1" fixture "${SECRETS_INPUT[@]}" || return 1
+  jq -e '.[].snapshot | startswith("kind=fixture\n")' "$records/fixture/$1.json" >/dev/null || {
     echo "$1 evaluated without the public fixtures, so it lacks their marker and the refusals of nixosModules/secrets-fixture.nix." >&2
     return 1
   }
@@ -127,7 +142,8 @@ unit_cycles() {
 
 host_job() {
   echo "== $1"
-  host_system "$1" && secrets_manifest "$1" && unit_cycles "$1"
+  # One after another, so the job holds one evaluator heap at a time.
+  tracked_system_until_lock "$1" && fixture_system "$1" && secrets_manifest "$1" && unit_cycles "$1"
 }
 
 other_job() {
@@ -160,7 +176,7 @@ pool() {
   parallel_each job "${hosts[@]/#/host:}" other || return 1
   [[ -n $revision ]] || return 0
   store_checked_systems "$PWD" "$records" "$revision" "${hosts[@]}" ||
-    echo "scripts/affected-hosts.sh will evaluate $revision again: its systems could not be stored." >&2
+    echo "scripts/affected-hosts.sh will evaluate $revision again: not all of its systems could be stored." >&2
 }
 
 box_browser() {

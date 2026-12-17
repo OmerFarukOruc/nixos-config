@@ -532,9 +532,11 @@ no `high` or `max` event. The host jobs took 27 s (devbox), 95 s
 checks 50 s. nixos-rog's job bounds the run, so a fourth job would save only
 the wait for a free slot, about 27 s.
 
-`ci/checks.sh` checks each host's derivation type and
-`drvPath` in a separate process, then builds that host's units in a second
-one, so the evaluator releases its heap when the host is done. `nix fmt`
+`ci/checks.sh` evaluates each host's derivation type and `drvPath` in one
+process with its tracked secrets, until `secrets-snapshot/lock.json` exists,
+and in another with the public fixtures, then builds that host's units in more
+processes. They run one after another, so a host job holds one evaluator heap
+at a time. `nix fmt`
 checks the formatter; the output gate rejects new output kinds or formatter
 systems until their coverage is added. The host jobs and the job with the
 other checks run three at a time (`PARALLEL_EACH_JOBS`, which `ci/checks.sh`
