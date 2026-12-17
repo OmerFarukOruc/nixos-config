@@ -242,7 +242,7 @@ for value in '[]' '[$old, [$new]]' '[$new]' '[$new, $new]' '[$old, $new, $other]
   jq --arg new "$new" --arg old "$old" --arg other "$(recipient host-b)" ".hosts[\"host-a\"] = $value" "$T/policy.json" >"$T/policy-shape.json"
   refuse_bundle "is not a policy of schema" "$T/policy-shape.json" "$T/store-two-keys"
 done
-jq '.hosts["host-a"] += [.hosts["host-b"]]' "$T/policy-two-keys.json" >"$T/policy-shared-key.json"
+jq '.hosts["host-a"][0] = .hosts["host-b"]' "$T/policy-two-keys.json" >"$T/policy-shared-key.json"
 refuse_bundle "share a recipient" "$T/policy-shared-key.json" "$T/store-two-keys"
 cp -r "$STORE" "$T/store-extra-reader"
 STORE=$T/store-extra-reader encrypt host-a.yaml 1 host-a host-b
