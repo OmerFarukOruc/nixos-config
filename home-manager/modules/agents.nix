@@ -129,20 +129,6 @@ in
         };
       programs.claude-code = {
         mutableSettings = true;
-        lspServers.typescript = {
-          command = lib.getExe pkgs.typescript-language-server;
-          args = [ "--stdio" ];
-          extensionToLanguage = {
-            ".ts" = "typescript";
-            ".tsx" = "typescriptreact";
-            ".mts" = "typescript";
-            ".cts" = "typescript";
-            ".js" = "javascript";
-            ".jsx" = "javascriptreact";
-            ".mjs" = "javascript";
-            ".cjs" = "javascript";
-          };
-        };
         lspServers.python = {
           command = lib.getExe tyServer;
           args = [ "server" ];

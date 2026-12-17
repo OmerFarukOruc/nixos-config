@@ -229,10 +229,11 @@ and `axe` servers run accessibility audits in nixpkgs' Chromium and start throug
 Deque's `axe-mcp-server`, which reads `AXE_API_KEY` from the folder `/axe-mcp`
 of the Infisical project `personal-secrets` through `infisical run`. The same
 server list is in `~/.config/mcp/mcp.json`, where an off server carries
-`"enabled": false`. The plugin also starts the
-`typescript` language server from nixpkgs' `typescript-language-server` and the
-`python` one, `ty server`, through the wrapper `ty-server`
-(`home-manager/modules/agents.nix`), each by its store path. The wrapper runs
+`"enabled": false`. The plugin also starts the `python` language server,
+`ty server`, through the wrapper `ty-server` (`home-manager/modules/agents.nix`),
+by its store path. It starts no TypeScript server: nixpkgs' server checks with
+TypeScript 5 against projects on TypeScript 7, and Claude Code kept sending its
+reports for files in removed worktrees. The wrapper runs
 the `ty` of the session's project venv, `.devenv/state/venv/bin/ty` at the
 Git root of the folder the session started in, when that path is an executable
 regular file, no symlink leads to it, and Git answers that it does not track
