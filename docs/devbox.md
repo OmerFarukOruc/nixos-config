@@ -82,11 +82,12 @@ keeps 0.0.0.0 until `docker compose down` or `docker network rm` removes it.
   ([agent-tools README](../pkgs/agent-tools/README.md#read-remote-files)) uses it to
   publish a file, a folder or a local port as an https link on a port from 8900 to 8999.
 - Tailscale MagicDNS (`--accept-dns=true`): tailscaled gives systemd-resolved the
-  tailnet's names on `tailscale0`. Every other name still goes to the resolvers
-  of the public network file ([Network and secrets](#network-and-secrets)) while
-  the tailnet's DNS settings in the admin console name no global nameserver. A
-  global nameserver with "Override DNS servers" makes `tailscale0` the default
-  route of every lookup.
+  tailnet's names on `tailscale0`. The tailnet's DNS settings name NextDNS as the
+  global nameserver with "Override DNS servers" on, so `tailscale0` is the
+  default route of every lookup and public names reach NextDNS
+  ([DNS design](home-network.md#dns-design)); the resolvers of the public
+  network file ([Network and secrets](#network-and-secrets)) answer only while
+  Tailscale's DNS is inactive on devbox.
 - OpenSSH on port 2222, on every address, as the workstations run it with
   `openFirewall = false` (`nixosModules/ssh.nix`). The firewall drops port 2222
   on the public interface and accepts everything on tailscale0, so only the

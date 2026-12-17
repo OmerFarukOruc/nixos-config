@@ -147,7 +147,7 @@ what you keep first. Before you start, have these ready:
    runs what was installed:
 
    ```
-   ssh nixos-desktop 'sudo test -s /run/secrets/nextdns-profile && echo decrypted; resolvectl status | grep -m1 DNSOverTLS'
+   ssh nixos-desktop 'sudo test -s /run/secrets/nextdns-profile && echo decrypted; resolvectl domain tailscale0'
    ```
 
    When the secret is missing, the host keys of step 4 are not the ones the

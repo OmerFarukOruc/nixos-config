@@ -4,38 +4,48 @@
   pkgs,
   ...
 }:
+# NextDNS reaches this host through Tailscale: the tailnet's DNS settings name
+# the NextDNS profile as the global nameserver with "Override DNS servers" on,
+# and `--accept-dns=true` (connectivity.nix) makes tailscale0 the default route
+# of every lookup. No host setting names the profile (docs/home-network.md).
 let
-  profile = config.sops.placeholder.nextdns-profile;
-  device = config.networking.hostName;
-  servers = [
+  probeServers = [
     "45.90.28.0"
     "45.90.30.0"
   ];
+  # Lives in /run, so a reboot ends captive mode.
+  marker = "/run/captive-dns";
   captiveDns = pkgs.writeShellApplication {
     name = "captive-dns";
     runtimeInputs = [
+      config.services.tailscale.package
       pkgs.coreutils
-      pkgs.systemd
+      pkgs.util-linux
     ];
     text = ''
-      dropin=/run/systemd/resolved.conf.d/zz-captive-dns.conf
+      # One switch at a time, so a tailscaled restart cannot interleave with a manual one.
+      if [[ ''${1:-status} != status ]]; then
+        exec 9>${marker}.lock
+        flock 9
+      fi
+      # The marker changes only after tailscale set succeeds, so it never claims a state Tailscale lacks.
       case ''${1:-status} in
         on)
-          mkdir -p "''${dropin%/*}"
-          printf '%s\n' '[Resolve]' 'DNS=' 'Domains=' 'DNSOverTLS=no' 'DNSSEC=no' >"$dropin"
-          systemctl reload systemd-resolved || {
-            rm -f "$dropin"
-            exit 1
-          }
-          echo "Plain DNS from the network until the network reports full connectivity, 'captive-dns off' or a reboot."
+          tailscale set --accept-dns=false
+          touch ${marker}
+          echo "The network's own DNS until the network reports full connectivity, 'captive-dns off' or a reboot."
           ;;
         off)
-          rm -f "$dropin"
-          systemctl reload systemd-resolved
-          echo "DNS-over-TLS to NextDNS again."
+          tailscale set --accept-dns=true
+          rm -f ${marker}
+          echo "NextDNS through Tailscale again."
+          ;;
+        reapply)
+          # tailscaled-set applies --accept-dns=true each time tailscaled starts.
+          if [[ -e ${marker} ]]; then tailscale set --accept-dns=false; fi
           ;;
         status)
-          if [[ -e $dropin ]]; then echo on; else echo off; fi
+          if [[ -e ${marker} ]]; then echo on; else echo off; fi
           ;;
         *)
           echo "usage: captive-dns on|off|status" >&2
@@ -53,15 +63,17 @@ let
       pkgs.gnugrep
     ];
     text = ''
+      # DoH to NextDNS's addresses, the way Tailscale's resolver reaches it.
       nextdns_answers() {
-        local server
-        for server in ${lib.escapeShellArgs servers}; do
-          dig +tls +time=3 +tries=1 +short "@$server" nixos.org A | grep -qE '^[0-9.]+$' && return 0
+        local server answer
+        for server in ${lib.escapeShellArgs probeServers}; do
+          answer=$(dig +https +tls-ca +tls-hostname=dns.nextdns.io +time=3 +tries=1 +short "@$server" nixos.org A) || continue
+          grep -qE '^[0-9.]+$' <<<"$answer" && return 0
         done
         return 1
       }
 
-      nextdns_answers_within_15s() {
+      nextdns_answers_with_retries() {
         local try
         for try in 1 2 3 4 5; do
           nextdns_answers && return 0
@@ -75,44 +87,22 @@ let
       case ''${CONNECTIVITY_STATE:-} in
         PORTAL) [[ $state == on ]] || captive-dns on ;;
         LIMITED) if [[ $state == off ]] && ! nextdns_answers; then captive-dns on; fi ;;
-        FULL) if [[ $state == on ]] && nextdns_answers_within_15s; then captive-dns off; fi ;;
+        FULL) if [[ $state == on ]] && nextdns_answers_with_retries; then captive-dns off; fi ;;
         NONE) [[ $state == off ]] || captive-dns off ;;
       esac
     '';
   };
 in
 {
-  assertions = [
-    {
-      assertion = builtins.stringLength device <= 56 && !lib.hasInfix "--" device;
-      message = "nextdns.nix: the host name '${device}' must be at most 56 characters and hold no '--', because NextDNS reads it from the first DNS label before the 6-character profile ID and turns '--' into a space.";
-    }
-  ];
+  services.resolved.enable = true;
 
-  services.resolved = {
-    enable = true;
-    settings.Resolve = {
-      DNS = map (server: "${server}#dns.nextdns.io") servers;
-      DNSOverTLS = "yes";
-      DNSSEC = "allow-downgrade";
-      Domains = [ "~." ];
-    };
-  };
-
+  # Nothing on the host reads it; it stays so a check can compare a router,
+  # Tailscale or Windows setting against the ID without printing it.
   sops.secrets.nextdns-profile = { };
-  sops.templates."nextdns.conf" = {
-    group = "systemd-resolve";
-    mode = "0440";
-    restartUnits = [ "systemd-resolved.service" ];
-    content = ''
-      [Resolve]
-      DNS=
-      ${lib.concatMapStrings (server: "DNS=${server}#${device}-${profile}.dns.nextdns.io\n") servers}'';
-  };
-  environment.etc."systemd/resolved.conf.d/nextdns.conf".source =
-    config.sops.templates."nextdns.conf".path;
 
   environment.systemPackages = [ captiveDns ];
 
   networking.networkmanager.dispatcherScripts = [ { source = lib.getExe followPortal; } ];
+
+  systemd.services.tailscaled-set.serviceConfig.ExecStartPost = "${lib.getExe captiveDns} reapply";
 }

@@ -24,7 +24,8 @@ day. Repeat the measurement before you rely on it.
 
 ## Secrets
 
-`secrets/nixos-rog.yaml` holds the NextDNS profile ID (`nextdns-profile`).
+`secrets/nixos-rog.yaml` holds the NextDNS profile ID (`nextdns-profile`), which no
+setting reads; checks compare against it.
 sops encrypts the file for two recipients, which `.sops.yaml` lists:
 
 - Omer's shared SSH key, `~/.ssh/id_ed25519_omer`
@@ -46,16 +47,11 @@ declares. It prints key names only.
 
 ## DNS
 
-Public names go only to NextDNS over TLS. Tailnet names go to Tailscale's
-MagicDNS.
-
-`nixosModules/nextdns.nix` puts the host name before the profile ID in the TLS
-server name (`<host>-<profile>.dns.nextdns.io`), so the NextDNS logs and
-analytics name nixos-rog and nixos-desktop as separate devices. NextDNS turns
-a `--` in that name into a space, and the label holds at most 63 characters, so
-the module refuses a host name with `--` or over 56 characters. With
+Public names go to NextDNS through Tailscale's DNS, and tailnet names to
+Tailscale's MagicDNS ([DNS design](home-network.md#dns-design)). With
 `captive-dns` off, `https://test.nextdns.io` in a browser that uses the system
-resolver prints `"protocol": "DOT"` and the host name as `deviceName`.
+resolver prints `"protocol": "DOH"`, `"clientName": "tailscale"` and the host
+name as `deviceName`.
 
 The public names under `risoluto.dev` (`openchamber.risoluto.dev`,
 `cliproxy.risoluto.dev`) and `signoz.statuslantern.com` point at Tailscale
@@ -70,20 +66,21 @@ server were down. The `risoluto-dev-allowlisted` or
 `statuslantern-com-allowlisted` check in `scripts/verify-nixos-rog.sh` also
 fails.
 
-A Wi-Fi sign-in page (hotel, cafe) blocks DNS-over-TLS until you log in, so
-NextDNS cannot answer there and NetworkManager reports `limited`. A
-NetworkManager dispatcher script in `nixosModules/nextdns.nix`,
+A Wi-Fi sign-in page (hotel, cafe) blocks NextDNS until you log in, so
+Tailscale's resolver cannot answer there and NetworkManager reports `limited`.
+A NetworkManager dispatcher script in `nixosModules/nextdns.nix`,
 `captive-dns-follow-portal`, handles this when the connectivity state
 changes:
 
-- `LIMITED`: when NextDNS does not answer a DNS-over-TLS query (`dig +tls`
-  to its addresses), it runs `captive-dns on`. The browser then resolves the
+- `LIMITED`: when NextDNS does not answer a DoH query with a valid
+  certificate (`dig +https +tls-ca` to its addresses), it runs `captive-dns on`. The browser then resolves the
   sign-in page, and NetworkManager's check reports `portal` when the page
   redirects it.
 - `PORTAL`: `captive-dns on`.
-- `FULL`: `captive-dns off` once NextDNS answers again, tried for 15 seconds.
-  A network that blocks DNS-over-TLS without a sign-in page therefore keeps
-  plain DNS until the laptop leaves it.
+- `FULL`: `captive-dns off` once NextDNS answers again, tried five times 3 s
+  apart.
+  A network that blocks NextDNS without a sign-in page therefore keeps its own
+  DNS until the laptop leaves it.
 - `NONE`: `captive-dns off`.
 
 NetworkManager reports one state for all devices, so a working wired link
@@ -93,19 +90,20 @@ Not every sign-in page redirects the browser. If `http://neverssl.com` does
 not show it, open the address the network names, such as the Starbucks page
 `https://starbucks.wifiprofesyonel.com/`.
 
-`captive-dns on` adds a drop-in under `/run/systemd/resolved.conf.d/` that
-sorts after `nextdns.conf`, clears the NextDNS servers and uses the network's
-own DNS in plain text with DNSSEC off, because a sign-in network's resolver
-gives DNSSEC nothing to protect. It reloads systemd-resolved, which keeps each
-link's DNS servers. To switch by hand:
+`captive-dns on` creates `/run/captive-dns` and runs
+`tailscale set --accept-dns=false`, so systemd-resolved falls back to the
+network's own DNS; `captive-dns off` removes the file and sets it back to
+`true`. `tailscaled-set` applies `--accept-dns=true` each time `tailscaled`
+starts, then runs `captive-dns reapply`, which turns it off again while the
+file exists. Tailnet names stop resolving while it is on. To switch by hand:
 
 ```sh
 sudo captive-dns on
 sudo captive-dns off
 ```
 
-A reboot also switches back, and so does the dispatcher script as described
-above.
+A reboot also switches back, because `/run` starts empty, and so does the
+dispatcher script as described above.
 
 ## Apps through devbox
 

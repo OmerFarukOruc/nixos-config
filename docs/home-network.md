@@ -1,13 +1,15 @@
 # Home network
 
 How the home line reaches Discord and NextDNS: the router's DPI bypass and DNS,
-the NextDNS profile every device shares, the NixOS hosts' resolver, and the
-Windows PC. Read it before you change DNS, NextDNS, zapret2 or anything on the
+the NextDNS profile every device shares, where each device gets its DNS, and
+the Windows installations. Read it before you change DNS, NextDNS, zapret2 or anything on the
 router, or when Discord or a site stops working at home.
 
 A date in this guide marks a measurement or a reading of a setting on that day.
 
 - [Layout](#layout)
+- [DNS design](#dns-design)
+- [How to check](#how-to-check)
 - [Diagnose](#diagnose)
 - [Router](#router)
 - [Router bypass](#router-bypass)
@@ -28,14 +30,101 @@ plain DNS answers `discord.com` with a block page (`195.175.254.2`).
 LAN device ──► router ── nfqws2 bypass on ppp1 ──► ISP ──► Discord
    │              └── DNS proxy ── DoT/DoH ──► NextDNS (one profile)
    │
-nixos-rog, nixos-desktop: own zapret2 on their uplink, DoT to NextDNS
-Windows PC:               DoH to NextDNS, its own winws2 bypass stopped
-iPhone:                   NextDNS DNS profile, tailnet names by Rewrite
-tailnet devices:          Tailscale DNS ── DoH ──► NextDNS (same profile)
+tailnet device ── Tailscale DNS (100.100.100.100) ── DoH ──► NextDNS (same profile)
+
+nixos-rog, nixos-desktop: own zapret2 on their uplink, DNS from Tailscale
+Windows on the laptop:    DNS from the router, own winws2 bypass stopped
+Windows on the PC:        own NextDNS DoH until its next boot, winws2 stopped
+iPhone:                   NextDNS DNS profile until Omer removes it
 ```
 
 Every LAN device goes through the router's bypass. The NixOS hosts' own
 zapret2 is in [DPI bypass](architecture.md#dpi-bypass).
+
+## DNS design
+
+The NextDNS profile ID is set in two places, and devices inherit it. Two
+devices still hold their own copy until Omer's next step: the Windows
+installation on nixos-desktop's second SSD ([Windows PC](#windows-pc)) and the
+iPhone ([Tailnet names](#tailnet-names)). Blocklists, the Allowlist and every other filter setting live in the
+profile itself ([NextDNS profile](#nextdns-profile)).
+
+The target, with the exceptions above:
+
+| Source | Serves | Set in |
+|---|---|---|
+| Router DNS proxy | every device on the home LAN that does not take Tailscale's DNS: guests, the TV, both Windows installations, the iPhone with Tailscale off | `dns-proxy` upstreams ([Router DNS](#router-dns)) |
+| Tailscale's global nameserver | every device that takes Tailscale's DNS, at home and away: nixos-desktop, nixos-rog, nixos-latitude, devbox, the iPhone with Tailscale on | the tailnet's DNS page in the admin console ([Tailnet names](#tailnet-names)) |
+
+Two is the least that covers every device: a device that never runs Tailscale
+can only inherit from the network, and a device that leaves home needs a
+setting that travels with it. Tailscale's setting reaches each tailnet device
+without a setting on the device, gives it tailnet names, and passes its
+Tailscale name to NextDNS (`device_name=` in the DoH address), so the Logs tab
+names it.
+
+| Device | Public names go to | When Tailscale DNS is off |
+|---|---|---|
+| nixos-desktop, nixos-rog, nixos-latitude | Tailscale (`--accept-dns=true`, `nixosModules/connectivity.nix`) | the network's DNS: the router at home |
+| devbox | Tailscale (`nixosModules/server-access.nix`) | netcup's resolvers |
+| Windows on the ROG laptop (`windows-rog`) | the router, over DHCP | the network's DNS, without NextDNS, away from home |
+| Windows on nixos-desktop's second SSD | its own NextDNS DoH, until its next boot ([Windows PC](#windows-pc)) | — |
+| iPhone | its NextDNS DNS profile, which overrides Tailscale, until Omer removes it; then Tailscale while the app runs ([Tailnet names](#tailnet-names)) | the router at home, the mobile network's DNS away |
+
+Until 2026-12-17 the NixOS hosts also sent DNS over TLS straight to the
+profile, and Windows carried the profile in its adapter DoH settings. On the
+NixOS hosts both routes carried the routing domain `~.`, so
+systemd-resolved sent each lookup down both. The NixOS hosts and windows-rog
+no longer configure NextDNS; nixos-desktop and nixos-rog keep the ID in sops
+for checks only.
+
+Trade-offs:
+
+- A NixOS host's public lookups depend on `tailscaled`. When it stops,
+  Tailscale removes its DNS settings and the network's DNS answers: the router
+  at home, which still reaches NextDNS, and an unfiltered resolver elsewhere.
+  On nixos-desktop and nixos-rog a Wi-Fi sign-in page turns Tailscale's DNS off
+  by itself ([DNS](nixos-rog.md#dns)).
+- Tailscale's resolver fails on Windows, so Windows keeps
+  `--accept-dns=false` and has no NextDNS away from home. On 2026-12-17, on
+  windows-rog (Windows 11, Tailscale 1.106.6, home Wi-Fi), with
+  `--accept-dns=true` `tailscale dns query example.com A` returned
+  `RCodeServerFailure` after 5 s and every public name failed. tailscaled's
+  connections to `45.90.28.0:443` piled up in `LAST_ACK`, while curl
+  (Schannel) got 200 from the same DoH endpoint and nixos-rog on the same
+  laptop and Wi-Fi resolved through Tailscale. A Tailscale service restart and
+  unloading WinDivert changed nothing; the cause is unknown. To try again, run
+  the toggle in [Windows PC](#windows-pc). Short names such as `devbox` work
+  without it through the DNS suffix on the Tailscale adapter.
+
+## How to check
+
+Each check fetches `https://x<random>.test.nextdns.io/`, which answers with
+`"status": "ok"` when the lookup reached the profile and
+`"status": "unconfigured"` when it did not. Never paste the output anywhere
+public: it holds the public IP.
+
+| Device | Command | Expect |
+|---|---|---|
+| NixOS host | `curl -s "https://x$(date +%s%N).test.nextdns.io/" \| jq '{status,protocol,clientName,deviceName,profile}'` | `ok`, `DOH`, `tailscale`, the host name, and the profile fingerprint |
+| devbox, or another tailnet device | the same, over `ssh omer@devbox` | `ok`, `DOH`, `tailscale`, `devbox` |
+| The router, as any LAN device sees it | the `kdig` command in [Router](#router), from a NixOS host | `ok`, `DOT` or `DOH`, and the same `profile` as the line above |
+| windows-rog | `windows-rog`, then in PowerShell `$h = 'x' + [guid]::NewGuid().ToString('N').Substring(0,12) + '.test.nextdns.io'; curl.exe -s "https://$h/"` | `ok`, `DOT` or `DOH`, `unknown-dot` or `unknown-doh` (the router) |
+| iPhone, after its DNS profile is removed | Safari on `https://test.nextdns.io` | Tailscale on: `ok`, `DOH`, `tailscale`, `omer-iphone`; off at home: `ok` from the router |
+
+Tailnet short names:
+
+| Device | Command | Expect |
+|---|---|---|
+| NixOS host | `getent hosts devbox` | a `100.x` address |
+| windows-rog | `[Net.Dns]::GetHostAddresses('devbox')` in PowerShell | a `100.x` address |
+
+The sources themselves: `tailscale dns status` on a NixOS host lists
+`https://dns.nextdns.io/<profile-id>?…` under "Resolvers", and
+`resolvectl domain tailscale0` prints `~.`; on the router,
+`ndmc -c "show dns-proxy" | grep dns_server` lists the three upstreams of
+[Router DNS](#router-dns). Compare a profile ID against the sops secret with
+`sudo grep -q` ([NextDNS profile](#nextdns-profile)).
 
 ## Diagnose
 
@@ -91,14 +180,8 @@ autoconnect priority only selects among candidates for the Wi-Fi device.
 
 For a problem specific to Discord or a DNS profile, work through these steps.
 
-1. DNS reaches NextDNS. From the device, open
-   `https://x<random>.test.nextdns.io/` in a browser or with curl. Expect
-   `"status": "ok"`, with `"protocol": "DOT"` from the NixOS resolver, `"DOH"` from
-   the Windows PC, `"DOT"` or `"DOH"` from a device that uses the router's
-   DNS, and `"DOH"` with `"clientName": "tailscale"` from a device that
-   resolves through Tailscale ([Tailnet names](#tailnet-names)).
-   `"status": "unconfigured"` means the device left NextDNS. Never paste the
-   output anywhere public: it holds the public IP.
+1. DNS reaches NextDNS: run the device's check in [How to check](#how-to-check).
+   `"status": "unconfigured"` means the device left NextDNS.
 2. The router bypass runs: `/opt/etc/init.d/S51nfqws2 status` on the router.
 3. Discord connects through the router. Test from a client with no bypass of
    its own: the Windows PC with `winws2` stopped, or a NixOS host with its own
@@ -131,7 +214,6 @@ For a problem specific to Discord or a DNS profile, work through these steps.
 | A name resolves, but TLS fails or resets on every device | the router's auto-list treats a healthy host | [Router bypass](#router-bypass) |
 | `test.nextdns.io` passes, but a browser shows "no profile" | the browser resolves names itself | [Windows PC](#windows-pc) |
 | A site breaks only on a NixOS host | zapret2's auto-list on that host | [DPI bypass](architecture.md#dpi-bypass) |
-| A name fails on one NixOS host with `DNSSEC validation failed: missing-key` | seen once: names of a zone resolved before its DS record was published; cause unconfirmed | [NixOS hosts](#nixos-hosts) |
 | A game refuses to start on the Windows PC | WinDivert loaded | [Windows PC](#windows-pc) |
 
 ## Router
@@ -274,7 +356,9 @@ without a manual start.
 
 ## Router DNS
 
-The router's DNS proxy forwards to NextDNS (running and startup config):
+The router's DNS proxy is the NextDNS source for every LAN device that does
+not take Tailscale's DNS ([DNS design](#dns-design)). It forwards to NextDNS
+(running and startup config, read 2026-12-17):
 
 ```
 dns-proxy
@@ -301,17 +385,17 @@ MAC and may have no host name.
 
 ## NextDNS profile
 
-One profile serves every device: the router, the Windows PC and both NixOS
-hosts. Its ID is the sops secret `nextdns-profile`
+One profile serves every device, through the router and through Tailscale's
+DNS ([DNS design](#dns-design)). Its ID is the sops secret `nextdns-profile`
 (`/run/secrets/nextdns-profile` on nixos-rog and nixos-desktop); compare
 against it with `sudo grep -q`, never print it, and write `<profile-id>` in
 this repository. The dashboard is `https://my.nextdns.io/<profile-id>/` and
 needs Omer's login, which his Brave and a PC's box browser hold and devbox's box browser does not.
 
-NextDNS names a device by the part of the DoT server name before the profile
-ID, so nixos-rog and nixos-desktop appear by host name
-(`nixosModules/nextdns.nix`). Devices behind the router share its upstreams,
-so NextDNS cannot tell them apart.
+Tailscale passes each device's Tailscale name in the DoH address
+(`device_name=`), so the Logs tab names nixos-desktop, nixos-rog, devbox and
+the iPhone. Devices behind the router share its upstreams, so NextDNS cannot
+tell them apart.
 
 Settings, read from the dashboard on 2026-11-18. Every setting not named here
 was off.
@@ -374,51 +458,51 @@ list blocks Discord.
 
 NextDNS's public servers cannot answer a tailnet name such as
 `devbox.<tailnet-name>.ts.net`, because only Tailscale's resolver
-(`100.100.100.100`) knows it. Two settings, made on 2026-12-12, keep tailnet
-names working without leaving NextDNS:
+(`100.100.100.100`) knows it. Tailscale's DNS settings answer both kinds of
+name:
 
 - **Tailscale forwards to NextDNS.** The personal tailnet's DNS page in the
   Tailscale admin console lists NextDNS as its only global nameserver, with
   the endpoint `https://dns.nextdns.io/<profile-id>`, **Override DNS servers**
-  on and **Use with exit node** on. Every device that uses Tailscale DNS gets
-  `*.ts.net` names from Tailscale and sends every other name to the profile
-  over DoH, with its Tailscale device name, so NextDNS's Logs show each
-  device by name. devbox read this route back in `tailscale dns status`, and
-  `test.nextdns.io` from devbox answered `"status": "ok"`, `"protocol": "DOH"`,
-  `"clientName": "tailscale"` and `"deviceName": "devbox"`.
-- **NextDNS answers devbox on the iPhone.** The iPhone keeps the NextDNS DNS
-  profile (Settings → General → VPN & Device Management → DNS), so it filters
-  even while Tailscale is off. That profile overrides Tailscale's DNS, and
-  tailnet names then failed with "server can't be found" in Safari and
-  `ERR_NAME_NOT_RESOLVED` in Brave. The profile's Settings → Rewrites maps
-  `devbox.<tailnet-name>.ts.net` to devbox's Tailscale address, and the
-  Allowlist holds `<tailnet-name>.ts.net`, so the rebinding protection lets
-  the `100.x` answer through. A link that `show` prints on devbox then opened
-  in Safari, over the Tailscale tunnel. Another tailnet host the iPhone
-  should open needs its own Rewrite; the Allowlist entry already covers it.
-
-nixos-rog and nixos-desktop run Tailscale with `--accept-dns=true`
-(`nixosModules/connectivity.nix`), so they get Tailscale's route to NextDNS
-beside their own DoT route ([NixOS hosts](#nixos-hosts)). Both reach the same
-profile. On nixos-desktop on 2026-12-12, `resolvectl status tailscale0` showed
-`100.100.100.100`, the domains `<tailnet-name>.ts.net ~.` and
-`Default Route: yes`, so systemd-resolved may send a lookup down either route,
-yet one `test.nextdns.io` lookup came back as `"protocol": "DOT"`,
-`"clientName": "unknown-dot"`, `"deviceName": "nixos-desktop"`: the PC's own
-DoT route. One lookup does not show that every lookup takes it.
+  on and **Use with exit node** on (set 2026-12-12). Every device that takes
+  Tailscale's DNS gets `*.ts.net` names from Tailscale and sends every other
+  name to the profile over DoH. This is the source for every tailnet device
+  ([DNS design](#dns-design)). On 2026-12-17 nixos-desktop, nixos-rog and
+  devbox each answered `test.nextdns.io` with `"status": "ok"`,
+  `"protocol": "DOH"`, `"clientName": "tailscale"` and their own
+  `"deviceName"`.
+- **Windows takes only the names.** Windows keeps `--accept-dns=false`
+  ([DNS design](#dns-design)), and the Tailscale adapter carries
+  `<tailnet-name>.ts.net` as its connection-specific DNS suffix, so a short
+  name such as `devbox` resolves (set 2026-12-17; it stayed after a
+  Tailscale service restart).
+- **The iPhone's DNS profile.** The iPhone still holds the NextDNS DNS profile
+  (Settings → General → VPN & Device Management → DNS). That profile
+  overrides Tailscale's DNS, and tailnet names then failed with "server
+  can't be found" in Safari and `ERR_NAME_NOT_RESOLVED` in Brave, so the
+  profile's Settings → Rewrites maps `devbox.<tailnet-name>.ts.net` to
+  devbox's Tailscale address, and the Allowlist holds `<tailnet-name>.ts.net`
+  so the rebinding protection lets the `100.x` answer through. The design
+  removes the profile: delete it on the iPhone, keep the Tailscale app
+  connected, then check it as [How to check](#how-to-check) says and delete
+  the Rewrite.
 
 ## NixOS hosts
 
-nixos-desktop and nixos-rog resolve through systemd-resolved, with DNS over TLS
-to NextDNS and `DNSSEC = "allow-downgrade"` (`nixosModules/nextdns.nix`).
-Tailscale's DNS adds a second route to the same profile ([Tailnet names](#tailnet-names)).
+nixos-desktop, nixos-rog and nixos-latitude run Tailscale with
+`--accept-dns=true` (`nixosModules/connectivity.nix`). No host setting names
+NextDNS. On nixos-desktop and nixos-rog, which run systemd-resolved,
+`tailscale0` carries `100.100.100.100` with the routing domain `~.`, so every
+lookup goes there; when `tailscaled` stops or Tailscale's DNS is off, the
+link's own DNS from DHCP answers, which is the router at home. nixos-latitude
+runs no systemd-resolved, so Tailscale writes its DNS settings without it;
+nobody has read that host's DNS since this design (it was offline on
+2026-12-17).
 
-If `resolvectl query <name>` reports
-`DNSSEC validation failed: missing-key`, run `sudo resolvectl flush-caches`
-on the affected host and repeat the query. Check for the expected answer
-and `Data is authenticated: yes` on a signed zone. If the error persists,
-compare the zone's DNSSEC records with the answers from a validating
-resolver before changing host settings.
+`nixosModules/nextdns.nix`, on nixos-desktop and nixos-rog, holds
+`captive-dns`, which turns Tailscale's DNS off while a Wi-Fi sign-in page
+waits ([DNS](nixos-rog.md#dns)), and keeps the sops secret `nextdns-profile`
+for checks.
 
 ## Windows PC
 
@@ -427,31 +511,23 @@ change other security settings without asking Omer. The PC's own playbook,
 `C:\Users\Oruc\Documents\zapret-PLAYBOOK.md`, and `C:\zapret` exist only on
 that PC.
 
-DNS is NextDNS over native Windows DoH on the `Ethernet` and `Wi-Fi` adapters,
-fallback to plain DNS off. The IPv6 servers carry the profile ID: `2a07:a8c0::`
-and `2a07:a8c1::`, each followed by `<p1>:<p2>`, the ID's first two characters
-and its last four. To re-apply after a network reset, in an elevated
-PowerShell:
+This PC boots from nixos-desktop's second SSD. Its DNS is still NextDNS over
+native Windows DoH on the `Ethernet` and `Wi-Fi` adapters, the copy the
+design removes ([DNS design](#dns-design)). At its next boot, in an elevated
+PowerShell, record the old values, then hand DNS to the router:
 
 ```powershell
-$tpl = 'https://dns.nextdns.io/<profile-id>'
-$v4 = '45.90.28.0','45.90.30.0'; $v6 = '2a07:a8c0::<p1>:<p2>','2a07:a8c1::<p1>:<p2>'
-foreach ($ip in $v4 + $v6) { if (-not (Get-DnsClientDohServerAddress -ServerAddress $ip -ErrorAction SilentlyContinue)) { Add-DnsClientDohServerAddress -ServerAddress $ip -DohTemplate $tpl -AllowFallbackToUdp $false -AutoUpgrade $true } }
-foreach ($a in 'Ethernet','Wi-Fi') { Set-DnsClientServerAddress -InterfaceAlias $a -ServerAddresses ($v4 + $v6) }
+Get-DnsClientServerAddress | Where-Object ServerAddresses | Format-Table InterfaceAlias,AddressFamily,ServerAddresses
+Get-DnsClientDohServerAddress | Where-Object DohTemplate -like '*nextdns*' | Format-Table ServerAddress,AllowFallbackToUdp,AutoUpgrade
+foreach ($a in 'Ethernet','Wi-Fi') { Set-DnsClientServerAddress -InterfaceAlias $a -ResetServerAddresses }
+Get-DnsClientDohServerAddress | Where-Object DohTemplate -like '*nextdns*' | ForEach-Object { Remove-DnsClientDohServerAddress -ServerAddress $_.ServerAddress }
 Clear-DnsClientCache
 ```
 
-If NextDNS is down, DNS fails, because fallback is off; set the adapter to
-`1.1.1.1` or `9.9.9.9` for a while.
-
-A Chromium browser on Windows (Brave, Opera) in secure-DNS mode "automatic"
-sees the NextDNS server addresses and switches to NextDNS's generic DoH
-endpoint, which carries no profile; `my.nextdns.io` then shows "no profile".
-Turning secure DNS off sends plain UDP queries past Windows DoH. Set each
-browser's secure DNS to Custom, `https://dns.nextdns.io/<profile-id>`, and set
-it again in a new browser profile. On nixos-rog, Brave left on "OS default"
-sees only the local resolver `127.0.0.53` and reported `"protocol": "DOT"` on
-`test.nextdns.io` on 2026-11-18.
+Then run the windows-rog check of [How to check](#how-to-check) there. A
+Chromium browser (Brave, Opera) set to secure DNS "Custom" with the profile's
+address keeps its own copy: set it to "Off" or "Automatic", which use the
+system resolver while that is the router.
 
 The PC's own bypass, zapret2 `winws2` from `bol-van/zapret-win-bundle` in
 `C:\zapret`, is installed, stopped and set to Manual. Call of Duty (Ricochet
@@ -473,13 +549,34 @@ which stops the service and unloads the driver, or
 `sc.exe stop windivert; sc.exe delete windivert`; `winws2` installs it again on
 its next start.
 
+### Windows on the ROG laptop
+
+`windows-rog` on nixos-desktop (`~/.local/bin/windows-rog`) opens PowerShell
+on it over SSH, by key, from nixos-desktop's Tailscale address only. Its own
+bypass is `zapret-discord` (`C:\ProgramData\Zapret\winws2.exe`), stopped and
+set to Manual; `sc.exe stop windivert` unloads the driver it leaves loaded.
+
+DNS comes from the router over DHCP (since 2026-12-17; the old values are in
+`~/Backups/home-network/` on nixos-desktop), and Brave's secure DNS is off.
+Tailscale runs with `--accept-dns=false`, and the Tailscale adapter carries
+the tailnet suffix ([Tailnet names](#tailnet-names)). To test Tailscale's
+resolver again, from nixos-desktop:
+
+```sh
+windows-rog 'powershell -NoProfile -Command "tailscale set --accept-dns=true; Start-Sleep 4; tailscale dns query example.com A; tailscale set --accept-dns=false"'
+```
+
+`RCodeSuccess` means it works: set `--accept-dns=true` for good, check with
+[How to check](#how-to-check), and move Windows to the Tailscale row of
+[DNS design](#dns-design).
+
 ## Decisions
 
 | Decision | Detail |
 |---|---|
 | Tool | zapret2 from the official `bol-van` repositories; community forks are reference only |
 | Scope | Discord in browser, app and voice, plus an auto-list. Keep Microsoft, banks, payment sites, `gov.tr` and the work domain excluded. Verify both layers. The NixOS module explicitly excludes only `microsoft.com` and `microsoftonline.com`. |
-| DNS | Omer's NextDNS profile, natively on each device, through the router and through Tailscale's DNS, with no helper software ([Tailnet names](#tailnet-names)) |
+| DNS | Omer's NextDNS profile, set on the router and in Tailscale's DNS settings, which devices inherit; the copies left on two devices go ([DNS design](#dns-design)) |
 | Updates | by hand only |
 | VPN | Cloudflare WARP or another VPN is not a workaround for Discord; a broken strategy gets a new strategy |
 | Anti-cheat | never disguise or hide WinDivert from an anti-cheat |

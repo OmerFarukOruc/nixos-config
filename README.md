@@ -51,7 +51,7 @@ This is my own setup, not a framework. Read it and copy the parts you need.
 | Editors | VS Code, and Neovim through nvf |
 | Theme | Base16 through base16.nix, `warm-burnout-dark` by default, switched with `theme` |
 | Secrets | sops-nix with age on nixos-desktop, nixos-rog and devbox |
-| DNS | NextDNS over TLS and Tailscale MagicDNS on nixos-desktop and nixos-rog |
+| DNS | NextDNS through Tailscale's DNS settings, and Tailscale MagicDNS ([home network](docs/home-network.md#dns-design)) |
 | DPI bypass | zapret2 for Discord, browser, app and voice, on nixos-desktop and nixos-rog ([DPI bypass](docs/architecture.md#dpi-bypass)) |
 | Gaming | Steam with GE-Proton, Proton-CachyOS and Proton-Wineland, FSR 4, DLSS and a themed MangoHud on nixos-desktop and nixos-rog ([Gaming](#gaming)) |
 | Per-app route abroad | IPTVnator through a network namespace whose Tailscale node exits at devbox, on nixos-desktop and nixos-rog ([Apps through devbox](docs/nixos-rog.md#apps-through-devbox)) |
@@ -112,9 +112,10 @@ This is my own setup, not a framework. Read it and copy the parts you need.
 - **🔐 Secrets bound to the machine.** sops-nix decrypts `secrets/<host>.yaml`
   with the age key derived from that host's SSH host key.
   [`machines/nixos-rog/configuration.nix`](machines/nixos-rog/configuration.nix)
-- **🧭 Private DNS on nixos-desktop and nixos-rog.** Public names go only to NextDNS over TLS and
-  tailnet names go to Tailscale's MagicDNS. `captive-dns` switches to the
-  network's plain DNS by itself while a Wi-Fi sign-in page waits.
+- **🧭 Private DNS on every host.** Public names go to NextDNS through
+  Tailscale's DNS settings, and tailnet names to Tailscale's MagicDNS. On
+  nixos-desktop and nixos-rog, `captive-dns` switches to the network's own DNS
+  by itself while a Wi-Fi sign-in page waits.
   [`nixosModules/nextdns.nix`](nixosModules/nextdns.nix)
 
 ## Gaming
