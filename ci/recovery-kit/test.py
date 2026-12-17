@@ -750,7 +750,7 @@ def pages(alpha: Domain, beta: Domain, identity: str) -> None:
     terminal.answer("Row 1: ", ("Q" if row[0] != "Q" else "P") + row[1:] + number)
     terminal.expect("does not match its check number")
     for index, (row, number) in enumerate(rows, 1):
-        terminal.answer(f"Row {index}: ", f"{row.lower()} {number}")
+        terminal.answer(f"Row {index}: ", f"{row.lower().replace(' ', '-')} {number}")
     check("verify the page", terminal.finish(), 0, terminal.text(), "opens main/secrets/one.yaml", "stays shut", "GOOD")
     exported_names(rows)
     page_guards(text)

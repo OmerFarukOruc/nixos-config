@@ -103,7 +103,7 @@ type_key() {
       printf 'Row %s: ' "$row" >&2
       IFS= read -r line || die "The key is not complete."
       echo >&2
-      line=$(printf %s "$line" | tr -d ' \t' | tr '[:lower:]' '[:upper:]')
+      line=$(printf %s "$line" | tr -d ' \t-' | tr '[:lower:]' '[:upper:]')
       check=${line#"${line%????}"}
       line=${line%????}
       [ -z "$line" ] || [ "$check" != "$(row_check "$line")" ] || break
