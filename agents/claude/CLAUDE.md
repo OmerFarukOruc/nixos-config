@@ -2,7 +2,7 @@
 
 @~/.claude/shared/core.md
 
-A text-only answer ends the turn. Pair a milestone update with the next action while authorized work remains. Before a question see `~/.claude/reference/asking.md`. For delegation, reports, Workflows and background agents see `~/.claude/reference/delegation.md`. For a Codex review use `model-consult`. A Claude reviewer performs its own assignment only.
+A text-only answer ends the turn, which is how an answer to Omer's question ends. Pair a milestone update with the next action while authorized work remains. Before a question see `~/.claude/reference/asking.md`. For delegation, reports, Workflows and background agents see `~/.claude/reference/delegation.md`. For a Codex review use `model-consult`. A Claude reviewer performs its own assignment only.
 
 ## Background work
 
