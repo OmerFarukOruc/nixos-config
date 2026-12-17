@@ -48,7 +48,6 @@ in
 
   nixpkgs.overlays = [
     (import ../overlays/ghostty.nix)
-    (import ../overlays/khal.nix)
     (import ../overlays/iptvnator.nix)
     (final: _: { llm-agents = inputs.llm-agents.packages.${final.stdenv.hostPlatform.system}; })
   ];
