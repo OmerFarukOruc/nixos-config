@@ -33,9 +33,11 @@ All three formats carry `schema`, now 1. A change to any of them raises it in
 `schema.nix`. One extension of the policy did not: two recipients for a host whose
 key changes. Only `bundle` reads the policy, on the private side. A program from
 before the extension refuses such a policy (exit 40) and writes nothing, and
-bundles and locks keep their format, so every program of schema 1 reads them. The program and `verify.nix` accept only that one, and neither a
-caller's argument nor the environment changes it: `verify` has no `schema`
-parameter, and the wrapper that `default.nix` builds sets
+bundles and locks keep their format, so every program of schema 1 reads them.
+
+The program and `verify.nix` accept only the schema of their own revision, and
+neither a caller's argument nor the environment changes it: `verify` has no
+`schema` parameter, and the wrapper that `default.nix` builds sets
 `SECRETS_SNAPSHOT_SCHEMA` from `schema.nix` whatever the caller's environment
 says. `resolver.sh` run on its own, outside that wrapper, takes the variable
 from the environment. So a revision never reads a snapshot made for another

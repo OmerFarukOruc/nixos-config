@@ -266,8 +266,8 @@ its secrets in memory until it stops, so **do not restart the host**, and do not
 
    ```sh
    sudo mv /var/lib/sops-nix/key.txt /var/lib/sops-nix/key.damaged   # when it exists
-   sudo sh -c 'umask 077; mkdir -p /var/lib/sops-nix
-     nix shell nixpkgs#age --command age-keygen -pq -o /var/lib/sops-nix/key.txt'
+   sudo install -d -m 0700 /var/lib/sops-nix
+   sudo nix shell nixpkgs#age --command age-keygen -pq -o /var/lib/sops-nix/key.txt
    ```
 
 3. In the private folder, name the new public key for the host in place of the lost

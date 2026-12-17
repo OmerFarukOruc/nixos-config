@@ -136,8 +136,9 @@ host, after its disk is mounted.
 
    ```
    export NIX_CONFIG='experimental-features = nix-command flakes'
-   (umask 077; mkdir -p /mnt/var/lib/sops-nix
-   nix shell nixpkgs#age --command age-keygen -pq -o /mnt/var/lib/sops-nix/key.txt)
+   mkdir -p /mnt/var/lib
+   install -d -m 0700 /mnt/var/lib/sops-nix
+   nix shell nixpkgs#age --command age-keygen -pq -o /mnt/var/lib/sops-nix/key.txt
    ```
 
    `age-keygen` stops when the file exists. Keep the private half on this disk.
