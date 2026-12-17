@@ -905,7 +905,9 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   the model behind the alias has its own entry. OpenRouter refuses a whole policy
   when it does not know one of its models, so a run whose write is refused with
   `Invalid allowed_models: <models>` logs those models and writes the policy
-  again without them. A run that fails leaves the stored list as it was. A run
+  again without them. A run that fails before its write, or whose write
+  OpenRouter refuses, leaves the stored list as it was. A write whose answer is
+  lost leaves the outcome unknown until the next run reads the policy. A run
   refuses an empty list, because a guardrail with no allowed models allows every
   model, and it fails before any write when
   the account has no workspace or key it expects once (the workspace `default`

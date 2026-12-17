@@ -58,15 +58,17 @@ list_all() {
   return 1
 }
 
-# Only names whose price cannot change: a free variant or the router over free models. An alias such as
-# ~z-ai/glm-latest:free moves to another model, and a policy takes no alias; the model behind it has its own entry.
+# The policy holds only names whose price cannot change: a free variant, or the router over free models. The filter reads
+# the name it writes, because OpenRouter lists a model under its id and a policy takes its canonical_slug. An alias such
+# as ~z-ai/glm-latest:free moves to another model, and a policy takes none; the model behind it has its own entry.
 free_models=$(curl --silent --show-error --fail --max-time 30 --retry 3 --retry-max-time 60 "$api/models" | jq -c '
   [.data[]
-    | select(.alias_target == null and (.id | endswith(":free") or . == "openrouter/free"))
+    | select(.alias_target == null)
     | select((.canonical_slug | type) == "string" and (.canonical_slug | length) > 0)
     | select((.pricing | length) > 0 and ([.pricing[] | tonumber? // 1] | all(. == 0)))
     | select(.supported_parameters | index("structured_outputs"))
-    | .canonical_slug + ((.id // "") | capture(":(?<variant>[^:/]+)$").variant // "" | if . == "" then "" else ":" + . end)]
+    | .canonical_slug + ((.id // "") | capture(":(?<variant>[^:/]+)$").variant // "" | if . == "" then "" else ":" + . end)
+    | select(endswith(":free") or . == "openrouter/free")]
   | sort')
 
 if [ "$(jq length <<<"$free_models")" -eq 0 ]; then

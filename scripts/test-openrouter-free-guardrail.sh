@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Run openrouter-free-guardrail against a stand-in for OpenRouter's API and check which models it allows.set -euo pipefail
+# Run openrouter-free-guardrail against a stand-in for OpenRouter's API and check which models it allows.
+set -euo pipefail
 script=$(realpath "$(dirname "$0")/../home-manager/modules/openrouter-free-guardrail.sh")
-root=$(mktemp -d)
+root=$(mktemp -d) || exit 1
 trap 'rm -rf -- "$root"' EXIT
 mkdir "$root/bin"
 export API=$root/api OPENROUTER_MANAGEMENT_KEY=test PATH=$root/bin:$PATH
@@ -44,7 +45,7 @@ case "$method $path" in
   'GET /guardrails/policies/model-availability/p1?workspace_id=w1') jq -c '{data: .}' "$API/policy" ;;
   'PUT /guardrails/policies/model-availability/p1' | 'POST /guardrails/policies/model-availability')
     [[ ! -s $API/refusal ]] || refuse "$(<"$API/refusal")"
-    refused=$(jq -r --rawfile refused "$API/refused" '[.config.allowed_models[] | select(IN($refused | split("\n")[]))] | join(", ")' <<<"$data")
+    refused=$(jq -r --rawfile refused "$API/refused" '[.config.allowed_models[] | select(IN($refused | split("\n")[]))] | if $one then .[:1] else . end | join(", ")' --argjson one "$(test -e "$API/one-by-one" && echo true || echo false)" <<<"$data")
     [[ -z $refused ]] || refuse "Invalid allowed_models: $refused"
     jq -c '. + {id: "p1", opted_out_api_key_hashes: (.opted_out_api_key_hashes // [])}' <<<"$data" >"$API/policy"
     echo '{"data":{}}'
@@ -96,8 +97,15 @@ run
 check "the run succeeds and allows the other free models" test "$code $(allowed)" = "0 liquid/lfm-3-1.7b-20261106:free openrouter/free"
 check "the log names the refused model" grep -q 'refuses z-ai/glm-5.3-20260816:free' "$API/out"
 
-scenario "no policy yet and two withdrawn models"
+scenario "a router whose fixed name is not openrouter/free"
+jq '(.data[] | select(.id == "openrouter/free")).canonical_slug = "example/router"' "$API/models" >"$API/renamed"
+mv "$API/renamed" "$API/models"
+run
+check "the policy leaves the router out" test "$code $(allowed)" = "0 liquid/lfm-3-1.7b-20261106:free z-ai/glm-5.3-20260816:free"
+
+scenario "no policy yet and two withdrawn models, refused one at a time"
 rm "$API/policy"
+touch "$API/one-by-one"
 printf '%s\n' 'z-ai/glm-5.3-20260816:free' 'liquid/lfm-3-1.7b-20261106:free' >>"$API/refused"
 run
 check "the run creates the policy with the remaining model" test "$code $(allowed)" = "0 openrouter/free"
