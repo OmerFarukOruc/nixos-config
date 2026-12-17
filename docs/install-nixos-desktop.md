@@ -9,9 +9,10 @@ what you keep first. Before you start, have these ready:
 
 - A copy of the SSH host keys of the system this install replaces
   (`ssh_host_ed25519_key`, `ssh_host_rsa_key`, `ssh_host_ecdsa_key` and their
-  `.pub` files) on nixos-rog. `secrets/nixos-desktop.yaml` is encrypted to the
-  age key derived from `ssh_host_ed25519_key.pub`, so sops-nix decrypts it on
-  the first boot only with these keys. `.sops.yaml` holds that age key for
+  `.pub` files) on nixos-rog. Until `secrets-snapshot/lock.json` exists,
+  `secrets/nixos-desktop.yaml` is encrypted to the age key derived from
+  `ssh_host_ed25519_key.pub`, so sops-nix decrypts it on the first boot only with
+  these keys. `.sops.yaml` holds that age key for
   nixos-desktop and for nixos-rog, and `programs.ssh.knownHosts` in
   `nixosModules/common.nix` holds the host keys of nixos-desktop,
   nixos-latitude and nixos-rog, so the scripts and deploys that SSH from one
@@ -19,7 +20,8 @@ what you keep first. Before you start, have these ready:
   Putting the old keys back keeps both files valid. A host reinstalled with
   new keys needs its `.sops.yaml` entry re-derived and its `knownHosts` line
   changed. Once `secrets-snapshot/lock.json` exists, the files and their
-  recipients are in the private folder instead, and
+  recipients are in the private folder instead. The host then also needs an age
+  identity that they name, and
   [A new host key](install-nixos-latitude.md#a-new-host-key) has the steps.
 - The commit to install, pushed to GitHub. The ISO downloads it over HTTPS,
   because the repository is public and nixos-rog accepts nothing from the LAN.
@@ -88,17 +90,18 @@ what you keep first. Before you start, have these ready:
    chmod 644 /mnt/etc/ssh/ssh_host_*_key.pub
    ```
 
-   Once the commit to install has `secrets-snapshot/lock.json`, also deliver
-   the host's bundle to the new disk, from an up-to-date checkout on nixos-rog
-   ([Delivery](../secrets-snapshot/README.md#delivery)):
+   Once the commit to install has `secrets-snapshot/lock.json`, first make the
+   host's age identity on the new disk and name it in the private folder (steps 1
+   and 4 of [A new host key](install-nixos-latitude.md#a-new-host-key)). Then
+   deliver the host's bundle to the new disk, from an up-to-date checkout on
+   nixos-rog ([Delivery](../secrets-snapshot/README.md#delivery)):
 
    ```
    scripts/deliver-secrets.sh --installer nixos-desktop=root@<installer-ip> <private folder>
    ```
 
-   It prints `delivered` for nixos-desktop and says that the lock already names
-   these bundles. When it writes a new lock instead, commit and push that, and
-   install that commit.
+   It prints `delivered` for nixos-desktop. A new identity changes the bundles, so
+   commit and push the lock it writes, and install that commit.
 
 5. Download the commit and install. `NIX_CONFIG` turns on flakes and this
    repository's caches, so the CachyOS kernel downloads instead of compiling;
@@ -121,8 +124,8 @@ what you keep first. Before you start, have these ready:
 
    `scripts/install-host.sh` builds the system on the new disk and installs it
    with `nixos-install`. With a secrets lock it installs nothing without the
-   host key and the bundle, or when the system was built with other secrets
-   than the lock names (exit 86).
+   bundle, when the system was built with other secrets than the lock names
+   (exit 86), or when the keys on the new disk do not open them (exit 89).
 
    The boot loader install signs Limine with the key in
    `/mnt/var/lib/secure-boot` and fails without it. The firmware still holds

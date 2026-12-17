@@ -3,8 +3,8 @@
 Run on nixos-latitude from the NixOS minimal ISO. Before you start, push the
 commit to install to GitHub. The ISO downloads it over HTTPS in step 5, because
 the repository is public and nixos-desktop and nixos-rog accept nothing from
-the LAN. Once `secrets-snapshot/lock.json` exists, the host also needs its SSH
-host key and its secrets bundle on the new disk before step 5
+the LAN. Once `secrets-snapshot/lock.json` exists, the host also needs the key
+that opens its secrets and its secrets bundle on the new disk before step 5
 ([A new host key](#a-new-host-key)).
 
 1. Open the BIOS setup with F2 at the Dell logo. Disable Secure Boot, and set the
@@ -62,8 +62,9 @@ host key and its secrets bundle on the new disk before step 5
 
    `scripts/install-host.sh` builds the system on the new disk and installs it
    with `nixos-install`, which asks for the root password at the end. With a
-   secrets lock it installs nothing without the host key and the bundle, or when
-   the system was built with other secrets than the lock names (exit 86).
+   secrets lock it installs nothing without the bundle, when the system was built
+   with other secrets than the lock names (exit 86), or when the keys on the new
+   disk do not open them (exit 89).
 
 6. Set the user password, reboot, and remove the USB stick:
 
@@ -123,13 +124,27 @@ Hardware facts and measured dead ends for this laptop are in
 
 ## A new host key
 
-A host decrypts its secrets with its SSH host key. With a secrets lock, a
-reinstalled host needs that key and its bundle under `/mnt` before
-`scripts/install-host.sh` runs. These steps are the same for every host, after
-its disk is mounted. Copy the old key to `/mnt/etc/ssh/` when you have it, and
-skip steps 1 and 3 and the recipient in step 4.
+A host decrypts its secrets with its age identity, `/var/lib/sops-nix/key.txt`.
+With a secrets lock, a reinstalled host needs an identity that the files name and
+its bundle under `/mnt` before `scripts/install-host.sh` runs. A new identity is
+the normal way, because the old one never leaves the old disk. The SSH host key
+says who the host is to other machines. It opens secrets only while the files
+still name the recipient derived from it. These steps are the same for every
+host, after its disk is mounted.
 
-1. On the ISO, make the key and print its public half:
+1. On the ISO, make the identity. It prints `Public key: age1pq1...`:
+
+   ```
+   export NIX_CONFIG='experimental-features = nix-command flakes'
+   (umask 077; mkdir -p /mnt/var/lib/sops-nix
+   nix shell nixpkgs#age --command age-keygen -pq -o /mnt/var/lib/sops-nix/key.txt)
+   ```
+
+   `age-keygen` stops when the file exists. Keep the private half on this disk.
+   With the old disk still at hand, you can copy its `key.txt` here instead, as
+   root and with mode 0600, and skip the recipient in step 4.
+2. On the ISO, give the host its SSH host key. Copy the old one to
+   `/mnt/etc/ssh/` when you have it. Otherwise make one and print its public half:
 
    ```
    mkdir -p /mnt/etc/ssh
@@ -137,7 +152,9 @@ skip steps 1 and 3 and the recipient in step 4.
    cat /mnt/etc/ssh/ssh_host_ed25519_key.pub
    ```
 
-2. On the ISO, let the PC in over SSH with a temporary root password:
+   On the PC, put a new public half in `programs.ssh.knownHosts`
+   (`nixosModules/common.nix`) when the host is listed there.
+3. On the ISO, let the PC in over SSH with a temporary root password:
 
    ```
    passwd
@@ -145,12 +162,9 @@ skip steps 1 and 3 and the recipient in step 4.
    ip -4 -br addr
    ```
 
-3. On the PC, put the public half in `programs.ssh.knownHosts`
-   (`nixosModules/common.nix`) when the host is listed there.
-4. In the private folder, replace the host's recipient in `policy.json` with
-   what `ssh-to-age` prints for the public half. Encrypt each file that names
-   the host to the new recipients, with `sops rotate --in-place` and its
-   `--add-age` and `--rm-age` options, and commit.
+4. In the private folder, put the public key of step 1 in `policy.json` as the
+   host's only recipient, make the files follow it as the folder's README says,
+   and commit.
 5. From an up-to-date checkout on the PC, deliver the bundle to the new disk:
 
    ```
@@ -159,7 +173,7 @@ skip steps 1 and 3 and the recipient in step 4.
 
    A file that several hosts share changes their bundles too, so the command
    delivers those as well.
-6. Commit `secrets-snapshot/lock.json` with the change of step 3, push it, and
+6. Commit `secrets-snapshot/lock.json` with the change of step 2, push it, and
    install that commit.
 
 The installed host keeps the bundle in `/var/lib/secrets-snapshot/inbox`, so its

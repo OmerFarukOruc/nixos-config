@@ -130,8 +130,9 @@ certificates. For a reinstall, keep the running box's own
 `/etc/ssh/ssh_host_ed25519_key`: copy it to the new install before the first
 boot, for example with `nixos-anywhere --copy-host-keys`, and check that
 `ssh-to-age < ssh_host_ed25519_key.pub` prints the `devbox` recipient of
-`.sops.yaml`. With a secrets lock the install also needs the box's bundle, and
-`nixos-anywhere` passes none: partition from a NixOS installer with
+`.sops.yaml`. With a secrets lock the install also needs an age identity that the
+box's files name and the box's bundle, and `nixos-anywhere` passes neither:
+partition from a NixOS installer with
 `machines/devbox/disk.nix`, mount the disk at `/mnt`, and continue with
 [A new host key](install-nixos-latitude.md#a-new-host-key) and
 `scripts/install-host.sh devbox`. `nixosModules/common.nix` lists the other hosts' keys in

@@ -1,6 +1,7 @@
 # The flake check fresh-install: docs/install-nixos-latitude.md from an empty
-# disk, with a new SSH host key and the bundle of a secrets snapshot, and then
-# the first boot of the installed disk.
+# disk, with the bundle of a secrets snapshot and the key that opens it, and then
+# the first boot of the installed disk. The files name the SSH host key in the
+# first install and the host's age identity alone in the second.
 { inputs }:
 let
   inherit (inputs.nixpkgs) lib;
@@ -24,6 +25,7 @@ let
           imports = [
             "${modulesPath}/profiles/qemu-guest.nix"
             "${modulesPath}/testing/test-instrumentation.nix"
+            ../nixosModules/secrets-readable.nix
           ];
           networking.hostName = host;
           boot.loader = {
@@ -56,6 +58,16 @@ let
       )
     ];
   };
+  own =
+    (installed.extendModules {
+      modules = [
+        ../nixosModules/host-identity.nix
+        {
+          sops.defaultSopsFile = lib.mkForce "${snapshots}/own/${host}/files/${host}.yaml";
+          environment.etc.secrets-snapshot.source = lib.mkForce "${snapshots}/own/${host}.marker";
+        }
+      ];
+    }).config.system.build.toplevel;
   # Systems of the same host that the install must refuse: one that carries the
   # marker of another host, and one whose specialisation does.
   wrongMarker.environment.etc.secrets-snapshot.source =
@@ -86,6 +98,7 @@ in
         memorySize = 3072;
         additionalPaths = [
           installed.config.system.build.toplevel
+          own
           snapshots
           lockedFlake
         ]
@@ -127,6 +140,7 @@ in
     testScript = ''
       HOST = "${host}"
       system = "${installed.config.system.build.toplevel}"
+      own = "${own}"
       wrong = ${builtins.toJSON wrong}
       snapshots = "${snapshots}"
       locked_flake = "${lockedFlake}"
