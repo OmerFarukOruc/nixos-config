@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # usage: scripts/check-secrets.sh [FILE]
-# Proves that this host's own keys, its SSH host key and its age identity
-# (nixosModules/host-identity.nix), decrypt its sops files and that each file's
-# keys are the secrets the configuration declares. Run it on the host after an
-# edit of one of its files.
+# Proves that this host decrypts its sops files with its own keys, and that each
+# file's keys are the secrets the configuration declares. Run it on the host after
+# an edit of one of its files. sops gets the SSH host key and the age identity
+# (nixosModules/host-identity.nix) together, as on the host, so one that opens a
+# file is enough. scripts/host-identity.sh shows what each of them opens alone.
 #
 # It reads the files the host's configuration names: those in secrets/, or once
 # secrets-snapshot/lock.json exists those of the staged snapshot. It exits 1

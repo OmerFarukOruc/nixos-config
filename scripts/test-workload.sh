@@ -119,7 +119,7 @@ ci/gate.sh --working-copy || {
 # In a working copy nothing shows what changed, so the gate runs every test;
 # the updater's --no-private-scan run leaves out the deploy-script VM test.
 printf '%s\n' 'build .#checks.x86_64-linux.deploy-script' test-install-report test-upgrade-policy test-update-fixer \
-  'build .#checks.x86_64-linux.secrets-fixture' |
+  'build .#checks.x86_64-linux.secrets-fixture' 'build .#checks.x86_64-linux.host-identity' |
   cmp - gate-calls
 rm gate-calls
 ci/gate.sh --working-copy --no-private-scan

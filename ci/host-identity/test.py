@@ -1,6 +1,10 @@
 # The stages of ci/host-identity.nix, one after another on one host.
+import re
+
 scripts = "/etc/repository-scripts"
+KEPT = "/nix/var/nix/profiles/system-profiles/old-key"
 IDENTITY = "/var/lib/sops-nix/key.txt"
+SSH_KEY = "/etc/ssh/ssh_host_ed25519_key"
 STORE = "/root/private"
 
 
@@ -30,6 +34,21 @@ def moves_to(system, stage):
 def check(expect):
     """As the script runs on another host: from stdin."""
     print(machine.succeed(f"bash -s -- --on-host {expect} <{scripts}/host-identity.sh"))
+
+
+def kept_entry():
+    """The entry that the menu shows below the profile old-key, as one of its own."""
+    conf = machine.succeed("cat /boot/limine/limine.conf")
+    section = conf.split("/+NixOS profile 'old-key'\n")[1]
+    return "/kept\n" + section.split("\n/")[0].split("\n", 1)[1] + "\n"
+
+
+def installers_accept(system):
+    """What deploy.sh and the hourly install ask before they activate a system."""
+    status, output = machine.execute(f"bash -c '. {scripts}/lib/deploy-target.sh; check_secrets_open {system}' 2>&1")
+    print(output)
+    assert status in (0, 89), f"the check exited {status}"
+    return status == 0
 
 
 def publish(stage, *readers, new_data_key=False):
@@ -70,7 +89,19 @@ with subtest("a host reads its file with the SSH host key"):
     moves_to(first, 1)
     check("ssh")
 
+with subtest("a missing SSH host key is no proof that the key opens nothing"):
+    machine.succeed(f"mv {SSH_KEY} /root/ssh-key")
+    status, output = machine.execute(f"bash -s -- --on-host any <{scripts}/host-identity.sh 2>&1")
+    assert status == 1 and "is missing or cannot be used" in output, f"exit {status}: {output}"
+    machine.succeed(f"ssh-keygen -q -t ed25519 -N \"\" -f /root/other && install -m 0600 /root/other {SSH_KEY}")
+    status, output = machine.execute(f"bash -s -- --on-host any <{scripts}/host-identity.sh 2>&1")
+    assert status == 1 and "are not one key pair" in output, f"exit {status}: {output}"
+    machine.succeed(f"mv /root/ssh-key {SSH_KEY}")
+    check("ssh")
+
 with subtest("the first activation makes a post-quantum identity and keeps the secrets"):
+    machine.fail(f"test -e {IDENTITY}")
+    assert installers_accept(identity), "an installer refuses the first system with an identity"
     machine.fail(f"test -e {IDENTITY}")
     moves_to(identity, 1)
     assert machine.succeed(f"stat -c '%a %U %G' {IDENTITY}").strip() == "600 root root"
@@ -86,23 +117,44 @@ with subtest("the file names both keys"):
     check("both")
 
 with subtest("the file names the identity alone, under a new data key"):
+    machine.succeed(f"mkdir -p {KEPT.rsplit('/', 1)[0]} && nix-env --profile {KEPT} --set {both}")
     publish(3, admin, own, new_data_key=True)
     moves_to(alone, 3)
     check("identity")
+    entries = re.findall(r"init=(/nix/store/\S+)/init", machine.succeed("cat /boot/limine/limine.conf"))
+    assert entries[0] == alone, "the kept entry changed the boot default"
+    assert both in kept_entry(), "the menu does not list the kept system"
 
-with subtest("a lost identity fails the switch and keeps the installed secrets"):
+with subtest("the installers refuse a system whose files a lost identity opened, and make no other"):
+    assert installers_accept(alone)
     machine.succeed(f"mv {IDENTITY} /root/lost.txt")
+    assert not installers_accept(alone)
+    machine.fail(f"test -e {IDENTITY}")
+
+with subtest("a switch past that check fails and keeps the installed secrets"):
     status, output = switch(alone)
     assert status != 0, "the switch passed without the identity that opens the file"
     assert "Error getting data key" in output, f"the switch failed for another cause: {output}"
     installed(3)
     assert machine.succeed(f"age-keygen -y {IDENTITY}").strip() != own
 
-with subtest("without the identity the host rolls back to the files its SSH host key opens"):
-    moves_to(both, 2)
-    moves_to(first, 1)
+with subtest("without the identity the kept entry starts with the files its SSH host key opens"):
+    # What a person picks in the menu, here as the first entry.
+    conf = machine.succeed("cat /boot/limine/limine.conf")
+    position = conf.index("\n/") + 1
+    chosen = conf[:position] + kept_entry() + conf[position:]
+    machine.succeed(f"cat >/boot/limine/limine.conf <<'EOF'\n{chosen}\nEOF\nsync")
+    machine.shutdown()
+    machine.start()
+    machine.wait_for_unit("multi-user.target")
+    assert machine.succeed("readlink -f /run/booted-system").strip() == both, "another entry started"
+    installed(2)
+    assert not installers_accept(alone)
 
-with subtest("with the identity back, the last stage installs again"):
-    machine.succeed(f"mv /root/lost.txt {IDENTITY}")
+with subtest("a new identity made on the running host replaces the lost one"):
+    machine.succeed(f"rm {IDENTITY}", f"umask 077 && mkdir -p /var/lib/sops-nix && age-keygen -pq -o {IDENTITY}")
+    assert not installers_accept(alone), "an installer accepts files that do not name the new identity"
+    publish(3, admin, machine.succeed(f"age-keygen -y {IDENTITY}").strip(), new_data_key=True)
+    assert installers_accept(alone)
     moves_to(alone, 3)
     check("identity")

@@ -40,7 +40,10 @@ opens() {
     if grep -qF -- "$recipient" "$file"; then named=yes; fi
     env -i HOME=/var/empty "$source" "$sops" decrypt --input-type "$format" --output-type "$format" "$file" \
       >/dev/null 2>"$work/err" || rc=$?
-    # 128: no key of SOURCE opens the file.
+    # sops exits 128 when it gets no data key with the keys of SOURCE. That is
+    # also its answer to a key it cannot read, so on_host first shows that the
+    # key is readable and belongs to RECIPIENT. Only then does 128 mean that this
+    # key does not open the file.
     case $rc in
       0) opened=yes ;;
       128) ;;
@@ -52,7 +55,7 @@ opens() {
 }
 
 on_host() {
-  local expect=$1 own='' ssh_recipient='' file format name by_ssh by_identity status=0
+  local expect=$1 own='' ssh_recipient='' derived file format name by_ssh by_identity status=0
   local jq sops age_keygen ssh_to_age
   jq=$(tool jq jq)
   sops=$(tool sops sops)
@@ -64,9 +67,12 @@ on_host() {
   if [[ -e $identity ]]; then
     [[ $(stat -c '%a %u' "$identity") == '600 0' ]] || fail "$identity is not readable by root alone"
     own=$("$age_keygen" -y "$identity") || fail "$identity holds no identity"
-    [[ $own == age1pq1* ]] || fail "$identity is not a post-quantum identity"
+    [[ $own == age1pq1* && $own != *$'\n'* ]] || fail "$identity is not one post-quantum identity"
   fi
   ssh_recipient=$("$ssh_to_age" -i "$ssh_key.pub") || fail "cannot read $ssh_key.pub"
+  derived=$("$ssh_to_age" -private-key -i "$ssh_key" 2>/dev/null | "$age_keygen" -y 2>/dev/null) ||
+    fail "$ssh_key is missing or cannot be used, so nothing shows what it opens"
+  [[ $derived == "$ssh_recipient" ]] || fail "$ssh_key and $ssh_key.pub are not one key pair"
   printf '%s\t%s\n' host "$(</proc/sys/kernel/hostname)" identity "${own:-none}" ssh "$ssh_recipient"
 
   local -a manifests

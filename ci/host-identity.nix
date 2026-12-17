@@ -22,14 +22,17 @@ in
     nodes.machine =
       { config, ... }:
       {
-        imports = [ inputs.sops-nix.nixosModules.sops ];
+        imports = [
+          inputs.sops-nix.nixosModules.sops
+          ../nixosModules/secrets-readable.nix
+        ];
         # Each reboot starts the system the last switch made the default.
         virtualisation = {
           useBootLoader = true;
           useEFIBoot = true;
         };
         boot.loader = {
-          systemd-boot.enable = true;
+          limine.enable = true;
           efi.canTouchEfiVariables = true;
           timeout = 0;
         };

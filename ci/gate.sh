@@ -110,7 +110,8 @@ if changed nixosModules/secrets-fixture.nix ci/secrets-fixture.nix ci/secrets-fi
   scripts/build.sh .#checks.x86_64-linux.secrets-fixture
 fi
 
-if $scan && changed nixosModules/host-identity.nix ci/host-identity.nix ci/host-identity/ scripts/host-identity.sh; then
+if $scan && changed nixosModules/host-identity.nix nixosModules/secrets-readable.nix scripts/secrets-readable.sh \
+  ci/host-identity.nix ci/host-identity/ scripts/host-identity.sh scripts/lib/deploy-target.sh; then
   scripts/build.sh .#checks.x86_64-linux.host-identity
 fi
 
