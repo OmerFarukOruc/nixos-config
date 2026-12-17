@@ -60,9 +60,10 @@ host key and its secrets bundle on the new disk before step 5
    /mnt/etc/nixos/scripts/install-host.sh nixos-latitude
    ```
 
-   `scripts/install-host.sh` runs `nixos-install`, which asks for the root
-   password at the end. With a secrets lock it first checks the host key and the
-   bundle, and installs nothing without them.
+   `scripts/install-host.sh` builds the system on the new disk and installs it
+   with `nixos-install`, which asks for the root password at the end. With a
+   secrets lock it installs nothing without the host key and the bundle, or when
+   the system was built with other secrets than the lock names (exit 86).
 
 6. Set the user password, reboot, and remove the USB stick:
 

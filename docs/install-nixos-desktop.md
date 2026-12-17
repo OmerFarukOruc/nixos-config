@@ -119,8 +119,10 @@ what you keep first. Before you start, have these ready:
    /mnt/etc/nixos/scripts/install-host.sh nixos-desktop
    ```
 
-   `scripts/install-host.sh` runs `nixos-install`. With a secrets lock it first
-   checks the host key and the bundle, and installs nothing without them.
+   `scripts/install-host.sh` builds the system on the new disk and installs it
+   with `nixos-install`. With a secrets lock it installs nothing without the
+   host key and the bundle, or when the system was built with other secrets
+   than the lock names (exit 86).
 
    The boot loader install signs Limine with the key in
    `/mnt/var/lib/secure-boot` and fails without it. The firmware still holds

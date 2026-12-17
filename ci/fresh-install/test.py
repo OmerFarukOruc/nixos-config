@@ -1,4 +1,5 @@
-# Expects HOST, system (the toplevel the revision builds for it), snapshots
+# Expects HOST, system (the toplevel the revision builds for it), wrong (systems
+# with another snapshot's marker, by where they carry it), snapshots
 # (ci/live-snapshots.nix) and locked_flake (ci/locked-flake.nix).
 import json
 
@@ -6,8 +7,8 @@ install = f"cd /mnt/etc/nixos && scripts/install-host.sh {HOST} --no-root-passwd
 digest = json.loads(open(f"{snapshots}/one/bundles/lock.json").read())["hosts"][HOST]
 
 
-def refused(code, why):
-    status, out = installer.execute(install)
+def refused(code, why, options=""):
+    status, out = installer.execute(f"{install} {options}")
     print(out)
     assert status == code and why in out, f"the install exited {status}, not {code}"
     installer.fail("test -e /mnt/nix/var/nix/profiles/system")
@@ -58,6 +59,18 @@ with subtest("without the host key or the bundle nothing is installed"):
     installer.succeed("mv /mnt/var/lib/secrets-snapshot /mnt/aside")
     refused(42, "has not been delivered")
     installer.succeed("rm -r /mnt/var/lib/secrets-snapshot && mv /mnt/aside /mnt/var/lib/secrets-snapshot")
+
+with subtest("a system that carries another snapshot's marker is not installed"):
+    systems = "/mnt/etc/nixos/systems.json"
+    installer.succeed(f"cp {systems} /root/systems.json")
+    for place, other in wrong.items():
+        installer.succeed(f"jq --arg h {HOST} --arg s {other} '.[$h] = $s' /root/systems.json > {systems}")
+        refused(86, "specialisation/child/etc" if place == "specialisation" else f"{other}/etc")
+    installer.succeed(f"mv /root/systems.json {systems}")
+
+with subtest("no option replaces the checked system or its disk"):
+    for option in (f"--system {wrong['system']}", f"--flake .#{HOST}", "--root /", "--override-input secrets path:/tmp"):
+        refused(2, "usage: ", option)
 
 with subtest("the install"):
     print(installer.succeed(install))

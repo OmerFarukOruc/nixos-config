@@ -56,6 +56,17 @@ let
       )
     ];
   };
+  # Systems of the same host that the install must refuse: one that carries the
+  # marker of another host, and one whose specialisation does.
+  wrongMarker.environment.etc.secrets-snapshot.source =
+    lib.mkForce "${snapshots}/one/other-host.marker";
+  wrong =
+    lib.mapAttrs
+      (_: module: (installed.extendModules { modules = [ module ]; }).config.system.build.toplevel)
+      {
+        system = wrongMarker;
+        specialisation.specialisation.child.configuration = wrongMarker;
+      };
 in
 {
   fresh-install = pkgs.testers.runNixOSTest {
@@ -77,7 +88,8 @@ in
           installed.config.system.build.toplevel
           snapshots
           lockedFlake
-        ];
+        ]
+        ++ lib.attrValues wrong;
       };
       nix.settings = {
         experimental-features = [
@@ -115,6 +127,7 @@ in
     testScript = ''
       HOST = "${host}"
       system = "${installed.config.system.build.toplevel}"
+      wrong = ${builtins.toJSON wrong}
       snapshots = "${snapshots}"
       locked_flake = "${lockedFlake}"
       ${builtins.readFile ./fresh-install/test.py}
