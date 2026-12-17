@@ -289,7 +289,20 @@ in
         stamp="${config.xdg.stateHome}/plasmashell-widgets/claude-accounts-path"
         if [[ "$(cat "$stamp" 2>/dev/null)" != "${claudeAccountsWidget}" && ! -v DRY_RUN ]]; then
           runtime=''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-          state=$(XDG_RUNTIME_DIR=$runtime ${systemctl} --user show -p ActiveState --value plasma-plasmashell.service 2>/dev/null || true)
+          # At boot the user manager starts after this activation, so no
+          # plasmashell runs yet and the stamp only records the path.
+          state=
+          if [[ -S $runtime/systemd/private ]]; then
+            state=$(XDG_RUNTIME_DIR=$runtime ${systemctl} --user show -p ActiveState --value plasma-plasmashell.service 2>/dev/null || true)
+          else
+            found=0
+            ${lib.getExe' pkgs.procps "pgrep"} -u "$(id -u)" -x plasmashell >/dev/null || found=$?
+            # pgrep exits 1 only when nothing matches; 2 and 3 are errors.
+            if ((found == 1)); then
+              state=inactive
+            fi
+            unset found
+          fi
           if [[ $state == inactive || $state == failed ]] \
             || { [[ $state == active ]] && XDG_RUNTIME_DIR=$runtime ${systemctl} --user restart plasma-plasmashell.service; }; then
             { mkdir -p "''${stamp%/*}" && echo "${claudeAccountsWidget}" > "$stamp"; } \
