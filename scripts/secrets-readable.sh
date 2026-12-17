@@ -8,9 +8,10 @@
 #
 # It takes the keys from where sops-nix takes them: sops.age.sshKeyPaths, where
 # sops-nix passes over a key it cannot use, and sops.age.keyFile. When that file
-# exists, it must be a regular file of root that only root can read and that age
-# reads. When it does not exist, --generates-key says that the activation makes one;
-# a new key opens nothing yet, so the other keys must open the files.
+# exists, it must be a regular file of root that only root can read, with exactly
+# one post-quantum key, as scripts/host-identity.sh asks too. When it does not
+# exist, --generates-key says that the activation makes one; a new key opens
+# nothing yet, so the other keys must open the files.
 #
 # It changes nothing and prints file names and fixed reasons only. Exits 1 when a
 # file does not open or the key file cannot be used.
@@ -51,8 +52,10 @@ while IFS= read -r key; do
     refuse "The age key file $key is not a regular file."
   elif [[ $(stat -c %u -- "$key") != 0 ]] || ((8#$(stat -c %a -- "$key") & 8#077)); then
     refuse "The age key file $key is open to other users than root."
-  elif ! age-keygen -y "$key" &>/dev/null; then
+  elif ! recipients=$(age-keygen -y "$key" 2>/dev/null); then
     refuse "The age key file $key holds no key that age can read."
+  elif [[ $recipients != age1pq1* || $recipients == *$'\n'* ]]; then
+    refuse "The age key file $key does not hold exactly one post-quantum key."
   else
     sources+=("SOPS_AGE_KEY_FILE=$key")
   fi

@@ -110,6 +110,17 @@ with subtest("the first activation makes a post-quantum identity and keeps the s
     check("ssh")
     machine.fail(f"bash {scripts}/host-identity.sh --expect both")
 
+with subtest("the installers refuse an identity that is not one post-quantum key, although the SSH host key opens the file"):
+    machine.succeed(
+        f"mv {IDENTITY} /root/own.txt",
+        "umask 077 && age-keygen -pq=false -o /root/classic.txt && age-keygen -o /root/second.txt",
+    )
+    for content in ("/root/classic.txt", "/root/own.txt /root/second.txt"):
+        machine.succeed(f"cat {content} | install -m 0600 /dev/stdin {IDENTITY}")
+        assert not installers_accept(identity), f"an installer accepts the identity made of {content}"
+    machine.succeed(f"mv /root/own.txt {IDENTITY}")
+    assert installers_accept(identity)
+
 with subtest("the file names both keys"):
     publish(2, admin, ssh, own)
     moves_to(both, 2)
