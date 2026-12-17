@@ -357,6 +357,7 @@ mkdir -p upgrade roots profiles fakes run2 boot/loader/entries efivars pci etc
 sed -e "s|/var/lib/nixos-upgrade|$work/upgrade|" -e "s|/nix/var/nix/profiles/system|$work/profiles/system|g" \
   -e "s|/proc/sys/kernel/random/boot_id|$work/boot-id-now|" -e "s|store='\^/nix/store/[^']*'|store='^/'|" \
   -e "s|/sys/firmware/efi/efivars|$work/efivars|" -e "s|/run/booted-system|$work/run2/booted-system|g" \
+  -e "s|/run/current-system|$work/run2/current-system|g" \
   -e "s|/boot/|$work/boot/|g" -e "s|/etc/nixos-config-deploy/upgrade-lifecycle|$work/no-lifecycle|" \
   "$OLDPWD/lib/deploy-target.sh" >lifecycle-target
 grep -q "store='^/'" lifecycle-target
