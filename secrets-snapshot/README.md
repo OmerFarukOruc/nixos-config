@@ -10,7 +10,7 @@ exact ciphertext each host gets.
 No host uses this yet: `secrets-snapshot/lock.json` does not exist, so every
 host still reads the files tracked in `secrets/`. CI already evaluates every
 host through it with public fixtures. This folder holds no secret, recipient or
-policy. The migration steps that remain are under [Integration](#integration).
+policy. [The switch](#the-switch) says how the hosts move to it.
 
 ## Files
 
@@ -159,9 +159,9 @@ digest for the host; `src` holds exactly `manifest.json` and `files/`; the
 manifest's sha256 is that digest; the manifest names this schema, kind and
 host; the files are exactly the manifest's regular files at its hashes; and
 every name in `needs` is among them. `marker` is the text a system will write
-to `etc/secrets-snapshot`: `kind=`, `host=` and `digest=` lines. Today
-`check_secrets_layout` refuses any system that carries that file; the
-installers accept the marker only after step 3 of [Integration](#integration).
+to `etc/secrets-snapshot`: `kind=`, `host=` and `digest=` lines. The
+installers compare it with the lock before they activate a system
+([Installers](#installers)).
 
 A system makes every use of its toplevel depend on the result with
 `builtins.seq`, so an evaluation without the reviewed snapshot reaches no
@@ -272,39 +272,101 @@ store under the build directory. It shows that:
   undelivered bundle, and otherwise an input with which that host evaluates and
   another does not, also after a garbage collection.
 
-## Integration
+## Installers
 
-These steps remain before any host uses a snapshot. Each one needs its own
-review.
+Every host has the program and an empty inbox before the first lock exists, so
+the lock is only data. A run of an installer calls `secrets_input` once, with the
+lock of the revision it installs, and gives the same arguments to every
+evaluation and build of that run. The path it passes is a store path that
+nobody can change in between.
 
-1. **One staged path per run.** The hourly install
-   (`scripts/upgrade-lifecycle.sh`) and `deploy.sh` call `secrets_input`
-   once with the lock of the revision they handle. They then pass
-   `SECRETS_INPUT` to the evaluation and the build, also in a resumed run and a
-   rollback. None of them fetches between those steps.
-2. **Generations record their digest.** Each installed generation records the
-   digest it was built from. A rollback calls `stage` with the lock of the
-   revision it returns to, so it reuses that snapshot offline. A generation
-   without a recorded digest is not eligible for rollback.
-3. **The installer check learns the marker.** `check_secrets_layout` in
-   `scripts/lib/deploy-target.sh` keeps refusing `kind=fixture`. It accepts
-   `kind=live` only when `host=` is the target and `digest=` is the digest the
-   revision's lock names for it, for the system and each specialisation.
-4. **The boot test.** `devbox-boot-bios` evaluates the real devbox with the
-   fixtures, and its test system drops the refusals of
-   `nixosModules/secrets-fixture.nix`, which would stop its boot.
-5. **Delivery.** The trusted deployment path leaves each host's bundle in its
-   INBOX before the matching public revision becomes eligible. Until it
-   arrives, `stage` exits 42 and the host stays on its generation. The
-   transport, its credentials and the private store need Omer's approval.
-6. **Retention.** Nothing deletes a snapshot automatically. A later change may
-   remove a snapshot that no retained generation records, and only with
-   review.
-7. **Reporting.** The hourly install reports each nonzero exit through its
-   existing install reports.
-8. **The switch.** A commit adds `lock.json` once every host runs an installer
-   that does the steps above. A later one deletes `secrets/` and the branch for
-   tracked files in `nixosModules/secrets.nix`.
+| Installer | The program | STATE |
+|---|---|---|
+| the hourly install and `upgrade` (`scripts/upgrade-lifecycle.sh`) | of the running system | `/var/lib/secrets-snapshot` |
+| `deploy.sh`, on the target | built from the candidate | `~/.local/state/secrets-snapshot` of the deploy user |
+| `scripts/install-host.sh`, on a NixOS installer | built from the unpacked commit | temporary |
+
+All three read `/var/lib/secrets-snapshot/inbox`, the last one under `/mnt`.
+
+When the bundle is missing or cannot be used, the run ends before it evaluates
+anything. The host keeps its running system, boot default and services. `deploy.sh`
+exits 88. The hourly install reports the reason like a failed build
+([Failures and notifications](../docs/workstations.md#failures-and-notifications)).
+It leaves `/var/lib/nixos-upgrade/snapshot-wait`, and the next hourly run after
+any bundle arrives tries again, also within the six hours that a failed `main`
+waits.
+
+Before anything activates, `check_secrets_layout` in
+`scripts/lib/deploy-target.sh` compares the `etc/secrets-snapshot` of the system
+and of every specialisation with this host and the digest in the lock
+([Secrets](../docs/architecture.md#secrets)).
+
+A rollback activates a system that is already built. Its encrypted files are in
+the Nix store as part of it, so it needs no bundle, no staged snapshot and no
+network.
+
+## Delivery
+
+`scripts/deliver-secrets.sh FOLDER` changes the secrets of every host. FOLDER
+holds `policy.json` and the sops files in `secrets/`, committed in a private Git
+repository. Run it on a PC that deploys, from an up-to-date checkout of this
+repository:
+
+1. Edit the files in FOLDER and commit them there. The script refuses
+   uncommitted changes, and it reads the commit.
+2. Run `scripts/deliver-secrets.sh FOLDER`. It builds the bundles, sends each
+   host only its own one over the connection `deploy.sh` uses, and prints
+   `delivered`, `already there`, `unreachable` or `failed` for each. A bundle
+   appears in the inbox whole, under its final name, or not at all.
+3. Commit `secrets-snapshot/lock.json`, which the script wrote, and push it to
+   `main`. Each host installs it at its next hourly run.
+
+The script writes the lock only after every host has its bundle (exit 3
+otherwise), so there is no lock to push before the delivery. For a host that
+stays offline, name it with `--offline-ok HOST`. It then keeps its system after
+the push. Run the same command again when the host is back: the same commit of
+FOLDER gives the same bundles, the lock does not change, and the next hourly run
+of the host installs it.
+
+The lock holds host names and digests only. No host gets access to the private
+repository, and nothing of FOLDER but the lock reaches this checkout.
+
+A bundle goes to a NixOS installer instead with
+`--installer HOST=LOGIN@ADDRESS`, for a first install
+([nixos-desktop](../docs/install-nixos-desktop.md),
+[nixos-latitude](../docs/install-nixos-latitude.md)).
+
+## Retention
+
+Nothing deletes a bundle in the inbox, a snapshot in STATE or a root in
+`STATE/roots`. Each is as large as the host's sops files. Delete one by hand only
+when no generation of the host names its digest:
+
+```sh
+grep -hs ^digest= /nix/var/nix/profiles/system-*-link/etc/secrets-snapshot | sort -u
+```
+
+Deleting one that a generation names breaks no rollback. It only stops that
+host from building the generation's revision again without a new delivery.
+
+## The switch
+
+Committing the first `lock.json` moves every host to its snapshot.
+Until then each reads the files in `secrets/`. The order is:
+
+1. Every host runs a system with the installers above:
+   `test -d /var/lib/secrets-snapshot/inbox` on it succeeds.
+2. FOLDER holds the same sops files as `secrets/`, and
+   `scripts/deliver-secrets.sh` has delivered them.
+3. The commit with `lock.json` reaches `main`.
+4. After every host runs a system with `kind=live`, a later commit deletes
+   `secrets/` and the branch for tracked files in `nixosModules/secrets.nix`.
+
+A host whose running system is older than these installers cannot install a
+revision with a lock by itself. Its evaluation fails, because it passes no
+snapshot, and it keeps its system. Deliver its bundle and run `./deploy.sh HOST
+switch` from a checkout of `main`: the deploy brings its own installer. Until the
+lock names another snapshot, a revert of the commit in step 3 is the way back.
 
 ## Limits
 
@@ -316,12 +378,13 @@ review.
   readable.
 - The lock is per STATE. Two runs with different STATE directories for one
   host are not serialized.
-- INBOX stands in for the delivery path. A real transport, its credentials and
-  their failure modes are not tested.
+- The flake check fills INBOX by hand. The VM tests `upgrade-secrets` and
+  `fresh-install` deliver over SSH to a VM; no test covers Tailscale SSH.
 - `bundle` accepts only age recipients in YAML or JSON sops files. A file
   with PGP, cloud KMS, Vault or key groups, or a dotenv, INI or binary sops
   file, is refused.
 - The evaluation proof of this check uses a synthetic flake. `ci/checks.sh`
   evaluates every NixOS host with the public fixtures and, until
   `secrets-snapshot/lock.json` exists, with its tracked secrets. The manifest
-  builds use the fixtures. Hosts' activation, boot and installers are unchanged.
+  builds use the fixtures. The VM test `upgrade-secrets` covers activation, boot
+  and the installers with a small synthetic host.
