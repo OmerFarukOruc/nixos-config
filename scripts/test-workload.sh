@@ -43,10 +43,14 @@ cat >bin/git <<'GIT'
 case "$1 ${2:-}" in
   'fetch -q') ;;
   'rev-parse --is-shallow-repository') echo false ;;
-  'rev-parse --verify') echo abc ;;
+  'rev-parse --verify') rev=${!#} && echo "${rev%%^*}" ;;
   'write-tree ') echo tree0123 ;;
   'branch -r') echo origin/main ;;
   'remote get-url') echo https://github.com/example/test.git ;;
+  'cat-file -e') [[ -e $TEST_DIR/commits/${3%%:*} ]] ;;
+  'archive '*) tar -c -C "$TEST_DIR/commits/$2" "${@:3}" ;;
+  '-C .' | 'merge-base --is-ancestor') ;;
+  'log --format=%s') echo 'a later change' ;;
   *) exit 1 ;;
 esac
 GIT
@@ -81,7 +85,9 @@ case "$1 ${2:-}" in
     else
       if [[ -n ${FAIL_EVAL:-} ]]; then exit 1; fi
       echo evaluation >> "$TEST_DIR/calls"
-      echo '{"drv":"drv","out":"out","deployUser":"test"}'
+      drv=drv
+      if [[ " $* " == *' --override-input secrets path:'* ]]; then drv=fixture; fi
+      echo '{"drv":"'"$drv"'","out":"out","deployUser":"test"}'
     fi ;;
   'build --no-link')
     [[ ${TEST_SCOPE:-} == 1 ]]
@@ -146,3 +152,34 @@ fi
 CLIENT=e scripts/affected-hosts.sh abc..abc >retry-result
 cmp first-result retry-result
 [[ $(wc -l <calls) == 2 ]]
+
+# A commit with a secrets lock evaluates with its fixtures, apart from the
+# systems of the same commit without them, and its digests count.
+for commit in abc:1 same:1 moved:2; do
+  mkdir -p "commits/${commit%:*}"/{secrets-snapshot,ci/secrets-fixtures}
+  echo '{"hosts":{"desktop":"digest'"${commit#*:}"'"}}' >"commits/${commit%:*}/secrets-snapshot/lock.json"
+  echo fixtures >"commits/${commit%:*}/ci/secrets-fixtures/lock.json"
+done
+export CLIENT=f
+[[ $(scripts/affected-hosts.sh abc..same) == $'desktop\tunchanged\tfixture with secrets digest1' ]] || {
+  echo "the same code and snapshot must leave the host unchanged, and no cached system without fixtures may count" >&2; exit 1
+}
+[[ $(scripts/affected-hosts.sh abc..moved) == $'desktop\taffected\tfixture with secrets digest1 -> fixture with secrets digest2' ]] || {
+  echo "a changed snapshot digest must affect its host" >&2; exit 1
+}
+# The host runs the revision abc, or the same with another snapshot.
+cat >bin/ssh <<'SSH'
+#!/usr/bin/env bash
+cat >/dev/null
+echo "/nix/store/live $RUNS_DIGEST"
+echo 'abc false switch main'
+SSH
+chmod +x bin/ssh
+[[ $(RUNS_DIGEST=digest1 scripts/affected-hosts.sh --running same) == $'desktop\tcurrent\t/nix/store/live' ]] || {
+  echo "a host that runs the same code and snapshot is current" >&2; exit 1
+}
+for state in digest1:moved digest2:same :same; do
+  [[ $(RUNS_DIGEST=${state%:*} scripts/affected-hosts.sh --running "${state#*:}") == $'desktop\tbehind\t'* ]] || {
+    echo "a host with snapshot '${state%:*}' is behind ${state#*:}" >&2; exit 1
+  }
+done

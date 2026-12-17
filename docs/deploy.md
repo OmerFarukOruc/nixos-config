@@ -91,8 +91,8 @@ runs only when something is staged, and then the hooks check the staged tree.
 The checked tree is the pushed one only when everything is committed and the
 push sends `HEAD`, so commit everything before you push. When Nix reports a
 clean tree, `ci/checks.sh` evaluates that commit (`git+file://...?rev=`) and
-stores each host's system for `scripts/affected-hosts.sh`; with uncommitted
-changes it stores nothing.
+stores each host's system with the public fixtures for
+`scripts/affected-hosts.sh`; with uncommitted changes it stores nothing.
 
 The pre-push hook evaluates each host's system and builds no host's system,
 so a push never builds or downloads a system for another machine. The `update`
@@ -216,7 +216,11 @@ job per host (check 4) and one job that runs checks 5 to 9 in order.
 3. `flake outputs`: the flake has only `checks`, `formatter` and
    `nixosConfigurations`.
 4. The host job: the host's system derivation type and `drvPath`, evaluated in
-   its own process, then the ordering-cycle check of the deploy's step 8
+   its own process with the public fixtures instead of its secrets
+   ([The flake input](../secrets-snapshot/README.md#the-flake-input)), so its
+   `drvPath` is not the one the host installs. Then a build of the host's sops
+   manifests, which fails when the fixtures lack a declared key, and the
+   ordering-cycle check of the deploy's step 8
    ([What the deploy does](#what-the-deploy-does)) on its units, and the same
    check on its user units from `default.target` and
    `graphical-session.target`. Those are the NixOS user units in
@@ -365,11 +369,13 @@ in `pkgs/work-scopes.nix` applies to each evaluation separately. The two
 commits can be evaluated in parallel. Each worker evaluates one host at a
 time. The host that runs the script keeps each
 commit's result in `${XDG_CACHE_HOME:-~/.cache}/nixos-config/affected-hosts/`,
-and `ci/checks.sh` stores the same result for the commit it checks when the
-tree has no uncommitted change (`scripts/lib/host-systems.sh`). So after a push
-from this host, the comparison with the pushed commit, the `--running` check
-after the deploy, and the next push's comparison skip that evaluation. From the
-main checkout, run:
+so the `--running` check after the deploy and the next push's comparison skip
+that evaluation. Once a commit has `secrets-snapshot/lock.json`, the script
+evaluates it with its public fixtures, because this host does not hold the
+other hosts' secrets, and compares each host's digest in the lock too. Then it
+also reuses what `ci/checks.sh` stored for that commit. A commit without the lock is
+evaluated with its tracked secrets and stored apart
+(`scripts/lib/host-systems.sh`). From the main checkout, run:
 
 ```sh
 git fetch origin
@@ -394,7 +400,7 @@ while a hand deploy holds the lock
 ([One deploy at a time](#one-deploy-at-a-time)).
 
 `scripts/affected-hosts.sh --running` lists each host whose running system
-differs from `main`, such as one that was offline at the last deploy, and each
+differs from `main` (with a lock: whose revision or secrets digest does), such as one that was offline at the last deploy, and each
 host whose hourly install skips because of the release it runs, so run it
 before you end a session that deployed. For a host that is behind, it lists the commits the host lacks. A
 host that is behind only by commits that another session or the `update`

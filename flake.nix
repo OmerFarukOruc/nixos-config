@@ -91,6 +91,13 @@
       url = "github:Gerg-L/spicetify-nix/50246f67d72e042291e426823dd61567b796fea9";
       inputs.nixpkgs.follows = "nixpkgs-spotify";
     };
+    # The encrypted secrets, one folder per host. The default holds none; a
+    # caller overrides it with a verified snapshot or the public fixtures
+    # (secrets-snapshot/README.md).
+    secrets = {
+      url = "path:./secrets-snapshot/placeholder";
+      flake = false;
+    };
     sops-nix = {
       url = "github:Mic92/sops-nix";
       inputs.nixpkgs.follows = "nixpkgs";

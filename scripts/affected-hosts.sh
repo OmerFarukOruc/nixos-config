@@ -18,7 +18,12 @@
 # it from GitHub. This host keeps each commit's systems in
 # ${XDG_CACHE_HOME:-~/.cache}/nixos-config/affected-hosts, one file per commit
 # and Nix version, so a later call for the same commit on this host skips its
-# evaluation; delete the file to evaluate again. OLD and REV must be 3941e78 or
+# evaluation; delete the file to evaluate again. A commit whose secrets are a
+# snapshot (secrets-snapshot/lock.json) is evaluated with its public fixtures,
+# because no host holds another's snapshot, and its systems are kept apart by
+# the fixtures' digest. A host is then affected when that system or the digest
+# the lock names for it differs, and --running compares the revision and the
+# digest the host runs instead of the store path. OLD and REV must be 3941e78 or
 # later, whose machine records define deployLogin, and --running needs a REV
 # whose machine records define deployUser. Exits 1 when an evaluation or a Git
 # lookup fails, in a shallow checkout, and 2 for a usage error.
@@ -30,6 +35,8 @@ cd "$(dirname "$0")/.."
 . scripts/lib/parallel-each.sh
 # shellcheck source=/dev/null
 . scripts/lib/running-revision.sh
+# shellcheck source=/dev/null
+. scripts/lib/secrets-input.sh
 # shellcheck source=/dev/null
 . scripts/lib/ssh.sh
 
@@ -118,15 +125,29 @@ on_host() {
   fi
 }
 
+# tree_of COMMIT: the folder with the lock and the fixtures of a COMMIT that has
+# a lock; fails for one that tracks its secrets.
+tree_of() {
+  [[ -d $systems_dir/tree-$1 ]] && printf '%s\n' "$systems_dir/tree-$1"
+}
+
+fixtures_key() {
+  local tree
+  if tree=$(tree_of "$1"); then secrets_fixtures_key "$tree"; fi
+}
+
 systems() {
-  on_host "$this_host" "github:$repo/$1" "$HOST_SYSTEM_EXPR" <<'REMOTE'
+  local tree
+  SECRETS_INPUT=()
+  if tree=$(tree_of "$1"); then secrets_fixtures "$tree"; fi
+  on_host "$this_host" "github:$repo/$1" "$HOST_SYSTEM_EXPR" "${SECRETS_INPUT[@]}" <<'REMOTE'
 set -eo pipefail
 nix=(nix)
 if command -v heavy >/dev/null; then nix=(heavy nix); fi
 hosts=$("${nix[@]}" eval --raw --no-update-lock-file "$1#nixosConfigurations" \
   --apply 'c: builtins.concatStringsSep " " (builtins.attrNames c)' </dev/null)
 for host in $hosts; do
-  "${nix[@]}" eval --json --no-update-lock-file "$1#nixosConfigurations.$host" --apply "$2" </dev/null |
+  "${nix[@]}" eval --json --no-update-lock-file "${@:3}" "$1#nixosConfigurations.$host" --apply "$2" </dev/null |
     jq -c --arg host "$host" '{($host): .}'
 done | jq -s add
 REMOTE
@@ -143,7 +164,7 @@ evaluated_systems() {
     echo "The evaluation of $1 printed no systems." >&2
     return 1
   fi
-  store_host_systems "$1" "$json" || true
+  store_host_systems "$1" "$json" "$(fixtures_key "$1")" || true
   printf '%s\n' "$json"
 }
 
@@ -154,36 +175,70 @@ fi
 systems_dir=$(mktemp -d)
 trap 'rm -rf -- "$systems_dir"' EXIT
 systems_of() {
-  local file lock
+  local file lock key
+  key=$(fixtures_key "$1") || return 1
   # Each parallel worker holds one commit lock until its cache write finishes.
   # Another checkout may have filled this entry while we were fetching inputs.
-  file=$(host_systems_file "$1")
+  file=$(host_systems_file "$1" "$key")
   if command -v flock >/dev/null && mkdir -p "${file%/*}" && exec {lock}>>"$file.lock"; then
     flock "$lock" || return 1
-    if stored_host_systems "$1" >"$systems_dir/$1"; then return 0; fi
+    if stored_host_systems "$1" "$key" >"$systems_dir/$1"; then return 0; fi
   fi
   evaluated_systems "$1" >"$systems_dir/$1"
 }
+# load_systems COMMIT...: writes the systems of each COMMIT to its file in
+# systems_dir.
+load_systems() {
+  local commit key tree pending=()
+  for commit; do
+    [[ ! -s $systems_dir/$commit ]] || continue
+    if git cat-file -e "$commit:$SECRETS_LOCK" 2>/dev/null; then
+      tree=$systems_dir/tree-$commit
+      mkdir -p "$tree" || return 1
+      git archive "$commit" "$SECRETS_LOCK" "$SECRETS_FIXTURES" | tar -x -C "$tree" || return 1
+      # on_host may evaluate as another user of this host.
+      chmod -R a+rX "$systems_dir" || return 1
+    fi
+    key=$(fixtures_key "$commit") || return 1
+    if ! stored_host_systems "$commit" "$key" >"$systems_dir/$commit"; then
+      fetch_inputs "github:$repo/$commit" --no-update-lock-file || return 1
+      pending+=("$commit")
+    fi
+  done
+  # Its output is the log of the evaluations.
+  parallel_each systems_of "${pending[@]}" >&2
+}
+
+# secrets_digest COMMIT HOST: the snapshot that COMMIT's lock names for HOST,
+# or nothing for a COMMIT without a lock.
+secrets_digest() {
+  local tree
+  if tree=$(tree_of "$1"); then
+    jq -r --arg h "$2" '.hosts[$h] // "none"' "$tree/$SECRETS_LOCK"
+  fi
+}
+
+# system_of COMMIT HOST: what HOST would build from COMMIT: its derivation, and
+# its snapshot when the derivation holds only fixtures.
+system_of() {
+  local digest
+  digest=$(secrets_digest "$1" "$2")
+  jq -r --arg h "$2" --arg secrets "${digest:+ with secrets ${digest:0:12}}" \
+    '(.[$h].drv // "none") + $secrets' "$systems_dir/$1"
+}
+
 commits=("$sha")
 if ! $running && [[ $parent != "$sha" ]]; then
   commits+=("$parent")
 fi
-pending=()
-for commit in "${commits[@]}"; do
-  if ! stored_host_systems "$commit" >"$systems_dir/$commit"; then
-    fetch_inputs "github:$repo/$commit" --no-update-lock-file
-    pending+=("$commit")
-  fi
-done
-parallel_each systems_of "${pending[@]}"
+load_systems "${commits[@]}"
 new=$(<"$systems_dir/$sha")
 mapfile -t hosts < <(jq -r 'keys[]' <<<"$new")
 
 if ! $running; then
-  old=$(<"$systems_dir/$parent")
   for host in "${hosts[@]}"; do
-    before=$(jq -r --arg h "$host" '.[$h].drv // "none"' <<<"$old")
-    after=$(jq -r --arg h "$host" '.[$h].drv' <<<"$new")
+    before=$(system_of "$parent" "$host")
+    after=$(system_of "$sha" "$host")
     if [[ $before == "$after" ]]; then
       printf '%s\tunchanged\t%s\n' "$host" "$after"
     else
@@ -197,13 +252,27 @@ if [[ -n $(jq -r 'to_entries[] | select(.value.deployUser == null) | .key' <<<"$
   echo "$sha predates the deployUser field of the machine records, so --running cannot tell whose deploy records the hourly install reads; pass a later commit." >&2
   exit 1
 fi
+
+# runs_new HOST SYSTEM DIGEST REVISION: whether the SYSTEM that HOST runs, with
+# the snapshot DIGEST, is what it would build from sha. This host cannot
+# evaluate another host's snapshot, so for a commit with a lock it compares
+# what went into both systems.
+runs_new() {
+  if ! tree_of "$sha" >/dev/null; then
+    [[ $2 == "$(jq -r --arg h "$1" '.[$h].out' <<<"$new")" ]]
+    return
+  fi
+  [[ -n $4 && $3 == "$(secrets_digest "$sha" "$1")" ]] || return 1
+  load_systems "$4" || exit 1
+  [[ $(system_of "$4" "$1") == "$(system_of "$sha" "$1")" ]]
+}
+
 for host in "${hosts[@]}"; do
-  want=$(jq -r --arg h "$host" '.[$h].out' <<<"$new")
   if ! state=$(
     {
       cat scripts/lib/running-revision.sh
       cat <<'REMOTE'
-readlink -f /run/current-system
+echo "$(readlink -f /run/current-system) $(sed -n 's/^digest=//p' /run/current-system/etc/secrets-snapshot 2>/dev/null)"
 running_revision
 REMOTE
     } | on_host "$host"
@@ -216,11 +285,11 @@ REMOTE
     fi
     continue
   fi
-  system=$(sed -n 1p <<<"$state")
+  read -r system digest <<<"$(sed -n 1p <<<"$state")"
   read -r revision dirty action branch <<<"$(sed -n 2p <<<"$state")" || true
   if cause=$(install_skip_cause . origin/main "$revision" "$dirty" "$action" "$branch"); then
     printf '%s\tskips\truns %s; its hourly install skips while it does\n' "$host" "$cause"
-  elif [[ $system == "$want" ]]; then
+  elif runs_new "$host" "$system" "$digest" "$revision"; then
     printf '%s\tcurrent\t%s\n' "$host" "$system"
   elif [[ -n $revision ]] && git merge-base --is-ancestor "$revision" "$sha" 2>/dev/null; then
     mapfile -t lacks < <(git log --format=%s "$revision..$sha")

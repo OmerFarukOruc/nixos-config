@@ -54,7 +54,10 @@ if [[ $user == true ]]; then
 set -euo pipefail
 cd "$1"
 unit=$2 seconds=$3
-files=$(nix build --no-link --print-out-paths --no-write-lock-file \
+# shellcheck source=/dev/null
+. scripts/lib/secrets-input.sh
+secrets_input_for .#nixosConfigurations.nixos-rog
+files=$(nix build --no-link --print-out-paths --no-write-lock-file "${SECRETS_INPUT[@]}" \
   .#nixosConfigurations.nixos-rog.config.home-manager.users.oruc.home-files </dev/null)
 file=$files/.config/systemd/user/$unit.service
 if [[ ! -f $file ]]; then
@@ -155,7 +158,10 @@ in {
   shell = host.pkgs.runtimeShell;
   unit = host.config.systemd.units."UNIT.service".unit.drvPath;
 }'
-spec=$(nix eval --json --no-write-lock-file .#nixosConfigurations.nixos-rog \
+# shellcheck source=/dev/null
+. scripts/lib/secrets-input.sh
+secrets_input_for .#nixosConfigurations.nixos-rog
+spec=$(nix eval --json --no-write-lock-file "${SECRETS_INPUT[@]}" .#nixosConfigurations.nixos-rog \
   --apply "${expression//UNIT/$2}" </dev/null)
 if [[ $(jq -r .asRoot <<<"$spec") != true ]]; then
   echo "refused: $2 runs as another user, and root would hide its permission failures" >&2

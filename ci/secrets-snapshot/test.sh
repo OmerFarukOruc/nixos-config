@@ -7,12 +7,13 @@
 #
 # Environment: RESOLVER (the secrets-snapshot program), SNAPSHOT (the
 # secrets-snapshot directory, whose default.nix the synthetic flake imports),
-# SCHEMA (the schema they read), RESOLVER_OWN_PATH=1 when RESOLVER is the built
+# SCHEMA (the schema they read), INPUT_LIB (scripts/lib/secrets-input.sh),
+# RESOLVER_OWN_PATH=1 when RESOLVER is the built
 # wrapper that sets its own PATH. The test itself runs age, age-keygen, sops,
 # jq, flock, tar and nix from PATH; the program brings its own tools.
 set -euo pipefail
 export LC_ALL=C
-: "${RESOLVER:?}" "${SNAPSHOT:?}" "${SCHEMA:?}"
+: "${RESOLVER:?}" "${SNAPSHOT:?}" "${SCHEMA:?}" "${INPUT_LIB:?}"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/secrets-snapshot-test.XXXXXX")
 export HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_CACHE_HOME=$T/home/.cache
@@ -769,5 +770,33 @@ run 0 "$RESOLVER" stage "$lock2" host-a "$inbox" "$S"
 [[ $(ls "$S/snapshots") == $(printf '%s\n' "$d1" "$d2" | sort) ]] || die "STATE does not hold both snapshots"
 ok "with the inbox gone, a rollback to the first revision reuses its staged snapshot and evaluates to the first system again; both snapshots stay"
 mv "$T/inbox-gone" "$inbox"
+
+echo "== scripts/lib/secrets-input.sh"
+# shellcheck source=/dev/null
+. "$INPUT_LIB"
+# The layout of the input: one folder per host.
+# shellcheck disable=SC2016 # Nix expands it
+sed -i '0,/src = secrets;/s|src = secrets;|src = "${secrets}/${host}";|' "$P/flake.nix"
+export SECRETS_SNAPSHOT_PROGRAM=$RESOLVER SECRETS_SNAPSHOT_INBOX=$inbox
+# A store whose paths are real ones, as on a host: path:/nix/store/... of the
+# store above exists only below its root.
+export NIX_REMOTE=local NIX_STORE_DIR=$T/real/store NIX_STATE_DIR=$T/real/state NIX_LOG_DIR=$T/real/log
+S10=$T/state10
+mkdir "$S10"
+SECRETS_INPUT=(stale)
+secrets_input "$T/no-lock.json" host-a "$S10" || die "a revision without a lock needs no snapshot"
+[[ ${#SECRETS_INPUT[@]} == 0 && -z $(ls -A "$S10") ]] || die "a revision without a lock got the arguments ${SECRETS_INPUT[*]}"
+secrets_input "$lock1" host-a "$S10" || die "secrets_input failed"
+run 0 nix eval --raw --offline --no-write-lock-file "${SECRETS_INPUT[@]}" "path:$P#systems.host-a.drvPath"
+run 1 nix eval --raw --offline --no-write-lock-file "${SECRETS_INPUT[@]}" "path:$P#systems.host-b.drvPath"
+err_has "no staged snapshot was supplied"
+nix-store --gc >/dev/null 2>&1
+run 0 nix eval --raw --offline --no-write-lock-file "${SECRETS_INPUT[@]}" "path:$P#systems.host-a.drvPath"
+rc=0
+SECRETS_SNAPSHOT_INBOX=$T/inbox-empty
+mkdir "$SECRETS_SNAPSHOT_INBOX"
+secrets_input "$lock2" host-a "$S10" 2>/dev/null || rc=$?
+[[ $rc == 42 && ${#SECRETS_INPUT[@]} == 0 ]] || die "an undelivered snapshot returned $rc with the arguments ${SECRETS_INPUT[*]}"
+ok "secrets_input gives nothing for a revision without a lock or bundle (42), and else one host's input, which survives a garbage collection"
 
 echo "passed $checks checks"

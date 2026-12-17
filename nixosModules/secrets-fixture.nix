@@ -1,5 +1,5 @@
-# A system built with public synthetic secrets for CI. No host in
-# nixosConfigurations imports this module.
+# A system built with public synthetic secrets for CI. nixosModules/secrets.nix
+# imports it for a host that is evaluated with ci/secrets-fixtures.
 #
 # It writes etc/secrets-snapshot, which check_secrets_layout in
 # scripts/lib/deploy-target.sh refuses, so the hourly install and deploy.sh
@@ -38,7 +38,8 @@ in
     }
   ];
 
-  environment.etc.secrets-snapshot.text = "kind=fixture\nhost=${config.networking.hostName}\n";
+  # nixosModules/secrets.nix writes the same marker with the digest.
+  environment.etc.secrets-snapshot.text = lib.mkDefault "kind=fixture\nhost=${config.networking.hostName}\n";
 
   system.systemBuilderCommands = lib.mkAfter ''
     mkdir -p $out/bin

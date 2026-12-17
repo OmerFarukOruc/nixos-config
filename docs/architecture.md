@@ -730,6 +730,9 @@ nixos-desktop and nixos-rog decrypt `secrets/workstations.yaml`, whose
 links `~/.ssh/config` to the decrypted file, because its host names, addresses
 and users are private.
 [Secrets](nixos-rog.md#secrets) says how to edit a file.
+A module names a file as `config.oruc.secretFiles."<name>"`
+(`nixosModules/secrets.nix`), and a new file or key also goes into the public
+fixtures ([The flake input](../secrets-snapshot/README.md#the-flake-input)).
 
 The dev shell's `age`, `age-keygen`, `sops` and `secretspec` come from
 `secrets-toolchain/`, which other repositories import too. Its check proves
@@ -753,9 +756,10 @@ the lifecycle of the running system, while `deploy.sh` runs the check of the
 checkout it deploys from. `nixos-rebuild` here takes only `--rollback`.
 
 [`secrets-snapshot/`](../secrets-snapshot/README.md) holds the tools of that
-layout, which no host uses yet: per-host bundles of the private ciphertext, a
+layout: per-host bundles of the private ciphertext, a
 lock that binds each host's bundle to a public revision by digest, the staging
-of a verified bundle on a host, and the evaluation guard.
+of a verified bundle on a host, and the evaluation guard. No host reads its
+secrets that way until the lock exists.
 
 This repository is public and keeps every pushed commit, so no new encrypted or
 private secret file may enter it. `ci/public-ciphertext.py` reads the content
@@ -795,8 +799,8 @@ the publication. The flake check `public-ciphertext`
 throwaway repositories. A secret file that must exist goes in the private store,
 as [`secrets-snapshot/`](../secrets-snapshot/README.md) describes.
 
-A system built with public synthetic secrets imports
-`nixosModules/secrets-fixture.nix`, which no host imports. It writes that
+A host evaluated with the public fixtures, as in `ci/checks.sh`, imports
+`nixosModules/secrets-fixture.nix`. It writes that
 file with `kind=fixture`, and it replaces four programs of the system, in
 the system and in each specialisation that inherits its configuration, with
 ones that refuse and activate nothing (exit 1), for the activation paths that

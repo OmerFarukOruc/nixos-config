@@ -136,6 +136,7 @@ let
       specialArgs = { inherit inputs; };
       modules = [
         ../nixosModules/default.nix
+        ../nixosModules/secrets.nix
         { oruc.machine = machine; }
       ]
       ++ hostModules;

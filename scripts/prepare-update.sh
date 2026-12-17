@@ -33,6 +33,9 @@ trap 'rm -rf -- "$work"' EXIT
 . scripts/lib/parallel-each.sh
 # shellcheck source=/dev/null
 . scripts/lib/host-systems.sh
+# shellcheck source=/dev/null
+. scripts/lib/secrets-input.sh
+secrets_fixtures "$PWD"
 
 app_files_with_npm_wrapper_dir() {
   local app
@@ -88,7 +91,7 @@ cached_devenv_of_main=$(nix build --no-link --print-out-paths --inputs-from . ni
 
 eval_host() {
   local rc=0
-  nix eval --raw ".#nixosConfigurations.$1.config.system.build.toplevel.drvPath" \
+  nix eval --raw "${SECRETS_INPUT[@]}" ".#nixosConfigurations.$1.config.system.build.toplevel.drvPath" \
     >/dev/null 2>"$work/eval-$1.log" || rc=$?
   echo "$rc" >"$work/eval-$1.status"
   return "$rc"
@@ -441,7 +444,7 @@ uncached_agents() {
       echo unknown
       return
     }
-  plan=$(nix build --dry-run ".#nixosConfigurations.$host.config.system.build.toplevel" 2>"$work/plan.log") ||
+  plan=$(nix build --dry-run "${SECRETS_INPUT[@]}" ".#nixosConfigurations.$host.config.system.build.toplevel" 2>"$work/plan.log") ||
     {
       cat "$work/plan.log" >&2
       echo "unknown, because $host does not evaluate: $(eval_line "$work/plan.log")"

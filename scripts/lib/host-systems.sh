@@ -5,6 +5,7 @@ HOST_SYSTEM_EXPR='h: {
   out = h.config.system.build.toplevel.outPath;
   inherit (h.config.oruc.machine) deployLogin;
   deployUser = h.config.oruc.machine.deployUser or null;
+  snapshot = h.config.environment.etc.secrets-snapshot.text or null;
 }'
 
 fetch_inputs() {
@@ -28,10 +29,15 @@ host_names() {
   printf '%s\n' "$names"
 }
 
+# host_systems_file COMMIT [FIXTURES]: the file that keeps COMMIT's systems.
+# FIXTURES is the key of the public fixtures they were evaluated with
+# (secrets_fixtures_key), and empty for systems with the secrets that COMMIT
+# tracks, so neither is ever read as the other.
 host_systems_file() {
   local version
   version=$(nix --version)
-  printf '%s/nixos-config/affected-hosts/%s-nix-%s.json\n' "${XDG_CACHE_HOME:-$HOME/.cache}" "$1" "${version##* }"
+  printf '%s/nixos-config/affected-hosts/%s-nix-%s%s.json\n' \
+    "${XDG_CACHE_HOME:-$HOME/.cache}" "$1" "${version##* }" "${2:+-$2}"
 }
 
 valid_host_systems() {
@@ -42,13 +48,13 @@ valid_host_systems() {
 
 stored_host_systems() {
   local file
-  file=$(host_systems_file "$1")
+  file=$(host_systems_file "$1" "${2:-}")
   [[ -s $file ]] && valid_host_systems <"$file" && cat "$file"
 }
 
 store_host_systems() {
   local file tmp
-  file=$(host_systems_file "$1")
+  file=$(host_systems_file "$1" "${3:-}")
   valid_host_systems <<<"$2" || return 1
   mkdir -p "${file%/*}" && tmp=$(mktemp "${file%/*}/.$1.XXXXXX") || return 1
   { printf '%s\n' "$2" >"$tmp" && mv -f "$tmp" "$file"; } || {

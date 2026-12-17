@@ -187,6 +187,7 @@ scripts/               checks and builds, scripts that act on nixos-rog, update 
 tooling.nix            the formatter (nix fmt) and its linters
 deploy.sh              the deploy with build, confirm and rollback
 secrets/  .sops.yaml   sops-encrypted values and their recipients
+secrets-snapshot/      the tools and the flake input for secrets kept outside this repository
 secrets-toolchain/     age, sops and secretspec with their post-quantum check, for this and other repositories
 .gitleaks.toml         the gitleaks rules of the local pre-push scan, with one for hybrid age identities
 docs/                  operating guides and the architecture

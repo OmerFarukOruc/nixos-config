@@ -10,7 +10,10 @@ if (($# == 0)); then
 else
   hosts=("$@")
 fi
+# shellcheck source=/dev/null
+. scripts/lib/secrets-input.sh
+secrets_fixtures "$PWD"
 for host in "${hosts[@]}"; do
   echo "== $host"
-  "${nix[@]}" build --no-link --print-out-paths ".#nixosConfigurations.$host.config.system.build.toplevel"
+  "${nix[@]}" build --no-link --print-out-paths ".#nixosConfigurations.$host.config.system.build.toplevel" "${SECRETS_INPUT[@]}"
 done

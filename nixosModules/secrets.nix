@@ -1,0 +1,52 @@
+# The host's encrypted secrets, as oruc.secretFiles."<name>". They come from the
+# flake input `secrets`, whose folder <host>/ must be the snapshot that this
+# revision's lock names (secrets-snapshot/README.md). Only a read of a file or
+# of the system itself checks it, so every other option evaluates without one.
+{
+  config,
+  inputs,
+  lib,
+  ...
+}:
+let
+  host = config.oruc.machine.name;
+  folder = "${inputs.secrets}/${host}";
+  # Only the tracked fixtures carry their own lock beside the host folders.
+  fixture = builtins.pathExists "${inputs.secrets}/lock.json";
+  liveLock = ../secrets-snapshot/lock.json;
+  # Until a lock exists, every host reads the files tracked in secrets/. To
+  # delete with that folder: trackedFiles, its branch below and the mkIf.
+  useTracked = !fixture && !builtins.pathExists liveLock;
+  trackedFiles = lib.mapAttrs (name: _: ../secrets + "/${name}") (builtins.readDir ../secrets);
+
+  snapshot = import ../secrets-snapshot/verify.nix {
+    inherit host;
+    kind = if fixture then "fixture" else "live";
+    lock = lib.importJSON (if fixture then ../ci/secrets-fixtures/lock.json else liveLock);
+    # A store path of its own, so a system depends on its host's folder alone.
+    src =
+      if builtins.pathExists folder then
+        builtins.path {
+          path = folder;
+          name = "secrets-${host}";
+        }
+      else
+        folder;
+  };
+in
+{
+  imports = lib.optional fixture ./secrets-fixture.nix;
+
+  options.oruc.secretFiles = lib.mkOption {
+    type = lib.types.attrsOf lib.types.path;
+    readOnly = true;
+    description = "The host's sops files by name, for sopsFile.";
+  };
+
+  config = {
+    oruc.secretFiles = if useTracked then trackedFiles else snapshot.files;
+    environment.etc = lib.mkIf (!useTracked) {
+      secrets-snapshot.text = snapshot.marker;
+    };
+  };
+}

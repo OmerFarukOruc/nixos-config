@@ -1,0 +1,10 @@
+{
+  "hosts": {
+    "devbox": "6c36cc90af21056eb99faf5ec373c5411df962dd04064da6d1c36bb5c50875e2",
+    "nixos-desktop": "f63a15196651d4e7e8bfb64ef7f57f07f0a058bd376dd21512aa750d159a4c79",
+    "nixos-latitude": "712a33bbc973c4bc8ddcf1d33f132eb5e893bd3a257d2497a6daa8ead7b3bdba",
+    "nixos-rog": "e0caf20d635bd05f5b54efe9b1075b8b81099ce5d121c0c551ffb2d6c22c97db"
+  },
+  "kind": "fixture",
+  "schema": 1
+}

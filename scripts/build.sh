@@ -31,6 +31,8 @@ copy_run "${attrs[@]}" <<'REMOTE'
 set -e
 cd "$1"
 shift
+# shellcheck source=/dev/null
+. scripts/lib/secrets-input.sh
 cache=${XDG_CACHE_HOME:-${HOME:?}/.cache}/nixos-config
 root=$cache/deploy-script
 # Keep one successful pre-push VM result across nightly garbage collection.
@@ -45,7 +47,8 @@ for attr in "$@"; do
       mkdir -p "$cache"
       link=(--out-link "$root")
     fi
-    nix build "${link[@]}" --print-out-paths --no-write-lock-file "$attr" </dev/null
+    secrets_input_for "$attr"
+    nix build "${link[@]}" --print-out-paths --no-write-lock-file "${SECRETS_INPUT[@]}" "$attr" </dev/null
   else
     missing=$(nix eval --raw --impure --expr "
       let

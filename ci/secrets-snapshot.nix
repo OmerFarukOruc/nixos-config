@@ -23,6 +23,7 @@ in
         RESOLVER = "${snapshot.resolver}/bin/secrets-snapshot";
         SNAPSHOT = ../secrets-snapshot;
         SCHEMA = snapshot.schema;
+        INPUT_LIB = ../scripts/lib/secrets-input.sh;
         RESOLVER_OWN_PATH = 1;
       }
       ''

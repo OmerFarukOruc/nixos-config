@@ -7,9 +7,10 @@ the sha256 of the manifest. A public revision commits a **lock** that names the
 digest of each host's snapshot, so a review of the revision is a review of the
 exact ciphertext each host gets.
 
-No host uses this yet. It holds no secret, recipient or policy, and the flake
-check `secrets-snapshot` proves it on synthetic keys and ciphertext only. The
-migration steps that remain are under [Integration](#integration).
+No host uses this yet: `secrets-snapshot/lock.json` does not exist, so every
+host still reads the files tracked in `secrets/`. CI already evaluates every
+host through it with public fixtures. This folder holds no secret, recipient or
+policy. The migration steps that remain are under [Integration](#integration).
 
 ## Files
 
@@ -20,6 +21,8 @@ migration steps that remain are under [Integration](#integration).
   `pkgs`.
 - `verify.nix`: the evaluation guard. It uses builtins only.
 - `resolver.sh`: the program's source.
+- `placeholder/`: the default of the flake input `secrets`, without a snapshot.
+- `lock.json`: the live lock, once the secrets leave this repository.
 - [`ci/secrets-snapshot.nix`](../ci/secrets-snapshot.nix) and
   [`ci/secrets-snapshot/test.sh`](../ci/secrets-snapshot/test.sh): the flake
   check. `ci/checks.sh` builds it with the other flake checks.
@@ -165,6 +168,56 @@ A system makes every use of its toplevel depend on the result with
 derivation at all. Reading a file through `files.<name>` copies that
 ciphertext into the Nix store, as sops-nix already does with a `sopsFile`.
 
+## The flake input
+
+The flake input `secrets` is a folder with one folder per host, `<host>/`,
+each a staged snapshot. Its default, `placeholder/`, holds none. A caller
+overrides it with `--override-input secrets path:<folder>`:
+
+- a host's own snapshot, with that one host folder, from `secrets_input`;
+- the public fixtures in `ci/secrets-fixtures/`, with all four hosts and their
+  own `lock.json` of kind `fixture`, so one folder serves every host. Their
+  values are the word `fixture`, encrypted to keys that nobody kept.
+
+`nixosModules/secrets.nix` verifies the host's folder and gives each file as
+`config.oruc.secretFiles."<name>"`, which every `sopsFile` names. Which lock
+it verifies against depends on the input and the revision:
+
+| Input | Revision | The host reads |
+|---|---|---|
+| the fixtures | any | the fixtures, against `ci/secrets-fixtures/lock.json`; the system carries `kind=fixture` and refuses activation (`nixosModules/secrets-fixture.nix`) |
+| any other | has `secrets-snapshot/lock.json` | the snapshot that lock names, or the evaluation fails; the system carries `kind=live` |
+| any other | has no such lock | the files tracked in `secrets/`; the system carries no marker |
+
+Committing `lock.json` is therefore the switch. Only a read of a secret file or
+of the system itself runs the check, so every other option evaluates without a
+snapshot. The boot test `devbox-boot-bios` is the one flake check that runs it.
+`--override-input` does not reach `builtins.getFlake`, and no caller of it in
+this repository reads a secret file or a system.
+
+Scripts take the arguments from `scripts/lib/secrets-input.sh`:
+
+- `secrets_input LOCK HOST STATE` stages a host's snapshot and adds it to the
+  Nix store as the input, with a garbage collection root in `STATE/roots`. It
+  gives no argument for a revision without a lock, so older revisions still
+  build.
+- `secrets_fixtures ROOT` gives the fixtures. `ci/checks.sh`,
+  `ci/build-hosts.sh`, `scripts/prepare-update.sh` and, for a commit with a
+  lock, `scripts/affected-hosts.sh` use them, so none needs a private file.
+- `secrets_input_for ATTRIBUTE` serves `scripts/eval.sh`, `scripts/build.sh`,
+  `scripts/run-unit-on-rog.sh` and `scripts/check-secrets.sh`: with a lock, this
+  host's own snapshot for its own attributes and the fixtures for any other. It
+  stages in `SECRETS_SNAPSHOT_STATE`, by default
+  `${XDG_STATE_HOME:-~/.local/state}/secrets-snapshot`.
+
+Bundles come from `SECRETS_SNAPSHOT_INBOX`, by default
+`/var/lib/secrets-snapshot/inbox`.
+
+A new secret file or key needs a fixture: add it to `ci/secrets-fixtures.json`
+and run `scripts/make-secrets-fixtures.sh` in the dev shell. `ci/checks.sh`
+builds each host's sops manifest, which fails when the fixtures lack a declared
+key.
+
 ## What the check proves
 
 The flake check runs `ci/secrets-snapshot/test.sh` in the build sandbox with
@@ -213,6 +266,9 @@ store under the build directory. It shows that:
   own snapshot. With the inbox gone, a rollback to the first revision reuses
   its staged snapshot and evaluates to the first system's derivation again,
   and both snapshots stay.
+- `secrets_input` gives no argument for a revision without a lock and for an
+  undelivered bundle, and otherwise an input with which that host evaluates and
+  another does not, also after a garbage collection.
 
 ## Integration
 
@@ -220,11 +276,9 @@ These steps remain before any host uses a snapshot. Each one needs its own
 review.
 
 1. **One staged path per run.** The hourly install
-   (`scripts/upgrade-lifecycle.sh`), `deploy.sh`, `scripts/eval.sh`,
-   `scripts/lib/work-copy.sh` and `scripts/affected-hosts.sh` run `stage`
-   once against the lock of the revision they handle. They then pass the same
-   `--override-input secrets path:<staged>` to the evaluation, the build, the
-   comparison with the running system, the deploy, a resumed run and a
+   (`scripts/upgrade-lifecycle.sh`) and `deploy.sh` call `secrets_input`
+   once with the lock of the revision they handle. They then pass
+   `SECRETS_INPUT` to the evaluation and the build, also in a resumed run and a
    rollback. None of them fetches between those steps.
 2. **Generations record their digest.** Each installed generation records the
    digest it was built from. A rollback calls `stage` with the lock of the
@@ -234,10 +288,9 @@ review.
    `scripts/lib/deploy-target.sh` keeps refusing `kind=fixture`. It accepts
    `kind=live` only when `host=` is the target and `digest=` is the digest the
    revision's lock names for it, for the system and each specialisation.
-4. **A public input.** `flake.nix` gains a `secrets` input with
-   `flake = false` whose default is a public placeholder, so a caller that
-   does not override it, an old updater included, gets an evaluation error.
-   Fixture systems for CI keep their own lock and `kind=fixture` snapshots.
+4. **The boot test.** `devbox-boot-bios` evaluates the real devbox with the
+   fixtures, and its test system drops the refusals of
+   `nixosModules/secrets-fixture.nix`, which would stop its boot.
 5. **Delivery.** The trusted deployment path leaves each host's bundle in its
    INBOX before the matching public revision becomes eligible. Until it
    arrives, `stage` exits 42 and the host stays on its generation. The
@@ -247,6 +300,9 @@ review.
    review.
 7. **Reporting.** The hourly install reports each nonzero exit through its
    existing install reports.
+8. **The switch.** A commit adds `lock.json` once every host runs an installer
+   that does the steps above. A later one deletes `secrets/` and the branch for
+   tracked files in `nixosModules/secrets.nix`.
 
 ## Limits
 
@@ -263,5 +319,6 @@ review.
 - `bundle` accepts only age recipients in YAML or JSON sops files. A file
   with PGP, cloud KMS, Vault or key groups, or a dotenv, INI or binary sops
   file, is refused.
-- The evaluation proof uses a synthetic flake, not a NixOS system with
-  sops-nix. Hosts' activation, boot and the installers are unchanged.
+- The evaluation proof of this check uses a synthetic flake. `ci/checks.sh`
+  evaluates the NixOS hosts with sops-nix, with the fixtures only. Hosts'
+  activation, boot and the installers are unchanged.

@@ -625,6 +625,7 @@
         "plasma-manager": "plasma-manager",
         "pods": "pods",
         "rex": "rex",
+        "secrets": "secrets",
         "skills-archify": "skills-archify",
         "skills-avoid-ai-writing": "skills-avoid-ai-writing",
         "skills-caldoai": "skills-caldoai",
@@ -675,6 +676,18 @@
         "repo": "rust-overlay",
         "type": "github"
       }
+    },
+    "secrets": {
+      "flake": false,
+      "locked": {
+        "path": "./secrets-snapshot/placeholder",
+        "type": "path"
+      },
+      "original": {
+        "path": "./secrets-snapshot/placeholder",
+        "type": "path"
+      },
+      "parent": []
     },
     "skills-archify": {
       "flake": false,

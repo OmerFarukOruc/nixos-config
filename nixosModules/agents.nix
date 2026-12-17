@@ -5,19 +5,19 @@ in
 {
   sops.secrets = {
     agents-private-values = {
-      sopsFile = ../secrets/agents.yaml;
+      sopsFile = config.oruc.secretFiles."agents.yaml";
       owner = user;
     };
     agents-infisical-ids = {
-      sopsFile = ../secrets/agents.yaml;
+      sopsFile = config.oruc.secretFiles."agents.yaml";
       owner = user;
     };
     claude-tools-accounts = {
-      sopsFile = ../secrets/agents.yaml;
+      sopsFile = config.oruc.secretFiles."agents.yaml";
       owner = user;
     };
     agents-linear-notes = {
-      sopsFile = ../secrets/agents.yaml;
+      sopsFile = config.oruc.secretFiles."agents.yaml";
       owner = user;
     };
   };

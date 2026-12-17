@@ -1,8 +1,8 @@
 { config, ... }:
 let
-  secrets = ../../secrets/devbox-services.yaml;
-  cliproxy = ../../secrets/devbox-cliproxy.yaml;
-  threadsift = ../../secrets/devbox-threadsift.yaml;
+  secrets = config.oruc.secretFiles."devbox-services.yaml";
+  cliproxy = config.oruc.secretFiles."devbox-cliproxy.yaml";
+  threadsift = config.oruc.secretFiles."devbox-threadsift.yaml";
   inherit (config.sops) placeholder;
   user = config.oruc.machine.user;
   userSecret = {

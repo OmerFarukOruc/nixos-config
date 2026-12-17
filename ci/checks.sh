@@ -6,6 +6,11 @@ PARALLEL_EACH_JOBS=${PARALLEL_EACH_JOBS:-3}
 . scripts/lib/parallel-each.sh
 # shellcheck source=/dev/null
 . scripts/lib/host-systems.sh
+# shellcheck source=/dev/null
+. scripts/lib/secrets-input.sh
+# Every host evaluates with the public fixtures, so no check needs a private
+# file.
+secrets_fixtures "$PWD"
 
 if (($#)); then
   echo "usage: $0" >&2
@@ -53,7 +58,7 @@ flake_outputs() {
 
 host_system() {
   {
-    nix eval "${NIX_OPTS[@]}" --json --no-write-lock-file "$flake#nixosConfigurations.$1" --apply "
+    nix eval "${NIX_OPTS[@]}" "${SECRETS_INPUT[@]}" --json --no-write-lock-file "$flake#nixosConfigurations.$1" --apply "
       h:
         let toplevel = h.config.system.build.toplevel; in
         if builtins.isAttrs toplevel && (toplevel.type or null) == \"derivation\"
@@ -64,6 +69,20 @@ host_system() {
     echo "$1: the evaluation failed." >&2
     return 1
   }
+  jq -e '.[].snapshot | startswith("kind=fixture\n")' "$records/$1.json" >/dev/null || {
+    echo "$1 evaluated without the public fixtures, so it lacks their marker and the refusals of nixosModules/secrets-fixture.nix." >&2
+    return 1
+  }
+}
+
+# The build of a sops manifest checks that each file holds the keys the host
+# declares.
+secrets_manifest() {
+  nix build "${NIX_OPTS[@]}" "${SECRETS_INPUT[@]}" --no-link --no-write-lock-file \
+    "$flake#nixosConfigurations.$1.config.system.build."{sops-nix-manifest,sops-nix-users-manifest} || {
+      echo "$1 declares a secret that ci/secrets-fixtures lacks. Add it to ci/secrets-fixtures.json and run scripts/make-secrets-fixtures.sh." >&2
+      return 1
+    }
 }
 
 unit_cycles() {
@@ -108,7 +127,7 @@ unit_cycles() {
 
 host_job() {
   echo "== $1"
-  host_system "$1" && unit_cycles "$1"
+  host_system "$1" && secrets_manifest "$1" && unit_cycles "$1"
 }
 
 other_job() {
@@ -141,7 +160,7 @@ pool() {
   parallel_each job "${hosts[@]/#/host:}" other || return 1
   [[ -n $revision ]] || return 0
   systems=$(cd "$records" && jq -c -s add "${hosts[@]/%/.json}") || return 1
-  store_host_systems "$revision" "$systems" ||
+  store_host_systems "$revision" "$systems" "$(secrets_fixtures_key "$PWD")" ||
     echo "scripts/affected-hosts.sh will evaluate $revision again: its systems could not be stored." >&2
 }
 

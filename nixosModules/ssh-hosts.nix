@@ -5,7 +5,7 @@ let
 in
 {
   sops.secrets.ssh-config = {
-    sopsFile = ../secrets/workstations.yaml;
+    sopsFile = config.oruc.secretFiles."workstations.yaml";
     owner = user;
   };
 

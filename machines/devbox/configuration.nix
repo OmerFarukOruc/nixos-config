@@ -52,7 +52,7 @@ in
   };
 
   sops = {
-    defaultSopsFile = ../../secrets/devbox.yaml;
+    defaultSopsFile = config.oruc.secretFiles."devbox.yaml";
     secrets = {
       omer-password-hash.neededForUsers = true;
       root-password-hash.neededForUsers = true;
@@ -62,7 +62,7 @@ in
       network-dns-1 = { };
       network-dns-2 = { };
       network-dns-3 = { };
-      cloudflare-acme-dns-token.sopsFile = ../../secrets/devbox-acme.yaml;
+      cloudflare-acme-dns-token.sopsFile = config.oruc.secretFiles."devbox-acme.yaml";
     };
     templates."10-public.network" = {
       group = "systemd-network";

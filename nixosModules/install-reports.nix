@@ -1,12 +1,13 @@
+{ config, ... }:
 {
   sops.secrets = {
-    agents-private-values.sopsFile = ../secrets/agents.yaml;
+    agents-private-values.sopsFile = config.oruc.secretFiles."agents.yaml";
     install-reports-app-id = {
-      sopsFile = ../secrets/install-reports.yaml;
+      sopsFile = config.oruc.secretFiles."install-reports.yaml";
       key = "app_id";
     };
     install-reports-key = {
-      sopsFile = ../secrets/install-reports.yaml;
+      sopsFile = config.oruc.secretFiles."install-reports.yaml";
       key = "private_key";
     };
   };

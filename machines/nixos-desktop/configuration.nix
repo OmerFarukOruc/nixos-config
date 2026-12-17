@@ -1,4 +1,4 @@
-{ inputs, ... }:
+{ config, inputs, ... }:
 
 {
   oruc.ovis = {
@@ -62,7 +62,7 @@
   systemd.services.tailscaled.serviceConfig.OOMScoreAdjust = -900;
 
   sops = {
-    defaultSopsFile = ../../secrets/nixos-desktop.yaml;
+    defaultSopsFile = config.oruc.secretFiles."nixos-desktop.yaml";
     age.sshKeyPaths = [ "/etc/ssh/ssh_host_ed25519_key" ];
   };
 
