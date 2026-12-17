@@ -10,6 +10,7 @@ pkgs.writeShellApplication {
   runtimeInputs = with pkgs; [
     coreutils
     curl
+    diffutils
     getent
     openssh
     gawk

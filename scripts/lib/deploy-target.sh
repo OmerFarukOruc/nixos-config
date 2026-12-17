@@ -102,9 +102,8 @@ check_esp_space() {
 # search, or a specialisation list it cannot read.
 check_secrets_layout() (
   shopt -s nullglob dotglob
-  local part marker want refusal='' subject='' host=${2:-} digest=${3:-}
+  local part marker refusal='' subject='' host=${2:-} digest=${3:-}
   local -a parts=("$1")
-  printf -v want 'kind=live\nhost=%s\ndigest=%s\n' "$host" "$digest"
   if [[ -e $1/specialisation || -L $1/specialisation ]]; then
     if [[ -d $1/specialisation && -r $1/specialisation && -x $1/specialisation ]]; then
       parts+=("$1"/specialisation/*)
@@ -122,7 +121,7 @@ check_secrets_layout() (
         refusal='This revision has no secrets lock, but the candidate carries' subject=$marker
     elif [[ ! -f $marker ]]; then
       refusal='This revision has a secrets lock, but the candidate lacks the file' subject=$marker
-    elif [[ $(head -c 300 -- "$marker" && echo .) != "$want." ]]; then
+    elif ! printf 'kind=live\nhost=%s\ndigest=%s\n' "$host" "$digest" | cmp -s - "$marker"; then
       refusal="The candidate was not built with the live secrets snapshot that this revision names for $host:" subject=$marker
     fi
   done

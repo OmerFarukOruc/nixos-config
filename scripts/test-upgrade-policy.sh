@@ -1944,6 +1944,8 @@ lock_markers() {
   marked no-digest 'kind=live\nhost=h\n'
   marked longer "${good}kind=fixture\n"
   marked empty ''
+  marked nul "kind=li\\0ve\nhost=h\ndigest=$digest\n"
+  marked unended "${good%??}"
   layout_system unmarked
   layout_system fifo
   mkfifo sys/fifo/etc/secrets-snapshot
@@ -1951,7 +1953,7 @@ lock_markers() {
   with_child fixture-child fixture child
   with_child old-child other-digest .quiet
   local -a refused=(
-    fixture/etc other-host/etc other-digest/etc no-digest/etc longer/etc empty/etc unmarked/etc fifo/etc
+    fixture/etc other-host/etc other-digest/etc no-digest/etc longer/etc empty/etc nul/etc unended/etc unmarked/etc fifo/etc
     unmarked-child/specialisation/child/etc fixture-child/specialisation/child/etc old-child/specialisation/.quiet/etc
   )
   for mode in test switch boot; do
