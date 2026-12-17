@@ -1128,11 +1128,13 @@ migrate() {
 # Sets SECRETS_INPUT and SECRETS_DIGEST to the secrets snapshot that the lock
 # of $revision names for this host, once for the whole run. A revision without
 # a lock tracks its secrets and needs none. A failure ends the run before it
-# evaluates anything, and leaves the marker snapshot-wait: a bundle newer than
-# it lets the next hourly run try again at once (upgrade-condition.sh).
+# evaluates anything, and leaves two files. A bundle newer than snapshot-wait
+# lets the next hourly run try again at once (upgrade-condition.sh).
+# snapshot-failure holds the exit code and the digest that the lock names, from
+# which upgrade-failed.sh makes the public report.
 stage_secrets() {
   local lock=$state/secrets-lock.json tracked status=0
-  rm -f "$lock" "$state/snapshot-wait"
+  rm -f "$lock" "$state/snapshot-wait" "$state/snapshot-failure"
   tracked=$(git -C "$state/repo.git" ls-tree --name-only "$revision" -- "$SECRETS_LOCK")
   [[ -n $tracked ]] || return 0
   record snapshot
@@ -1141,8 +1143,11 @@ stage_secrets() {
   mkdir -p "$secrets_state"
   secrets_input "$lock" "${HOST:?}" "$secrets_state" || status=$?
   if ((status != 0)); then
-    echo "Secrets snapshot: $(secrets_failure "$status")." >&2
-    echo "This host keeps its running system and its boot default. scripts/deliver-secrets.sh delivers the bundle." >&2
+    printf 'code=%s\ndigest=%s\n' "$status" \
+      "$(jq -r --arg h "$HOST" '.hosts[$h]? // empty' "$lock" || true)" >"$state/snapshot-failure"
+    echo "Secrets snapshot: $(secrets_failure "$status") (exit $status)." >&2
+    echo "This host keeps its running system and its boot default." >&2
+    if secrets_redelivery "$status"; then echo "Deliver the bundle with scripts/deliver-secrets.sh." >&2; fi
     return "$status"
   fi
   rm -f "$state/snapshot-wait"

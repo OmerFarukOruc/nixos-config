@@ -567,8 +567,10 @@ if [[ -e $lock ]]; then
   snapshot_status=0
   secrets_input "$lock" "$host" "$secrets_state" || snapshot_status=$?
   if ((snapshot_status != 0)); then
-    printf 'Secrets snapshot: %s. Nothing on the target changed.\n' "$(secrets_failure "$snapshot_status")" >&2
-    printf '%s\n' 'Deliver the bundle with scripts/deliver-secrets.sh, then deploy again.' >&2
+    printf 'Secrets snapshot: %s (exit %s). Nothing on the target changed.\n' "$(secrets_failure "$snapshot_status")" "$snapshot_status" >&2
+    if secrets_redelivery "$snapshot_status"; then
+      printf '%s\n' 'Deliver the bundle with scripts/deliver-secrets.sh, then deploy again.' >&2
+    fi
     exit 88
   fi
 fi

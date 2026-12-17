@@ -7,6 +7,8 @@
 # locally. A failed boot check, or any failure while the host holds, charges nothing and reports at once.
 # Reads MONITOR_SERVICE_RESULT and MONITOR_INVOCATION_ID from systemd on failure.
 set -euo pipefail
+# shellcheck source=/dev/null
+. "${SECRETS_LIB:?}"
 
 state=/var/lib/nixos-upgrade
 cooldown=21600
@@ -37,7 +39,8 @@ unhashed() {
   sed -E 's|/nix/store/[a-z0-9]{32}-|/nix/store/…-|g' | cut -c1-300
 }
 
-# Sets class (build, activation, health, boot-check or unknown) and check.
+# Sets class (build, activation, health, boot-check or unknown) and check, and
+# for a secrets snapshot that cannot be used also code and digest.
 classify() {
   local step=$phase log='' first drv
   if [[ -s $state/failed-phase ]]; then step=$(<"$state/failed-phase"); fi
@@ -52,8 +55,14 @@ classify() {
   fi
   case $step in
     snapshot)
+      # The journal can name private files, and all of this reaches a public
+      # issue, so it comes from the exit code and the digest in the lock alone.
+      code=$(sed -n 's/^code=//p' "$state/snapshot-failure" 2>/dev/null || true)
+      digest=$(sed -n 's/^digest=//p' "$state/snapshot-failure" 2>/dev/null || true)
+      [[ $code =~ ^4[0-9]$ ]] || code=unknown
+      [[ $digest =~ ^[0-9a-f]{64}$ ]] || digest=unknown
       class=build
-      check="secrets snapshot: $(sed -n 's/^Secrets snapshot: //p' <<<"$log" | tail -n 1 | unhashed)"
+      check="secrets snapshot: $(secrets_failure "$code")"
       return
       ;;
     preflight)
@@ -91,10 +100,13 @@ classify() {
   fi
 }
 
-class=unknown check=unknown
+class=unknown check=unknown code='' digest=''
 classify
 now=$(date +%s)
-printf 'class=%s\ncheck=%s\ncandidate=%s\ntime=%s\n' "$class" "$check" "$candidate" "$now" >"$state/failure"
+{
+  printf 'class=%s\ncheck=%s\ncandidate=%s\ntime=%s\n' "$class" "$check" "$candidate" "$now"
+  [[ -z $code ]] || printf 'code=%s\ndigest=%s\n' "$code" "$digest"
+} >"$state/failure"
 
 if ! held && [[ $class != boot-check ]]; then
   # A temporary failure, such as a download that timed out, gets one more try.

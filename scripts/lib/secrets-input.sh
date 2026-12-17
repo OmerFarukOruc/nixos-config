@@ -71,15 +71,21 @@ secrets_input() {
 }
 
 # secrets_failure STATUS: says in one line what the exit code of secrets_input
-# means for the host.
+# means for the host. A public report quotes it, so it holds fixed text only.
 secrets_failure() {
   case $1 in
     41) echo "this host's snapshot program cannot use the lock of this revision" ;;
     42) echo "the bundle that this revision names has not been delivered" ;;
     43) echo "the inbox or the delivered bundle cannot be read" ;;
     44) echo "the delivered bundle is damaged or was made for another host or revision" ;;
-    *) echo "the bundle could not be staged (exit $1)" ;;
+    45) echo "another run was staging a bundle" ;;
+    *) echo "the bundle could not be staged" ;;
   esac
+}
+
+# secrets_redelivery STATUS: whether a new delivery of the bundle is the way out.
+secrets_redelivery() {
+  [[ $1 == 42 || $1 == 44 ]]
 }
 
 # secrets_fixtures ROOT: the public fixtures of the checkout ROOT, with which

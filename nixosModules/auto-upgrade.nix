@@ -142,6 +142,7 @@ let
       gnused
       config.systemd.package
     ];
+    runtimeEnv.SECRETS_LIB = "${../scripts/lib/secrets-input.sh}";
     text = builtins.readFile ../scripts/upgrade-failed.sh;
   };
   runReport = mode: ''

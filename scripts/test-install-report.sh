@@ -8,6 +8,7 @@ trap 'rm -rf -- "$HOME"' EXIT
 real_date=$(command -v date)
 export PATH="$HOME:$PATH" HOST=test SSH_LOGIN=test@test APP_ID_FILE="$HOME/key" KEY_FILE="$HOME/key" VALUES_FILE="$HOME/values"
 export INSTALL_REPORT="$HOME/install-report" MONITOR_INVOCATION_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+export SECRETS_LIB=$PWD/lib/secrets-input.sh
 echo dummy >"$KEY_FILE"
 echo private-unit >"$VALUES_FILE"
 for script in install-report upgrade-failed; do
@@ -323,20 +324,83 @@ fails "$B"
 fails "$B"
 expect is "$(queued)" 'failed failed'
 
+# lacks CODE DIGEST: what the installer leaves when it cannot use the bundle.
+lacks() {
+  echo snapshot >"$HOME/state/phase"
+  printf 'code=%s\ndigest=%s\n' "$1" "$2" >"$HOME/state/snapshot-failure"
+}
+one=$(printf '1%.0s' {1..64}) two=$(printf '2%.0s' {1..64})
+
 fresh 'a missing secrets bundle is reported as one check, with what to do'
-echo snapshot >"$HOME/state/phase"
-printf '%s\n' 'secrets-snapshot: the snapshot 0123 for test has not been delivered' \
-  'Secrets snapshot: the bundle that this revision names has not been delivered.' >"$HOME/journal"
+lacks 42 "$one"
 fails "$A"
 expect is "$(queued)" ''
-sed -i 's/0123/4567/' "$HOME/journal"
 fails "$B"
 expect is "$(queued)" failed
 expect queued_as '.class == "build" and .needs == "build" and (.title | endswith("(secrets snapshot)"))'
-expect queued_as '.check == "secrets snapshot: the bundle that this revision names has not been delivered."'
-expect queued_as '.body | contains("the snapshot 4567 for test has not been delivered") and contains("deliver-secrets.sh")'
+expect queued_as '.check == "secrets snapshot: the bundle that this revision names has not been delivered"'
+expect queued_as ".body | contains(\"$one\") and contains(\"deliver-secrets.sh\")"
 installs "$B" build
 expect is "$(queued)" 'failed installed'
+
+fresh 'a snapshot failure reports no line of the journal'
+printf '%s\n' 'secrets-snapshot: /home/someone/clinic-notes/unusual-name.yaml cannot be read' \
+  'Secrets snapshot: /home/someone/clinic-notes/unusual-name.yaml.' 'error: unusual-name.yaml' >"$HOME/journal"
+for record in "43 $one" '47 clinic-notes' 'clinic-notes unusual-name.yaml'; do
+  # shellcheck disable=SC2086 # a code and a digest
+  lacks $record
+  fails "$A"
+  fails "$A"
+done
+rm "$HOME/state/snapshot-failure"
+fails "$A"
+fails "$A"
+# The last three runs have no valid code or digest, so they are one failure.
+expect is "$(queued)" 'failed failed'
+if grep -rE 'clinic-notes|unusual-name' "$HOME/state/outbox" "$HOME/state/incidents" "$HOME/state/failure"; then expect false; fi
+if grep -q 'deliver-secrets' "$HOME"/state/outbox/*.json; then expect false; fi
+expect grep -q "Snapshot: $one.nReason: the inbox or the delivered bundle cannot be read" "$HOME"/state/outbox/*.json
+
+fresh 'an open snapshot failure gets one public post, and its recovery another'
+touch "$HOME/online" "$HOME/stale"
+lacks 42 "$one"
+for revision in "$A" "$A" "$B" "$C"; do
+  fails "$revision"
+  install-report drain
+done
+tick 21601
+for revision in "$C" "$C"; do
+  fails "$revision"
+  install-report drain
+done
+expect is "$(paste -sd ' ' "$HOME/actions")" create
+expect is "$(wc -l <"$HOME/state/incidents")" 1
+# Without GitHub, one waiting event is enough.
+rm "$HOME/online"
+fails "$D"
+fails "$D"
+expect is "$(queued)" failed
+touch "$HOME/online"
+install-report drain
+expect is "$(paste -sd ' ' "$HOME/actions")" create
+# Another requested snapshot, or another reason, is another failure.
+lacks 42 "$two"
+fails "$D"
+install-report drain
+expect is "$(paste -sd ' ' "$HOME/actions")" 'create comment'
+# An issue closed by hand no longer shows the failure.
+mv "$HOME/issue" "$HOME/closed"
+fails "$D"
+install-report drain
+expect is "$(paste -sd ' ' "$HOME/actions")" 'create comment create'
+installs "$D" build
+install-report drain
+expect is "$(paste -sd ' ' "$HOME/actions")" 'create comment create comment close'
+# A failure that comes back after its recovery is new.
+lacks 42 "$two"
+fails "$D"
+install-report drain
+expect is "$(paste -sd ' ' "$HOME/actions")" 'create comment create comment close create'
 
 fresh 'a failure ages out of the limit after six hours'
 echo build >"$HOME/state/phase"

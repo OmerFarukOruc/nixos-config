@@ -2031,7 +2031,7 @@ run_case "an hourly install refuses a system built by the secrets snapshot layou
 # build the same input, and checks the system against the staged digest. Without
 # a usable bundle it stops before Nix runs.
 hourly_with_lock() {
-  local LOCK='{"schema":1}' status
+  local LOCK='{"hosts":{"h":"d1"}}' status
   layout_system f
   printf 'kind=live\nhost=h\ndigest=d1\n' >sys/f/etc/secrets-snapshot
   cat >fakes/nix <<SH
@@ -2066,17 +2066,25 @@ SH
   local digest=d1 stage_status=42
   attempt
   test "$status" = 42
-  test "$(<log)" = 'stage {"schema":1} h'
+  test "$(<log)" = 'stage {"hosts":{"h":"d1"}} h'
+  diff - upgrade/snapshot-failure <<<$'code=42\ndigest=d1'
+  grep -q deliver-secrets err
   grep -qx snapshot upgrade/phase
   test -e upgrade/snapshot-wait
   test ! -e upgrade/transaction
-  grep -qx 'Secrets snapshot: the bundle that this revision names has not been delivered.' err
+  grep -qx 'Secrets snapshot: the bundle that this revision names has not been delivered (exit 42).' err
+  # A new copy of the bundle does not help here.
+  stage_status=41
+  attempt
+  test "$status" = 41
+  if grep -q deliver-secrets err; then return 1; fi
   stage_status=0
   attempt
   test "$status" = 9
   test ! -e upgrade/snapshot-wait
+  test ! -e upgrade/snapshot-failure
   diff - log <<'EOF'
-stage {"schema":1} h
+stage {"hosts":{"h":"d1"}} h
 nix eval --override-input secrets path:/staged
 nix build --override-input secrets path:/staged
 EOF

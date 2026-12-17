@@ -350,7 +350,11 @@ GitHub issue per host, with the labels `install-failed` and `host:<host>`,
 posted by the GitHub App `nixos-config-hosts` and assigned to the repository's owner. Omer does not
 watch the repository, so the assignment is what makes GitHub notify him; it never notifies a person
 of their own activity. The App can write only issues of this repository. A later
-failure comments on the open issue. The issue holds what an agent needs to fix
+failure comments on the open issue. A secrets snapshot that stays unusable for
+the same reason and digest is one failure and adds no second comment while the
+issue is open. Its report quotes no log line, which could name a private file:
+it holds a fixed reason, the host and the digest, and the rest stays in the
+host's journal. The issue holds what an agent needs to fix
 the failure without asking: the failed step (build or switch), the failure
 class, the failed check and what closes it, the failed package and its last 40 log lines from `nix log`, or the units that failed
 after the switch, the commits since the last installed revision, the command

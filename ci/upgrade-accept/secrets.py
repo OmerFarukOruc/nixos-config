@@ -111,11 +111,16 @@ refused_by_timer("has not been delivered")
 assert sh(f"cat {state}/failed") == sh(f"git -C {origin} rev-parse main"), "the second failure is not marked"
 report = json.loads(sh(f"cat {state}/outbox/*.json"))
 assert report["mode"] == "failed" and "secrets snapshot" in report["title"] and "deliver-secrets.sh" in report["body"]
+assert f"Snapshot: {digests['one']}" in report["body"] and "/var/lib/secrets-snapshot" not in report["body"]
 assert timer_run() == ["skipped"], "a run without a new bundle did not skip"
 
 print("phase: a bundle of another host, and a damaged one")
 for source in (f"cat {bundle('one', 'other-host')}", f"head -c 5000 {bundle('one')}"):
     sh(f"{source} > {in_inbox('one')}")
+    before = state_of_host()
+    status, out = deploy("switch")
+    assert status == 88 and "damaged or was made for another host" in out, f"a deploy with that bundle gave exit {status}"
+    assert state_of_host() == before, "the refused deploy changed the host"
     refused_by_timer("damaged or was made for another host")
 
 print("phase: a stock nixos-rebuild of a revision with a lock changes nothing, the boot default included")

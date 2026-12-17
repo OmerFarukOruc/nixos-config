@@ -21,7 +21,7 @@ shopt -s nullglob
 repo=OmerFarukOruc/nixos-config
 host=${HOST:?}
 labels=(--label install-failed --label "host:$host")
-step='' what='' drv='' details='' class='' check='' needs=''
+step='' what='' drv='' details='' class='' check='' needs='' code='' digest=''
 
 revision_of() {
   sed -n 's/^revision=//p' "$state/installed" 2>/dev/null || true
@@ -94,6 +94,16 @@ classify() {
   [[ -n $class ]] || class=unknown
   check=${check:-$phase}
   check=${check//$'\t'/ }
+  if [[ $phase == snapshot ]]; then
+    # No journal line, which can name a private file.
+    step=snapshot
+    what='secrets snapshot'
+    code=$(field failure code)
+    digest=$(field failure digest)
+    [[ $check == 'secrets snapshot: '* ]] || check='secrets snapshot: unknown'
+    details=$(printf 'Host: %s\nSnapshot: %s\nReason: %s' "$host" "${digest:-unknown}" "${check#secrets snapshot: }")
+    return
+  fi
   log=$(journalctl -u nixos-upgrade "_SYSTEMD_INVOCATION_ID=${MONITOR_INVOCATION_ID:-}" -o cat --no-pager 2>/dev/null || true)
   if [[ $class == build ]]; then
     step=build
@@ -102,10 +112,6 @@ classify() {
     if [[ $check == preflight ]]; then
       step=switch
       what=preflight
-      details=$(tail -n 12 <<<"$log" | public_text)
-    elif [[ $check == 'secrets snapshot: '* ]]; then
-      step=snapshot
-      what='secrets snapshot'
       details=$(tail -n 12 <<<"$log" | public_text)
     elif [[ -n $drv ]]; then
       what="build of $(basename "$drv" .drv | cut -d- -f2-)"
@@ -224,8 +230,10 @@ commits_since() {
 
 reproduce() {
   local candidate=$1
-  if [[ $step == snapshot ]]; then
+  if [[ $step == snapshot && ($code == 42 || $code == 44) ]]; then
     echo "No build failed: $host has no usable secrets bundle for this revision. Omer delivers it with \`scripts/deliver-secrets.sh\` from the PC that holds the private folder, and the next hourly run on $host then installs \`main\` by itself. Change code only when a bundle was delivered and is still refused."
+  elif [[ $step == snapshot ]]; then
+    echo "No build failed: $host could not stage the secrets bundle for this revision. Read the cause on $host: \`ssh $SSH_LOGIN\`, then \`journalctl -u nixos-upgrade\`. It can name private files, so keep it out of this issue. \`secrets-snapshot/README.md\` lists the exit codes."
   elif [[ $step == switch ]]; then
     echo "Read the failed units on $host: \`ssh $SSH_LOGIN\`, then \`journalctl -u nixos-upgrade -b\` and \`systemctl --failed\`."
   else
@@ -244,6 +252,7 @@ proof() {
 failure_body() {
   local candidate=$1 good=$2 heading='Log (last 40 lines)'
   [[ $step != switch ]] || heading='Switch diagnostics (failed units may predate this attempt)'
+  [[ $step != snapshot ]] || heading='Secrets snapshot'
   cat <<EOF
 ## What failed
 $host could not install \`main\` at $candidate ($(date -u '+%F %H:%M UTC')). Check for a recovery hold before retrying.
@@ -369,7 +378,7 @@ prove() {
 }
 
 enqueue() {
-  local part unit candidate good recorded body title='' id seq=0 file line open='' when key need remaining
+  local part unit candidate good recorded body title='' id seq=0 file line open='' when key need remaining first
   local -a fields
   exec 8>"$queue/write.lock"
   flock 8
@@ -422,7 +431,12 @@ enqueue() {
     good=$(revision_of)
     recorded=$(sed -n 's/^system=//p' "$state/installed" 2>/dev/null || true)
     classify
-    key=$(printf '%s\n%s' "$class" "$check" | sha256sum | cut -c1-16)
+    key=$(printf '%s\n%s' "$class" "$check${digest:+ $digest}" | sha256sum | cut -c1-16)
+    # A snapshot that stays unusable fails every few hours until someone acts.
+    # Its event keeps the id of the open incident, so the issue that already
+    # shows it gets no second post.
+    first=$(awk -F '\t' -v key="$key" '$4 == key { print $1 }' "$incidents")
+    if [[ $step == snapshot && -n $first ]]; then id=$first; fi
     # A failure that comes back keeps every proof it still needed.
     needs=$({
       needs_of "$class" "$check" | tr ' ' '\n'
@@ -437,6 +451,7 @@ enqueue() {
       awk -F '\t' -v key="$key" '$4 != key' "$incidents"
       printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$(date +%s)" "$class" "$key" "$needs" "$candidate" "${check//$'\t'/ }"
     } | write_incidents || return 1
+    if compgen -G "$queue/*-$id.json" >/dev/null; then return 0; fi
   fi
   if ((${#pending[@]})); then
     seq=${pending[-1]##*/}
