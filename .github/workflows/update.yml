@@ -33,6 +33,9 @@ jobs:
             extra-substituters = https://cache.numtide.com https://cache.lantian.pub/lantian
             extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g= lantian:WVGO7vsRMSEN+h7Lp7kv6SAmrkEXgUGbbXm7jMDjBuQ=
             http2 = false
+      - name: Let the Nix build sandbox start bubblewrap
+        # Ubuntu's AppArmor denies it to unprivileged users, and the recovery-kit check needs it.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Move the apps and inputs and check each move
         shell: bash
         env:
