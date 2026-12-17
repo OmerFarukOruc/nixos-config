@@ -4,6 +4,7 @@
   lib,
   pkgs,
   sessions,
+  utils,
   ...
 }:
 let
@@ -84,6 +85,12 @@ in
     users.root.imports = [ ../home-manager/modules/shell.nix ];
   };
   users.users.root.shell = pkgs.zsh;
+  # A lingering user manager starts at boot. Started before Home Manager links
+  # this generation, it loads the previous generation's user units and can
+  # start, for example, a Herdr Core of the old build.
+  systemd.services."user@".after = map (
+    user: "home-manager-${utils.escapeSystemdPath user}.service"
+  ) (lib.attrNames config.home-manager.users);
   environment.etc = lib.mapAttrs' (
     user: home:
     lib.nameValuePair "nixos-config-deploy/core-check/${user}" { source = home.oruc.coreCheck; }

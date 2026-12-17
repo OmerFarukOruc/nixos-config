@@ -828,6 +828,12 @@ so `.gitleaks.toml` adds a rule for it.
 Omer works at every day, with GPU tools that follow the machine record. Units a
 host can share, such as `agents-pull`, are in `home-manager/modules/`.
 
+Each user manager (`user@.service`) starts after every
+`home-manager-<user>.service`. At boot, a user manager that starts while
+Home Manager is still linking the new generation loads the previous
+generation's user units, so a lingering user would start the old build's
+services, such as a Herdr Core that the activation then refuses to replace.
+
 On the personal machines, Home Manager roots existing ChatGPT runtimes named
 by Codex's `node_repl` and `cua_repl` settings. Each activation refreshes the
 Nix garbage collector roots and removes ones those settings no longer name,
