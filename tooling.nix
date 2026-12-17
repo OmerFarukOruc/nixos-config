@@ -95,6 +95,7 @@ in
           includes = [
             "pkgs/claude-tools/src/**/*.py"
             "pkgs/recovery-kit/src/*.py"
+            "ci/recovery-kit/entry.py"
             "ci/recovery-kit/test.py"
             "ci/recovery-kit/terminal.py"
             "pkgs/agent-tools/bin/agent-watch"

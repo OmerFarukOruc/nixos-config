@@ -8,6 +8,7 @@ import pty
 import select
 import subprocess
 import sys
+import termios
 import time
 
 
@@ -46,6 +47,14 @@ class Terminal:
     def answer(self, prompt: str, text: str) -> None:
         self.expect(prompt)
         self.type(text + "\n")
+
+    def wait_until_hidden(self, seconds: float = 120) -> None:
+        """Until a program reads whole lines without showing them. A shell prompt hides too, but reads single keys."""
+        deadline = time.monotonic() + seconds
+        while (modes := termios.tcgetattr(self.fd)[3]) & termios.ECHO or not modes & termios.ICANON:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"the terminal never hid what is typed:\n{self.text()}")
+            time.sleep(0.01)
 
     def finish(self, seconds: float = 300) -> int:
         deadline = time.monotonic() + seconds

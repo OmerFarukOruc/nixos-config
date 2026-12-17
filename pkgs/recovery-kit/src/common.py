@@ -18,3 +18,8 @@ class KitError(Exception):
 def fingerprint(recipient: bytes) -> str:
     """The first digits of the SHA-256 of recipient.txt, as restore.sh and the printed page show them."""
     return hashlib.sha256(recipient).hexdigest()[:16]
+
+
+def checksums(digests: dict[str, str]) -> bytes:
+    """SHA256SUMS for files by name, in the format of sha256sum."""
+    return "".join(f"{digest}  {name}\n" for name, digest in sorted(digests.items())).encode()

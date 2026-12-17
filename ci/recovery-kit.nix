@@ -19,16 +19,19 @@ in
           pkgs.git
           pkgs.poppler-utils
           pkgs.python3
+          pkgs.strace
           pkgs.zbar
           pkgs.zip
         ];
         # The whole user space of a computer without Nix.
         BUSYBOX = "${pkgs.pkgsStatic.busybox}/bin";
+        KIT_PYTHON = pkgs.lib.getExe recovery-kit.python;
+        RECOVERY_KIT_LIB = "${recovery-kit}/lib/recovery-kit";
       }
       ''
         bwrap --unshare-all --ro-bind /nix/store /nix/store --ro-bind /bin /bin --ro-bind /etc /etc --bind /build /build \
           --dev /dev --proc /proc --tmpfs /run --tmpfs /tmp \
-          --size $((400 << 20)) --tmpfs /build/stick --size $((20 << 20)) --tmpfs /build/small \
+          --size $((300 << 20)) --tmpfs /build/stick --size $((20 << 20)) --tmpfs /build/small \
           python3 ${./recovery-kit}/test.py
         touch $out
       '';

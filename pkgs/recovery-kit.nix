@@ -35,7 +35,10 @@ let
     git = lib.getExe git;
     ipptool = lib.getExe' cups "ipptool";
   };
-  python = python3.withPackages (packages: [ packages.segno ]);
+  python = python3.withPackages (packages: [
+    packages.pyyaml
+    packages.segno
+  ]);
 in
 stdenvNoCC.mkDerivation {
   pname = "recovery-kit";
@@ -52,6 +55,8 @@ stdenvNoCC.mkDerivation {
       --add-flags "-I -B $out/lib/recovery-kit"
     runHook postInstall
   '';
+  # The flake check runs the code through an entry point of its own.
+  passthru = { inherit python; };
   doInstallCheck = true;
   installCheckPhase = ''
     runHook preInstallCheck

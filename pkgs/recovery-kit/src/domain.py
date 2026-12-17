@@ -1,6 +1,5 @@
 """The private description of one domain, and the encrypted files it names."""
 
-import json
 import re
 import subprocess
 import tomllib
@@ -8,7 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from common import BUILD, CLEAN_ENV, TOOLS, KitError
+import sopsfile
+from common import BUILD, KitError
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 
@@ -80,15 +80,14 @@ def encrypted_files(domain: Domain) -> dict[str, bytes]:
             if not matches:
                 raise KitError(f'no file matches "{glob}" in {source.path}')
             for path in matches:
-                status = subprocess.run(
-                    [TOOLS / "sops", "filestatus", path], env=CLEAN_ENV, capture_output=True, check=False
-                )
-                if status.returncode or json.loads(status.stdout) != {"encrypted": True}:
-                    raise KitError(f"{path} is not encrypted with sops, so it must not go on a stick")
                 name = f"{source.name}/{path.relative_to(source.path)}"
-                if not name.isprintable():
+                if not name.isprintable() or "\\" in name:
                     raise KitError(f"{path} has a name that files.txt cannot hold")
-                found[name] = path.read_bytes()
+                # Read once: the file can change after the check, and only bytes that passed it may go on a stick.
+                content = path.read_bytes()
+                if not sopsfile.is_encrypted(name, content):
+                    raise KitError(f"{path} is not encrypted with sops, so it must not go on a stick")
+                found[name] = content
     return found
 
 

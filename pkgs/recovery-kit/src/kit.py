@@ -1,22 +1,28 @@
 """Create, refresh and verify: what a kit holds, and the empty place where one copy is tested alone."""
 
+import hashlib
 import json
-import shutil
+import os
 import subprocess
 import tempfile
+from collections.abc import Iterator
 from dataclasses import asdict
 from datetime import datetime
+from itertools import count
 from pathlib import Path
 from string import Template
 from typing import Any
 
 import domain as domains
 import keys
-from common import BUILD, CLEAN_ENV, HERE, TOOLS, KitError, fingerprint
+import sopsfile
+from common import BUILD, CLEAN_ENV, HERE, TOOLS, KitError, checksums, fingerprint
 from domain import Domain
-from stick import Staged, Stick, intact, read_kit
+from stick import WORK, Staged, Stick, intact, read_kit
 
 TOOL_NAMES = ("age", "age-keygen", "sops")
+# A folder with one of these is a kit, also when another part of it is lost.
+KIT_PARTS = ("kit.json", "SHA256SUMS", "files.txt", "identity.age", "restore.sh")
 
 
 def _runtime() -> dict[str, bytes]:
@@ -30,8 +36,8 @@ def _listing(files: dict[str, bytes]) -> bytes:
 
 
 def _not_encrypted_to(recipient: bytes, files: dict[str, bytes]) -> list[str]:
-    """sops lists each recipient of a file in the clear."""
-    return [name for name, content in files.items() if recipient.strip() not in content]
+    key = recipient.decode().strip()
+    return [name for name, content in files.items() if key not in sopsfile.recipients(name, content)]
 
 
 def _size(files: dict[str, bytes]) -> int:
@@ -83,75 +89,125 @@ def _fill(
         staged.write(f"files/{name}", content)
     for name, content in _runtime().items():
         staged.write(name, content)
+    staged.finish()
 
 
-def create(description: Path, folder: Path, any_disk: bool, replace: bool) -> None:
+def create(description: Path, stick: Stick, replace: bool) -> None:
     domain = domains.load(description)
-    stick = Stick(folder, any_disk)
     files = domains.encrypted_files(domain)
+    stick.kits()
+    stick.settle(domain.name)
+    kits = stick.kits()
     final = stick.folder / domain.name
-    if final.exists():
-        if not replace:
-            raise KitError(
-                f'{final} exists already. "recovery-kit refresh" updates its files and keeps its key; '
-                "--replace makes a new key and sets the old kit aside"
-            )
-        read_kit(final)
+    if domain.name in kits and not replace:
+        raise KitError(
+            f'{final} exists already. "recovery-kit refresh" updates its files and keeps its key; '
+            "--replace makes a new key and sets the old kit aside"
+        )
     stick.check_room(_size(files))
-    others = {name: (kit / "identity.age").read_bytes() for name, kit in stick.kits().items()}
+    others = {name: (kit / "identity.age").read_bytes() for name, kit in kits.items()}
     passphrase = keys.new_passphrase(domain.title, others)
-    with stick.new_kit(domain.name, keep_old=True) as staged:
+    with stick.new_kit(domain.name) as staged:
         identity = keys.new_identity()
         recipient = keys.recipient_of(identity)
-        encrypted = keys.encrypt_identity(identity, passphrase)
-        _fill(staged, domain, files, encrypted, recipient, created="")
-    if keys.decrypt_identity((final / "identity.age").read_bytes(), passphrase) != identity:
-        raise KitError(f"the key in {final} does not open after the write. Do not use this kit")
+        _fill(staged, domain, files, keys.encrypt_identity(identity, passphrase), recipient, created="")
+        # Before the kit gets its name, so that a kit that does not open never takes the place of one that does.
+        if keys.decrypt_identity((staged.folder / "identity.age").read_bytes(), passphrase) != identity:
+            raise KitError("the key on the stick does not open with its passphrase. The kit was not written")
     print(f"The kit is in {final}. Its fingerprint is {fingerprint(recipient)}.")
     print(f"It cannot open any file yet. Add the public key in {final / 'recipient.txt'} to the files of this domain,")
     print("then run: recovery-kit refresh")
 
 
-def refresh(description: Path, folder: Path, any_disk: bool, not_ready: bool) -> None:
+def refresh(description: Path, stick: Stick) -> None:
     domain = domains.load(description)
-    stick = Stick(folder, any_disk)
     files = domains.encrypted_files(domain)
     # An earlier run that was cut off may have set the kit aside.
-    stick.finish_interrupted(domain.name)
+    stick.settle(domain.name)
     final = stick.folder / domain.name
     kit = read_kit(final)
     if kit["domain"] != domain.name:
         raise KitError(f"{final} belongs to the domain {kit['domain']}")
     identity, recipient = intact(final, "identity.age"), intact(final, "recipient.txt")
-    waiting = _not_encrypted_to(recipient, files)
-    if waiting and not not_ready:
+    if waiting := _not_encrypted_to(recipient, files):
         raise KitError(
             "these files are not encrypted to this kit's key, so the kit could not open them:\n  "
             + "\n  ".join(waiting)
-            + "\nThe kit was not changed. Add the key to them, or copy them anyway with --not-ready"
+            + "\nThe kit was not changed. Add the key to these files, then run this again"
         )
     stick.check_room(_size(files))
-    with stick.new_kit(domain.name, keep_old=False) as staged:
+    with stick.new_kit(domain.name) as staged:
         _fill(staged, domain, files, identity, recipient, kit["created"])
     print(f"The kit in {final} now holds {len(files)} files. Its key and passphrase are the same.")
-    if waiting:
-        print(f"NOT READY: it cannot open {len(waiting)} of them yet; NOT-READY.txt lists them.")
 
 
-def _write_tree(folder: Path, files: dict[str, bytes]) -> Path:
-    for name, content in files.items():
+def _write_files(folder: Path, files: dict[str, bytes], runtime: dict[str, bytes]) -> Path:
+    """The encrypted files of a description in the form of a kit, so that the same inventory check covers them."""
+    parts = {**{f"files/{name}": content for name, content in files.items()}, "files.txt": _listing(files), **runtime}
+    parts["SHA256SUMS"] = checksums({name: hashlib.sha256(content).hexdigest() for name, content in parts.items()})
+    for name, content in parts.items():
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
     return folder
 
 
-def _alone(kit: Path, others: dict[str, Path], *arguments: str) -> int:
+def _neighbours(kit: Path, domain: str) -> dict[str, Path]:
+    """Every kit of another domain next to this one, by its folder name. One that cannot be tested stops the test."""
+    found = {}
+    for path in sorted(kit.parent.iterdir()):
+        if path.name.startswith(WORK) and path.name != f"{WORK}{domain}":
+            raise KitError(f"a run was cut off and left {path}. Run recovery-kit refresh for that domain first")
+        if path == kit or path.name.startswith(WORK) or not any(os.path.lexists(path / part) for part in KIT_PARTS):
+            continue
+        if read_kit(path)["domain"] == domain:
+            print(f"{path.name} is another kit of the same domain, so it is not part of this test.")
+        else:
+            found[path.name] = path
+    return found
+
+
+def _named_others(paths: list[Path], domain: str, known: dict[str, Path], scratch: Path) -> dict[str, Path]:
+    """The kits and descriptions given with --other, next to the kits that are known already."""
+    others, seen = dict(known), set()
+    for path in paths:
+        described = None if path.is_dir() else domains.load(path)
+        name = described.name if described else read_kit(path)["domain"]
+        if name == domain:
+            raise KitError(f"--other {path} is the domain {domain} itself")
+        if name in seen:
+            raise KitError(f"--other names the domain {name} twice. Give the copy that is in use")
+        seen.add(name)
+        if not described and path.resolve() in others.values():
+            continue
+        folder = next(entry for entry in _numbered(name) if entry not in others)
+        others[folder] = (
+            _write_files(scratch / folder, domains.encrypted_files(described), {}) if described else path.resolve()
+        )
+    return others
+
+
+def _numbered(name: str) -> Iterator[str]:
+    yield name
+    yield from (f"{name}-{number}" for number in count(2))
+
+
+def _alone(kit: Path, others: dict[str, Path], scratch: Path, *arguments: str) -> int:
     """Run the kit's own restore.sh where nothing else exists: no network, no home, no Nix and no other key."""
-    binds = [word for name, files in others.items() for word in ("--ro-bind", str(files), f"/other/{name}")]
+    # restore.sh refuses swap on a disk. protect_memory has already kept this process and its children out of it.
+    swaps = scratch / "swaps"
+    swaps.write_text("Filename\tType\tSize\tUsed\tPriority\n")
+    # A part that is lost stays away, and restore.sh reports it. identity.age never comes in.
+    binds = [
+        word
+        for name, folder in others.items()
+        for part in ("files", "files.txt", "SHA256SUMS")
+        for word in ("--ro-bind-try", str(folder / part), f"/other/{name}/{part}")
+    ]
     command = [
         *(BUILD["bwrap"], "--unshare-all", "--die-with-parent", "--clearenv", "--setenv", "PATH", "/bin"),
         *("--ro-bind", BUILD["busybox"], "/bin", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"),
+        *("--ro-bind", str(swaps), "/proc/swaps"),
         *("--ro-bind", str(kit), "/kit", *binds, "--remount-ro", "/", "--chdir", "/"),
         *("/bin/sh", "/kit/restore.sh", *arguments, *(f"/other/{name}" for name in others)),
     ]
@@ -164,32 +220,13 @@ def verify(kit: Path | None, description: Path | None, other_paths: list[Path]) 
         scratch = Path(temporary)
         if description:
             domain = domains.load(description)
-            files = domains.encrypted_files(domain)
-            parts = {**_runtime(), "files.txt": _listing(files)}
-            parts |= {f"files/{name}": content for name, content in files.items()}
-            kit = _write_tree(scratch / "page", parts)
-            sums = subprocess.run(
-                [shutil.which("sha256sum") or "sha256sum", *parts], cwd=kit, stdout=subprocess.PIPE, check=True
-            )
-            (kit / "SHA256SUMS").write_bytes(sums.stdout)
-            name, arguments = domain.name, ("--page", "check")
+            kit = _write_files(scratch / "page", domains.encrypted_files(domain), _runtime())
             print(f'Testing the printed page of "{domain.title}" against the files of {description}.')
-        else:
-            assert kit is not None
-            kit = kit.resolve()
-            facts = read_kit(kit)
-            name, arguments = facts["domain"], ("check",)
-            print(f'Testing the kit "{facts["title"]}", refreshed {facts["refreshed"]}.')
-            if not other_paths:
-                other_paths = [path.parent for path in sorted(kit.parent.glob("[!.]*/kit.json"))]
-        others = {}
-        for path in other_paths:
-            if path.is_dir():
-                other, files_folder = read_kit(path)["domain"], path.resolve() / "files"
-            else:
-                described = domains.load(path)
-                other = described.name
-                files_folder = _write_tree(scratch / "other" / other, domains.encrypted_files(described))
-            if other != name:
-                others[other] = files_folder
-        return _alone(kit, others, *arguments)
+            others = _named_others(other_paths, domain.name, {}, scratch / "other")
+            return _alone(kit, others, scratch, "--page", "check")
+        assert kit is not None
+        kit = kit.resolve()
+        facts = read_kit(kit)
+        print(f'Testing the kit "{facts["title"]}", refreshed {facts["refreshed"]}.')
+        others = _named_others(other_paths, facts["domain"], _neighbours(kit, facts["domain"]), scratch / "other")
+        return _alone(kit, others, scratch, "check")

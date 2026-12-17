@@ -15,6 +15,9 @@ OPEN THE FILES
 
      sh restore.sh check
 
+   It stops first if this computer can write its memory to a disk. Then run
+   "sudo swapoff -a" and try again.
+
 4. Write every file, readable, into memory:
 
      sh restore.sh all /dev/shm/open

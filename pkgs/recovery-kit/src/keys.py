@@ -18,9 +18,9 @@ MINIMUM_PASSPHRASE = 20
 SCOPED = "RECOVERY_KIT_SCOPED"
 
 
-def _swap_disks() -> list[str]:
+def _swap_disks(swaps: Path) -> list[str]:
     """Swap areas that write to a disk; zram stays in memory."""
-    areas = Path("/proc/swaps").read_text().splitlines()[1:]
+    areas = swaps.read_text().splitlines()[1:]
     return [area.split()[0] for area in areas if not area.startswith("/dev/zram")]
 
 
@@ -30,11 +30,11 @@ def _never_swapped() -> bool:
     return any(limit.is_file() and limit.read_text().strip() == "0" for limit in limits)
 
 
-def protect_memory(allow_swap: bool) -> None:
+def protect_memory(swaps: Path) -> None:
     """Keep this process and its children out of core dumps and swap, or refuse to handle a key."""
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    disks = _swap_disks()
-    if allow_swap or not disks or _never_swapped():
+    disks = _swap_disks(swaps)
+    if not disks or _never_swapped():
         return
     if SCOPED not in os.environ:
         scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--property=MemorySwapMax=0", "--"]
@@ -43,7 +43,7 @@ def protect_memory(allow_swap: bool) -> None:
             os.execvp(scope[0], [*scope, *sys.orig_argv])
     raise KitError(
         f"this computer can write memory to {', '.join(disks)}, and so the key too. "
-        'Turn swap off with "sudo swapoff -a", or accept the risk with --allow-swap'
+        "Turn that off first: sudo swapoff -a"
     )
 
 

@@ -283,7 +283,8 @@ job per host (check 4) and one job that runs checks 5 to 9 in order.
 8. `VM tests`: the flake still defines the `devbox-boot-bios`,
    `deploy-script`, `recovery-kit-stick` and `secrets-fixture` VM checks, by
    name. It evaluates and runs none; a `deploy.sh` change runs `deploy-script` ([Test deploy.sh in a VM](#test-deploysh-in-a-vm)),
-   a `pkgs/recovery-kit` change runs `recovery-kit-stick`,
+   `recovery-kit-stick` is run by hand before a change of `pkgs/recovery-kit` or `ci/recovery-kit` lands
+   (`scripts/build.sh .#checks.x86_64-linux.recovery-kit-stick`),
    `ci/gate.sh` runs `secrets-fixture` before a push that changes its files,
    `scripts/lib/deploy-target.sh` or `flake.lock` ([Secrets](architecture.md#secrets)),
    and a nixpkgs move that breaks a VM test's evaluation shows up at that run.

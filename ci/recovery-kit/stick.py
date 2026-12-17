@@ -60,7 +60,7 @@ with subtest("a fixed disk is refused"):
     shown = machine.fail(owner("recovery-kit create alpha.toml /mnt/disk"))
     assert "not on a USB stick" in shown, shown
 
-with subtest("a FAT stick takes a kit, and no key reaches the swap file"):
+with subtest("create refuses while the swap file can get the key, and writes a FAT stick once it cannot"):
     plug_in("vfat", "mkfs.vfat -F 32 -I")
     shown = machine.fail(owner(make_kit, session=False))
     assert "can write memory to /swapfile" in shown, shown
@@ -71,13 +71,22 @@ with subtest("a FAT stick takes a kit, and no key reaches the swap file"):
     ))
     verify("opens       main/secrets/one.yaml")
 
+with subtest("restore.sh refuses the swap file before it asks for anything"):
+    restore = f"sh {KIT}/restore.sh check"
+    shown = machine.fail(owner(restore + " < /dev/null"))
+    assert "through /swapfile" in shown and "sudo swapoff -a" in shown and "passphrase" not in shown, shown
+    machine.succeed("swapoff -a")
+    status, shown = machine.execute(owner(typed(["Enter passphrase"], restore)))
+    assert status == 3 and "opens       main/secrets/one.yaml" in shown, f"exit {status}\n{shown}"
+    machine.succeed("swapon /swapfile")
+
 with subtest("a stick pulled out during a write keeps its old kit"):
     machine.succeed(owner("cp alpha/secrets/one.yaml alpha/secrets/two.yaml"))
     machine.succeed(
         "systemd-run --unit=refresh --uid=owner --working-directory=/home/owner "
         f"--property=StandardError=file:/tmp/refresh.log /run/current-system/sw/bin/recovery-kit refresh alpha.toml {STICK}"
     )
-    machine.wait_until_succeeds(f"test -e {STICK}/.alpha.partial/tools/age-keygen", timeout=60)
+    machine.wait_until_succeeds(f"test -e {STICK}/.recovery-kit-alpha/new/tools/age-keygen", timeout=60)
     assert machine.succeed("systemctl is-active refresh").strip() == "active", "the write ended before the pull"
     pull_out()
     machine.wait_until_succeeds("systemctl is-failed refresh", timeout=120)

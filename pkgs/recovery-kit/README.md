@@ -16,16 +16,20 @@ one product. Each domain has two copies of its key:
 | `recovery-kit refresh DESCRIPTION STICK` | copies the current encrypted files and tools to the kit; it needs no passphrase and leaves the key as it is |
 | `recovery-kit page KIT --printer ipps://ADDRESS/ipp/print` | prints the page straight on a network printer |
 | `recovery-kit page KIT --by-hand PAGE.pdf` | writes a page with blanks, which is no secret, and shows the key once to copy |
-| `recovery-kit verify KIT` | tests the kit alone; the other kits on the stick must stay shut |
+| `recovery-kit verify KIT` | tests the kit alone; every kit of another domain next to it must stay shut |
 | `recovery-kit verify --page DESCRIPTION --other OTHER` | tests the page alone: you type the key from the paper |
 
 A new key opens nothing until someone who can open the files adds it to them. So the order is `create`, add the key in
 `recipient.txt` to the repository's `.sops.yaml` and files, `refresh`, `page`, `verify`. Until then the kit holds a
-`NOT-READY.txt`, `verify` prints `NOT YET` for each file and exits 3, and `refresh` refuses files the kit cannot open
-unless `--not-ready` is given. The same refusal catches a file that is added later without the recovery key.
+`NOT-READY.txt`, and `verify` prints `NOT YET` for each file and exits 3. `refresh` refuses when one file does not name the
+kit's key among its sops recipients, and leaves the kit as it was. That also catches a file that is added later without
+the recovery key. Files can be YAML, JSON, `.env` or binary; `.ini` files and key groups are refused.
 
 `verify` exits 0 when every file of the domain opens and every file of the others stays shut, 1 when something fails and
-3 when something is not tested yet. It prints names, never values.
+3 when something is not tested yet. It prints names, never values. A kit counts as tested only when `files.txt`, the files
+and their checksums name the same files, for the kit itself and for each other kit. `create --replace` sets the earlier
+kit aside as `DOMAIN.replaced-DATE-TIME`; `verify` tests that folder too, under its own name, when it belongs to another
+domain. `--other` adds a kit or a description from elsewhere, one per domain.
 
 ## Domain description
 
@@ -46,20 +50,27 @@ branch = "main"                 # default
 note = "Sign in as example."    # optional line for the page
 ```
 
-`create` and `refresh` copy the files as they are in `path`, and record its commit. Pull first.
+`create` and `refresh` copy the files as they are in `path`, and record its commit. Pull first. Each file is read once,
+and the bytes that sops recognised as encrypted are the bytes that go on the stick.
 
 ## What protects the key
 
 - The key and passphrase go between processes through pipes and memory. They are never in an argument, an environment
   variable or a file on a disk, and the passphrase is never shown. The stick only gets the encrypted key.
 - The commands that handle a key run with core dumps off and in a systemd scope that may not swap. When that is not
-  possible and the computer swaps to a disk, they refuse, unless `--allow-swap` is given. Python, age and sops do not
-  erase memory they release, so restart the computer if that matters.
+  possible and the computer swaps to a disk, they refuse. `restore.sh` cannot make such a scope, so on a computer that
+  swaps to a disk it refuses before it asks for anything, and names the command that turns swap off. The commands on the
+  page stop when swap stays on. Swap on zram is allowed, because it stays in memory. Python, age and sops do not erase
+  memory they release, so restart the computer if that matters.
 - `create` refuses a passphrase under 20 characters or one that opens another kit on the stick.
 - `verify` runs the kit's own `restore.sh` in a namespace without a network, home, Nix store or other key.
-- A kit is written under a temporary name, synced, read back from the device and only then renamed, so a full or pulled
-  stick leaves the old kit or none. `create` and `refresh` refuse a folder that is not the top of a mounted USB or
-  removable disk; `--any-disk` lifts the last part.
+- A kit is written in the work folder `.recovery-kit-DOMAIN`, synced, read back, opened with its passphrase when it is new,
+  and only then gets its name, so a full or pulled stick leaves the earlier kit or none. The read-back asks the kernel to
+  forget its copy first, but a stick can still answer from a cache of its own.
+- `create` and `refresh` refuse a folder that is not the top of a mounted USB or removable disk. `create` takes a stick
+  that is empty or holds only kits, apart from what systems leave there (`System Volume Information`, `.Trash-*`,
+  `lost+found`). It names anything else and deletes nothing. A work folder is only removed when it holds the marker file
+  that recovery-kit wrote.
 
 SHA256SUMS finds damage, not tampering: whoever can write to the stick can also write new sums.
 
@@ -95,8 +106,9 @@ memory or disk. For a shared, rented or unknown printer use `--by-hand`: the key
 
 The flake check `recovery-kit` (`ci/recovery-kit/test.py`) runs every command on two synthetic domains with the
 passphrases typed on a pseudo terminal. It restores from the kit, and runs the commands printed on the page, in a root
-that holds only busybox. The VM check `recovery-kit-stick` (`ci/recovery-kit/stick.py`) uses a USB stick, and pulls it
-out during a write:
+that holds only busybox. It starts the code through `ci/recovery-kit/entry.py`, because a build has no USB stick. The VM
+check `recovery-kit-stick` (`ci/recovery-kit/stick.py`) uses a USB stick, and pulls it out during a write. No gate runs the
+VM check, so run it by hand before a change of the tool lands:
 
 ```sh
 scripts/build.sh .#checks.x86_64-linux.recovery-kit

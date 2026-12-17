@@ -58,7 +58,7 @@ class Sheet:
     def code(self, *lines: str) -> None:
         self.y -= 2
         for line in lines:
-            if len(line) > 100:
+            if len(line) > 98:
                 raise KitError(f"a command is too long for the page: {line}")
             self.line(f"$ {line}", "code", 8.2, 12)
         self.y -= 3
@@ -159,19 +159,18 @@ def make_pdf(kit: dict[str, Any], rows: list[tuple[str, str]] | None, identity: 
     sheet.code(
         f"tar xzf {age_file}; mv {sops_file} sops; chmod +x sops",
         'for zip in *.zip; do unzip -q "$zip"; done',
-        "sudo swapoff -a; umask 077; mkdir /dev/shm/key",
+        # Without this folder the next commands stop, so a computer that still swaps never reads the key.
+        "sudo swapoff -a && mkdir -m 700 /dev/shm/key",
     )
     sheet.text(
-        "3. Type the key: the line that starts with AGE, then rows 1 to 4, without the check numbers. Press Enter after "
-        "each row and Ctrl+D at the end:"
+        "3. Type the key. Run this, then type rows 1 to 4 without the check numbers. Nothing shows while you type. Press "
+        "Enter after each row and Ctrl+D at the end:"
     )
-    sheet.code("tr -d ' ' | tr a-z A-Z > /dev/shm/key/rows")
-    sheet.text(
-        "4. Check what you typed. The first number is for the AGE line; the others must equal the check numbers above:"
-    )
+    sheet.code("(cd /dev/shm/key && trap 'stty echo' 0 2 && stty -echo && tr -d ' ' | tr a-z A-Z > rows)")
+    sheet.text("4. Check what you typed. The numbers must equal the check numbers above:")
     sheet.code(
         'while read -r r; do printf %s "$r" | sha256sum | tr -dc 0-9 | cut -c1-4; done < /dev/shm/key/rows',
-        "tr -d '\\n' < /dev/shm/key/rows > /dev/shm/key/key",
+        f"(printf {PREFIX}; tr -d '\\n' < /dev/shm/key/rows) > /dev/shm/key/key",
         "age/age-keygen -y /dev/shm/key/key | sha256sum | cut -c1-16",
     )
     sheet.text(
