@@ -3,10 +3,10 @@
   fetchurl,
 }:
 let
-  version = "11.0-20261211";
+  version = "11.0-20261217";
   src = fetchurl {
     url = "https://github.com/nanomatters/proton-salkim/releases/download/wineland-${version}/proton-wineland-${version}-x86_64_v3.tar.xz";
-    hash = "sha512-oA9x9FAz77X8CrJiPEZipJ6dvF1bXi61sm+vyKrvQ/P4AWtwywoUSGU1qqQxhpxfQf0tY39uAgjP1xD50ZlhVQ==";
+    hash = "sha512-rxQui3ZJWjpabwf1wiN3YitErEFs6Kfxni9vhjvz0bjXyRNkt972aerPts4wKz94F5Ec3htEFOSmWHkzDF3Gyw==";
   };
 in
 callPackage ./proton-tarball {
