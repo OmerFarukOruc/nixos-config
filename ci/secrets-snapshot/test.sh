@@ -208,6 +208,23 @@ forget "$paused"
 diff -r "$R1" "$T/r1-during-edit" >/dev/null || die "a change to the store or policy during a bundle reached its output"
 ok "a bundle reads the policy and every file once: edits made while it runs reach none of its bundles"
 
+# While host-a changes its key, its files name the old and the new one.
+age-keygen -pq=false -o "$K/host-a-old.key" 2>/dev/null
+age-keygen -y "$K/host-a-old.key" >"$K/host-a-old.pub"
+cp -r "$STORE" "$T/store-two-keys"
+for file in host-a.yaml workstations.yaml shared.yaml; do
+  mapfile -t readers < <(jq -r --arg f "$file" '.[$f][]' "$T/readers.json")
+  STORE=$T/store-two-keys encrypt "$file" 1 host-a-old "${readers[@]}"
+done
+jq --arg old "$(recipient host-a-old)" '.hosts["host-a"] |= [$old, .]' "$T/policy.json" >"$T/policy-two-keys.json"
+run 0 "$RESOLVER" bundle "$T/policy-two-keys.json" "$T/store-two-keys" "$T/two-keys"
+mkdir "$T/x-two-keys"
+tar -C "$T/x-two-keys" -xf "$T/two-keys/host-a-$(digest "$T/two-keys" host-a).tar"
+for key in host-a-old host-a; do
+  SOPS_AGE_KEY_FILE=$K/$key.key sops decrypt "$T/x-two-keys/files/shared.yaml" >/dev/null 2>&1 || die "$key cannot read shared.yaml"
+done
+ok "a host with two recipients gets files that each of its keys opens"
+
 echo "== bundle: refusals"
 refuse_bundle() {
   local why=$1 policy=$2 store=$3
@@ -216,6 +233,12 @@ refuse_bundle() {
   [[ ! -e $T/refused ]] || die "a refused bundle left $T/refused"
   [[ -z $(find "$T" -maxdepth 1 -name '.bundle.*') ]] || die "a refused bundle left its temporary directory"
 }
+refuse_bundle "host-a.yaml has recipients other than" "$T/policy-two-keys.json" "$STORE"
+refuse_bundle "host-a.yaml has recipients other than" "$T/policy.json" "$T/store-two-keys"
+jq '.hosts["host-a"] = []' "$T/policy.json" >"$T/policy-no-key.json"
+refuse_bundle "is not a policy of schema" "$T/policy-no-key.json" "$STORE"
+jq '.hosts["host-a"] += [.hosts["host-b"]]' "$T/policy-two-keys.json" >"$T/policy-shared-key.json"
+refuse_bundle "share a recipient" "$T/policy-shared-key.json" "$T/store-two-keys"
 cp -r "$STORE" "$T/store-extra-reader"
 STORE=$T/store-extra-reader encrypt host-a.yaml 1 host-a host-b
 refuse_bundle "host-a.yaml has recipients other than" "$T/policy.json" "$T/store-extra-reader"

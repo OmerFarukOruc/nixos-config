@@ -52,7 +52,8 @@ recipient, and the readers of each file:
 
 A host that reads no file still gets a snapshot, with no files. Every reader
 has its own recipient: the policy is refused when two hosts, or a host and an
-administrator, share one.
+administrator, share one. While a host's key changes, its value is a list of the
+old and the new recipient, and each file it reads must name both.
 
 A **bundle** is `<host>-<digest>.tar`, holding `manifest.json` and `files/`.
 The manifest is compact JSON with sorted keys and no final newline:

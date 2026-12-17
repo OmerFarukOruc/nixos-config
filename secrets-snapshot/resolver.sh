@@ -143,7 +143,8 @@ cmd_bundle() {
   jq -e --argjson s "$schema" '
     .schema == $s
     and (.admins | type == "array" and length > 0 and all(type == "string"))
-    and (.hosts | type == "object" and length > 0 and all(.[]; type == "string"))
+    and (.hosts | type == "object" and length > 0
+      and all(.[]; type == "string" or (type == "array" and length > 0 and all(type == "string"))))
     and (.files | type == "object" and all(.[]; type == "array" and all(type == "string")))
   ' "$policy" >/dev/null 2>&1 || fail 40 "$source_policy is not a policy of schema $schema"
 
@@ -153,7 +154,7 @@ cmd_bundle() {
   for host in "${hosts[@]}"; do
     [[ $host =~ $host_re ]] || fail 40 "the host name $host is not allowed"
   done
-  if [[ -n $(jq -r '[.admins[], .hosts[]] | group_by(.) | map(select(length > 1)) | .[][0]' "$policy") ]]; then
+  if [[ -n $(jq -r '[.admins[], .hosts[]] | flatten | group_by(.) | map(select(length > 1)) | .[][0]' "$policy") ]]; then
     fail 40 "two hosts or an administrator share a recipient; every reader needs its own identity"
   fi
   while IFS= read -r -d '' file; do
@@ -168,7 +169,7 @@ cmd_bundle() {
     while IFS= read -r host; do
       jq -e --arg h "$host" '.hosts | has($h)' "$policy" >/dev/null || fail 40 "$file names $host, which the policy does not list"
     done < <(jq -r --arg f "$file" '.files[$f][]' "$policy")
-    want=$(jq -r --arg f "$file" '[.admins[], (.files[$f][] as $h | .hosts[$h])] | unique[]' "$policy")
+    want=$(jq -r --arg f "$file" '[.admins[], (.files[$f][] as $h | .hosts[$h])] | flatten | unique[]' "$policy")
     have=$(ciphertext_recipients "$work/capture/$file") ||
       fail 40 "$file is not sops ciphertext with every value encrypted for age recipients alone"
     [[ $have == "$want" ]] || fail 40 "$file has recipients other than the administrators and its readers"
