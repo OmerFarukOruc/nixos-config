@@ -235,8 +235,13 @@ refuse_bundle() {
 }
 refuse_bundle "host-a.yaml has recipients other than" "$T/policy-two-keys.json" "$STORE"
 refuse_bundle "host-a.yaml has recipients other than" "$T/policy.json" "$T/store-two-keys"
-jq '.hosts["host-a"] = []' "$T/policy.json" >"$T/policy-no-key.json"
-refuse_bundle "is not a policy of schema" "$T/policy-no-key.json" "$STORE"
+# A host has one recipient or two different ones, each a string that is not empty.
+new=$(recipient host-a) old=$(recipient host-a-old)
+# shellcheck disable=SC2016 # jq expands the names
+for value in '[]' '[$old, [$new]]' '[$new]' '[$new, $new]' '[$old, $new, $other]' '""' '["", $new]' '[null, $new]' 'null' '{"a": $new}' '[[$old, $new]]'; do
+  jq --arg new "$new" --arg old "$old" --arg other "$(recipient host-b)" ".hosts[\"host-a\"] = $value" "$T/policy.json" >"$T/policy-shape.json"
+  refuse_bundle "is not a policy of schema" "$T/policy-shape.json" "$T/store-two-keys"
+done
 jq '.hosts["host-a"] += [.hosts["host-b"]]' "$T/policy-two-keys.json" >"$T/policy-shared-key.json"
 refuse_bundle "share a recipient" "$T/policy-shared-key.json" "$T/store-two-keys"
 cp -r "$STORE" "$T/store-extra-reader"

@@ -144,7 +144,8 @@ cmd_bundle() {
     .schema == $s
     and (.admins | type == "array" and length > 0 and all(type == "string"))
     and (.hosts | type == "object" and length > 0
-      and all(.[]; type == "string" or (type == "array" and length > 0 and all(type == "string"))))
+      and all(.[]; ([.] | flatten(1) | all(type == "string" and . != ""))
+        and (type == "string" or (length == 2 and .[0] != .[1]))))
     and (.files | type == "object" and all(.[]; type == "array" and all(type == "string")))
   ' "$policy" >/dev/null 2>&1 || fail 40 "$source_policy is not a policy of schema $schema"
 

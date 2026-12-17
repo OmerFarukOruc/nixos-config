@@ -30,7 +30,10 @@ policy. [The switch](#the-switch) says how the hosts move to it.
 ## Formats
 
 All three formats carry `schema`, now 1. A change to any of them raises it in
-`schema.nix`. The program and `verify.nix` accept only that one, and neither a
+`schema.nix`, except one that no host sees: a policy may name two recipients for
+a host since the first release of schema 1. Only `bundle` reads the policy. A
+program from before that refuses such a policy (exit 40) and writes nothing, and
+the bundles and locks of both are the same format. The program and `verify.nix` accept only that one, and neither a
 caller's argument nor the environment changes it: `verify` has no `schema`
 parameter, and the wrapper that `default.nix` builds sets
 `SECRETS_SNAPSHOT_SCHEMA` from `schema.nix` whatever the caller's environment
@@ -52,8 +55,9 @@ recipient, and the readers of each file:
 
 A host that reads no file still gets a snapshot, with no files. Every reader
 has its own recipient: the policy is refused when two hosts, or a host and an
-administrator, share one. While a host's key changes, its value is a list of the
-old and the new recipient, and each file it reads must name both.
+administrator, share one. A host's value is one recipient, or, while its key
+changes, a list of exactly two different ones, the old and the new. Each file it
+reads must then name both.
 
 A **bundle** is `<host>-<digest>.tar`, holding `manifest.json` and `files/`.
 The manifest is compact JSON with sorted keys and no final newline:
@@ -300,7 +304,10 @@ waits.
 Before anything activates, `check_secrets_layout` in
 `scripts/lib/deploy-target.sh` compares the `etc/secrets-snapshot` of the system
 and of every specialisation with this host and the digest in the lock
-([Secrets](../docs/architecture.md#secrets)).
+([Secrets](../docs/architecture.md#secrets)). Then `check_secrets_open` proves that
+the keys on the host open every file the system installs, with or without a lock.
+A bundle made for another key of the host, or a host that lost its key, ends
+there (exit 89), and the host keeps its running system, boot default and secrets.
 
 A rollback activates a system that is already built. Its encrypted files are in
 the Nix store as part of it, so it needs no bundle, no staged snapshot and no
