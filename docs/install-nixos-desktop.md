@@ -100,8 +100,11 @@ what you keep first. Before you start, have these ready:
    scripts/deliver-secrets.sh --installer nixos-desktop=root@<installer-ip> <private folder>
    ```
 
-   It prints `delivered` for nixos-desktop. A new identity changes the bundles, so
-   commit and push the lock it writes, and install that commit.
+   It prints `delivered` for nixos-desktop and exits 0. While another host is off,
+   add `--offline-ok` with its name, or the command writes no lock. A new identity
+   changes the bundles, so commit and push the lock it writes, and install that
+   commit. Step 5 of [A new host key](install-nixos-latitude.md#a-new-host-key) says
+   how to compare the lock with the bundle on the disk.
 
 5. Download the commit and install. `NIX_CONFIG` turns on flakes and this
    repository's caches, so the CachyOS kernel downloads instead of compiling;

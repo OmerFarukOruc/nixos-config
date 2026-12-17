@@ -773,14 +773,16 @@ trial and before any action of `deploy.sh` (exit 86), unless the file in the
 system and in every specialisation is exactly what the candidate's lock asks
 for, or is absent when there is no lock. At the same point `check_secrets_open`
 refuses a candidate whose sops files the host's keys do not all open, and a host
-whose age identity is not a regular file that only root can read and that age
-reads (exit 89). The candidate brings that check with its own sops-nix manifests
-(`nixosModules/secrets-readable.nix`), so it covers a revision without a lock too.
+whose age identity is not a regular file that only root can read, with exactly one
+post-quantum key (exit 89). The candidate brings that check with its own sops-nix
+manifests (`nixosModules/secrets-readable.nix`), so it covers a revision without a
+lock too.
 An activation would notice too late: it reports the failure after the system
 runs, and where the identity is lost it first makes a new one, which opens
-nothing. The hourly install runs the lifecycle
-of the running system, while `deploy.sh` runs the check of the checkout it
-deploys from. `nixos-rebuild` here takes only `--rollback`, which activates a
+nothing. Some installs run without the check
+([When the key check protects a host](recovery.md#when-the-key-check-protects-a-host)).
+The hourly install runs the lifecycle of the running system, while `deploy.sh`
+runs the check of the checkout it deploys from. `nixos-rebuild` here takes only `--rollback`, which activates a
 system that is already built and needs no bundle.
 
 This repository is public and keeps every pushed commit, so no new encrypted or

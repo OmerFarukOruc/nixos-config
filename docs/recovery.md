@@ -254,10 +254,11 @@ load a different kernel, so recovery needs a reboot:
 ## A host that lost its age identity
 
 A host decrypts its secrets with `/var/lib/sops-nix/key.txt`
-([Secrets](architecture.md#secrets)). When that file is lost or damaged, the hourly
-install and `deploy.sh` refuse every new system (exit 89). The running system keeps
-its secrets in memory until it stops, so **do not restart the host**, and do not run
-`switch-to-configuration` by hand: an activation makes a new key that opens nothing.
+([Secrets](architecture.md#secrets)). When that file is damaged, or is lost and the
+new system needs it, the hourly install and `deploy.sh` refuse that system (exit 89).
+The running system keeps its secrets in memory until it stops, so **do not restart
+the host**, and do not run `switch-to-configuration` by hand: an activation makes a
+new key that opens nothing.
 
 1. Look at the file: `sudo ls -l /var/lib/sops-nix/key.txt`. If only its owner or
    mode is wrong, `sudo chown root:root` and `sudo chmod 600` repair it, and
@@ -265,10 +266,14 @@ its secrets in memory until it stops, so **do not restart the host**, and do not
 2. Otherwise make a new identity on the running host. It prints the public key:
 
    ```sh
-   sudo mv /var/lib/sops-nix/key.txt /var/lib/sops-nix/key.damaged   # when it exists
+   sudo mv --update=none-fail /var/lib/sops-nix/key.txt /var/lib/sops-nix/key.damaged   # when it exists
    sudo install -d -m 0700 /var/lib/sops-nix
    sudo nix shell nixpkgs#age --command age-keygen -pq -o /var/lib/sops-nix/key.txt
+   sudo nix shell nixpkgs#age --command age-keygen -y /var/lib/sops-nix/key.txt
    ```
+
+   `age-keygen` makes the file readable by root alone and stops when it exists. The
+   last command must print exactly one line, which starts with `age1pq1`.
 
 3. In the private folder, name the new public key for the host in place of the lost
    one, and make the files follow. Deliver them, then commit and push
@@ -283,6 +288,26 @@ installer, mount the host's file systems at `/mnt` without formatting them, move
 old `/mnt/var/lib/sops-nix/key.txt` aside, and follow
 [A new host key](install-nixos-latitude.md#a-new-host-key). On devbox, Omer attaches
 the installer in netcup's panel ([devbox](#devbox)).
+
+### When the key check protects a host
+
+Before an install changes anything, the check proves that the keys the host has
+now open every sops file of the new system, and that an existing identity is usable
+(exit 89). It runs in:
+
+- `deploy.sh` and `scripts/install-host.sh`, from the checkout they run in.
+- The hourly install, from the **running** system. The update that first brings the
+  check to a host therefore runs without it.
+
+It does not run in `nixos-rebuild`, in `switch-to-configuration` by hand, or when
+you start an entry of the boot menu.
+
+It does not prove that an activation can make an identity. On a host without one
+whose SSH host key opens every file, the check passes and the activation makes the
+key. If that fails, for example on a full disk, the activation fails after the
+switch began. So make the first identity of a host by hand, with step 2 above,
+before it gets its first system with `nixosModules/host-identity.nix`. The activation
+then finds it and makes nothing.
 
 ## Repair the bootloader
 

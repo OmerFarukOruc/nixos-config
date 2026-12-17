@@ -173,7 +173,16 @@ host, after its disk is mounted.
    ```
 
    A file that several hosts share changes their bundles too, so the command
-   delivers those as well.
+   delivers those as well. While another host is off, add `--offline-ok` with its
+   name, once for each. Without it the command writes no lock (exit 3).
+
+   The command must exit 0. Then the digest that the lock names is the one of the
+   bundle on the new disk. The first command runs on the PC, the second on the ISO:
+
+   ```
+   jq -r '.hosts["<host>"]' secrets-snapshot/lock.json
+   ls /mnt/var/lib/secrets-snapshot/inbox
+   ```
 6. Commit `secrets-snapshot/lock.json` with the change of step 2, push it, and
    install that commit.
 
