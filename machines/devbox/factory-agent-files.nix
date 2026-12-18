@@ -13,6 +13,7 @@ let
     "work1-team"
     "work2"
     "work2-team"
+    "hurma"
   ];
   omer = config.home-manager.users.${config.oruc.machine.user}.oruc.agents;
   desktopHooks = [

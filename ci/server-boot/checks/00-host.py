@@ -48,7 +48,7 @@ machine.succeed(f"test -e /var/lib/systemd/linger/{BOX_USER}")
 
 machine.fail("grep -E '^sl-factory:' /etc/subuid /etc/subgid")
 machine.succeed("test -e /var/lib/systemd/linger/sl-factory")
-FACTORY_ACCOUNTS = ["own-team", "work1", "work1-team", "work2", "work2-team"]
+FACTORY_ACCOUNTS = ["own-team", "work1", "work1-team", "work2", "work2-team", "hurma"]
 for config_dir in ["/home/sl-factory/.claude", *(f"/home/sl-factory/.claude-accounts/{name}" for name in FACTORY_ACCOUNTS)]:
     for linked in ["settings.json", "CLAUDE.md", "rules", "agents", "skills"]:
         machine.succeed(f"readlink -f {config_dir}/{linked} | grep -E '^/nix/store/'")
