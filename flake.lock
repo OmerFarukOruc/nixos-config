@@ -528,11 +528,11 @@
     },
     "nodepkgs": {
       "locked": {
-        "lastModified": 1797573681,
-        "narHash": "sha256-1QkglwJGirVwQPpnfA7wUu94YxgSuf2DrDp+mCcZ+YM=",
+        "lastModified": 1797605364,
+        "narHash": "sha256-pN1sRBWTUpv52+szPmOOZxYCsMLw4P0YRe8xHTCLvjU=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "2aba0900fca9fc9945e1326c1547be52fbb93410",
+        "rev": "560dc1c6306062d84466440bc4fc058d2d962189",
         "type": "github"
       },
       "original": {
@@ -714,11 +714,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1797610420,
-        "narHash": "sha256-rGx7FmzCNxl+PY6Foemxge2yrWk0QgcGE1U5+YBj2wU=",
+        "lastModified": 1797619117,
+        "narHash": "sha256-Er9Cql2t1g5sor7aZXii7AKUju2F5Q6X8J74wu5G3b0=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "b8528e647c546b28bb18c171cda1dbf79e6d14aa",
+        "rev": "50e924bcff4a9c89feb831b3ba94539e9cd84f72",
         "type": "github"
       },
       "original": {
