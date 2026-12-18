@@ -109,8 +109,10 @@ This is my own setup, not a framework. Read it and copy the parts you need.
   [`.github/workflows/update.yml`](.github/workflows/update.yml),
   [`ci/update.sh`](ci/update.sh),
   [`nixosModules/auto-upgrade.nix`](nixosModules/auto-upgrade.nix)
-- **🔐 Secrets bound to the machine.** sops-nix decrypts `secrets/<host>.yaml`
-  with the age key derived from that host's SSH host key.
+- **🔐 Secrets bound to the machine.** sops-nix decrypts each host's sops
+  files with that host's own keys. The files stay outside this public
+  repository, and a reviewed lock binds each host's set to a revision
+  ([Private secrets snapshot](secrets-snapshot/README.md)).
   [`machines/nixos-rog/configuration.nix`](machines/nixos-rog/configuration.nix)
 - **🧭 Private DNS on every host.** Public names go to NextDNS through
   Tailscale's DNS settings, and tailnet names to Tailscale's MagicDNS. On
@@ -186,7 +188,6 @@ devenv.nix             the dev shell, its linters and the git hooks
 scripts/               checks and builds, scripts that act on nixos-rog, update scripts and the post-deploy check
 tooling.nix            the formatter (nix fmt) and its linters
 deploy.sh              the deploy with build, confirm and rollback
-secrets/  .sops.yaml   sops-encrypted values and their recipients
 secrets-snapshot/      the tools and the flake input for secrets kept outside this repository
 secrets-toolchain/     age, sops and secretspec with their post-quantum check, for this and other repositories
 .gitleaks.toml         the gitleaks rules of the local pre-push scan, with one for hybrid age identities
@@ -237,7 +238,7 @@ checkout with Nix. `scripts/prepare-update.sh` runs them
 | `scripts/affected-hosts.sh [--running] [REV \| OLD..REV]` | list the hosts whose system a commit on `main`, or a push from OLD to REV, changes, or with `--running` the hosts whose running system differs from `main` or whose hourly install skips |
 | `scripts/host-identity.sh [--expect ssh\|both\|identity] [DESTINATION]` | print the public age key a host made for itself, and which of its two keys, that one and the SSH host key, opens each of its encrypted files |
 | `scripts/check-theme.sh [--host HOST] [--contrast] SCHEME...` | run `theme SCHEME` for each scheme on this host or on HOST, check that the colour files and a running tmux and Neovim follow it, then switch back; `--contrast` first checks the contrast of every scheme in the pack |
-| `scripts/check-secrets.sh [FILE]` | on a host with a `secrets/<host>.yaml` (nixos-desktop, nixos-rog, devbox), decrypt that host's `secrets/<host>.yaml` (or FILE) with its host key and compare its keys with the secrets the configuration declares |
+| `scripts/check-secrets.sh [FILE]` | on a host whose snapshot has a `<host>.yaml` (nixos-desktop, nixos-rog, devbox), decrypt that host's staged sops files (or FILE instead of `<host>.yaml`) with its host keys and compare their keys with the secrets the configuration declares |
 | `scripts/deliver-secrets.sh [--offline-ok HOST]... FOLDER` | send each host its bundle of the encrypted secrets in the private FOLDER, then write the secrets lock to commit ([Delivery](secrets-snapshot/README.md#delivery)) |
 | `scripts/install-host.sh HOST` | on a NixOS installer with the new disk at `/mnt`, build the host's system, check the secrets it was built with and install it with `nixos-install` |
 | `scripts/verify-nixos-rog.sh` | check the running laptop and write a JSON report |

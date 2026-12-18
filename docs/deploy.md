@@ -216,12 +216,10 @@ job per host (check 4) and one job that runs checks 5 to 9 in order.
 3. `flake outputs`: the flake has only `checks`, `formatter` and
    `nixosConfigurations`.
 4. The host job: the host's system derivation type and `drvPath`, evaluated
-   twice, one after the other, each in its own process. The first uses the
-   files tracked in `secrets/`, so it is the system the host installs; it ends
-   once `secrets-snapshot/lock.json` exists, because then only the host itself
-   can evaluate that system. The second uses the public fixtures
+   with the public fixtures
    ([The flake input](../secrets-snapshot/README.md#the-flake-input)), so its
-   `drvPath` is not the one the host installs. Then a build of the host's sops
+   `drvPath` is not the one the host installs; only the host itself can
+   evaluate that system, with its own snapshot. Then a build of the host's sops
    manifests, which fails when the fixtures lack a declared key, and the
    ordering-cycle check of the deploy's step 8
    ([What the deploy does](#what-the-deploy-does)) on its units, and the same
@@ -381,11 +379,11 @@ time. The host that runs the script keeps each
 commit's result in `${XDG_CACHE_HOME:-~/.cache}/nixos-config/affected-hosts/`,
 so the `--running` check after the deploy and the next push's comparison skip
 that evaluation, as does what `ci/checks.sh` stored for a commit before its
-push. Once a commit has `secrets-snapshot/lock.json`, the script
-evaluates it with its public fixtures, because this host does not hold the
-other hosts' secrets, and compares each host's digest in the lock too. A commit
-without the lock is evaluated with its tracked secrets. The two kinds are
-stored apart, and neither is read as the other
+push. A commit with `secrets-snapshot/lock.json` is evaluated with its public
+fixtures, because this host does not hold the other hosts' secrets, and each
+host's digest in the lock is compared too. An older commit without the lock,
+from before the secrets left this repository, is evaluated with the secrets it
+tracked. The two kinds are stored apart, and neither is read as the other
 (`scripts/lib/host-systems.sh`). From the main checkout, run:
 
 ```sh

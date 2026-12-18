@@ -12,7 +12,7 @@ head=${2:?usage: ci/private-scan.sh BASE HEAD}
 values=${AGENTS_PRIVATE_VALUES:-/run/secrets/agents-private-values}
 
 if [[ ! -r $values ]]; then
-  echo "private-scan: $values is missing or unreadable; push from a host that decrypts secrets/agents.yaml (nixos-desktop, nixos-rog or devbox)" >&2
+  echo "private-scan: $values is missing or unreadable; push from a host that decrypts agents.yaml (nixos-desktop, nixos-rog or devbox)" >&2
   exit 1
 fi
 

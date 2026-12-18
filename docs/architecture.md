@@ -715,17 +715,16 @@ These stay fixed on purpose, and the check does not cover them:
 
 ## Secrets
 
-`.sops.yaml` lists the recipients of the encrypted files under `secrets/`. Omer
-edits them with the SSH key he shares across his devices,
-`~/.ssh/id_ed25519_omer`. Each host decrypts its own file with the age key
-derived from its SSH host key (`ssh-to-age` on
-`/etc/ssh/ssh_host_ed25519_key.pub`). Two files are shared by several hosts.
-nixos-desktop, nixos-rog and devbox each decrypt `secrets/agents.yaml` for the
-private-value scan of [agents/README.md](../agents/README.md#checks), and
-`secrets/install-reports.yaml`, the ID and key of the GitHub App that opens an
-issue for a failed install
+The encrypted files live in a private folder outside this public repository,
+whose `policy.json` lists the recipients of each file, and reach each host as
+its snapshot ([`secrets-snapshot/`](../secrets-snapshot/README.md)). Each host
+decrypts its own file, `<host>.yaml`, with its own keys. Two files are shared
+by several hosts. nixos-desktop, nixos-rog and devbox each decrypt
+`agents.yaml` for the private-value scan of
+[agents/README.md](../agents/README.md#checks), and `install-reports.yaml`, the
+ID and key of the GitHub App that opens an issue for a failed install
 ([Failures and notifications](workstations.md#failures-and-notifications)).
-nixos-desktop and nixos-rog decrypt `secrets/workstations.yaml`, whose
+nixos-desktop and nixos-rog decrypt `workstations.yaml`, whose
 `ssh-config` key is Omer's SSH client config; `nixosModules/ssh-hosts.nix`
 links `~/.ssh/config` to the decrypted file, because its host names, addresses
 and users are private.
@@ -757,17 +756,18 @@ secretspec work with them. `ci/checks.sh` runs it as the flake check
 `devenv tasks run secrets:interop` on the dev shell's, which `devenv.lock`
 pins ([Secrets toolchain](../secrets-toolchain/README.md)).
 
-[`secrets-snapshot/`](../secrets-snapshot/README.md) lets the encrypted files
-move out of this repository: per-host bundles of the private ciphertext, a
-lock that binds each host's bundle to a public revision by digest, the staging
-of a verified bundle on a host, and the evaluation guard. No host reads its
-secrets that way until `secrets-snapshot/lock.json` exists. From then on
-`scripts/deliver-secrets.sh` sends each host its bundle, and the hourly install,
-`deploy.sh` and `scripts/install-host.sh` verify it and build with it.
+[`secrets-snapshot/`](../secrets-snapshot/README.md) keeps the encrypted files
+out of this repository: per-host bundles of the private ciphertext, a lock,
+`secrets-snapshot/lock.json`, that binds each host's bundle to a public
+revision by digest, the staging of a verified bundle on a host, and the
+evaluation guard. `scripts/deliver-secrets.sh` sends each host its bundle, and
+the hourly install, `deploy.sh` and `scripts/install-host.sh` verify it and
+build with it.
 
 A system built that way carries `/etc/secrets-snapshot`: `kind=fixture` for
-public CI, or `kind=live` with the host and the digest of its snapshot. Without
-a lock no host in `nixosConfigurations` carries it. `check_secrets_layout` in
+public CI, or `kind=live` with the host and the digest of its snapshot. A
+system of an older revision without a lock, from before the files left this
+repository, carries none. `check_secrets_layout` in
 `scripts/lib/deploy-target.sh` refuses a candidate before the hourly install's
 trial and before any action of `deploy.sh` (exit 86), unless the file in the
 system and in every specialisation is exactly what the candidate's lock asks
@@ -801,10 +801,10 @@ labels and commits.
 accidents by a trusted committer, not against someone who edits the list. An
 `existing` entry excuses a file that holds a sops token and no other finding,
 and only when the commit that adds it has a parent that already tracked the file
-under an entry of its own list. The ten files that were tracked when the guard
-arrived may still be edited. An entry added together with its file excuses
-nothing, and an entry whose file is gone is refused, so remove each entry in the
-commit that removes its file. A
+under an entry of its own list. The files that were tracked when the guard
+arrived have left the repository with their entries. An entry added together
+with its file excuses nothing, and an entry whose file is gone is refused, so
+remove each entry in the commit that removes its file. A
 `fixture ci/FILE` or `fixture ci/FOLDER/` entry allows synthetic data that a
 `ci/` check commits, never a live snapshot or an unreadable archive. Add one
 for a new fixture folder.

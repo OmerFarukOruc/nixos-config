@@ -104,10 +104,11 @@ keeps 0.0.0.0 until `docker compose down` or `docker network rm` removes it.
 
 ## Install
 
-sops-nix decrypts `secrets/devbox.yaml`, `secrets/devbox-acme.yaml`,
-`secrets/devbox-services.yaml`, `secrets/devbox-cliproxy.yaml` and
-`secrets/devbox-threadsift.yaml` while the system activates, with the age key of
-`/etc/ssh/ssh_host_ed25519_key`. The first boot needs that key in place, because
+sops-nix decrypts `devbox.yaml`, `devbox-acme.yaml`, `devbox-services.yaml`,
+`devbox-cliproxy.yaml` and `devbox-threadsift.yaml` of the box's snapshot
+([Private secrets snapshot](../secrets-snapshot/README.md)) while the system
+activates, with the box's keys. The first boot needs those keys in place,
+because
 the network file and both password hashes come from the first file, the Cloudflare
 token for the certificates from the second, the OpenChamber and OpenCode server
 passwords, Ovis's token, the Tailscale login that Rex admits and
@@ -116,22 +117,16 @@ CLIProxyAPI's keys, its Cloudflare DNS token, its Tailscale auth key and its
 share host from the fourth, and Threadsift's
 tunnel connector token, secret key, setup code and Claude Code token from the
 fifth. `machines/devbox/services.nix` declares the secrets of the last three
-files. On the box, `sudo` with that key decrypts and edits all five without Omer's
-key. omer's PATH on the box has `sops` from `secrets-toolchain/`, but root's
-does not, and neither has `ssh-to-age`, so build it as
-`scripts/check-secrets.sh` does
-(`nix build --no-link --print-out-paths nixpkgs#ssh-to-age`), give `sudo` the
-full path `$(command -v sops)`, pass
-`SOPS_AGE_KEY_CMD="<ssh-to-age> -private-key -i /etc/ssh/ssh_host_ed25519_key"` to
-it, and give `sops set` the value with `--value-file`, so it never sits on a
-command line.
+files. A change to any of them is made in the private folder and delivered
+([Delivery](../secrets-snapshot/README.md#delivery)); `scripts/check-secrets.sh`
+on the box then decrypts the staged files with the box's keys.
 An install that makes new host keys boots with no address, no password and no
 certificates. For a reinstall, keep the running box's own
 `/etc/ssh/ssh_host_ed25519_key`: copy it to the new install before the first
 boot, for example with `nixos-anywhere --copy-host-keys`, and check that
-`ssh-to-age < ssh_host_ed25519_key.pub` prints the `devbox` recipient of
-`.sops.yaml`. With a secrets lock the install also needs an age identity that the
-box's files name and the box's bundle, and `nixos-anywhere` passes neither:
+`ssh-to-age < ssh_host_ed25519_key.pub` prints the same key as on the running
+box. The install also needs an age identity that the box's files name and the
+box's bundle, and `nixos-anywhere` passes neither:
 partition from a NixOS installer with
 `machines/devbox/disk.nix`, mount the disk at `/mnt`, and continue with
 [A new host key](install-nixos-latitude.md#a-new-host-key) and
@@ -142,9 +137,9 @@ the sops files; with a file argument it compares only the main file.
 
 ## Network and secrets
 
-`secrets/devbox.yaml` has two recipients, Omer's shared key and the age
-key of the box's SSH host key, as for the other hosts (`.sops.yaml`). Edit it
-with `sops` as [Secrets](nixos-rog.md#secrets) describes. It holds the password
+`devbox.yaml` is the box's main sops file. Its recipients are in the private
+folder's `policy.json`, as for the other hosts. Edit it there and deliver it as
+[Secrets](nixos-rog.md#secrets) describes. It holds the password
 hashes of root and omer (`neededForUsers`, so they exist before the users do)
 and the public network: the IPv4 address with its prefix, the IPv4 gateway, the
 IPv6 address with its prefix, and three resolvers. Passwords change only in
@@ -345,11 +340,10 @@ everywhere and connects from the tailnet only.
 
 - `security.acme` issues one Let's Encrypt certificate per name with the
   Cloudflare DNS-01 challenge. The token is `cloudflare-acme-dns-token` in
-  `secrets/devbox-acme.yaml`, a second sops file with the same two
-  recipients as the main one, because adding a value to the main file needs the
-  shared key's passphrase. lego skips the check against the host's recursive
-  resolvers (`--dns.propagation.disable-rns`), since the resolvers can keep
-  answering NXDOMAIN for the challenge record until lego's time limit.
+  `devbox-acme.yaml`, a second sops file of the box's snapshot. lego skips the
+  check against the host's recursive resolvers
+  (`--dns.propagation.disable-rns`), since the resolvers can keep answering
+  NXDOMAIN for the challenge record until lego's time limit.
 - Caddy listens on every address, with the NixOS module's own unit, so it needs
   no DNS and no tailnet address to start. The firewall opens no port on the
   public interface and trusts tailscale0 only, so the names answer from the
@@ -406,7 +400,7 @@ starts that server when none runs.
   is the login. The accounts file admits one Tailscale login and one tag,
   `tag:desktop-relay`, both as omer. The sops
   template `rex-accounts.jsonc` renders it from `rex-owner-login` in
-  `secrets/devbox-services.yaml`, so the login stays out of this repository,
+  `devbox-services.yaml`, so the login stays out of this repository,
   and a changed secret reloads the login server (`reloadUnits`), which closes
   the connections that lost their access. A tagged device never matches a
   person's login, so nixos-desktop, the only device with `tag:desktop-relay`,
@@ -1100,7 +1094,7 @@ compose stack of that folder on rootless Podman through the docker CLI
 before its config exists.
 
 - The keys, the management key, the share node's `ts.net` name, its Tailscale
-  auth key and the Cloudflare token are in `secrets/devbox-cliproxy.yaml`.
+  auth key and the Cloudflare token are in `devbox-cliproxy.yaml`.
   sops-nix renders the app's config and an environment file from them
   (`services.nix`). `cliproxy.service` sets `CLIPROXY_RENDERED_CONFIG` and
   `CLIPROXY_DNS_TOKEN_FILE` to the rendered config and the Cloudflare token
@@ -1220,7 +1214,7 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
   creates them. To rebuild the tunnel, first make the Access application and
   the three rules of the Addresses bullet below, then make the tunnel with that
   name, those hostnames and records, and put its connector token into
-  `secrets/devbox-threadsift.yaml` as `connector-token`. To rotate the token,
+  `devbox-threadsift.yaml` as `connector-token`. To rotate the token,
   change it there the same way and apply it as the Secrets bullet below says.
 - **Addresses.** `my.threadsift.app` is the library address, for the owner's
   browser. A Cloudflare Access application of the account's Zero Trust covers
@@ -1258,13 +1252,14 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
 - **Secrets.** The connector token, `THREADSIFT_SECRET_KEY` (the 64-character hex
   key that seals stored provider secrets), `SETUP_CODE` (the one-time code the
   first owner setup asks for) and `CLAUDE_CODE_OAUTH_TOKEN` are in
-  `secrets/devbox-threadsift.yaml`. sops-nix renders them into the environment
+  `devbox-threadsift.yaml`. sops-nix renders them into the environment
   file `threadsift.env`, which belongs to `threadsift` and which the unit
   reads. `env.public` holds the public
   values: the image to pull, the public origin and the two loopback ports. A
-  changed value reaches the app in three steps: land the changed file on `main`
-  (`env.public` for the image, the public origin or a port, the sops file for a
-  secret),
+  changed value reaches the app in three steps: land the change on `main`
+  (`env.public` for the image, the public origin or a port; for a secret, the
+  lock that a delivery of the sops file writes,
+  [Delivery](../secrets-snapshot/README.md#delivery)),
   activate it on the box with `./deploy.sh devbox switch` (or wait for the box's
   hourly install of `main`), then run
   `systemctl --user restart threadsift.service`, because a restart before the
@@ -1451,7 +1446,7 @@ that give a graphical user fonts, a browser and the keyboard layout to apply
 - **First use.** The workstations have Remmina
   (`home-manager/profiles/workstation.nix`): open its `devbox` profile and log
   in as omer with omer's password, the one `sudo` asks for on devbox (the hash
-  is in `secrets/devbox.yaml`). Turn on Save password at that login, and
+  is in `devbox.yaml`). Turn on Save password at that login, and
   Remmina keeps the password in the session's Secret Service and connects
   without asking from then on. It does so only when the Secret Service has the
   `default` alias, which step 2 of `home-manager/README.md` checks; without

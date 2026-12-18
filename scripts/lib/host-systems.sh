@@ -67,19 +67,14 @@ store_host_systems() {
   }
 }
 
-# store_checked_systems ROOT RECORDS LOCKED REVISION HOST...: stores the systems
-# that ci/checks.sh evaluated from the checkout ROOT: RECORDS/fixture/HOST.json
-# and, unless LOCKED is true, RECORDS/tracked/HOST.json. Stores the one kind also
-# when the other fails.
+# store_checked_systems ROOT RECORDS REVISION HOST...: stores the systems that
+# ci/checks.sh evaluated from the checkout ROOT with its public fixtures,
+# RECORDS/fixture/HOST.json.
 store_checked_systems() {
-  local root=$1 records=$2 locked=$3 revision=$4 key status=0
-  shift 4
-  if ! $locked; then
-    store_records "$records/tracked" "$revision" '' "$@" || status=1
-  fi
+  local root=$1 records=$2 revision=$3 key
+  shift 3
   key=$(secrets_fixtures_key "$root") || return 1
-  store_records "$records/fixture" "$revision" "$key" "$@" || status=1
-  return "$status"
+  store_records "$records/fixture" "$revision" "$key" "$@"
 }
 
 # store_records FOLDER REVISION KEY HOST...

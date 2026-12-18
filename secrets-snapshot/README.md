@@ -7,10 +7,10 @@ the sha256 of the manifest. A public revision commits a **lock** that names the
 digest of each host's snapshot, so a review of the revision is a review of the
 exact ciphertext each host gets.
 
-No host uses this yet: `secrets-snapshot/lock.json` does not exist, so every
-host still reads the files tracked in `secrets/`. CI already evaluates every
-host through it with public fixtures. This folder holds no secret, recipient or
-policy. [The switch](#the-switch) says how the hosts move to it.
+Every host reads its secrets this way: `secrets-snapshot/lock.json` names the
+snapshot of each, and this repository tracks no host's sops file. CI evaluates
+every host with public fixtures. This folder holds no secret, recipient or
+policy.
 
 ## Files
 
@@ -22,7 +22,7 @@ policy. [The switch](#the-switch) says how the hosts move to it.
 - `verify.nix`: the evaluation guard. It uses builtins only.
 - `resolver.sh`: the program's source.
 - `placeholder/`: the default of the flake input `secrets`, without a snapshot.
-- `lock.json`: the live lock, once the secrets leave this repository.
+- `lock.json`: the live lock.
 - [`ci/secrets-snapshot.nix`](../ci/secrets-snapshot.nix) and
   [`ci/secrets-snapshot/test.sh`](../ci/secrets-snapshot/test.sh): the flake
   check. `ci/checks.sh` builds it with the other flake checks.
@@ -194,15 +194,14 @@ it verifies against depends on the input and the revision:
 |---|---|---|
 | the fixtures | any | the fixtures, against `ci/secrets-fixtures/lock.json`; the system carries `kind=fixture` and refuses activation (`nixosModules/secrets-fixture.nix`) |
 | any other | has `secrets-snapshot/lock.json` | the snapshot that lock names, or the evaluation fails; the system carries `kind=live` |
-| any other | has no such lock | the files tracked in `secrets/`; the system carries no marker |
+| any other | has no such lock | nothing: the evaluation fails. A revision from before the first lock read the sops files it tracked, and its system carries no marker |
 
-Committing `lock.json` is therefore the switch. Only a read of a secret file or
-of the system itself runs the check, so every other option evaluates without a
-snapshot. The boot test `devbox-boot-bios` is the one flake check that runs it.
-`builtins.getFlake` does not see `--override-input`, so what calls it, such as
-the unit-cycle check of `ci/checks.sh`, evaluates each host with the default
-input: with the tracked files until the lock exists. No such caller reads a
-secret file or a system, so each also evaluates with a lock and no snapshot.
+Only a read of a secret file or of the system itself runs the check, so every
+other option evaluates without a snapshot. The boot test `devbox-boot-bios` is
+the one flake check that runs it. `builtins.getFlake` does not see
+`--override-input`, so what calls it, such as the unit-cycle check of
+`ci/checks.sh`, evaluates each host with the default input and no snapshot. No
+such caller reads a secret file or a system, so each evaluates.
 
 Scripts take the arguments from `scripts/lib/secrets-input.sh`:
 
@@ -281,10 +280,10 @@ store under the build directory. It shows that:
 
 ## Installers
 
-Every host has the program and an empty inbox before the first lock exists, so
-the lock is only data. A run of an installer calls `secrets_input` once, with the
-lock of the revision it installs, and gives the same arguments to every
-evaluation and build of that run. The path it passes is a store path that
+Every host has the program and the inbox, so a new lock is only data. A run of
+an installer calls `secrets_input` once, with the lock of the revision it
+installs, and gives the same arguments to every evaluation and build of that
+run. The path it passes is a store path that
 nobody can change in between.
 
 | Installer | The program | STATE |
@@ -359,24 +358,19 @@ grep -hs ^digest= /nix/var/nix/profiles/system-*-link/etc/secrets-snapshot | sor
 Deleting one that a generation names breaks no rollback. It only stops that
 host from building the generation's revision again without a new delivery.
 
-## The switch
+## Older systems and rollback
 
-Committing the first `lock.json` moves every host to its snapshot.
-Until then each reads the files in `secrets/`. The order is:
+A host whose running system is older than these installers, such as one rolled
+back to a generation from before the first lock, cannot install a revision with
+a lock by itself. Its evaluation fails, because it passes no snapshot, and it
+keeps its system. Deliver its bundle and run `./deploy.sh HOST switch` from a
+checkout of `main`: the deploy brings its own installer.
 
-1. Every host runs a system with the installers above:
-   `test -d /var/lib/secrets-snapshot/inbox` on it succeeds.
-2. FOLDER holds the same sops files as `secrets/`, and
-   `scripts/deliver-secrets.sh` has delivered them.
-3. The commit with `lock.json` reaches `main`.
-4. After every host runs a system with `kind=live`, a later commit deletes
-   `secrets/` and the branch for tracked files in `nixosModules/secrets.nix`.
-
-A host whose running system is older than these installers cannot install a
-revision with a lock by itself. Its evaluation fails, because it passes no
-snapshot, and it keeps its system. Deliver its bundle and run `./deploy.sh HOST
-switch` from a checkout of `main`: the deploy brings its own installer. Until the
-lock names another snapshot, a revert of the commit in step 3 is the way back.
+To return every host to earlier secrets, revert the newest commit of
+`lock.json`, so the lock names the earlier snapshots again. Those bundles must
+still be in each host's inbox or STATE ([Retention](#retention)). A rollback of
+one host needs no lock at all, because an installed generation has its
+encrypted files in its own Nix store.
 
 ## Limits
 
@@ -394,7 +388,6 @@ lock names another snapshot, a revert of the commit in step 3 is the way back.
   with PGP, cloud KMS, Vault or key groups, or a dotenv, INI or binary sops
   file, is refused.
 - The evaluation proof of this check uses a synthetic flake. `ci/checks.sh`
-  evaluates every NixOS host with the public fixtures and, until
-  `secrets-snapshot/lock.json` exists, with its tracked secrets. The manifest
+  evaluates every NixOS host with the public fixtures. The manifest
   builds use the fixtures. The VM test `upgrade-secrets` covers activation, boot
   and the installers with a small synthetic host.

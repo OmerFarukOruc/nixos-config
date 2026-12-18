@@ -206,27 +206,22 @@ rm hash-broken
   # ci/checks.sh stores under the same rule.
   # shellcheck source=/dev/null
   . scripts/lib/secrets-input.sh
-  mkdir -p records/{fixture,tracked}
+  mkdir -p records/fixture
   echo "$fixture" >records/fixture/desktop.json
-  echo "$tracked" >records/tracked/desktop.json
   key=$(secrets_fixtures_key commits/same)
-  store_checked_systems commits/same records true locked desktop
-  stored_host_systems locked "$key" | cmp - records/fixture/desktop.json
-  if stored_host_systems locked; then
-    echo "a commit with a lock has no system with tracked secrets to store" >&2; exit 1
+  store_checked_systems commits/same records checked desktop
+  stored_host_systems checked "$key" | cmp - records/fixture/desktop.json
+  if stored_host_systems checked; then
+    echo "ci/checks.sh stored a system without its fixtures" >&2; exit 1
   fi
-  store_checked_systems commits/same records false unlocked desktop
-  stored_host_systems unlocked "$key" | cmp - records/fixture/desktop.json
-  stored_host_systems unlocked | cmp - records/tracked/desktop.json
   touch hash-broken
-  if store_checked_systems commits/same records false keyless desktop; then
+  if store_checked_systems commits/same records keyless desktop; then
     echo "ci/checks.sh stored systems without their key" >&2; exit 1
   fi
   rm hash-broken
-  stored_host_systems keyless | cmp - records/tracked/desktop.json
 )
-# ci/checks.sh evaluates the tracked secrets unless the source that Nix reads has
-# a lock; a lock that only lies in the checkout does not count.
+# ci/checks.sh evaluates each host with the public fixtures only, and stores the
+# systems of a commit but not of a dirty tree.
 (
   unset "${!GIT_@}"
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
@@ -253,9 +248,10 @@ NIX
   echo fixtures >tree/ci/secrets-fixtures/lock.json
   cd tree
   git init -q
-  git add ci scripts
   commit() { git -c user.name=test -c user.email=test@example.com commit -q "$@"; }
-  commit -m tracked
+  echo '{}' >secrets-snapshot/lock.json
+  git add ci scripts secrets-snapshot
+  commit -m first
   # kinds REVISION: what the host job evaluates; an empty REVISION is a dirty tree.
   kinds() {
     rm -f evaluated
@@ -265,18 +261,13 @@ NIX
       pool' ci/checks.sh >&2 || return 1
     paste -sd ' ' evaluated
   }
-  echo '{}' >secrets-snapshot/lock.json
-  unlocked=$(git rev-parse HEAD)
-  [[ $(kinds "$unlocked") == 'tracked fixture' &&
-    -s $tmp/nixos-config/affected-hosts/$unlocked-nix-test.json && $(kinds '') == 'tracked fixture' ]] || {
-      echo "an untracked lock must not stop the evaluation with the tracked secrets" >&2; exit 1
-    }
-  git add secrets-snapshot/lock.json
-  [[ $(kinds '') == fixture ]]
-  commit -m locked
-  locked=$(git rev-parse HEAD)
-  [[ $(kinds "$locked") == fixture && ! -e $tmp/nixos-config/affected-hosts/$locked-nix-test.json ]] || {
-    echo "a committed lock must end the evaluation with the tracked secrets" >&2; exit 1
+  first=$(git rev-parse HEAD)
+  [[ $(kinds "$first") == fixture && $(kinds '') == fixture ]] || {
+    echo "ci/checks.sh must evaluate each host with the public fixtures only" >&2; exit 1
+  }
+  stored=("$tmp/nixos-config/affected-hosts/$first-nix-test-fixture-"*.json)
+  [[ -s ${stored[0]} && ! -e $tmp/nixos-config/affected-hosts/$first-nix-test.json ]] || {
+    echo "ci/checks.sh must store the commit's systems with their fixtures key and no others" >&2; exit 1
   }
 )
 # The host runs the revision abc, or the same with another snapshot.

@@ -9,19 +9,15 @@ what you keep first. Before you start, have these ready:
 
 - A copy of the SSH host keys of the system this install replaces
   (`ssh_host_ed25519_key`, `ssh_host_rsa_key`, `ssh_host_ecdsa_key` and their
-  `.pub` files) on nixos-rog. Until `secrets-snapshot/lock.json` exists,
-  `secrets/nixos-desktop.yaml` is encrypted to the age key derived from
-  `ssh_host_ed25519_key.pub`, so sops-nix decrypts it on the first boot only with
-  these keys. `.sops.yaml` holds that age key for
-  nixos-desktop and for nixos-rog, and `programs.ssh.knownHosts` in
+  `.pub` files) on nixos-rog. `programs.ssh.knownHosts` in
   `nixosModules/common.nix` holds the host keys of nixos-desktop,
   nixos-latitude and nixos-rog, so the scripts and deploys that SSH from one
   host to another, or from a host to itself, need no key accepted by hand.
-  Putting the old keys back keeps both files valid. A host reinstalled with
-  new keys needs its `.sops.yaml` entry re-derived and its `knownHosts` line
-  changed. Once `secrets-snapshot/lock.json` exists, the files and their
-  recipients are in the private folder instead. The host then also needs an age
-  identity that they name, and
+  Putting the old keys back keeps that list valid. A host reinstalled with
+  new keys needs its `knownHosts` line changed. The sops files and their
+  recipients are in the private folder
+  ([Delivery](../secrets-snapshot/README.md#delivery)). The host also needs an
+  age identity that they name, and
   [A new host key](install-nixos-latitude.md#a-new-host-key) has the steps.
 - The commit to install, pushed to GitHub. The ISO downloads it over HTTPS,
   because the repository is public and nixos-rog accepts nothing from the LAN.

@@ -3,8 +3,8 @@
 Run on nixos-latitude from the NixOS minimal ISO. Before you start, push the
 commit to install to GitHub. The ISO downloads it over HTTPS in step 5, because
 the repository is public and nixos-desktop and nixos-rog accept nothing from
-the LAN. Once `secrets-snapshot/lock.json` exists, the host also needs the key
-that opens its secrets and its secrets bundle on the new disk before step 5
+the LAN. The host also needs the key that opens its secrets and its secrets
+bundle on the new disk before step 5
 ([A new host key](#a-new-host-key)).
 
 1. Open the BIOS setup with F2 at the Dell logo. Disable Secure Boot, and set the

@@ -14,18 +14,13 @@ let
   folder = "${inputs.secrets}/${host}";
   # Only the tracked fixtures carry their own lock beside the host folders.
   fixture = builtins.pathExists "${inputs.secrets}/lock.json";
-  liveLock = ../secrets-snapshot/lock.json;
-  # Until secrets-snapshot/lock.json exists, a host whose input `secrets` is not
-  # the fixtures, so also the default one, ignores that input and reads the files
-  # tracked in secrets/. To delete with that folder: trackedFiles, its branch
-  # below and the mkIf.
-  useTracked = !fixture && !builtins.pathExists liveLock;
-  trackedFiles = lib.mapAttrs (name: _: ../secrets + "/${name}") (builtins.readDir ../secrets);
 
   snapshot = import ../secrets-snapshot/verify.nix {
     inherit host;
     kind = if fixture then "fixture" else "live";
-    lock = lib.importJSON (if fixture then ../ci/secrets-fixtures/lock.json else liveLock);
+    lock = lib.importJSON (
+      if fixture then ../ci/secrets-fixtures/lock.json else ../secrets-snapshot/lock.json
+    );
     # A store path of its own, so a system depends on its host's folder alone.
     src =
       if builtins.pathExists folder then
@@ -56,8 +51,7 @@ in
   };
 
   config = {
-    # Every host has the program and the inbox before the first lock exists, so
-    # the lock is only data.
+    # Every host has the program and the inbox, so a new lock is only data.
     environment.systemPackages = [ config.oruc.secretsSnapshotProgram ];
     systemd.tmpfiles.settings.secrets-snapshot =
       lib.genAttrs
@@ -73,9 +67,7 @@ in
           };
         });
 
-    oruc.secretFiles = if useTracked then trackedFiles else snapshot.files;
-    environment.etc = lib.mkIf (!useTracked) {
-      secrets-snapshot.text = snapshot.marker;
-    };
+    oruc.secretFiles = snapshot.files;
+    environment.etc.secrets-snapshot.text = snapshot.marker;
   };
 }

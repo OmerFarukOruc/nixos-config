@@ -362,7 +362,7 @@ class, the failed check and what closes it, the failed package and its last 40 l
 after the switch, the commits since the last installed revision, the command
 that reproduces it on the agent's own host, and how to prove the fix. The repository is
 public, so the log lines and unit names pass through the private-value filter
-of `secrets/agents.yaml` first; the commit lines are public already. The report compares the
+of `agents.yaml` first; the commit lines are public already. The report compares the
 active system with the last recorded install, system profile and booted system.
 A match alone says nothing about a failed service or a rollback.
 
@@ -542,8 +542,7 @@ checks 50 s. nixos-rog's job bounds the run, so a fourth job would save only
 the wait for a free slot, about 27 s.
 
 `ci/checks.sh` evaluates each host's derivation type and `drvPath` in one
-process with its tracked secrets, until `secrets-snapshot/lock.json` exists,
-and in another with the public fixtures, then builds that host's units in more
+process with the public fixtures, then builds that host's units in more
 processes. They run one after another, so a host job holds one evaluator heap
 at a time. `nix fmt`
 checks the formatter; the output gate rejects new output kinds or formatter

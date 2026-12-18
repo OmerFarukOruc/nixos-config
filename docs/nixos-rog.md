@@ -24,26 +24,22 @@ day. Repeat the measurement before you rely on it.
 
 ## Secrets
 
-`secrets/nixos-rog.yaml` holds the NextDNS profile ID (`nextdns-profile`), which no
-setting reads; checks compare against it.
-sops encrypts the file for two recipients, which `.sops.yaml` lists:
+`nixos-rog.yaml` holds the NextDNS profile ID (`nextdns-profile`), which no
+setting reads; checks compare against it. It is one of the laptop's sops files,
+which stay outside this public repository in a private folder whose
+`policy.json` lists each file's recipients
+([Private secrets snapshot](../secrets-snapshot/README.md)).
 
-- Omer's shared SSH key, `~/.ssh/id_ed25519_omer`
-- the age key derived from the laptop's SSH host key
+To change a value, edit the file in that folder, commit it there, run
+`scripts/deliver-secrets.sh` and commit the `secrets-snapshot/lock.json` it
+writes ([Delivery](../secrets-snapshot/README.md#delivery)).
 
-Edit the file from a checkout on nixos-rog. The shared key has a password, and
-sops reads the key file itself, not ssh-agent, so it asks for the password on
-the terminal. A run without a terminal fails with `could not read passphrase`.
-
-```sh
-SOPS_AGE_SSH_PRIVATE_KEY_FILE=~/.ssh/id_ed25519_omer nix shell nixpkgs#sops -c sops secrets/nixos-rog.yaml
-```
-
-After an edit, run `scripts/check-secrets.sh` on nixos-rog; for
-`secrets/nixos-desktop.yaml`, run it on nixos-desktop. It decrypts the file
-with the host key, as the host does at boot, and fails when a secret the
+After the delivery, run `scripts/check-secrets.sh` on nixos-rog; for
+`nixos-desktop.yaml`, run it on nixos-desktop. It decrypts the host's staged
+files with the host's keys, as the host does at boot, and fails when a secret the
 configuration declares has no key in the file or the file holds a key no secret
-declares. It prints key names only.
+declares. It prints key names only. With a path as its argument it checks that
+file instead of `<host>.yaml`, such as the edited file before the delivery.
 
 ## DNS
 
@@ -249,7 +245,7 @@ on PATH.
 installs the `claude-tools` command of `pkgs/claude-tools` (its README describes
 it) and the `claude` shell function. Its `claude-tools-usage.timer` runs
 `claude-tools usage` every 10 minutes while sops-nix provides its account list,
-the `claude-tools-accounts` key of `secrets/agents.yaml`. It writes each Claude Code
+the `claude-tools-accounts` key of `agents.yaml`. It writes each Claude Code
 account's usage limits and login state to `~/.cache/claude-tools/usage.json`,
 and reads the files of devbox and nixos-desktop over SSH. nixos-desktop's
 everyday SSH key has a passphrase that no timer can type, so it reads this

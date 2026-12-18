@@ -2,19 +2,20 @@
 # usage: scripts/check-secrets.sh [FILE]
 # Proves that this host decrypts its sops files with its own keys, and that each
 # file's keys are the secrets the configuration declares. Run it on the host after
-# an edit of one of its files. sops gets the SSH host key and the age identity
+# a delivery of its files (secrets-snapshot/README.md). sops gets the SSH host key and the age identity
 # (nixosModules/host-identity.nix) together, as on the host, so one that opens a
 # file is enough. scripts/host-identity.sh shows what each of them opens alone.
 #
-# It reads the files the host's configuration names: those in secrets/, or once
-# secrets-snapshot/lock.json exists those of the staged snapshot. It exits 1
+# It reads the files of the snapshot that secrets-snapshot/lock.json names for
+# this host, staged as scripts/lib/secrets-input.sh does. It exits 1
 # when decryption fails, when a declared secret has no key in the file, or when
 # the file holds a key no secret declares (a retired secret left behind). Only
 # key names are printed, never a value. It exits 2 on a host without a
 # <host>.yaml, because each host key lives on its own host.
 #
-# With FILE, it checks FILE instead of <host>.yaml, against the secrets that
-# declare that file, and skips any other sops file.
+# With FILE, such as an edited file before its delivery, it checks FILE instead
+# of <host>.yaml, against the secrets that declare that file, and skips any other
+# sops file.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=/dev/null
@@ -33,7 +34,6 @@ if command -v heavy >/dev/null; then nix=(heavy nix); fi
 
 attr=.#nixosConfigurations.$host.config.sops.secrets
 secrets_input_for "$attr"
-# "${s.sopsFile}" copies a tracked file to the store; a snapshot's is there.
 # shellcheck disable=SC2016 # Nix expands it
 declared=$(
   "${nix[@]}" eval --json --no-write-lock-file "${SECRETS_INPUT[@]}" \

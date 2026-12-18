@@ -11,13 +11,3 @@
 #   secrets-snapshot, whichever lock.json sits beside it. A check that makes its
 #   data while it runs needs no entry.
 fixture ci/secrets-fixtures/
-existing secrets/agents.yaml
-existing secrets/devbox-acme.yaml
-existing secrets/devbox-cliproxy.yaml
-existing secrets/devbox-services.yaml
-existing secrets/devbox-threadsift.yaml
-existing secrets/devbox.yaml
-existing secrets/install-reports.yaml
-existing secrets/nixos-desktop.yaml
-existing secrets/nixos-rog.yaml
-existing secrets/workstations.yaml

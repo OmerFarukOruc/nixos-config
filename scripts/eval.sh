@@ -6,8 +6,8 @@
 # 'systemd.services."oruc-cpu-limits".script'; with '#' it is a flake
 # attribute, such as .#nixosConfigurations.nixos-latitude.config.networking.hostName.
 # A string prints raw; any other value needs --json. --abort-on-warn stops at
-# the first evaluation warning and prints its stack trace. Once the secrets are
-# a snapshot, another host's system evaluates with the public fixtures
+# the first evaluation warning and prints its stack trace. Another host's
+# system evaluates with the public fixtures
 # (secrets_input_for in scripts/lib/secrets-input.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."

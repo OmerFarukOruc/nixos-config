@@ -19,10 +19,9 @@ fi
 
 log=$(mktemp)
 records=$(mktemp -d)
-mkdir "$records"/{fixture,tracked}
+mkdir "$records"/fixture
 trap 'rm -rf -- "$log" "$records"' EXIT
 flake=.
-locked=false
 
 step() {
   local name=$1
@@ -75,13 +74,6 @@ host_system() {
     echo "$host: the evaluation with the $kind secrets failed." >&2
     return 1
   }
-}
-
-# Until the evaluated source has secrets-snapshot/lock.json, the host installs
-# the system with the files tracked in secrets/. With a lock, only the host
-# itself can evaluate its system, and this check ends.
-tracked_system_until_lock() {
-  $locked || host_system "$1" tracked
 }
 
 fixture_system() {
@@ -145,7 +137,7 @@ unit_cycles() {
 host_job() {
   echo "== $1"
   # One after another, so the job holds one evaluator heap at a time.
-  tracked_system_until_lock "$1" && fixture_system "$1" && secrets_manifest "$1" && unit_cycles "$1"
+  fixture_system "$1" && secrets_manifest "$1" && unit_cycles "$1"
 }
 
 other_job() {
@@ -172,13 +164,12 @@ pool() {
   local revision names hosts
   revision=$(nix flake metadata "${NIX_OPTS[@]}" --json --no-write-lock-file . | jq -r '.revision // empty') || return 1
   [[ -z $revision ]] || flake="git+file://$PWD?rev=$revision"
-  if has_secrets_lock "$revision"; then locked=true; fi
   fetch_inputs "$flake" "${NIX_OPTS[@]}" --no-write-lock-file || return 1
   names=$(host_names "$flake" "${NIX_OPTS[@]}") || return 1
   mapfile -t hosts <<<"$names"
   parallel_each job "${hosts[@]/#/host:}" other || return 1
   [[ -n $revision ]] || return 0
-  store_checked_systems "$PWD" "$records" "$locked" "$revision" "${hosts[@]}" ||
+  store_checked_systems "$PWD" "$records" "$revision" "${hosts[@]}" ||
     echo "scripts/affected-hosts.sh will evaluate $revision again: not all of its systems could be stored." >&2
 }
 
