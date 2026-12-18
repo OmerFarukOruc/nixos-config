@@ -29,7 +29,7 @@ Branch independent slices from the integration head in dedicated worktrees. Appl
 ## 3. Review loop, per slice
 
 1. Inspect the diff against the integration merge base, the subissue and the writer's artifacts. Match Green and worktree checks to each Behavior and Done when condition. Rerun gaps, invalidated results and checks requiring fresh observation.
-2. Apply `~/.claude/shared/reviews.md` to the slice. Record contributing families for the combined review. Use the subissue as the acceptance contract.
+2. Apply `~/.claude/shared/reviews.md` to the slice. Record contributing models for the combined review. Use the subissue as the acceptance contract.
 3. Send verified findings to the writer in a verdict file. Compare revisions with `git range-diff` and inspect added commits. Record the fix for each finding, verify affected behavior and repeat review for material changes or risk.
 4. On a stop, verify the failed assumption. Reconcile affected plans, scope and dependencies before resuming. Continue independent work.
 5. Record the slice tip and contribution before integration. Merge `--no-ff` on the integration branch with the verification summary. Confirm the branch tip advanced and contains the slice.

@@ -2,7 +2,7 @@
 
 ### Delegation
 
-Follow the coordinator and context rules in `~/.claude/shared/core.md` and reviewer eligibility in `~/.claude/shared/reviews.md`. For an eligible Claude review, start `code-reviewer` fresh with the fixed target, scope and intended behavior. For an outside family use `model-consult`. Supply relevant constraints without the author’s conclusions. Split oversized scopes without losing coverage of integration. Check unfinished work and every material finding before delivery.
+Follow the coordinator and context rules in `~/.claude/shared/core.md` and reviewer eligibility in `~/.claude/shared/reviews.md`. When Sonnet is an eligible reviewer, start `code-reviewer`, which runs Sonnet, fresh with the fixed target, scope and intended behavior. For another Claude model line or an outside family use `model-consult`. Supply relevant constraints without the author’s conclusions. Split oversized scopes without losing coverage of integration. Check unfinished work and every material finding before delivery.
 
 When an agent implements a change, its prompt names the supported way you found (a docs page, a nixpkgs attribute, an existing helper) and any pin, patch, or workaround it must not add, because a brief that omits the method gets a pin.
 

@@ -24,7 +24,7 @@ This folder holds the configuration of Omer's agent CLIs: Claude Code, Codex and
 | `codex/agents/` | `~/.codex/agents/<file>` | the Codex roles `default`, `worker`, `explorer`, `investigator`, `code_reviewer` and `critical_reviewer`. Both reviewers read `claude/agents/code-reviewer.md` |
 | `grok/managed_config.toml` | `/etc/grok/managed_config.toml` | Grok's default settings |
 
-The shared, Claude, reference, local skill and OpenCode paths above use live links into the checkout. A new mod folder loads in the next session without a switch.
+`shared/`, `reference/` and `claude/CLAUDE.md` reach their homes as copies that `home-manager/modules/core-instructions.nix` builds, so an edit to them takes effect at the next switch. The other Claude, local skill and OpenCode paths above use live links into the checkout. A new mod folder loads in the next session without a switch.
 
 Codex CLI 0.177.3 lists symlinked roles but rejects them at launch. A fresh `spawn_agent` with `agent_type="explorer"` returned "agent type is currently not available" with OS error 40 in the Codex log. [The loader](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/exec-server/src/regular_file.rs#L41-L48) opens the final component with `O_NOFOLLOW`.
 

@@ -7,7 +7,7 @@ description: "Choose, run and verify a second opinion through the Grok CLI, Anti
 
 ## Choose the reviewer
 
-1. Read `~/.claude/shared/asking-omer.md` for when a consultation is due. Honor the requested family, CLI, model, effort and number of independent reviews. A model family can appear in several CLIs with different accounts. Two CLIs running the same family count as one family.
+1. Read `~/.claude/shared/asking-omer.md` for when a consultation is due. Honor the requested family, CLI, model, effort and number of independent reviews. A model family can appear in several CLIs with different accounts. Two CLIs running the same model line count as one reviewer.
 2. If Omer asks to choose first, check the available options without sending the brief, recommend one with its CLI and ask one question. Wait for his selection. Otherwise choose the reviewer yourself. For independent reviews apply `~/.claude/shared/reviews.md` to the actual contributors and integration. For critical Codex work prefer Claude and Grok where eligible. Respect the effort and billing limits of `~/.claude/shared/core.md`.
 3. For a Codex design review use the count and eligibility in `~/.claude/shared/reviews.md`. Prefer Gemini for a long document, Grok for a focused consistency check, or Claude for a design trade-off or detailed code review. Choose the exact variant from the live options and explain the choice briefly. Use the effort the question warrants. Use [notes.md](notes.md) for historical measurements only. Recheck availability rather than carrying an old quota report forward.
 
