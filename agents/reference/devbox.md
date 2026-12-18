@@ -82,7 +82,7 @@ infisical secrets get DEVBOX_OMER_SUDO_PASSWORD --plain --silent \
     secret-tool store --label='Remmina: devbox - password' xdg:schema org.remmina.Password \
       filename ~/.local/share/remmina/group_rdp_devbox_devbox.remmina key password
   ```
-- To change the password, change `omer-password-hash` in `devbox.yaml` of nixos-config's private secrets folder, deliver it (nixos-config `secrets-snapshot/README.md`, "Delivery") and update the Infisical record in the same change.
+- To change the password, change `omer-password-hash` in `secrets/devbox.yaml` of nixos-config's private secrets folder, deliver it (nixos-config `secrets-snapshot/README.md`, "Delivery") and update the Infisical record in the same change.
 
 ## Other hosts
 

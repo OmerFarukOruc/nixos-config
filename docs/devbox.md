@@ -124,8 +124,8 @@ An install that makes new host keys boots with no address, no password and no
 certificates. For a reinstall, keep the running box's own
 `/etc/ssh/ssh_host_ed25519_key`: copy it to the new install before the first
 boot, for example with `nixos-anywhere --copy-host-keys`, and check that
-`ssh-to-age < ssh_host_ed25519_key.pub` prints the same key as on the running
-box. The install also needs an age identity that the box's files name and the
+`nix run nixpkgs#ssh-to-age -- < ssh_host_ed25519_key.pub` prints the same key
+as on the running box. The install also needs an age identity that the box's files name and the
 box's bundle, and `nixos-anywhere` passes neither:
 partition from a NixOS installer with
 `machines/devbox/disk.nix`, mount the disk at `/mnt`, and continue with

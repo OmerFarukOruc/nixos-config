@@ -24,18 +24,20 @@ day. Repeat the measurement before you rely on it.
 
 ## Secrets
 
-`nixos-rog.yaml` holds the NextDNS profile ID (`nextdns-profile`), which no
-setting reads; checks compare against it. It is one of the laptop's sops files,
-which stay outside this public repository in a private folder whose
+`secrets/nixos-rog.yaml` in the private folder holds the NextDNS profile ID
+(`nextdns-profile`), which no setting reads; checks compare against it. The
+laptop's sops files stay in that folder, outside this public repository, and its
 `policy.json` lists each file's recipients
 ([Private secrets snapshot](../secrets-snapshot/README.md)).
 
-To change a value, edit the file in that folder, commit it there, run
+To change a value, open the file with `sops secrets/nixos-rog.yaml` in a
+checkout of the private folder, with an administrator key that `policy.json`
+names; the folder's own README gives the exact command. Commit it there, run
 `scripts/deliver-secrets.sh` and commit the `secrets-snapshot/lock.json` it
 writes ([Delivery](../secrets-snapshot/README.md#delivery)).
 
 After the delivery, run `scripts/check-secrets.sh` on nixos-rog; for
-`nixos-desktop.yaml`, run it on nixos-desktop. It decrypts the host's staged
+`secrets/nixos-desktop.yaml`, run it on nixos-desktop. It decrypts the host's staged
 files with the host's keys, as the host does at boot, and fails when a secret the
 configuration declares has no key in the file or the file holds a key no secret
 declares. It prints key names only. With a path as its argument it checks that

@@ -225,7 +225,7 @@ rm hash-broken
 (
   unset "${!GIT_@}"
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
-  mkdir -p tree/{bin,ci/secrets-fixtures,scripts,secrets-snapshot}
+  mkdir -p tree/{bin,ci/secrets-fixtures,scripts}
   ln -s "$git" tree/bin/git
   cat >tree/bin/nix <<'NIX'
 #!/usr/bin/env bash
@@ -249,8 +249,7 @@ NIX
   cd tree
   git init -q
   commit() { git -c user.name=test -c user.email=test@example.com commit -q "$@"; }
-  echo '{}' >secrets-snapshot/lock.json
-  git add ci scripts secrets-snapshot
+  git add ci scripts
   commit -m first
   # kinds REVISION: what the host job evaluates; an empty REVISION is a dirty tree.
   kinds() {
@@ -262,7 +261,11 @@ NIX
     paste -sd ' ' evaluated
   }
   first=$(git rev-parse HEAD)
-  [[ $(kinds "$first") == fixture && $(kinds '') == fixture ]] || {
+  before=$(ls -A "$tmp/nixos-config/affected-hosts")
+  [[ $(kinds '') == fixture && $(ls -A "$tmp/nixos-config/affected-hosts") == "$before" ]] || {
+    echo "ci/checks.sh must evaluate a dirty tree with the public fixtures only and store nothing" >&2; exit 1
+  }
+  [[ $(kinds "$first") == fixture ]] || {
     echo "ci/checks.sh must evaluate each host with the public fixtures only" >&2; exit 1
   }
   stored=("$tmp/nixos-config/affected-hosts/$first-nix-test-fixture-"*.json)
