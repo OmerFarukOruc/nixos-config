@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from claude_tools.accounts import account_of, accounts, config_dir_of
+from claude_tools.accounts import account_of, accounts, config_dir_of, manual_accounts
 from claude_tools.agents import SKIP_PERMISSIONS, UNNAMED, Agents, check_codex_choice, check_opencode_agent
 from claude_tools.core import ADDRESS, SETTLED, Core, managed_start, session_of, shell_ready, status
 from claude_tools.errors import Failed
@@ -19,6 +19,7 @@ from claude_tools.selection import (
     START_MAX_AGE,
     configured_model,
     drop_pick,
+    fallback_account,
     record_pick,
     refuse_fallback,
     start_account,
@@ -106,30 +107,45 @@ def refuse_agent(a: argparse.Namespace) -> None:
         raise Failed("--agent names an opencode agent; it needs --kind opencode")
 
 
-def refuse_caller(settings: Settings, dirs: dict[str, str]) -> None:
+def caller_account(settings: Settings, dirs: dict[str, str]) -> str | None:
     try:
-        caller = account_of(settings.config_dir, dirs, settings.home)
+        return account_of(settings.config_dir, dirs, settings.home)
     except Failed:
-        return
-    refuse_fallback(settings, caller)
+        return None
 
 
 def picked_account(settings: Settings, a: argparse.Namespace, dirs: dict[str, str]) -> str | None:
     if now() - load_cache(settings).get("updated", 0) > START_MAX_AGE:
         print("claude-tools agent: reading account usage…", file=sys.stderr, flush=True)
+    model = a.model or configured_model(settings)
+    caller = caller_account(settings, dirs)
     try:
-        name = start_account(settings, dirs, a.model or configured_model(settings))
+        name = start_account(settings, dirs, model)
     except (OSError, ValueError, KeyError, TypeError, Failed) as e:
-        print(f"claude-tools agent: could not pick an account ({e}); {a.name} starts on the caller's account",
-              file=sys.stderr)
-        return None
-    if name is None:
-        refuse_caller(settings, dirs)
+        if caller not in manual_accounts(settings.accounts_file):
+            print(f"claude-tools agent: could not pick an account ({e}); {a.name} starts on the caller's account",
+                  file=sys.stderr)
+            return None
+        raise Failed(f"could not pick an account ({e}), and the caller's account {caller} starts only by hand; "
+                     "name an account with --account") from e
+    if name is not None:
+        print(f"claude-tools agent: {a.name} starts on {name}", file=sys.stderr)
+        return name
+    fallback = caller if caller is None else fallback_account(settings, dirs, caller, model)
+    if caller is not None and fallback is None:
+        raise Failed(f"every account is limited or unreadable, and the caller's account {caller} starts only by hand; "
+                     "name an account with --account")
+    if fallback is not None:
+        refuse_fallback(settings, fallback)
+    if fallback == caller:
         print(f"claude-tools agent: every account is limited or unreadable; {a.name} starts on the caller's account",
               file=sys.stderr)
-    else:
-        print(f"claude-tools agent: {a.name} starts on {name}", file=sys.stderr)
-    return name
+        return None
+    record_pick(settings, fallback, dirs)
+    print(f"claude-tools agent: every account is limited or unreadable, and the caller's account {caller} starts "
+          f"only by hand; {a.name} starts on {fallback}, the account free soonest", file=sys.stderr)
+    return fallback
+
 
 
 def prepare_claude(settings: Settings, a: argparse.Namespace) -> Starter:

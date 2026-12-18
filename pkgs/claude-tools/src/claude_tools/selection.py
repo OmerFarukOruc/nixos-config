@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import re
 
-from claude_tools.accounts import accounts
+from claude_tools.accounts import accounts, manual_accounts
 from claude_tools.agents import sessions
 from claude_tools.errors import Failed
 from claude_tools.limits import NO_RESET_WAIT, WINDOWS, Hold, full_window, hold, holds, parse_holds, parse_limit
@@ -20,8 +20,9 @@ PACE_BAND = 5
 SLOW_LEAD = 1
 PICK_WAIT = 120
 RECENT = 60
-FIRST, LASTS, SHORT, BLOCKED = range(4)
-GROUPS = ("first", "lasts", "short", "blocked")
+FIRST, LASTS, SHORT, MANUAL, BLOCKED = range(5)
+GROUPS = ("first", "lasts", "short", "manual", "blocked")
+BY_HAND = "by hand only"
 CAPS = (("five_hour", SESSION_MAX), ("seven_day", WEEK_MAX))
 LABELS = {"five_hour": "5h", "seven_day": "7d"}
 
@@ -145,20 +146,23 @@ def spread(rows: list[tuple[str, dict, tuple, str]], live: dict[str, int], at: i
 
 
 def order(readings: dict[str, dict], names: list[str], held: list[Hold], at: int, model: str | None = None,
-          live: dict[str, int] | None = None) -> list[tuple[str, int, str]]:
+          live: dict[str, int] | None = None, manual: frozenset[str] = frozenset()) -> list[tuple[str, int, str]]:
     rates = {key: burn(list(readings.values()), key, at) for key in WINDOWS}
     places, rows = [], []
     for i, n in enumerate(names):
         e, mine = readings.get(n) or {}, [h for h in held if h.account == n]
         if b := blocker(e, mine, at, model):
             why, free = b
-            places.append(((True, free is None, free or 0, i), n, BLOCKED, why))
+            places.append(((2, free is None, free or 0, i), n, BLOCKED, why))
+        elif n in manual:
+            key, why = place(e, rates, at)
+            places.append(((1, key), n, MANUAL, f"{BY_HAND} · {why}"))
         else:
             rows.append((n, e, *place(e, rates, at)))
     if live is None:
-        places += [((False, key), n, key[0], why) for n, _, key, why in rows]
+        places += [((0, key), n, key[0], why) for n, _, key, why in rows]
     else:
-        places += [((False, key), n, group, why) for key, n, group, why in spread(rows, live, at)]
+        places += [((0, key), n, group, why) for key, n, group, why in spread(rows, live, at)]
     return [(n, group, why) for _, n, group, why in sorted(places)]
 
 
@@ -170,12 +174,12 @@ def current_holds(settings: Settings) -> list[Hold]:
 
 def ranked(settings: Settings, readings: dict[str, dict], names: list[str], model: str | None = None,
            live: dict[str, int] | None = None) -> list[tuple[str, int, str]]:
-    return order(readings, names, current_holds(settings), now(), model, live)
+    return order(readings, names, current_holds(settings), now(), model, live, manual_accounts(settings.accounts_file))
 
 
 def startable(settings: Settings, readings: dict[str, dict], names: list[str], model: str | None = None,
               live: dict[str, int] | None = None) -> list[str]:
-    return [n for n, g, _ in ranked(settings, readings, names, model, live) if g != BLOCKED]
+    return [n for n, g, _ in ranked(settings, readings, names, model, live) if g < MANUAL]
 
 
 def best(settings: Settings, readings: dict[str, dict], names: list[str], model: str | None = None,
@@ -275,9 +279,19 @@ def refuse_fallback(settings: Settings, name: str) -> None:
                      f"run claude-tools accounts login {name}")
 
 
+def fallback_account(settings: Settings, dirs: dict[str, str], caller: str | None,
+                     model: str | None = None) -> str | None:
+    manual = manual_accounts(settings.accounts_file)
+    if caller is not None and caller not in manual:
+        return caller
+    ranks = ranked(settings, entries(settings), list(dirs), model)
+    return next((n for n, _, _ in ranks if n not in manual), None)
+
+
 def free_at(settings: Settings, names: list[str], at: int, model: str | None = None) -> int | None:
-    readings, held = entries(settings), current_holds(settings)
-    times = [free_time(readings.get(n) or {}, [h for h in held if h.account == n], at, model) for n in names]
+    readings, held, manual = entries(settings), current_holds(settings), manual_accounts(settings.accounts_file)
+    times = [free_time(readings.get(n) or {}, [h for h in held if h.account == n], at, model)
+             for n in names if n not in manual]
     return min((t for t in times if t is not None), default=None)
 
 

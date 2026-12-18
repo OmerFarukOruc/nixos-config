@@ -28,7 +28,7 @@ fail() {
 "$tools" usage --json --max-age 600 >"$dir/real-usage.json"
 source "$(dirname "$0")/idle-account.sh"
 R=${CR_E2E_R:-$(idle_profile)}
-other() { profiles names | awk -v r="$R" -v a="${A:-}" '$0 != r && $0 != a { print; exit }'; }
+other() { profiles names | grep -vxF -e "$R" -e "${A:-$R}" -f <(manual_names) | head -n 1 || true; }
 A=${CR_E2E_A:-$(other)}
 C=${CR_E2E_C:-$(other)}
 [[ -n $A && -n $C && -n $R ]] || fail "rotate-e2e needs a signed-in profile account with room (5h under 70%, week under 80%) and no open claude session, and two more accounts; set CR_E2E_R, CR_E2E_A and CR_E2E_C"
@@ -193,27 +193,69 @@ grep -q "^      $R .*logged in as .* · claude-tools accounts login $R" <<<"$(pi
 t send-keys -t "$run-w" q
 echo "wrong login: a real check marked $R wrong-login, and the order and the picker do not offer it"
 
+hdata="$dir/hand-data" hcache="$dir/hand-cache" hstate="$dir/hand-state"
+H=$(idle_account "$R" "$A")
+[[ -n "$H" ]] || fail "the by-hand step needs a profile account other than $R and $A without a claude process"
+mkdir -p "$hdata" "$hcache" "$hstate"
+jq --arg a "$A" --arg c "$H" --arg r "$R" '.accounts |= (with_entries(select(.key == $a or .key == $c or .key == $r))
+  | .[$c].manual = true)' "${CLAUDE_TOOLS_DATA:-$HOME/.config/claude-tools}/accounts.json" >"$hdata/accounts.json"
+jq --arg a "$A" --arg c "$H" --arg r "$R" --argjson now "$(date +%s)" '
+  def w($u; $left): {used: $u, resets_at: ($now + $left)};
+  .updated = $now | .hosts = []
+  | .accounts |= map(select(.name == $a or .name == $c or .name == $r) | .state = "ok" | .checked = $now | .scoped = []
+      | .plan = "team 5x" | if .name == $c then .five_hour = w(0; 4 * 3600) | .seven_day = w(0; 6 * 86400)
+        else .five_hour = w(20; 3 * 3600) | .seven_day = w(40; 4 * 86400) end)' \
+  "$dir/real-usage.json" >"$hcache/usage.json"
+henv=("CLAUDE_TOOLS_CACHE=$hcache" "CLAUDE_TOOLS_STATE=$hstate" "CLAUDE_TOOLS_DATA=$hdata")
+t new-session -d -s "$run-h" -x 200 -y 50 \
+  "cd $dir && exec env -u CLAUDE_CONFIG_DIR -u CLAUDE_TOOLS_ROTATE_ID ${henv[*]} $tools rotate --model haiku"
+t set-option -t "$run-h" remain-on-exit on
+screen=$(picker "$run-h")
+grep -A1 -- "── by hand only" <<<"$screen" | grep -q "^   3  $H .*by hand only" ||
+  fail "the picker does not list $H, which accounts.json marks manual, as row 3 under the by-hand-only line"
+! grep -q "^ ❯ [0-9]  $H " <<<"$screen" || fail "the picker opens with the cursor on $H, which starts only by hand"
+! grep -q "$H .*★" <<<"$screen" || fail "the picker recommends $H, which starts only by hand"
+grep -q "^ ❯ 1  .*★ " <<<"$screen" || fail "the picker does not recommend the first row under the cursor"
+t send-keys -t "$run-h" q
+horder=$(env "${henv[@]}" "$tools" usage --order)
+! grep -qxF "$H" <<<"$horder" || fail "usage --order offers $H, which starts only by hand: $horder"
+[[ $(wc -l <<<"$horder") == 2 ]] || fail "usage --order does not offer the two other accounts: $horder"
+env "${henv[@]}" "$tools" usage --json --cached | jq -e --arg c "$H" '.order[] | select(.name == $c) | .group == "manual"' \
+  >/dev/null || fail "usage --json does not put $H in the group manual"
+jq -n --arg a "$A" --arg r "$R" --argjson u "$(($(date +%s) + 3600))" \
+  '{($a): {until: $u, reason: "e2e seed"}, ($r): {until: $u, reason: "e2e seed"}}' >"$hstate/limits.json"
+horder=$(env "${henv[@]}" "$tools" usage --order)
+[[ -z $horder ]] || fail "usage --order offers $horder while every account but the manual $H is held"
+echo "by hand: the picker lists the manual $H as row 3 without a star, and usage --order leaves it out"
+
 m="$run-m" mstate="$dir/move-state"
 mkdir -p "$mstate" "$dir/move-cache" "$dir/move-data"
 MX=$(idle_profile)
 MY=$(idle_profile "$MX")
-MA=""
+MA="" MZ=""
 for n in $(profiles names); do
-  signed_in "$n" && has_room "$n" && [[ "$n" != "$MX" && "$n" != "$MY" ]] && {
+  signed_in "$n" && has_room "$n" && [[ "$n" != "$MX" && "$n" != "$MY" ]] && ! manual_names | grep -qxF "$n" && {
     MA=$n
     break
   }
 done
 [[ -n "$MA" && -n "$MX" && -n "$MY" ]] ||
   fail "the move step needs three signed-in accounts with room (5h under 70%, week under 80%), two of them profiles without an open claude session"
-jq --arg a "$MA" --arg x "$MX" --arg y "$MY" '.accounts |= with_entries(select(.key == $a or .key == $x or .key == $y))' \
+MZ=$(idle_account "$MA" "$MX" "$MY")
+[[ -n "$MZ" ]] || fail "the move step needs a fourth profile account without a claude process to mark manual"
+jq --arg a "$MA" --arg x "$MX" --arg y "$MY" --arg z "$MZ" '.accounts |= (with_entries(select(.key == $a or .key == $x
+  or .key == $y or .key == $z)) | .[$z].manual = true)' \
   "${CLAUDE_TOOLS_DATA:-$HOME/.config/claude-tools}/accounts.json" >"$dir/move-data/accounts.json"
-jq --arg a "$MA" --arg x "$MX" --arg y "$MY" --argjson now "$(date +%s)" '
+jq --arg a "$MA" --arg x "$MX" --arg y "$MY" --arg z "$MZ" --argjson now "$(date +%s)" '
   def w($u; $left): {used: $u, resets_at: ($now + $left)};
   .updated = ($now + 600) | .hosts = []
-  | .accounts |= map(select(.name == $a or .name == $x or .name == $y) | .checked = ($now + 600) | .scoped = []
-      | .five_hour = w(10; 3 * 3600) | .seven_day = w(30; 4 * 86400) | if .name == $a then . else .plan = "team 5x" end)' \
+  | .accounts |= map(select(.name == $a or .name == $x or .name == $y or .name == $z) | .state = "ok"
+      | .checked = ($now + 600) | .scoped = [] | .five_hour = w(10; 3 * 3600) | .seven_day = w(30; 4 * 86400)
+      | if .name == $a then . elif .name == $z then .plan = "team 5x" | .five_hour = w(0; 4 * 3600)
+        | .seven_day = w(0; 6 * 86400) else .plan = "team 5x" end)' \
   "$dir/real-usage.json" >"$dir/move-cache/usage.json"
+jq -e --arg z "$MZ" '[.accounts[] | select(.name == $z and .state == "ok" and .five_hour.used == 0)] | length == 1' \
+  "$dir/move-cache/usage.json" >/dev/null || fail "the move cache has no reading with room for the manual $MZ"
 menv="CLAUDE_TOOLS_CACHE=$dir/move-cache CLAUDE_TOOLS_STATE=$mstate CLAUDE_TOOLS_DATA=$dir/move-data"
 orders() { env CLAUDE_TOOLS_CACHE="$dir/move-cache" CLAUDE_TOOLS_STATE="$mstate" CLAUDE_TOOLS_DATA="$dir/move-data" "$tools" usage --order "$@"; }
 declare -A msid mwr mtr mfirst mnext mto
@@ -279,8 +321,8 @@ for i in 1 2; do
   mto[$i]=$(account_of "$(cut -f2 <<<"${mnext[$i]}")")
 done
 [[ "$(printf '%s\n' "${mto[1]}" "${mto[2]}" | sort | tr '\n' ' ')" == "$(printf '%s\n' "$MX" "$MY" | sort | tr '\n' ' ')" ]] ||
-  fail "two sessions that hit a limit on $MA in the same second moved to ${mto[1]} and ${mto[2]}, not one each to $MX and $MY"
-echo "move: two sessions that hit a limit on $MA at once moved to ${mto[1]} and ${mto[2]}"
+  fail "two sessions that hit a limit on $MA in the same second moved to ${mto[1]} and ${mto[2]}, not one each to $MX and $MY, past the manual $MZ"
+echo "move: two sessions that hit a limit on $MA at once moved to ${mto[1]} and ${mto[2]}, not to the manual $MZ"
 
 B=${mto[1]}
 quiet "${mtr[1]}"
@@ -296,5 +338,23 @@ jq -e --arg k "$B" 'has($k) | not' "$mstate/limits.json" >/dev/null || fail "the
 orders --model haiku | grep -qxF "$B" || fail "usage --order --model haiku leaves out $B, which only Fable holds"
 ! orders --model claude-fable-5-2 | grep -qxF "$B" || fail "usage --order --model claude-fable-5-2 lists $B, which Fable holds"
 echo "model limit: a Fable limit on $B held only Fable there"
+
+quiet "${mtr[2]}"
+jq --arg a "$MA" --arg x "$MX" --arg y "$MY" --argjson u "$(($(date +%s) + 3 * 3600))" \
+  '. + {($a): {until: $u, reason: "e2e seed"}, ($x): {until: $u, reason: "e2e seed"}, ($y): {until: $u, reason: "e2e seed"}}' \
+  "$mstate/limits.json" >"$mstate/limits.json.new"
+mv "$mstate/limits.json.new" "$mstate/limits.json"
+hook_input 2 "You've hit your 5-hour limit · resets $(LC_ALL=C date -u -d "@$reset" +%-I:%M%P) (UTC)"
+sleep 1
+t send-keys -t "${m}2" Enter
+for _ in $(seq 120); do
+  grep -q "session ${msid[2]}: no account is free" "$mstate/rotate/events.log" 2>/dev/null && break
+  sleep 1
+done
+grep -q "session ${msid[2]}: no account is free" "$mstate/rotate/events.log" ||
+  fail "session 2 did not wait in 120 s after a limit while every account but the manual $MZ was held: $(tail -n 3 "$mstate/rotate/events.log")"
+waiting=$(account_of "$(child "${mwr[2]}" | cut -f2)")
+[[ "$waiting" == "${mto[2]}" ]] || fail "session 2 runs on $waiting while it waits, not on ${mto[2]}"
+echo "wait: with every other account held, session 2 waits instead of moving to the manual $MZ"
 ok=1
 echo PASS

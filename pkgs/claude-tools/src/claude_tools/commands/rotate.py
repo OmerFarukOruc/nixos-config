@@ -24,6 +24,7 @@ from claude_tools.selection import (
     current_holds,
     default_model,
     drop_pick,
+    fallback_account,
     free_at,
     hold_limit,
     live_sessions,
@@ -73,7 +74,8 @@ class Rotation:
                 live[recommend] = max(0, live.get(recommend, 0) - 1)
             try:
                 picker = Picker(self.accounts.names, self.dirs, load_cache(self.settings), live,
-                                current_holds(self.settings), self.model, cursor, self.settings.color)
+                                current_holds(self.settings), self.model, cursor, self.settings.color,
+                                self.accounts.manual)
                 outcome, name = picker.run()
             except Exception as e:
                 self.say(f"the account picker failed ({e!r})")
@@ -321,6 +323,13 @@ def plain(args: list[str]) -> None:
     os.execvp("claude", ["claude", *args])
 
 
+def caller_account(r: Rotation) -> str | None:
+    try:
+        return account_of(r.settings.config_dir, r.dirs, r.settings.home)
+    except Failed:
+        return None
+
+
 def first_account(r: Rotation, args: list[str]) -> str | None:
     start = r.settings.start_account
     try:
@@ -335,8 +344,11 @@ def first_account(r: Rotation, args: list[str]) -> str | None:
             print("claude-tools rotate: reading account usage…", file=sys.stderr, flush=True)
         current = start_account(r.settings, r.dirs, r.model)
     except (OSError, ValueError, KeyError, TypeError, Failed) as e:
-        r.say(f"could not pick an account ({e}); running plain claude")
-        plain(args)
+        if caller_account(r) not in r.accounts.manual:
+            r.say(f"could not pick an account ({e}); running plain claude")
+            plain(args)
+        r.say(f"could not pick an account ({e})")
+        current = None
     if r.settings.pick and not start:
         chosen = r.choose(current)
         if current and chosen is not None and chosen != current:
@@ -347,10 +359,18 @@ def first_account(r: Rotation, args: list[str]) -> str | None:
             record_pick(r.settings, chosen, r.dirs)
         current = chosen or current
     if current is None:
+        caller = caller_account(r)
         try:
-            current = account_of(r.settings.config_dir, r.dirs, r.settings.home)
-        except Failed:
-            current = r.names[0] if r.names else ""
+            current = fallback_account(r.settings, r.dirs, caller, r.model)
+        except (OSError, ValueError, KeyError, TypeError, Failed) as e:
+            r.say(f"could not order the accounts ({e})")
+            current = caller if caller not in r.accounts.manual else None
+        current = current or next((n for n in r.names if n not in r.accounts.manual), None)
+        if current is None and r.names:
+            r.say("every account is limited, unreadable or started only by hand; "
+                  "pick one in the list or set CLAUDE_TOOLS_START_ACCOUNT")
+            raise SystemExit(1)
+        current = current or ""
         try:
             refuse_fallback(r.settings, current)
         except Failed as e:

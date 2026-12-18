@@ -6,7 +6,7 @@ import termios
 
 from claude_tools.display import login_left, window_view
 from claude_tools.limits import WINDOWS, Hold
-from claude_tools.selection import BLOCKED, SHORT, login_needed, order, span
+from claude_tools.selection import BLOCKED, MANUAL, SHORT, login_needed, order, span
 from claude_tools.store import now
 from claude_tools.terminal import ACCENT, AMBER, BOLD, DIM, RED, Cards, visible
 
@@ -17,23 +17,24 @@ MOVES = {b"\x1b[A": -1, b"\x1bOA": -1, b"k": -1, b"\x1b[B": 1, b"\x1bOB": 1, b"j
 
 class Picker:
     def __init__(self, names: list[str], dirs: dict[str, str], data: dict, live: dict[str, int], held: list[Hold],
-                 model: str | None, cursor: str | None, color: bool):
+                 model: str | None, cursor: str | None, color: bool, manual: frozenset[str] = frozenset()):
         self.names = names
         self.dirs = dirs
         self.data = data
         self.entries = {a["name"]: a for a in data.get("accounts", [])}
         self.live = live
-        self.ranked = order(self.entries, names, held, now(), model, live)
+        self.ranked = order(self.entries, names, held, now(), model, live, manual)
         self.model_holds = {h.account: h for h in held if h.model and not h.blocks(model)}
         self.rows = [n for n, _, _ in self.ranked]
         self.group = {n: g for n, g, _ in self.ranked}
         self.why = {n: why for n, _, why in self.ranked}
-        self.recommend = next((n for n, g, _ in self.ranked if g != BLOCKED), None)
+        self.recommend = next((n for n, g, _ in self.ranked if g < MANUAL), None)
         self.choices = [n for n in self.rows if n in dirs and not login_needed(self.entries.get(n) or {})]
         self.pickable = set(self.choices)
         self.numbered = [n for n in self.choices if self.group[n] != BLOCKED]
         first = next((x for x in (cursor, self.recommend) if x in self.choices),
-                     self.choices[0] if self.choices else None)
+                     next((n for n in self.choices if self.group[n] != MANUAL),
+                          self.choices[0] if self.choices else None))
         self.i = self.choices.index(first) if first else 0
         self.color = color
 
@@ -111,10 +112,12 @@ class Picker:
         lines = [title + " " * max(1, width - visible(title) - len(checked) - 1) + cards.c(checked, DIM), ""]
         wname = max((len(n) for n in self.names), default=8)
         for k, n in enumerate(self.rows):
-            rest = [self.group[x] for x in self.rows[k:] if self.group[x] != BLOCKED]
+            rest = [self.group[x] for x in self.rows[k:] if self.group[x] < MANUAL]
             first_short = k == 0 or self.group[self.rows[k - 1]] != SHORT
             if self.group[n] == SHORT and first_short and all(g == SHORT for g in rest):
                 lines.append(" " + cards.c("── reaches a limit before its 5h reset ", DIM))
+            if self.group[n] == MANUAL and (k == 0 or self.group[self.rows[k - 1]] != MANUAL):
+                lines.append(" " + cards.c("── by hand only ", DIM))
             if self.group[n] == BLOCKED and (k == 0 or self.group[self.rows[k - 1]] != BLOCKED):
                 lines.append(" " + cards.c("── can't start now ", DIM))
             lines.append(self.row(n, width, wname))

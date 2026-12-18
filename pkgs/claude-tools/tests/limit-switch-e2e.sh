@@ -205,6 +205,14 @@ if [[ -z $start ]]; then
   for n in $(profiles names); do [[ -d "$(profiles dir "$n")" ]] && start=$n && break; done
 fi
 [[ -n $start ]] || fail "no account with a folder in accounts.json"
+data=${CLAUDE_TOOLS_DATA:-$HOME/.config/claude-tools}
+hand=$("$tools" usage --order --skip "$start" | head -n 1 || true)
+[[ -n $hand ]] || fail "no account but $start has room, so none can stand for a manual account with the most room"
+mkdir -p "$dir/data"
+[[ ! -e $data/account-prefs.json ]] || cp -L "$data/account-prefs.json" "$dir/data/"
+jq --arg h "$hand" '.accounts[$h].manual = true' "$data/accounts.json" >"$dir/data/accounts.json"
+export CLAUDE_TOOLS_DATA="$dir/data"
+echo "setup: $hand, the account a move would pick first, is marked manual"
 cls restore || fail "restore could not start the $run server"
 new_shell() {
   local sites
@@ -273,19 +281,19 @@ disable it there with RemoteTrigger update and the body {\"enabled\": false}"
 fi
 
 mkdir -p "$dir/state"
-profiles names | jq -R . | jq -s --arg start "$start" --argjson u "$(($(date +%s) + 3600))" \
-  'map(select(. != $start) | {(.): {until: $u, reason: "e2e seed"}}) | add' >"$dir/state/limits.json"
-cls switch "$name" && fail "switch moved the agent while the hold file held every other account"
-[[ "$(account "$pane")" == "$start" ]] || fail "switch left $start while every other account was held"
+profiles names | jq -R . | jq -s --arg start "$start" --arg hand "$hand" --argjson u "$(($(date +%s) + 3600))" \
+  'map(select(. != $start and . != $hand) | {(.): {until: $u, reason: "e2e seed"}}) | add' >"$dir/state/limits.json"
+cls switch "$name" && fail "switch moved the agent while the hold file held every other account but the manual $hand"
+[[ "$(account "$pane")" == "$start" ]] || fail "switch left $start while every other account but the manual $hand was held"
 grep -q "$name: no other verified account is available" \
   "$state/events.log" || fail "switch did not log that it stays"
 rm "$dir/state/limits.json"
-echo "held: switch kept the agent on $start while the hold file held every other account"
+echo "held: switch kept the agent on $start while the hold file held every other account but the manual $hand"
 wait_ready "$name" 120 >/dev/null || fail "the agent did not settle after the held switch"
 
 cls switch "$name" || fail "switch exited $?"
 first=$(account "$pane")
-check_move switch "$start" "$start"
+check_move switch "$start" "$hand"
 if [[ $mode != settings ]]; then
   grep -q "answered the background-work dialog of $name" "$state/events.log" ||
     fail "switch did not answer the background-work dialog"
@@ -312,7 +320,7 @@ echo "printed limit: scan left the agent on $first"
 inject_limit "$(limit_line "$reset")"
 rm -f "$state/switched.json"
 cls scan || fail "scan after a limit message exited $?"
-check_move "scan after a limit" "$first" "$first"
+check_move "scan after a limit" "$first" "$hand"
 first=$(account "$pane")
 
 old=$(date -u -d '-1 hour' +%s)

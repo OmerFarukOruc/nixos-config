@@ -22,6 +22,14 @@ def registry(accounts_file: Path) -> list[str] | None:
     return None if listed is None else list(listed)
 
 
+def manual_of(listed: dict[str, dict] | None) -> frozenset[str]:
+    return frozenset(n for n, x in (listed or {}).items() if x.get("manual") is True)
+
+
+def manual_accounts(accounts_file: Path) -> frozenset[str]:
+    return manual_of(listed_accounts(read_json(accounts_file)))
+
+
 def login_keys(entry: dict) -> dict[str, str]:
     return {k: str(entry[k]).casefold() for k in LOGIN_KEYS if entry.get(k)}
 
@@ -43,6 +51,7 @@ def other_login(name: str, found: dict, listed: dict[str, dict]) -> str | None:
 class Accounts:
     local: dict[str, str]
     listed: list[str] | None
+    manual: frozenset[str] = frozenset()
 
     @property
     def usable(self) -> dict[str, str]:
@@ -58,7 +67,9 @@ def read_accounts(accounts_file: Path) -> Accounts:
         out = subprocess.run([str(ACCOUNTS_TOOL), "dirs"], capture_output=True, text=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError) as e:
         raise Failed(f"could not list the accounts: {e}") from e
-    return Accounts(dict(line.split("\t", 1) for line in out.splitlines() if line), registry(accounts_file))
+    listed = listed_accounts(read_json(accounts_file))
+    return Accounts(dict(line.split("\t", 1) for line in out.splitlines() if line),
+                    None if listed is None else list(listed), manual_of(listed))
 
 
 def accounts(accounts_file: Path) -> dict[str, str]:

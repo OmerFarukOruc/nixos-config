@@ -33,7 +33,7 @@ cleanup() {
   "$tools" agent stop --force "$slow" >/dev/null 2>&1 || true
   "$tools" agent stop --force "$oc" >/dev/null 2>&1 || true
   "$tools" agent stop --force "$cx" >/dev/null 2>&1 || true
-  for i in 1 2 3; do CLAUDE_TOOLS_STATE="$dir/pick-state" "$tools" agent stop --force "$run-p$i" >/dev/null 2>&1 || true; done
+  for i in 1 2 3 4; do CLAUDE_TOOLS_STATE="$dir/pick-state" "$tools" agent stop --force "$run-p$i" >/dev/null 2>&1 || true; done
   stop_trial_core || ok=0
   [[ -z "$cx_home" ]] || stop_cx_server
   [[ -z "$cx_repo" ]] || rm -rf "${cx_repo:?}"
@@ -422,22 +422,32 @@ else
   echo "steps 14 and 15: skipped, codex, its auth.json or its models_cache.json is missing on this host"
 fi
 
-step 16 "agent start without --account spreads new agents and starts an account that burns its week fast last"
+step 16 "agent start without --account spreads new agents, starts an account that burns its week fast last and never picks a manual account; a caller on a manual account falls back to the account free soonest"
 wait_ready "$name" 60 >/dev/null || fail "$name, which holds $account open, did not settle"
 "$tools" agent stop "$name" || fail "agent stop of $name, which holds $account open, exited $?"
 "$tools" usage --json --max-age 600 >"$dir/real-usage.json"
 fast_acct=$(idle_profile)
 slow_acct=$(idle_profile "$fast_acct")
 [[ -n "$fast_acct" && -n "$slow_acct" ]] || fail "step 16 needs two signed-in profile accounts without a claude process"
+hand_acct=$(idle_account "$fast_acct" "$slow_acct")
+[[ -n "$hand_acct" ]] || fail "step 16 needs a third profile account without a claude process to mark manual"
 mkdir -p "$dir/pick-cache" "$dir/pick-data" "$dir/pick-state"
-jq --arg f "$fast_acct" --arg s "$slow_acct" '.accounts |= with_entries(select(.key == $f or .key == $s))' \
+jq --arg f "$fast_acct" --arg s "$slow_acct" --arg h "$hand_acct" '.accounts |= (with_entries(select(.key == $f
+  or .key == $s or .key == $h)) | .[$h].manual = true)' \
   "${CLAUDE_TOOLS_DATA:-$HOME/.config/claude-tools}/accounts.json" >"$dir/pick-data/accounts.json"
-jq --arg f "$fast_acct" --arg s "$slow_acct" --argjson now "$(date +%s)" '
-  def w($u; $left): {used: $u, resets_at: ($now + $left)};
-  .updated = ($now + 600) | .hosts = []
-  | .accounts |= map(select(.name == $f or .name == $s) | .checked = ($now + 600) | .scoped = [] | .plan = "team 5x"
-      | .five_hour = w(10; 3 * 3600) | .seven_day = w(if .name == $f then 70 else 10 end; 5 * 86400))' \
-  "$dir/real-usage.json" >"$dir/pick-cache/usage.json"
+pick_cache() {
+  jq --argjson spec "$(jq -n --arg f "$fast_acct" --arg s "$slow_acct" --arg h "$hand_acct" \
+    --argjson f5 "$1" --argjson s5 "$2" --argjson fw "$3" '{($f): {five: $f5, week: $fw}, ($s): {five: $s5, week: [10, 432000]},
+      ($h): {five: [0, 14400], week: [0, 518400]}}')" --argjson now "$(date +%s)" '
+    def w($p): {used: $p[0], resets_at: ($now + $p[1])};
+    .updated = ($now + 600) | .hosts = []
+    | .accounts |= map(select($spec[.name]) | .state = "ok" | .checked = ($now + 600) | .scoped = [] | .plan = "team 5x"
+        | .five_hour = w($spec[.name].five) | .seven_day = w($spec[.name].week))' \
+    "$dir/real-usage.json" >"$dir/pick-cache/usage.json"
+}
+pick_cache '[10, 10800]' '[10, 10800]' '[70, 432000]'
+jq -e --arg h "$hand_acct" '[.accounts[] | select(.name == $h and .state == "ok" and .five_hour.used == 0)] | length == 1' \
+  "$dir/pick-cache/usage.json" >/dev/null || fail "the usage cache of step 16 has no reading with room for the manual $hand_acct"
 started_on() {
   local pane pid
   pane=$(hc get --json "$1" | jq -r '.address')
@@ -455,5 +465,16 @@ for i in 1 2 3; do
     fail "$run-p$i runs with CLAUDE_CONFIG_DIR=$(started_on "$run-p$i"), not ${want[$((i - 1))]}'s folder"
 done
 for i in 1 2 3; do CLAUDE_TOOLS_STATE="$dir/pick-state" "$tools" agent stop "$run-p$i" >/dev/null || fail "agent stop $run-p$i exited $?"; done
+pick_cache '[95, 3600]' '[95, 7200]' '[10, 432000]'
+rm -f "$dir/pick-state/picks.json"
+(cd "$dir" && CLAUDE_TOOLS_CACHE="$dir/pick-cache" CLAUDE_TOOLS_DATA="$dir/pick-data" CLAUDE_TOOLS_STATE="$dir/pick-state" \
+  CLAUDE_CONFIG_DIR="$("$tools" accounts dir "$hand_acct")" \
+  "$tools" agent start --background "$run-p4" --cwd work --model haiku 2>"$dir/pick-4.err") ||
+  fail "agent start $run-p4 from the manual $hand_acct exited $?: $(cat "$dir/pick-4.err")"
+grep -qxF "claude-tools agent: every account is limited or unreadable, and the caller's account $hand_acct starts only by hand; $run-p4 starts on $fast_acct, the account free soonest" "$dir/pick-4.err" ||
+  fail "agent start $run-p4 from the manual $hand_acct did not say it falls back to $fast_acct: $(cat "$dir/pick-4.err")"
+[[ "$(started_on "$run-p4")" == "$("$tools" accounts dir "$fast_acct")" ]] ||
+  fail "$run-p4 runs with CLAUDE_CONFIG_DIR=$(started_on "$run-p4"), not $fast_acct's folder"
+CLAUDE_TOOLS_STATE="$dir/pick-state" "$tools" agent stop "$run-p4" >/dev/null || fail "agent stop $run-p4 exited $?"
 
 ok=1

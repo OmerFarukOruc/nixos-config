@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime
 from pathlib import Path
 
-from claude_tools.accounts import API_KEY_VAR, ROTATE_ID, account_of, read_accounts
+from claude_tools.accounts import API_KEY_VAR, ROTATE_ID, account_of, manual_accounts, read_accounts
 from claude_tools.agents import SKIP_PERMISSIONS, UNNAMED, Agents, PromptRefused, opencode_agent_of, opencode_config
 from claude_tools.commands.rotate import (
     carried_args,
@@ -294,8 +294,9 @@ class Switcher:
     def wait_for_account(self, row: dict, dirs: dict, model: str | None) -> None:
         launch = self.recovery_launch(row)
         readings, holds = entries(self.settings), current_holds(self.settings)
+        manual = manual_accounts(self.settings.accounts_file)
         reasons = [blocker(readings.get(n) or {}, [h for h in holds if h.account == n], int(time.time()), model)
-                   for n in dirs]
+                   for n in dirs if n not in manual]
         confirmed = bool(reasons) and all(reason and reason[1] is not None for reason in reasons)
         action = "limited" if confirmed else "availability-unknown"
         if launch["action"] != action:

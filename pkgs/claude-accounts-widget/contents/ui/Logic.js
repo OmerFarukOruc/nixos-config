@@ -45,7 +45,7 @@ function bestAccount(data) {
     var order = (data && data.order) || []
     var list = (data && data.accounts) || []
     for (var i = 0; i < order.length; i++) {
-        if (order[i].group === "blocked" || !listed[order[i].name])
+        if (order[i].group === "blocked" || order[i].group === "manual" || !listed[order[i].name])
             continue
         for (var j = 0; j < list.length; j++) {
             var w = list[j].name === order[i].name ? fullest(list[j]) : null
