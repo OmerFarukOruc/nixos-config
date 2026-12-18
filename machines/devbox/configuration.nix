@@ -160,6 +160,10 @@ in
       llmAgents.grok
     ];
   };
+  # sl-factory has no subordinate UID range, so RootlessKit cannot map users for
+  # it and its rootless Docker daemon fails at every start of its user manager.
+  # A list adds this line next to the NixOS module's ConditionUser=!root.
+  systemd.user.services.docker.unitConfig.ConditionUser = [ "!sl-factory" ];
   security.sudo.extraRules = [
     {
       users = [ config.oruc.machine.user ];
