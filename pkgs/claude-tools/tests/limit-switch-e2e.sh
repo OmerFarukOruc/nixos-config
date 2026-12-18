@@ -25,6 +25,7 @@ csid=""
 osid=""
 ovis_pid=""
 cleanup() {
+  trap '' INT TERM HUP
   if [[ -n $ovis_pid ]]; then
     touch "$dir/ovis-stop"
     wait "$ovis_pid" || ok=0
@@ -41,7 +42,6 @@ cleanup() {
   echo PASS
 }
 trap cleanup EXIT
-trap 'exit 130' INT TERM
 source "$(dirname "$0")/foreign-agent.sh"
 fail() {
   echo "FAIL: $*"

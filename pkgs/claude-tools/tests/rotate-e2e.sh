@@ -9,6 +9,7 @@ t() { tmux -L "$run" "$@"; }
 ok=0
 
 cleanup() {
+  trap '' INT TERM HUP
   t kill-server 2>/dev/null || true
   local w
   for w in ${wrapper:-} ${mwrapper:-} ${mwrapper2:-}; do

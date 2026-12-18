@@ -26,8 +26,8 @@ show_watch() {
   fi
 }
 cleanup() {
+  trap '' INT TERM HUP
   stop_background_jobs
-  show_watch
   "$tools" agent stop --force "$name" >/dev/null 2>&1 || true
   stop_foreign_agent || ok=0
   "$tools" agent stop --force "$slow" >/dev/null 2>&1 || true
@@ -41,6 +41,7 @@ cleanup() {
     [[ ! -d "$folder" ]] || rmdir "$folder" || ok=0
   done
   sleep 2
+  show_watch || true
   if ((ok)); then
     rm -rf "${dir:?}" "${HOME:?}/.claude/projects/${work_project:?}"
   else
@@ -98,7 +99,7 @@ cx_server_pid() {
 cx_server_gone() { ! cx_server_pid >/dev/null; }
 stop_cx_server() { CODEX_HOME="$cx_home" "$cx_unwrapped" app-server daemon stop >/dev/null 2>&1 || true; }
 start_watch() {
-  timeout "$watch_deadline_s" "$tools" agent watch "$name" >"$dir/watch.log" 2>&1 &
+  timeout -k 5 "$watch_deadline_s" "$tools" agent watch "$name" >"$dir/watch.log" 2>&1 &
   watch_pid=$!
   wait_for 15 watch_matches "watching core agents named" || fail "the watcher did not start"
 }
@@ -203,7 +204,7 @@ wait_for 150 more_lines "$name finished a turn" "$before" || fail "no finished l
 
 step 4 "a watcher started after an agent finished a turn prints done for it"
 hc send --json "$name" "Reply with exactly one line: STATUS: while no new watcher" --wait --timeout 150 >/dev/null || fail "the turn without a new watcher did not settle"
-timeout 15 "$tools" agent watch "$name" >"$dir/watch-late.log" 2>&1 &
+timeout -k 5 15 "$tools" agent watch "$name" >"$dir/watch-late.log" 2>&1 &
 late_pid=$!
 rc=0
 wait "$late_pid" || rc=$?
