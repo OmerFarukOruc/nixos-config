@@ -3,10 +3,11 @@
 # probe: requests TARGET as a reader would and keeps one issue "Site
 # unavailable" in REPOSITORY open per confirmed outage. stale: reads the last
 # completed probe run from MONITOR_LOGIN over SSH and keeps one issue "Uptime
-# monitor stale" open while that run is older than STALE_AFTER seconds or
-# cannot be read. Each keeps its state in STATE_DIRECTORY/state
-# (docs/devbox.md, gastrodili uptime check).
-set -euo pipefail
+# monitor stale" open while that run is older than STALE_AFTER seconds, the
+# monitor has been offline that long, or the state cannot be read. Each keeps
+# its state in STATE_DIRECTORY/state (docs/devbox.md, gastrodili uptime check).
+set -Eeuo pipefail
+trap 'echo "gastrodili-uptime: failed at line $LINENO" >&2' ERR
 
 mode=${1:-}
 repo=${REPOSITORY:?}
@@ -17,19 +18,30 @@ retry_wait=${RETRY_WAIT:-20}
 declare -A st=()
 errors=0
 
+# load: reads key=value lines. A line of another shape, or a time or issue
+# number that is not a number, is reported and skipped, so a damaged file
+# cannot stop the check.
 load() {
-  local key value
+  local line key value number=0
   [[ -e $state ]] || return 0
-  while IFS='=' read -r key value; do
-    [[ $key =~ ^[a-z_]+$ ]] && st[$key]=$value
+  while IFS= read -r line || [[ -n $line ]]; do
+    number=$((number + 1))
+    key=${line%%=*} value=${line#*=}
+    if [[ $line != *=* || ! $key =~ ^[a-z_]+$ ]] ||
+      [[ $key =~ ^(issue|commented|last_run|down_since|up_since|offline_since|checked)$ && ! $value =~ ^[0-9]+$ ]]; then
+      echo "ignoring line $number of $state: it is not a valid key=value line" >&2
+      continue
+    fi
+    st[$key]=$value
   done <"$state"
 }
 
 save() {
   local key
   for key in "${!st[@]}"; do
-    [[ -z ${st[$key]} ]] || printf '%s=%s\n' "$key" "${st[$key]}"
+    if [[ -n ${st[$key]} ]]; then printf '%s=%s\n' "$key" "${st[$key]}"; fi
   done | sort >"$state.new"
+  sync -- "$state.new"
   mv -f "$state.new" "$state"
 }
 
@@ -46,26 +58,37 @@ span() {
   fi
 }
 
-# Every GitHub call goes through here, as the GitHub App whose ID and key
-# systemd passes as the credentials app-id and key.
-github() {
-  if [[ -z ${GH_TOKEN:-} && -n ${CREDENTIALS_DIRECTORY:-} ]]; then
-    GH_TOKEN=$(gh-token generate --app-id "$(<"$CREDENTIALS_DIRECTORY/app-id")" \
-      --key "$CREDENTIALS_DIRECTORY/key" --token-only) || return
-    export GH_TOKEN
-  fi
-  timeout 60 gh "$@"
+# token: mints one installation token per run for the GitHub App whose ID and
+# key systemd passes as the credentials app-id and key. It runs in the main
+# shell, so the calls in command substitutions after it reuse the token.
+token() {
+  [[ -z ${GH_TOKEN:-} && -n ${CREDENTIALS_DIRECTORY:-} ]] || return 0
+  GH_TOKEN=$(timeout 30 gh-token generate --app-id "$(<"$CREDENTIALS_DIRECTORY/app-id")" \
+    --key "$CREDENTIALS_DIRECTORY/key" --token-only) || return
+  export GH_TOKEN
+}
+
+github() { timeout 30 gh "$@"; }
+
+# find_issue TITLE: prints the number of the open issue titled TITLE, if any.
+find_issue() {
+  github issue list -R "$repo" --state open --limit 100 --json number,title \
+    --jq "first(.[] | select(.title == \"$1\") | .number) // empty"
 }
 
 # open_issue TITLE BODY: prints the number of the open issue titled TITLE and
 # creates it when none is open, so a create whose reply was lost makes no
-# second issue. The assignment makes GitHub notify the owner.
+# second issue. The assignment makes GitHub notify the owner; a create refused
+# with it is made again without it.
 open_issue() {
   local number
-  number=$(github issue list -R "$repo" --state open --limit 100 --json number,title \
-    --jq "first(.[] | select(.title == \"$1\") | .number) // empty") || return
+  number=$(find_issue "$1") || return
   if [[ -z $number ]]; then
-    number=$(github issue create -R "$repo" --title "$1" --assignee "$owner" --body "$2") || return
+    if ! number=$(github issue create -R "$repo" --title "$1" --assignee "$owner" --body "$2"); then
+      echo "creating the issue with the assignee $owner failed; trying without one" >&2
+      number=$(find_issue "$1") || return
+      [[ -n $number ]] || number=$(github issue create -R "$repo" --title "$1" --body "$2") || return
+    fi
     number=${number##*/}
   fi
   [[ $number =~ ^[0-9]+$ ]] || return
@@ -82,6 +105,19 @@ close_issue() {
   github issue close "$1" -R "$repo" >/dev/null
 }
 
+# adopt TITLE: once per state file, as after the file was lost, takes an
+# open issue titled TITLE as the current incident.
+adopt() {
+  local number
+  if token && number=$(find_issue "$1"); then
+    st[adopted]=1
+    [[ -z $number ]] || st[issue]=$number
+  else
+    echo 'could not look for an open issue; trying again at the next run' >&2
+    errors=1
+  fi
+}
+
 # check: one request for the home page. Prints the failure kind and returns 1
 # unless the final address is EXPECTED_HOST over HTTPS, the status is 200 and
 # the body holds MARKER. The body is read here and deleted, never logged.
@@ -92,6 +128,8 @@ check() {
     --write-out '%{http_code} %{url_effective}' -- "$TARGET" 2>/dev/null) || code=$?
   case $code in
     0) ;;
+    # --proto =https refuses a redirect to another scheme with exit 1.
+    1) echo 'wrong host' ;;
     6) echo DNS ;;
     47) echo 'redirect loop' ;;
     35 | 51 | 53 | 54 | 58 | 59 | 60 | 66 | 77 | 80 | 82 | 83 | 90 | 91) echo certificate ;;
@@ -120,8 +158,15 @@ check() {
   fi
 }
 
+# online: whether any of CONTROL_URLS answers with any HTTP response.
 online() {
-  curl --silent --output /dev/null --max-time "$timeout" "${trust[@]}" -- "$CONTROL_URL" 2>/dev/null
+  local url
+  for url in $CONTROL_URLS; do
+    if curl --silent --output /dev/null --max-time "$timeout" "${trust[@]}" -- "$url" 2>/dev/null; then
+      return 0
+    fi
+  done
+  return 1
 }
 
 probe() {
@@ -140,9 +185,15 @@ probe() {
     elif online; then
       result=down
     else
-      echo "check failed again: $kind, and $CONTROL_URL did not answer either"
+      echo "check failed again: $kind, and none of $CONTROL_URLS answered either"
       result='monitor offline'
     fi
+  fi
+
+  if [[ $result == 'monitor offline' ]]; then
+    st[offline_since]=${st[offline_since]:-$now}
+  else
+    st[offline_since]=
   fi
 
   case $result in
@@ -153,8 +204,8 @@ probe() {
       st[up_since]=
       echo "site unavailable: $kind"
       if [[ -z ${st[issue]:-} ]]; then
-        if number=$(open_issue 'Site unavailable' "$(down_body)"); then
-          st[issue]=$number
+        if token && number=$(open_issue 'Site unavailable' "$(down_body)"); then
+          st[issue]=$number st[adopted]=1
           echo "opened issue $number"
         else
           echo 'could not open the issue; trying again at the next run' >&2
@@ -163,13 +214,19 @@ probe() {
       fi
       ;;
     up)
-      if [[ -n ${st[down_since]:-} ]]; then
+      if [[ -z ${st[down_since]:-} && -z ${st[adopted]:-} ]]; then
+        adopt 'Site unavailable'
+        if [[ -n ${st[issue]:-} ]]; then
+          echo "issue ${st[issue]} is open with no outage on record here"
+        fi
+      fi
+      if [[ -n ${st[down_since]:-} || -n ${st[issue]:-} ]]; then
         st[up_since]=${st[up_since]:-$now}
         save
-        if number=${st[issue]:-$(open_issue 'Site unavailable' "$(down_body)")} &&
+        if token && number=${st[issue]:-$(open_issue 'Site unavailable' "$(down_body)")} &&
           close_issue "$number" "$(up_comment)"; then
           echo "site loads again; closed issue $number"
-          st=()
+          st=([adopted]=1)
         else
           echo 'could not close the issue; trying again at the next run' >&2
           errors=1
@@ -190,32 +247,45 @@ down_body() {
 }
 
 up_comment() {
-  echo "The page loads again since $(stamp "${st[up_since]}"). The outage lasted $(span $((st[up_since] - st[down_since]))) by the five-minute check."
+  if [[ -n ${st[down_since]:-} ]]; then
+    echo "The page loads again since $(stamp "${st[up_since]}"). The outage lasted $(span $((st[up_since] - st[down_since]))) by the five-minute check."
+  else
+    echo "The page loads again since $(stamp "${st[up_since]}"). The check on $HOSTNAME lost its record of this outage, so its length is unknown."
+  fi
 }
 
-# read_last_run: prints the time of the probe's last completed run.
-read_last_run() {
-  local text
-  text=$(timeout 30 ssh -o BatchMode=yes -o ConnectTimeout=10 "$MONITOR_LOGIN" cat "$MONITOR_STATE") || return
-  [[ $text =~ (^|$'\n')last_run=([0-9]+) ]] || return
-  echo "${BASH_REMATCH[2]}"
+# read_monitor: prints the probe's state file from the monitor host.
+read_monitor() {
+  timeout 30 ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
+    -o UserKnownHostsFile="$MONITOR_KNOWN_HOSTS" -o GlobalKnownHostsFile=/dev/null \
+    "$MONITOR_LOGIN" cat "$MONITOR_STATE"
 }
 
 stale() {
-  local now last number stale_text=''
+  local now text last offline number stale_text=''
   now=$(date +%s)
-  if last=$(read_last_run) || { sleep "$retry_wait" && last=$(read_last_run); }; then
-    if ((now - last > STALE_AFTER)); then
+  if text=$(read_monitor) || { sleep "$retry_wait" && text=$(read_monitor); }; then
+    last=$(sed -n 's/^last_run=\([0-9]\{1,\}\)$/\1/p' <<<"$text" | tail -n 1)
+    offline=$(sed -n 's/^offline_since=\([0-9]\{1,\}\)$/\1/p' <<<"$text" | tail -n 1)
+    if [[ -z $last ]]; then
+      stale_text="The state of the uptime check on $MONITOR_LOGIN, read by $HOSTNAME at $(stamp "$now"), holds no time of a completed run."
+    elif ((now - last > STALE_AFTER)); then
       stale_text="The uptime check on $MONITOR_LOGIN has not completed a run for more than $((STALE_AFTER / 60)) minutes, as $HOSTNAME saw at $(stamp "$now"). Its last completed run was at $(stamp "$last")."
+    elif [[ -n $offline ]] && ((now - offline > STALE_AFTER)); then
+      stale_text="The uptime check on $MONITOR_LOGIN has found its own network offline since $(stamp "$offline"), as $HOSTNAME saw at $(stamp "$now"), so it could not check the site."
     fi
   else
     stale_text="$HOSTNAME could not read the state of the uptime check on $MONITOR_LOGIN over SSH at $(stamp "$now"), on two attempts $retry_wait s apart."
   fi
 
+  if [[ -z ${st[issue]:-} && -z ${st[adopted]:-} ]]; then
+    adopt 'Uptime monitor stale'
+  fi
+
   if [[ -n $stale_text ]]; then
     echo "monitor stale: $stale_text"
     if [[ -z ${st[issue]:-} ]]; then
-      if number=$(open_issue 'Uptime monitor stale' "$(stale_body "$stale_text")"); then
+      if token && number=$(open_issue 'Uptime monitor stale' "$(stale_body "$stale_text")"); then
         st[issue]=$number
         echo "opened issue $number"
       else
@@ -224,9 +294,9 @@ stale() {
       fi
     fi
   elif [[ -n ${st[issue]:-} ]]; then
-    if close_issue "${st[issue]}" "The uptime check ran again at $(stamp "$last")."; then
+    if token && close_issue "${st[issue]}" "The uptime check ran again at $(stamp "$last") and finds its network online."; then
       echo "monitor runs again; closed issue ${st[issue]}"
-      st=()
+      st=([adopted]=1)
     else
       echo 'could not close the issue; trying again at the next run' >&2
       errors=1
@@ -234,6 +304,7 @@ stale() {
   else
     echo "monitor fresh: last run at $(stamp "$last")"
   fi
+  st[checked]=$now
   save
 }
 

@@ -1421,36 +1421,47 @@ box every five minutes and reports an outage as an issue in
 whoever responds. This box sets `oruc.gastrodiliUptime.probe.enable`, and
 nixos-desktop sets `oruc.gastrodiliUptime.staleCheck.enable`.
 
-- `gastrodili-uptime.timer` runs `scripts/gastrodili-uptime.sh probe` as the
-  system user `gastrodili-uptime`. It requests `probe.target` over HTTPS with
-  the user agent `gastrodili-uptime/1`, a 20 s limit, the system's certificate
-  authorities and at most 5 redirects. A run passes when the last redirect ends
-  on `probe.expectedHost` over HTTPS, the status is 200 and the page holds
-  `probe.marker`. A failure is checked again 20 s later. A second failure
-  counts only when `probe.controlUrl` answers; otherwise the run records
-  `monitor offline` and reports nothing, so a network fault of this box is not
-  reported as site downtime. The failure kinds are `DNS`, `connection or
-  timeout`, `certificate`, `redirect loop`, `wrong host`, `wrong status` and
-  `marker missing`.
+- `gastrodili-uptime.timer` runs `scripts/gastrodili-uptime.sh probe`. It
+  requests `probe.target` over HTTPS with the user agent `gastrodili-uptime/1`,
+  a 20 s limit, the system's certificate authorities and at most 5 redirects.
+  A run passes when the last redirect ends on `probe.expectedHost` over HTTPS,
+  the status is 200 and the page holds `probe.marker`. A failure is checked
+  again 20 s later. A second failure counts only when one of
+  `probe.controlUrls` answers; otherwise the run records `monitor offline` and
+  reports nothing, so a network fault of this box is not reported as site
+  downtime. The failure kinds are `DNS`, `connection or timeout`,
+  `certificate`, `redirect loop`, `wrong host` (also a redirect to another
+  scheme), `wrong status` and `marker missing`.
 - The first counted failure opens the issue "Site unavailable", assigned to the
   repository's owner, with the time, the failure kind and the target; later
   failures add nothing. The first passing run comments with the outage length
   and closes it. Nothing posted or logged holds the response body or headers.
-  `/var/lib/gastrodili-uptime/state` keeps the open incident and `last_run`, the
-  time of the last completed run, so a restart repeats and loses nothing. When
-  the file has lost the incident, an open issue with that title stands for it.
-- The GitHub App `nixos-config-hosts` posts the issues with the ID and key that
-  `nixosModules/install-reports.nix` decrypts, which systemd passes as
-  credentials (`LoadCredential`). The App may write issues only, and only in the
-  repositories its installation selects, so that installation must include
-  `OmerFarukOruc/gastrodili`. A post that fails leaves the unit failed and is
-  tried again at the next run.
+  `/var/lib/gastrodili-uptime/state` keeps the open incident, `last_run` (the
+  time of the last completed run) and `offline_since`, so a restart repeats
+  and loses nothing. A run that finds the file new or lost looks once for an
+  open issue with that title and takes it as the incident, closing it when the
+  site loads. A line of the file that is not `key=value` is logged and skipped.
+- Both units run as the system user `gastrodili-uptime`, with a sandbox that
+  `systemd-analyze security` rates 1.5. The GitHub App `nixos-config-hosts`
+  posts the issues with the ID and key that `nixosModules/install-reports.nix`
+  decrypts and systemd passes to each run as credentials (`LoadCredential`), so
+  only that user and root can read the key; a run mints one installation
+  token. The App may write issues only, and only in the repositories its
+  installation selects, so that installation must include
+  `OmerFarukOruc/gastrodili`. Until it does, every run fails at its first
+  GitHub call and `systemctl --failed` lists the unit; an outage then reaches
+  no one. A failed post is tried again at the next run.
 - `gastrodili-uptime-stale.timer` on nixos-desktop runs
-  `scripts/gastrodili-uptime.sh stale` as oruc. It reads `last_run` with
-  `ssh omer@devbox` and keeps the issue "Uptime monitor stale" open while that
-  run is more than 20 minutes old or the file cannot be read on two attempts.
-  nixos-desktop can be off or in Windows, and a stale monitor goes unreported
-  while it is.
+  `scripts/gastrodili-uptime.sh stale`. It reads the probe's state with
+  `ssh omer@devbox` over Tailscale SSH, which admits nixos-desktop's node
+  whatever its local user, so the login needs no key; the unit trusts only
+  devbox's host key in `staleCheck.monitorHostKey`. It keeps the issue "Uptime
+  monitor stale" open while the last run is more than 20 minutes old, the
+  probe has been `monitor offline` that long, or the file cannot be read on two
+  attempts. nixos-desktop can be off or in Windows, and a stale monitor goes
+  unreported while it is.
+- Each run logs its result, `result: up` for a pass:
+  `ssh root@devbox journalctl -u gastrodili-uptime -o cat -n 20`.
 - Suspend the check with `ssh root@devbox touch /var/lib/gastrodili-uptime/suspended`
   and restore it with `ssh root@devbox rm /var/lib/gastrodili-uptime/suspended`.
   A suspended run requests and reports nothing but still records `last_run`,

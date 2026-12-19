@@ -15,25 +15,57 @@ let
       gh
       gh-token
       gnugrep
+      gnused
       openssh
     ];
     text = builtins.readFile ../scripts/gastrodili-uptime.sh;
   };
-  github = unit: {
+  monitorHost = lib.last (lib.splitString "@" cfg.staleCheck.monitorLogin);
+  # Both units run as this system user, so only it and root can read the
+  # GitHub App key that systemd hands to a run as a credential.
+  unit = unitName: {
     environment = {
       REPOSITORY = cfg.repository;
-      GH_CONFIG_DIR = "/run/${unit}/gh";
+      GH_CONFIG_DIR = "/run/${unitName}/gh";
       GH_NO_UPDATE_NOTIFIER = "1";
     };
     serviceConfig = {
       Type = "oneshot";
-      RuntimeDirectory = unit;
+      User = name;
+      Group = name;
+      StateDirectory = unitName;
+      RuntimeDirectory = unitName;
       LoadCredential = [
         "app-id:${cfg.github.appIdFile}"
         "key:${cfg.github.keyFile}"
       ];
-      PrivateTmp = true;
+      TimeoutStartSec = "6min";
+      CapabilityBoundingSet = "";
+      LockPersonality = true;
+      MemoryDenyWriteExecute = true;
       NoNewPrivileges = true;
+      PrivateDevices = true;
+      PrivateTmp = true;
+      ProtectClock = true;
+      ProtectControlGroups = true;
+      ProtectHome = true;
+      ProtectHostname = true;
+      ProtectKernelLogs = true;
+      ProtectKernelModules = true;
+      ProtectKernelTunables = true;
+      ProtectProc = "invisible";
+      ProtectSystem = "strict";
+      RestrictAddressFamilies = [
+        "AF_UNIX"
+        "AF_INET"
+        "AF_INET6"
+        "AF_NETLINK"
+      ];
+      RestrictNamespaces = true;
+      RestrictRealtime = true;
+      RestrictSUIDSGID = true;
+      SystemCallArchitectures = "native";
+      SystemCallFilter = [ "@system-service" ];
     };
   };
 in
@@ -75,10 +107,13 @@ in
         default = ''<meta property="og:site_name" content="gastrodili">'';
         description = "Text the home page holds and a hosting placeholder page does not.";
       };
-      controlUrl = lib.mkOption {
-        type = lib.types.str;
-        default = "https://www.gstatic.com/generate_204";
-        description = "An address outside the site's host that answers whenever this machine is online. A failure that this address shares is recorded as \"monitor offline\" and opens no issue.";
+      controlUrls = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [
+          "https://www.gstatic.com/generate_204"
+          "https://api.github.com/"
+        ];
+        description = "Addresses outside the site's host, any of which answers whenever this machine is online. A failure that all of them share is recorded as \"monitor offline\" and opens no issue; the stale check reports a monitor offline for longer than staleAfter.";
       };
       caFile = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
@@ -91,7 +126,12 @@ in
       monitorLogin = lib.mkOption {
         type = lib.types.str;
         default = "omer@devbox";
-        description = "The SSH login that reads the probe's state on the monitor host.";
+        description = "The SSH login that reads the probe's state on the monitor host. Tailscale SSH admits this host's node, so the login needs no key.";
+      };
+      monitorHostKey = lib.mkOption {
+        type = lib.types.str;
+        default = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExjbEtsaeBuStax++Pzzb6sxkpgffL5grNp+71r7zQ0";
+        description = "The public host key that the monitor host's Tailscale SSH presents; the stale check accepts no other.";
       };
       staleAfter = lib.mkOption {
         type = lib.types.ints.positive;
@@ -102,33 +142,29 @@ in
   };
 
   config = lib.mkMerge [
-    (lib.mkIf cfg.probe.enable {
+    (lib.mkIf (cfg.probe.enable || cfg.staleCheck.enable) {
       users.users.${name} = {
         isSystemUser = true;
         group = name;
       };
       users.groups.${name} = { };
+    })
 
-      systemd.services.${name} = lib.recursiveUpdate (github name) {
+    (lib.mkIf cfg.probe.enable {
+      systemd.services.${name} = lib.recursiveUpdate (unit name) {
         description = "Check that the gastrodili home page loads";
         environment = {
           TARGET = cfg.probe.target;
           EXPECTED_HOST = cfg.probe.expectedHost;
           MARKER = cfg.probe.marker;
-          CONTROL_URL = cfg.probe.controlUrl;
+          CONTROL_URLS = lib.concatStringsSep " " cfg.probe.controlUrls;
           USER_AGENT = "gastrodili-uptime/1";
         }
         // lib.optionalAttrs (cfg.probe.caFile != null) { CA_FILE = cfg.probe.caFile; };
         serviceConfig = {
           ExecStart = "${lib.getExe script} probe";
-          User = name;
-          Group = name;
           # The stale check on another host reads the state file as omer.
-          StateDirectory = name;
           StateDirectoryMode = "0755";
-          TimeoutStartSec = "4min";
-          ProtectSystem = "strict";
-          ProtectHome = true;
         };
       };
       systemd.timers.${name} = {
@@ -138,19 +174,16 @@ in
     })
 
     (lib.mkIf cfg.staleCheck.enable {
-      systemd.services."${name}-stale" = lib.recursiveUpdate (github "${name}-stale") {
+      systemd.services."${name}-stale" = lib.recursiveUpdate (unit "${name}-stale") {
         description = "Check that the gastrodili uptime check still runs";
         environment = {
           MONITOR_LOGIN = cfg.staleCheck.monitorLogin;
+          MONITOR_KNOWN_HOSTS = pkgs.writeText "${name}-known-hosts" "${monitorHost} ${cfg.staleCheck.monitorHostKey}\n";
           MONITOR_STATE = "/var/lib/${name}/state";
           STALE_AFTER = toString cfg.staleCheck.staleAfter;
         };
         serviceConfig = {
           ExecStart = "${lib.getExe script} stale";
-          # The user's SSH config and known hosts reach the monitor host.
-          User = config.oruc.machine.user;
-          StateDirectory = "${name}-stale";
-          TimeoutStartSec = "2min";
         };
       };
       systemd.timers."${name}-stale" = {
