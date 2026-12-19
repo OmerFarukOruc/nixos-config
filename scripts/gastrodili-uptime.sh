@@ -4,7 +4,8 @@
 # unavailable" in REPOSITORY open per confirmed outage. stale: reads the last
 # completed probe run from MONITOR_LOGIN over SSH and keeps one issue "Uptime
 # monitor stale" open while that run is older than STALE_AFTER seconds, the
-# monitor has been offline that long, or the state cannot be read. Each keeps
+# monitor has been offline that long, or the state has been unreadable that
+# long, which covers a reboot of the monitor host. Each keeps
 # its state in STATE_DIRECTORY/state (docs/devbox.md, gastrodili uptime check).
 set -Eeuo pipefail
 trap 'echo "gastrodili-uptime: failed at line $LINENO" >&2' ERR
@@ -28,7 +29,7 @@ load() {
     number=$((number + 1))
     key=${line%%=*} value=${line#*=}
     if [[ $line != *=* || ! $key =~ ^[a-z_]+$ ]] ||
-      [[ $key =~ ^(issue|commented|last_run|down_since|up_since|offline_since|checked)$ && ! $value =~ ^[0-9]+$ ]]; then
+      [[ $key =~ ^(issue|commented|last_run|down_since|up_since|offline_since|unreadable_since|checked)$ && ! $value =~ ^[0-9]+$ ]]; then
       echo "ignoring line $number of $state: it is not a valid key=value line" >&2
       continue
     fi
@@ -72,7 +73,7 @@ github() { timeout 30 gh "$@"; }
 
 # find_issue TITLE: prints the number of the open issue titled TITLE, if any.
 find_issue() {
-  github issue list -R "$repo" --state open --limit 100 --json number,title \
+  github issue list -R "$repo" --state open --limit 1000 --json number,title \
     --jq "first(.[] | select(.title == \"$1\") | .number) // empty"
 }
 
@@ -124,7 +125,7 @@ adopt() {
 check() {
   local out code=0 status final scheme authority expected
   out=$(curl --silent --proto =https --user-agent "$USER_AGENT" --max-time "$timeout" \
-    --location --max-redirs "${MAX_REDIRECTS:-5}" "${trust[@]}" --output "$body" \
+    --location --max-redirs "${MAX_REDIRECTS:-5}" --max-filesize "${MAX_BYTES:-10000000}" "${trust[@]}" --output "$body" \
     --write-out '%{http_code} %{url_effective}' -- "$TARGET" 2>/dev/null) || code=$?
   case $code in
     0) ;;
@@ -132,6 +133,8 @@ check() {
     1) echo 'wrong host' ;;
     6) echo DNS ;;
     47) echo 'redirect loop' ;;
+    # A page over MAX_BYTES is not the home page.
+    63) echo 'marker missing' ;;
     35 | 51 | 53 | 54 | 58 | 59 | 60 | 66 | 77 | 80 | 82 | 83 | 90 | 91) echo certificate ;;
     *) echo 'connection or timeout' ;;
   esac
@@ -201,7 +204,7 @@ probe() {
       if [[ -z ${st[down_since]:-} ]]; then
         st[down_since]=$now st[kind]=$kind
       fi
-      st[up_since]=
+      st[up_since]='' st[commented]=''
       echo "site unavailable: $kind"
       if [[ -z ${st[issue]:-} ]]; then
         if token && number=$(open_issue 'Site unavailable' "$(down_body)"); then
@@ -262,9 +265,10 @@ read_monitor() {
 }
 
 stale() {
-  local now text last offline number stale_text=''
+  local now text last offline number stale_text='' unreadable=false
   now=$(date +%s)
   if text=$(read_monitor) || { sleep "$retry_wait" && text=$(read_monitor); }; then
+    st[unreadable_since]=
     last=$(sed -n 's/^last_run=\([0-9]\{1,\}\)$/\1/p' <<<"$text" | tail -n 1)
     offline=$(sed -n 's/^offline_since=\([0-9]\{1,\}\)$/\1/p' <<<"$text" | tail -n 1)
     if [[ -z $last ]]; then
@@ -275,7 +279,12 @@ stale() {
       stale_text="The uptime check on $MONITOR_LOGIN has found its own network offline since $(stamp "$offline"), as $HOSTNAME saw at $(stamp "$now"), so it could not check the site."
     fi
   else
-    stale_text="$HOSTNAME could not read the state of the uptime check on $MONITOR_LOGIN over SSH at $(stamp "$now"), on two attempts $retry_wait s apart."
+    st[unreadable_since]=${st[unreadable_since]:-$now}
+    if ((now - st[unreadable_since] > STALE_AFTER)); then
+      stale_text="$HOSTNAME has not been able to read the state of the uptime check on $MONITOR_LOGIN over SSH since $(stamp "${st[unreadable_since]}"), at every run up to $(stamp "$now")."
+    else
+      unreadable=true
+    fi
   fi
 
   if [[ -z ${st[issue]:-} && -z ${st[adopted]:-} ]]; then
@@ -293,6 +302,8 @@ stale() {
         errors=1
       fi
     fi
+  elif $unreadable; then
+    echo "monitor state unreadable since $(stamp "${st[unreadable_since]}"); an issue opens after $((STALE_AFTER / 60)) minutes of this"
   elif [[ -n ${st[issue]:-} ]]; then
     if token && close_issue "${st[issue]}" "The uptime check ran again at $(stamp "$last") and finds its network online."; then
       echo "monitor runs again; closed issue ${st[issue]}"

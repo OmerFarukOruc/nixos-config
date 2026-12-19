@@ -1431,7 +1431,7 @@ nixos-desktop sets `oruc.gastrodiliUptime.staleCheck.enable`.
   reports nothing, so a network fault of this box is not reported as site
   downtime. The failure kinds are `DNS`, `connection or timeout`,
   `certificate`, `redirect loop`, `wrong host` (also a redirect to another
-  scheme), `wrong status` and `marker missing`.
+  scheme), `wrong status` and `marker missing` (also a page over 10 MB).
 - The first counted failure opens the issue "Site unavailable", assigned to the
   repository's owner, with the time, the failure kind and the target; later
   failures add nothing. The first passing run comments with the outage length
@@ -1448,7 +1448,8 @@ nixos-desktop sets `oruc.gastrodiliUptime.staleCheck.enable`.
   only that user and root can read the key; a run mints one installation
   token. The App may write issues only, and only in the repositories its
   installation selects, so that installation must include
-  `OmerFarukOruc/gastrodili`. Until it does, every run fails at its first
+  `OmerFarukOruc/gastrodili`; it has since 2026-12-19. If the repository ever
+  leaves the installation or the key changes, every run fails at its first
   GitHub call and `systemctl --failed` lists the unit; an outage then reaches
   no one. A failed post is tried again at the next run.
 - `gastrodili-uptime-stale.timer` on nixos-desktop runs
@@ -1457,9 +1458,19 @@ nixos-desktop sets `oruc.gastrodiliUptime.staleCheck.enable`.
   whatever its local user, so the login needs no key; the unit trusts only
   devbox's host key in `staleCheck.monitorHostKey`. It keeps the issue "Uptime
   monitor stale" open while the last run is more than 20 minutes old, the
-  probe has been `monitor offline` that long, or the file cannot be read on two
-  attempts. nixos-desktop can be off or in Windows, and a stale monitor goes
-  unreported while it is.
+  probe has been `monitor offline` that long, or the file has been unreadable
+  at every run for that long, so a reboot of devbox opens nothing.
+  nixos-desktop can be off or in Windows, and a stale monitor goes unreported
+  while it is. Tailscale SSH gives the unit a full shell as omer on devbox, the
+  same reach every process on nixos-desktop has; the unit runs no listener and
+  its sandbox keeps that reach remote.
+- The pinned key is devbox's `/etc/ssh/ssh_host_ed25519_key.pub`, which
+  Tailscale SSH presents and a reinstall keeps ([Install](#install)). When it
+  changes, every read fails and "Uptime monitor stale" opens after 20 minutes.
+  To rotate it, read the new key with
+  `ssh root@devbox cat /etc/ssh/ssh_host_ed25519_key.pub`, check on
+  nixos-desktop that `ssh-keyscan -t ed25519 devbox` prints the same key, set
+  it as the default of `staleCheck.monitorHostKey` and deploy nixos-desktop.
 - Each run logs its result, `result: up` for a pass:
   `ssh root@devbox journalctl -u gastrodili-uptime -o cat -n 20`.
 - Suspend the check with `ssh root@devbox touch /var/lib/gastrodili-uptime/suspended`

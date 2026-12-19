@@ -122,7 +122,7 @@ in
       };
     };
     staleCheck = {
-      enable = lib.mkEnableOption "a check every five minutes that the probe on the monitor host completed a run within staleAfter seconds, with one GitHub issue while it did not";
+      enable = lib.mkEnableOption "a check every five minutes that the probe on the monitor host completed a run within staleAfter seconds, with one GitHub issue while it did not (docs/devbox.md, gastrodili uptime check)";
       monitorLogin = lib.mkOption {
         type = lib.types.str;
         default = "omer@devbox";
