@@ -374,7 +374,7 @@ with subtest("root's restore of the log folder follows no link the deploy user p
     assert owners(f"{root}/logs/access.log") == "caddy gastrodili-deploy 640"
     assert "second" in stage()
 
-with subtest("the firewall lets in TCP 22, 80 and 443 and drops other ports and IPv4 ping"):
+with subtest("the firewall lets in TCP 22, 80 and 443 and IPv4 ping and drops other ports"):
     def connect(port):
         status, _ = client.execute(f"timeout 5 bash -c '</dev/tcp/gastrodili-web/{port}'")
         return status
@@ -385,9 +385,11 @@ with subtest("the firewall lets in TCP 22, 80 and 443 and drops other ports and 
     # connection at once; one it drops leaves it to the timeout.
     assert connect(443) == 1, connect(443)
     assert connect(8080) == 124, connect(8080)
-    # allowPing covers IPv4; NixOS accepts ICMPv6, echo included (RFC 4890).
-    client.fail("ping -4 -c 1 -W 2 gastrodili-web")
     client.succeed("ping -6 -c 1 -W 2 gastrodili-web")
+    # allowPing covers IPv4 echo; NixOS accepts ICMPv6, echo included (RFC 4890).
+    rules = server.succeed("iptables -S nixos-fw")
+    assert "-A nixos-fw -p icmp -m icmp --icmp-type 8 -j nixos-fw-accept" in rules, rules
+    client.succeed("ping -4 -c 1 -W 2 gastrodili-web")
 
 with subtest("the nightly upgrade installs only a main that the validate workflow passed"):
     upstream = "git -C /var/lib/upstream -c user.name=test -c user.email=test@example.invalid"
@@ -519,3 +521,93 @@ with subtest("sshd takes keys only and confines the deploy user's session"):
     settings = sshd("gastrodili-deploy")
     for key in ["permittty", "allowtcpforwarding", "allowstreamlocalforwarding", "allowagentforwarding", "x11forwarding", "permittunnel", "permituserrc"]:
         assert settings[key] == ["no"], f"{key}: {settings[key]}"
+
+with subtest("root takes only Omer's shared key"):
+    comments = server.succeed("awk '{ print $NF }' /etc/ssh/authorized_keys.d/root").split()
+    assert comments == ["omer-all-devices"], comments
+
+with subtest("sshd limits a connection before login and has only an ed25519 host key"):
+    settings = sshd("root")
+    for key, value in [("logingracetime", "20"), ("maxauthtries", "3"), ("persourcemaxstartups", "4")]:
+        assert settings[key] == [value], f"{key}: {settings[key]}"
+    assert settings["hostkey"] == ["/etc/ssh/ssh_host_ed25519_key"], settings["hostkey"]
+    host_keys = server.succeed("find /etc/ssh -maxdepth 1 -name 'ssh_host_*' -printf '%f\\n' | sort").split()
+    assert host_keys == ["ssh_host_ed25519_key", "ssh_host_ed25519_key.pub"], host_keys
+
+with subtest("the kernel hides its pointers, takes and sends no redirects and reboots after a panic"):
+    for key, value in [
+        ("kernel.kptr_restrict", "2"),
+        ("net.ipv4.conf.all.accept_redirects", "0"),
+        ("net.ipv4.conf.default.accept_redirects", "0"),
+        ("net.ipv6.conf.all.accept_redirects", "0"),
+        ("net.ipv6.conf.default.accept_redirects", "0"),
+        ("net.ipv4.conf.all.send_redirects", "0"),
+        ("net.ipv4.conf.default.send_redirects", "0"),
+        ("kernel.panic", "10"),
+    ]:
+        actual = server.succeed(f"sysctl -n {key}").strip()
+        assert actual == value, f"{key}: {actual}"
+
+with subtest("Caddy takes a release's certificates only from Let's Encrypt's production CA"):
+    write_host("www.example.com {\n" f"\timport {root}/releases/two/site.caddy\n}}\n" + hidden("stage.example.com", "stage", "two") + catch_all)
+    adapted = json.loads(as_deploy("caddy adapt --config /etc/caddy/caddy_config --adapter caddyfile"))
+    write_host(stage_host("two"))
+    policies = adapted.get("apps", {}).get("tls", {}).get("automation", {}).get("policies", [])
+    for name in ["www.example.com", "stage.example.com"]:
+        assert any(name in policy.get("subjects", [name]) for policy in policies), f"{name}: {policies}"
+    issuers = [policy.get("issuers") for policy in policies]
+    letsencrypt = [{"module": "acme", "ca": "https://acme-v02.api.letsencrypt.org/directory"}]
+    assert issuers and all(issuer == letsencrypt for issuer in issuers), policies
+
+with subtest("tailscaled runs logged out with its features off and no automatic login"):
+    server.wait_for_unit("tailscaled.service")
+    server.wait_until_succeeds(
+        "[ $(systemctl show -P ExecMainStartTimestampMonotonic tailscaled-set.service) != 0 ]"
+        " && systemctl show -P ActiveState tailscaled-set.service | grep -qx inactive",
+        timeout=60,
+    )
+    assert server.succeed("systemctl show -P Result tailscaled-set.service").strip() == "success"
+    server.fail("systemctl cat tailscaled-autoconnect.service")
+    # The VM never logs in, and the field name is pinned because Tailscale
+    # marks the JSON format as subject to change.
+    state = None
+    for _ in range(30):
+        state = json.loads(server.succeed("tailscale status --json"))["BackendState"]
+        if state == "NeedsLogin":
+            break
+        server.sleep(2)
+    assert state == "NeedsLogin", state
+    prefs = json.loads(server.succeed("tailscale debug prefs"))
+    for key, value in [("RunSSH", False), ("CorpDNS", False), ("RouteAll", False), ("RunWebClient", False), ("AdvertiseRoutes", None)]:
+        assert prefs.get(key) == value, f"{key}: {prefs.get(key)}"
+
+with subtest("TCP 22 stays open on the public interface beside Tailscale"):
+    rules = server.succeed("iptables -S nixos-fw")
+    assert "-A nixos-fw -p tcp -m tcp --dport 22 -j nixos-fw-accept" in rules, rules
+    assert "tailscale0" not in rules and "41641" not in rules, rules
+    assert connect(22) == 0
+
+with subtest("the nightly upgrade runs under a memory ceiling"):
+    for key, value in [("MemoryHigh", 1100 * 2**20), ("MemoryMax", 1200 * 2**20)]:
+        actual = server.succeed(f"systemctl show -P {key} nixos-upgrade.service").strip()
+        assert actual == str(value), f"{key}: {actual}"
+
+with subtest("the out-of-memory killer takes sshd and tailscaled last and Caddy late"):
+    for unit, score in [("sshd", -900), ("tailscaled", -900), ("caddy", -500)]:
+        actual = server.succeed(f"systemctl show -P OOMScoreAdjust {unit}.service").strip()
+        assert actual == str(score), f"{unit}: {actual}"
+    # OpenSSH moves its listener to -1000 by itself and gives each connection
+    # the unit's value back.
+    for unit, score in [("sshd", -1000), ("tailscaled", -900), ("caddy", -500)]:
+        pid = server.succeed(f"systemctl show -P MainPID {unit}.service").strip()
+        actual = server.succeed(f"cat /proc/{pid}/oom_score_adj").strip()
+        assert actual == str(score), f"{unit} process: {actual}"
+
+with subtest("the Nix daemon builds at idle priority and collects garbage before the disk fills"):
+    server.succeed("systemctl start nix-daemon.service")
+    pid = server.succeed("systemctl show -P MainPID nix-daemon.service").strip()
+    policy = server.succeed(f"chrt -p {pid}")
+    assert "SCHED_IDLE" in policy, policy
+    assert server.succeed(f"ionice -p {pid}").strip() == "idle"
+    for key, value in [("min-free", 2 * 2**30), ("max-free", 6 * 2**30)]:
+        server.succeed(f"grep -qx '{key} = {value}' /etc/nix/nix.conf")

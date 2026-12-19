@@ -3,6 +3,8 @@
 - [What it is](#what-it-is)
 - [The server contract](#the-server-contract)
 - [Access, upgrades and logs](#access-upgrades-and-logs)
+- [Tailscale](#tailscale)
+- [Decisions](#decisions)
 - [Facts](#facts)
 - [How the repository's tools treat it](#how-the-repositorys-tools-treat-it)
 - [Install](#install)
@@ -24,7 +26,8 @@ It is a host of `nixosConfigurations` unlike the others of
 none of `nixosModules/default.nix`: that list brings Tailscale with a
 firewall that may open no port, Home Manager with the agent tools, and the
 hourly installer, which skips a host with less than 10 GiB of free memory.
-This server has 2 GB and answers the public on ports 80 and 443. It imports
+This server has 2 GB and answers the public on ports 80 and 443, and it
+sets up Tailscale itself ([Tailscale](#tailscale)). It imports
 no secrets module either ([How the repository's tools treat
 it](#how-the-repositorys-tools-treat-it)).
 
@@ -58,10 +61,11 @@ commit. `nixosModules/gastrodili-web.nix` provides it and nothing of the site:
   turned off and no user has a password, so only root changes user.
 - **Caddy.** Caddy from nixpkgs runs as `caddy`, which is in the group
   `gastrodili-deploy` to read `auth/*` (640) and to write into `logs/`. The
-  Caddyfile holds the global options `admin unix//run/caddy/admin.sock` and
-  `persist_config off`, so a restart starts from the Caddyfile, the
-  contract's `log` block in place of nixpkgs' `level ERROR`
-  (`services.caddy.logFormat`), and `import <site root>/host.caddy`. Caddy's
+  Caddyfile holds the global options `admin unix//run/caddy/admin.sock`,
+  `persist_config off`, so a restart starts from the Caddyfile, and
+  `acme_ca` ([Certificates](#access-upgrades-and-logs)); the contract's
+  `log` block in place of nixpkgs' `level ERROR`
+  (`services.caddy.logFormat`); and `import <site root>/host.caddy`. Caddy's
   default grace period applies: a reload waits for the old connections to
   end. That block deletes the client's address, port, headers and TLS details
   from every line, and the top-level `remote`, `remote_addr`, `user_agent`
@@ -167,27 +171,57 @@ stay readable.
 
 - **SSH.** OpenSSH on port 22 with the settings every host shares
   (`nixosModules/ssh.nix`: public keys only, no password or keyboard login).
-  `AllowUsers` lists root and `gastrodili-deploy`. Root logs in by key only
-  (`PermitRootLogin prohibit-password`), with the keys of
-  `nixosModules/server-root-keys.nix` that devbox also takes, read only from
-  `/etc/ssh/authorized_keys.d`. nixos-anywhere and later rebuilds log in as
-  root. `users.mutableUsers` is false and no user has a password, so a
-  console login needs the provider's rescue system.
-- **Open decision: the deploy key.** `deployKeys` holds Omer's shared key,
-  which `server-root-keys.nix` also gives root, so whoever holds it is root
+  `AllowUsers` lists root and `gastrodili-deploy`. Before a login, sshd
+  gives a connection 20 seconds (`LoginGraceTime`), three tries
+  (`MaxAuthTries`) and one address four connections at a time
+  (`PerSourceMaxStartups`). A key the client offers and the server refuses
+  counts as a try, so a client that offers more than three keys before the
+  right one is refused: name the key with `IdentityFile` and
+  `IdentitiesOnly yes`. The only host key is ed25519; NixOS's default RSA
+  and ML-DSA-44/ed25519 keys are not made. Root logs in by key only
+  (`PermitRootLogin prohibit-password`), read only from
+  `/etc/ssh/authorized_keys.d`. DECISION, Omer's to change: root takes only
+  Omer's shared key (`omer-all-devices`) of
+  `nixosModules/server-root-keys.nix`, not devbox's key nor the co-admin's,
+  which devbox and the other servers take; `configuration.nix` selects it by
+  its comment and fails the evaluation unless exactly one key matches.
+  nixos-anywhere and later rebuilds log in as root. `users.mutableUsers` is
+  false and no user has a password, so a console login needs the provider's
+  rescue system.
+- **The deploy key.** DECISION, Omer's to change: `deployKeys` holds
+  Omer's shared key, which is also root's key, so whoever holds it is root
   here too, beyond the deploy user of the contract's trust boundary. That
   changes nothing while the key stays on Omer's PCs. Before the deploy key goes
   to CI or another person, give the deploy user a key of its own, in
   `configuration.nix`: `deployKeys = [ "ssh-ed25519 <new public key> gastrodili-deploy" ];`.
-  The `co-admin` key of `server-root-keys.nix` is root here as on devbox;
-  whether it belongs on this public server is Omer's call.
-- **Firewall.** TCP 22, 80 and 443 and UDP 443, plus the ICMPv6 and DHCPv6
-  rules NixOS adds. DECISION, Omer's to change: UDP 443 stays open for HTTP/3,
-  which Caddy offers by default; dropping it leaves TCP 443 only. DECISION,
-  Omer's to change: `allowPing = false`, so IPv4 ping gets no answer; NixOS
-  still answers IPv6 ping, because its firewall accepts ICMPv6 as RFC 4890
-  asks. Ping makes a first diagnosis and the provider's monitoring easier and
-  shows little an attacker could not find otherwise.
+- **Firewall.** TCP 22, 80 and 443, UDP 443 and IPv4 ping, plus the ICMPv6
+  and DHCPv6 rules NixOS adds. DECISION, Omer's to change: UDP 443 stays open
+  for HTTP/3, which Caddy offers by default; dropping it leaves TCP 443 only.
+  DECISION, Omer's to change: `allowPing = true`, so IPv4 ping gets an
+  answer, which makes a first diagnosis and the provider's monitoring easier
+  and shows little an attacker could not find otherwise; `false` drops it.
+  NixOS answers IPv6 ping either way, because its firewall accepts ICMPv6 as
+  RFC 4890 asks. Traffic from the tailnet passes Tailscale's own chain before
+  this firewall ([Tailscale](#tailscale)).
+- **Kernel.** `kernel.kptr_restrict` 2 hides kernel addresses from every
+  user, root included (NixOS sets 1). ICMP redirects are not accepted, for
+  IPv4 and IPv6, nor sent, for IPv4, on all interfaces and new ones
+  (`accept_redirects`, `send_redirects`, `all` and `default`).
+  `kernel.panic` 10 reboots 10 seconds after a kernel panic instead of
+  hanging; systemd-sysctl sets it after the initrd, so a panic before that
+  still hangs. Nothing else of the hardened profile that NixOS 26.05 removed
+  is set: `lockKernelModules` would stop the firewall and tailscaled from
+  loading modules after a switch, and `protectKernelImage` would block
+  nixos-anywhere's kexec.
+- **Certificates.** DECISION, Omer's to change: the global option
+  `acme_ca https://acme-v02.api.letsencrypt.org/directory` pins every
+  site's certificates to Let's Encrypt. Without it Caddy falls back to
+  ZeroSSL when Let's Encrypt fails, a party the privacy notice does not
+  list. A release's site blocks adapt to one automation policy, with no
+  subjects so it covers every name, whose only issuer is ACME with that
+  directory (VM test); names Caddy takes no public certificate for, such as
+  `.localhost`, keep its local CA. During a Let's Encrypt outage no other CA
+  steps in; Caddy renews well before expiry and retries.
 - **Upgrades.** nixpkgs' `system.autoUpgrade` runs at 04:00 Istanbul time, up
   to 30 minutes later, and installs only what the other hosts would install:
   its `ExecCondition` fetches `main` into
@@ -219,6 +253,22 @@ stay readable.
   (2026-12-19); zram swap gives the 2 GB some room. Only root may use the Nix
   daemon. `nix.gc` deletes generations older than 14 days each week, and
   GRUB keeps 10 entries.
+- **Memory and disk during an upgrade.** The run's own processes, which
+  evaluate the system, are slowed past 1100 MB (`MemoryHigh=`) and stopped
+  at 1200 MB (`MemoryMax=`): the night then fails as a failed unit, and the
+  kernel's out-of-memory killer does not take Caddy or sshd. These are first
+  values to revisit: after the first real nights, read the memory peak that
+  systemd logs when the run ends (`journalctl -u nixos-upgrade | grep 'memory
+  peak'`), and raise them if a night failed with `oom-kill` or the peak
+  comes near 1200 MB, keeping room for Caddy and sshd. Builds and downloads
+  run in the Nix daemon, outside that limit, at idle CPU and I/O priority
+  (`nix.daemonCPUSchedPolicy`, `nix.daemonIOSchedClass`), so Caddy and sshd
+  come first. When a build leaves less than 2 GiB free, Nix collects garbage
+  until 6 GiB are free (`min-free`, `max-free`). If memory runs out anyway,
+  the out-of-memory killer takes sshd and tailscaled last
+  (`OOMScoreAdjust=-900`) and Caddy late (`-500`). OpenSSH moves its
+  listening process to -1000 by itself, and each connection, with whatever it
+  starts, gets the unit's -900.
 - **Reboots.** DECISION, Omer's to change: when the new system has another
   kernel, initrd or kernel modules, the run reboots instead of switching, and
   only between 03:00 and 07:00, the window devbox uses, when the site has the
@@ -232,6 +282,72 @@ stay readable.
   (`MaxRetentionSec=1month` in `configuration.nix`). That length is a
   decision, not a fact: Caddy's own log, which holds no client data, keeps the
   journal's retention, and Omer can change it there.
+
+## Tailscale
+
+DECISION, Omer's to change: the server joins Omer's tailnet as a node tagged
+`tag:gastrodili-web`, so admin SSH can use the tailnet. This is stage 1,
+built: public TCP 22 stays open, and the ordinary OpenSSH server, with this
+host's `sshd_config`, is the only SSH server on either path.
+
+- **No key.** `services.tailscale` has no `authKeyFile`, so nothing runs
+  `tailscale up` at boot and no auth key exists anywhere; a person enrols
+  the node once after the install ([Join the tailnet](#join-the-tailnet)).
+  `extraUpFlags` stays empty, because the module applies it only with a key.
+- **Features off.** `tailscaled-set.service` runs `tailscale set` with the
+  module's `extraSetFlags` at every start of tailscaled: `--ssh=false` (no
+  Tailscale SSH, which would ignore `sshd_config` and the deploy user's
+  restrictions), `--accept-dns=false`, `--accept-routes=false`,
+  `--advertise-exit-node=false`, `--advertise-routes=` (none) and
+  `--webclient=false`. `disableTaildrop` turns file transfer off.
+  `useRoutingFeatures` stays `none`, so IP forwarding stays off. The host
+  imports neither `nixosModules/server-access.nix`, which turns on Tailscale
+  SSH and the exit node, nor `nixosModules/tailscale.nix`, and does not add
+  the tailscale interface to `trustedInterfaces`.
+- **No client logs.** `disableUpstreamLogging` keeps tailscaled from sending
+  its logs, with the open and close of each tailnet connection, to Tailscale,
+  and gives up Tailscale's support for this node. A node with this setting
+  takes itself offline in a tailnet that has network flow logs on, so they
+  must stay off.
+- **Firewall.** Tailscale's netfilter mode stays at its default, `on`. In
+  this mode tailscaled puts its chain `ts-input` at the start of `INPUT`,
+  ahead of the NixOS firewall's `nixos-fw`, and that chain accepts all
+  traffic from `tailscale0` and Tailscale's UDP port 41641. So the NixOS
+  firewall does not filter tailnet traffic; the tailnet policy, which each
+  node enforces for its incoming connections, does. That is the chosen
+  design. `services.tailscale.openFirewall` and a rule for the interface
+  (`networking.firewall.interfaces.tailscale0`) would change nothing in this
+  mode, so neither is set. A policy file without an access section allows
+  everything, so the policy comes before the login.
+- **Memory.** tailscaled's `OOMScoreAdjust` is -900, as sshd's.
+- **State.** `/var/lib/tailscale/tailscaled.state` holds the node's keys and
+  survives switches and reboots; a reinstall erases it ([Before a
+  reinstall](#before-a-reinstall)).
+
+Readers never pass through Tailscale: they reach Caddy on the public address.
+
+**Stage 2, planned and not built.** After about two weeks of running with
+stage 1, one kernel reboot among them, public TCP 22 closes: 22 leaves
+`allowedTCPPorts`, the deploy tool moves to the node's tailnet name with its
+host key pinned for that name, and a root oneshot with a timer every 5
+minutes adds an accept for TCP 22 to `nixos-fw`, for IPv4 and IPv6, while
+`tailscale status --json` has not shown `BackendState` `Running` for 30
+minutes, and removes it after 30 minutes of `Running`. Its worst case is
+stage 1, key-only public SSH. Without it a failed tailscaled, a policy edit or
+a removed node would leave only the provider's rescue system.
+
+## Decisions
+
+Each is marked DECISION, Omer's to change, in the code:
+
+- **Kept:** the automatic reboot for a new kernel ([Reboots](#access-upgrades-and-logs)),
+  UDP 443 for HTTP/3 and the deploy key shared with root, and the journal's
+  one-month retention.
+- **Changed:** IPv4 ping is answered, where it was dropped, and root takes
+  only Omer's shared key, so the co-admin's key, and devbox's, no longer log
+  in here.
+- **New:** Tailscale, stage 1 ([Tailscale](#tailscale)), and the certificate
+  authority pinned to Let's Encrypt ([Certificates](#access-upgrades-and-logs)).
 
 ## Facts
 
@@ -300,9 +416,13 @@ is public once pushed. Then:
    only `gastrodili-count-views.service`; `systemctl is-active caddy
    gastrodili-reload.path nixos-upgrade.timer`; `stat -c '%U %G %a %n'
    /srv/gastrodili /srv/gastrodili/*` matches [The server contract](#the-server-contract);
-   `iptables -S nixos-fw` accepts only TCP 22, 80, 443 and UDP 443, and
-   `ip6tables -S nixos-fw` the same plus ICMPv6 and DHCPv6;
-   `sshd -T | grep -iE '^(permitrootlogin|passwordauthentication|allowusers) '`;
+   `iptables -S nixos-fw` accepts only TCP 22, 80, 443, UDP 443 and ICMP
+   echo requests, and `ip6tables -S nixos-fw` TCP 22, 80, 443, UDP 443,
+   ICMPv6 and DHCPv6;
+   `sshd -T | grep -iE '^(permitrootlogin|passwordauthentication|allowusers|logingracetime|maxauthtries|persourcemaxstartups|hostkey) '`;
+   `cat /etc/ssh/authorized_keys.d/root` holds only `omer-all-devices`;
+   `systemctl is-active tailscaled` and `systemctl show -P Result
+   tailscaled-set` prints `success`;
    `timedatectl show -p NTPSynchronized` prints `yes`; `journalctl --disk-usage`;
    `systemctl list-timers gastrodili-count-views.timer` shows the next run at
    00:15 Istanbul time.
@@ -314,12 +434,95 @@ is public once pushed. Then:
    'remote_ip|remote_port|client_ip|"(headers|tls|remote|remote_addr|user_agent|ip)":'`
    prints `0`, and `journalctl -u nixos-upgrade` shows one of `Installing
    main at`, `Waiting for successful validation of`, `Fetching main failed`
-   or `Recording the validated commit failed` for each night.
+   or `Recording the validated commit failed` for each night, and
+   `journalctl -u nixos-upgrade | grep 'memory peak'` shows how close each
+   night came to the 1200 MB ceiling ([Memory and disk during an
+   upgrade](#access-upgrades-and-logs)).
+5. Join the tailnet, below.
 
 Later changes reach the server at night, or at once with
 `nixos-rebuild switch --flake .#gastrodili-web --target-host root@<vps-address>`
-from a PC. `deploy.sh` does not serve this host: it needs Tailscale, a
-machine record and the installer of [Updater](workstations.md#updater).
+from a PC. `deploy.sh` does not serve this host: it needs a machine record
+and the installer of [Updater](workstations.md#updater).
+
+### Join the tailnet
+
+Once, after the first boot, with root's SSH over the public address.
+
+1. In Tailscale's admin console, before the policy edit:
+   - Read the live policy file under Access controls. It must have an
+     access section, `grants` or `acls`; without one Tailscale allows
+     everything. No grant or ACL may allow everything (`*` as source and
+     destination). No rule's `src` may cover the new tag: `*`,
+     `autogroup:tagged`, the tag itself or a tag that owns it. Otherwise the
+     server reaches the other devices, which trust the tailscale interface
+     completely. No rule may let anyone reach the tag on more than TCP 22,
+     and no `ssh` rule's `dst` may cover tagged devices.
+   - Under Logs, network flow logs must be off, or the node takes itself
+     offline ([Tailscale](#tailscale), No client logs).
+2. Add the tag, the two grants and their tests to the policy, merged into
+   the sections that exist, with the real values in place of the two
+   placeholders, and save. Tailscale runs the tests at the save and refuses
+   a file that fails one.
+
+   ```json
+   "tagOwners": {
+     "tag:gastrodili-web": ["autogroup:admin"]
+   },
+   "grants": [
+     { "src": ["<Omer's login>"], "dst": ["tag:gastrodili-web"], "ip": ["tcp:22"] },
+     { "src": ["<devbox's tag>"], "dst": ["tag:gastrodili-web"], "ip": ["tcp:22"] }
+   ],
+   "tests": [
+     { "src": "<Omer's login>", "proto": "tcp", "accept": ["tag:gastrodili-web:22"] },
+     { "src": "<devbox's tag>", "proto": "tcp", "accept": ["tag:gastrodili-web:22"] },
+     { "src": "tag:gastrodili-web", "deny": ["<Omer's login>:22", "<devbox's tag>:22"] }
+   ]
+   ```
+
+   No grant names `tag:gastrodili-web` as a source, so the server reaches no
+   other device; the `deny` test holds that for the two sources.
+3. On the server, as root:
+
+   ```sh
+   tailscale up --advertise-tags=tag:gastrodili-web --ssh=false --accept-dns=false --accept-routes=false --advertise-exit-node=false --advertise-routes=
+   ```
+
+   It prints a login URL. Open it and sign in as Omer, or another Owner,
+   Admin or Network admin, since `autogroup:admin` owns the tag. The tag at
+   the login turns key expiry off. The other flags repeat the module's
+   `extraSetFlags`, because a later `tailscale up` must repeat every
+   setting that differs from its default; `--webclient` is a `tailscale
+   set` flag only. The netfilter mode stays at its default.
+4. If device approval is on, approve the machine on the Machines page;
+   until then it sends and receives nothing on the tailnet.
+5. If Tailnet Lock is on, sign the node from a signing device, with
+   `tailscale lock sign` or Sign machine in the console.
+6. On the Machines page, the machine shows `tag:gastrodili-web` and key
+   expiry disabled. A machine that joined untagged and was tagged in the
+   console keeps expiry on: run the command of step 3 again with
+   `--force-reauth`, over the public address because the tailnet
+   connection can drop, or choose Disable key expiry.
+7. From a PC, `ssh root@<tailnet name of the server>` logs in.
+
+Three states, from the narrowest:
+
+- **Process running:** `systemctl is-active tailscaled`.
+- **Logged in and up:** `tailscale status --json --peers=false | grep
+  '"BackendState"'` shows `Running`; before the login it shows
+  `NeedsLogin` (VM test). The JSON form exits 0 in every state. The plain
+  `tailscale status` exits 0 for `Starting` as for `Running`, so its exit
+  code cannot tell them apart.
+- **Connected to Tailscale's coordination server:** `"Online": true` in
+  `Self` of the same JSON. While that server is down, connections inside
+  the tailnet mostly keep working, so `false` alone does not mean that SSH
+  over the tailnet is down.
+
+### Before a reinstall
+
+Remove the old machine on the Machines page, which revokes its node key at
+once and frees its name. After the install, run steps 3 to 7 of [Join the
+tailnet](#join-the-tailnet) again; the policy stays.
 
 ## Tests
 
@@ -349,7 +552,7 @@ the adapted global options (`admin`, `persist_config`, the log's filter and
 excludes), the reload unit's writable paths, a handshake that survives a
 deleted `reload-failed` and fails at once on a FIFO, root's tmpfiles run
 leaving `/etc` alone when `logs` or `access.log` is a link, the firewall
-(TCP 22, 80 and 443 in, other ports and IPv4 ping dropped), the gate of the
+(TCP 22, 80 and 443 and IPv4 ping in, other ports dropped), the gate of the
 nightly upgrade against a local repository and a file in place of GitHub's
 list of runs, its recovery from a stale lock, a folder that is no
 repository, a failed `update-ref` and an unreachable repository, its
@@ -357,7 +560,17 @@ repository, a failed `update-ref` and an unreachable repository, its
 `su`, no write to the Caddyfile, `reload-done` or `reload-failed`, no admin
 socket and no `systemctl` reload, its SSH login without a terminal and
 without a password, and sshd's effective settings for root and the deploy
-user. `gastrodili-web-system` builds the system with the placeholder facts.
+user. It also checks that root takes only the key with the comment
+`omer-all-devices`, sshd's limits before a login and its only host key, the
+kernel settings, that a release's site blocks adapt to Let's Encrypt's
+production directory as the only issuer, tailscaled active and logged out
+(`BackendState` `NeedsLogin`) with `tailscaled-set` run and its features
+off and no `tailscaled-autoconnect`, TCP 22 still open on the public
+interface with no firewall rule for the tailscale interface or UDP 41641,
+the upgrade's memory limits, the out-of-memory scores of sshd, tailscaled
+and Caddy, and the Nix daemon's idle priority and `min-free` and
+`max-free`. `gastrodili-web-system` builds the system with the placeholder
+facts.
 
 `ci/gate.sh` runs both before a push, and the `deploy-vm` job of the
 `validate` workflow runs both on GitHub, for a commit that changes a path in
@@ -401,3 +614,12 @@ the confinement refuses.
   deletes both fields, not a line that holds them.
 - A git call of the nightly upgrade that stalls on the network. Its 5-minute
   limit was shown outside the VM test, against a server that never answers.
+- Tailscale's login, the tagged node, the tailnet policy and SSH over the
+  tailnet, and the order of tailscaled's chain and the NixOS firewall in
+  `INPUT`. The VM has no internet, so its tailscaled stays logged out; after
+  the login, `iptables -S INPUT` on the server shows the order.
+- Whether 1200 MB holds a real night's evaluation, and which process the
+  out-of-memory killer takes. The VM test checks the settings; a NixOS test
+  VM panics on out-of-memory instead of killing.
+- A certificate order against Let's Encrypt with the pinned CA. The VM test
+  checks the adapted issuer, not an order.

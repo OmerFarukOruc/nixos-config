@@ -238,10 +238,14 @@ in
       # (docs/gastrodili-web.md).
       openFirewall = true;
       # The admin socket's default mode, 0200, lets only caddy open it, so other
-      # users change Caddy through the reload handshake alone.
+      # users change Caddy through the reload handshake alone. DECISION,
+      # Omer's to change: acme_ca makes Let's Encrypt's production CA the only
+      # issuer of every site, without Caddy's default fallback to ZeroSSL
+      # (VM test).
       globalConfig = ''
         admin unix/${adminSocket}
         persist_config off
+        acme_ca https://acme-v02.api.letsencrypt.org/directory
       '';
       # The contract's global log, in place of nixpkgs' "level ERROR": no
       # client address, port, header or TLS detail in any line, nor the
@@ -275,6 +279,7 @@ in
     systemd.services.caddy = {
       after = [ "systemd-tmpfiles-setup.service" ];
       serviceConfig = confinement // {
+        OOMScoreAdjust = -500;
         # "-": a missing folder must not keep Caddy from starting.
         ReadWritePaths = [ "-${root}/logs" ];
         RuntimeDirectory = "caddy";
@@ -407,7 +412,20 @@ in
     services.openssh = {
       enable = true;
       ports = [ 22 ];
-      settings.AllowUsers = [ deployUser ];
+      settings = {
+        AllowUsers = [ deployUser ];
+        # A client that offers more than three keys before the right one is
+        # refused, so the deploy tool and admins name their key.
+        LoginGraceTime = 20;
+        MaxAuthTries = 3;
+        PerSourceMaxStartups = 4;
+      };
+      hostKeys = [
+        {
+          type = "ed25519";
+          path = "/etc/ssh/ssh_host_ed25519_key";
+        }
+      ];
       extraConfig = ''
         Match User ${deployUser}
           AuthorizedKeysFile /etc/ssh/authorized_keys.d/%u
@@ -421,11 +439,49 @@ in
       '';
     };
 
-    # DECISION, Omer's to change: ping gets no answer (docs/gastrodili-web.md).
+    # OpenSSH keeps its listener at -1000 itself; the unit's value reaches each
+    # connection. The out-of-memory killer takes sshd and tailscaled last and
+    # Caddy late.
+    systemd.services.sshd.serviceConfig.OOMScoreAdjust = -900;
+
+    # DECISION, Omer's to change: IPv4 ping gets an answer (docs/gastrodili-web.md).
     networking.firewall = {
       enable = true;
-      allowPing = false;
+      allowPing = true;
       allowedTCPPorts = [ 22 ];
+    };
+
+    # DECISION, Omer's to change: stage 1 of SSH over the tailnet
+    # (docs/gastrodili-web.md, Tailscale), with public TCP 22 still open. The
+    # node joins by an interactive login after the install, so no auth key
+    # exists, and every feature stays off. In Tailscale's default netfilter
+    # mode its own chain accepts all traffic from the tailscale interface ahead
+    # of the NixOS firewall, so the tailnet policy alone filters that traffic;
+    # openFirewall and a firewall rule for the interface would change nothing.
+    services.tailscale = {
+      enable = true;
+      disableUpstreamLogging = true;
+      disableTaildrop = true;
+      extraSetFlags = [
+        "--ssh=false"
+        "--accept-dns=false"
+        "--accept-routes=false"
+        "--advertise-exit-node=false"
+        "--advertise-routes="
+        "--webclient=false"
+      ];
+    };
+    systemd.services.tailscaled.serviceConfig.OOMScoreAdjust = -900;
+
+    boot.kernel.sysctl = {
+      "kernel.kptr_restrict" = 2;
+      "net.ipv4.conf.all.accept_redirects" = 0;
+      "net.ipv4.conf.default.accept_redirects" = 0;
+      "net.ipv6.conf.all.accept_redirects" = 0;
+      "net.ipv6.conf.default.accept_redirects" = 0;
+      "net.ipv4.conf.all.send_redirects" = 0;
+      "net.ipv4.conf.default.send_redirects" = 0;
+      "kernel.panic" = 10;
     };
 
     # The hourly installer of nixosModules/auto-upgrade.nix skips a host with
@@ -458,6 +514,12 @@ in
         # A oneshot has no start timeout, and the timer cannot start a run
         # while one is still going, so a stalled run would block every night.
         TimeoutStartSec = "3h";
+        # The evaluation runs in this unit. Past the ceiling the night fails
+        # instead of the kernel's out-of-memory killer taking Caddy or sshd.
+        # First values, to revisit with the memory peak of real nights
+        # (docs/gastrodili-web.md).
+        MemoryHigh = "1100M";
+        MemoryMax = "1200M";
       };
     };
     nix.settings = {
@@ -467,7 +529,14 @@ in
       ];
       # Only root builds; no service of this host needs the Nix daemon.
       allowed-users = [ "root" ];
+      # A build that leaves less than 2 GiB free collects garbage until 6 GiB
+      # are free.
+      min-free = 2 * 1024 * 1024 * 1024;
+      max-free = 6 * 1024 * 1024 * 1024;
     };
+    # Builds and downloads run in the daemon, below Caddy and sshd.
+    nix.daemonCPUSchedPolicy = "idle";
+    nix.daemonIOSchedClass = "idle";
     # 2 GB of memory, of which the nightly evaluation takes 0.7 GB.
     zramSwap.enable = true;
     # Each night can add a generation, and the disk is small.

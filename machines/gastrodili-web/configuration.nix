@@ -1,6 +1,14 @@
 # gastrodili-web, the VPS that serves the gastrodili website
 # (docs/gastrodili-web.md). ./facts.nix holds what only the rented server
 # decides.
+{ lib, ... }:
+let
+  # DECISION, Omer's to change: root takes only Omer's shared key of the
+  # servers' list, not devbox's key nor the co-admin's.
+  rootKeys = builtins.filter (lib.hasSuffix " omer-all-devices") (
+    import ../../nixosModules/server-root-keys.nix
+  );
+in
 {
   imports = [ ../../nixosModules/gastrodili-web.nix ];
 
@@ -24,7 +32,13 @@
   # rebuilds. No user has a password, so a console login needs the provider's
   # rescue system.
   users.mutableUsers = false;
-  users.users.root.openssh.authorizedKeys.keys = import ../../nixosModules/server-root-keys.nix;
+  users.users.root.openssh.authorizedKeys.keys = rootKeys;
+  assertions = [
+    {
+      assertion = builtins.length rootKeys == 1;
+      message = "gastrodili-web: nixosModules/server-root-keys.nix must hold exactly one key with the comment omer-all-devices, or root has no way in.";
+    }
+  ];
   services.openssh = {
     settings = {
       PermitRootLogin = "prohibit-password";

@@ -1,8 +1,9 @@
 # The VM test of nixosModules/gastrodili-web.nix on gastrodili-web's own
 # configuration: the site root, the reload handshake through the path unit, the
 # confinement of Caddy, of the reload unit and of the deploy user, the
-# firewall, sshd and the gate of the nightly upgrade. The
-# deploy tool itself runs against a VM by hand (docs/gastrodili-web.md, Tests).
+# firewall, sshd, the gate of the nightly upgrade, the host's hardening and
+# Tailscale before its login. The deploy tool itself runs against a VM by hand
+# (docs/gastrodili-web.md, Tests).
 { inputs, host }:
 let
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
@@ -29,7 +30,6 @@ in
         };
         environment.systemPackages = [ pkgs.gitMinimal ];
         oruc.gastrodiliWeb.deployKeys = lib.mkForce [ keys.snakeOilPublicKey ];
-        users.users.root.openssh.authorizedKeys.keys = lib.mkForce [ ];
       };
     nodes.client = {
       environment.systemPackages = [ pkgs.curl ];
