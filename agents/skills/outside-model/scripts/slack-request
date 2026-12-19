@@ -64,8 +64,11 @@ channel_id() {
 [ $# -eq 2 ] || usage
 case $1 in
 post)
+  # Slack marks a message as edited when it adds a link preview, and the
+  # reviewer rejects an edited request, so the previews are off.
   api chat.postMessage -H 'Content-Type: application/json; charset=utf-8' \
-    --data "$(jq -n --arg c "$(channel_id)" --arg t "$2" '{channel: $c, text: $t}')" |
+    --data "$(jq -n --arg c "$(channel_id)" --arg t "$2" \
+      '{channel: $c, text: $t, unfurl_links: false, unfurl_media: false}')" |
     jq -r '.ts'
   ;;
 replies)

@@ -73,6 +73,6 @@ No pull request was reviewed; this run tested only how a request reaches Dudu in
 - After Omer allowed one test in his private ChatGPT chat, the app posted `/dudu receipt-test` and Dudu answered "received" after 27 seconds. Dudu said the chat message had made it read the channel, and the post had not woken it.
 - Omer then asked Dudu in chat to set up a trigger for new top-level messages in the channel. The app's next `/dudu receipt-test`, with no mention and no chat before it, got "received by trigger" after 21 seconds, and Dudu confirmed the post had woken it.
 - A third `/dudu receipt-test`, posted with `scripts/slack-request` after the test was over, got no reply in 4 minutes. Dudu's saved rule ignores every message of the app except a review request, so this shows neither that the trigger fired nor that it did not.
-- No review has been requested this way yet.
+- The first real request, for a pull request of 815 files, woke Dudu and was rejected without an answer: Slack had added a link preview one second after the post, which marks the message as edited, and the task text rejects edited requests. `scripts/slack-request` now posts with the previews off. The second request got the `eyes` reaction and the "Started" line after 29 seconds.
 - Changed in the skill after this run: the request in `review.md` step 2 and the task text's checks moved from a pull request comment to a Slack message, and `scripts/slack-request` was added.
 - Dudu's own Slack app belongs to ChatGPT: its settings and credentials are not Omer's to change.
