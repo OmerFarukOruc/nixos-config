@@ -42,7 +42,9 @@ python3Packages.buildPythonApplication {
   installCheckPhase = ''
     runHook preInstallCheck
     export HOME=$TMPDIR
-    PYTHONPATH="$out/${python3Packages.python.sitePackages}''${PYTHONPATH:+:$PYTHONPATH}" python3 tests/recovery.py
+    export PYTHONPATH="$out/${python3Packages.python.sitePackages}''${PYTHONPATH:+:$PYTHONPATH}"
+    python3 tests/recovery.py
+    python3 tests/watch_events.py
     tools=$out/bin/claude-tools
     $tools --help >/dev/null
     for c in $($tools --complete-words); do

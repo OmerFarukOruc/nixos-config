@@ -170,6 +170,8 @@ class Watcher:
         if event["seq"] <= self.seq:
             return
         self.seq = event["seq"]
+        if event["type"] == "doc":
+            return
         address, kind, data = event["terminal"], event["type"], event["data"]
         if "/" in address:
             return

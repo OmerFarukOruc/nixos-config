@@ -98,6 +98,22 @@ cx_server_pid() {
 }
 cx_server_gone() { ! cx_server_pid >/dev/null; }
 stop_cx_server() { CODEX_HOME="$cx_home" "$cx_unwrapped" app-server daemon stop >/dev/null 2>&1 || true; }
+write_document() {
+  python3 - "$XDG_RUNTIME_DIR/herdr-core/$HC_SESSION.sock" "$run-doc" <<'PY'
+import json
+import socket
+import sys
+
+with socket.socket(socket.AF_UNIX) as sock:
+    sock.settimeout(10)
+    sock.connect(sys.argv[1])
+    request = {"jsonrpc": "2.0", "id": 1, "method": "doc.set", "params": {"name": sys.argv[2], "value": {}, "version": 0}}
+    sock.sendall(json.dumps(request).encode() + b"\n")
+    reply = json.loads(sock.makefile().readline())
+if "result" not in reply:
+    sys.exit(f"doc.set replied {reply}")
+PY
+}
 start_watch() {
   timeout -k 5 "$watch_deadline_s" "$tools" agent watch "$name" >"$dir/watch.log" 2>&1 &
   watch_pid=$!
@@ -155,7 +171,7 @@ for reserved in t7 t1b; do
 done
 "$tools" agent start --background t1a --cwd "$work" --account "$account" --model haiku
 "$tools" agent stop t1a
-step 1 "a watcher started before the agent sees it appear and sees its first turn finish"
+step 1 "a watcher started before the agent sees it appear, passes over a Core document change without an ALERT, and sees its first turn finish"
 start_watch
 cat >"$dir/brief.md" <<EOF
 Reply with one line only: the text "STATUS: brief " followed by the product of 6 and 7.
@@ -168,9 +184,11 @@ wait_for 30 watch_matches "$name appeared" || fail "the watcher did not see $nam
 wait_for 120 brief_answered || fail "the agent did not answer its brief"
 wait_ready "$name" 120 >/dev/null || fail "the agent did not settle after its brief"
 sleep 3
+write_document || fail "the Core document write failed"
 before=$(lines_of "$name finished a turn")
 hc send --json "$name" "Reply with exactly one line: STATUS: first turn" >/dev/null
 wait_for 150 more_lines "$name finished a turn" "$before" || fail "the watcher did not see the first turn finish"
+! watch_matches "ALERT watcher cannot follow core" || fail "the watcher lost core at the document change"
 
 step 2 "an agent waiting at a question prints BLOCKED"
 blocked=$(lines_of "$name BLOCKED at a question or approval")
