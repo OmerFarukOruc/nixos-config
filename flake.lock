@@ -277,11 +277,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797631142,
-        "narHash": "sha256-c9rrvbLgGgexQwot/5DPVymKy+qTZk0YuGo+g38OV9I=",
+        "lastModified": 1797701612,
+        "narHash": "sha256-vsrt3LMW0FZYh1oYJD2IWq3IHsS3ec9Js1DhaBrWd3U=",
         "owner": "nix-community",
         "repo": "home-manager",
-        "rev": "6249d08823f93dc35cb6fdfaeab58acce9de216a",
+        "rev": "3c830b3ed879d0919da958ec9f3e30ab54e736bc",
         "type": "github"
       },
       "original": {
@@ -341,11 +341,11 @@
         "systems": "systems_2"
       },
       "locked": {
-        "lastModified": 1797673239,
-        "narHash": "sha256-NWKFV0ZldL28sVD3VtExf3woUAgvxLBnt3+BWFI80ZQ=",
+        "lastModified": 1797701711,
+        "narHash": "sha256-n7m/N4tuEjXDxWh0XSZfNyVIT/wAjYamPxy8/UznH94=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "2e706c66d91674e7c2fb5de9dcfa934e5549c054",
+        "rev": "23eae1110949a8e78df620ef15e635bb1343a6bf",
         "type": "github"
       },
       "original": {
@@ -480,11 +480,11 @@
     },
     "nixpkgs_2": {
       "locked": {
-        "lastModified": 1796459985,
-        "narHash": "sha256-AZFmkgxVzf8pAhn1IBXYyU2NJbHI5o0zg+6ptEIfHbA=",
+        "lastModified": 1797493581,
+        "narHash": "sha256-HMxPvn+E8xe2pPmMSAfY5wTMsLiTMo8adcwFCTZ0T9A=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "81aaf405385a4a2b475fa9983647adf5e057f87b",
+        "rev": "1e69be93f90631933f1b6cb823bc985c152d2575",
         "type": "github"
       },
       "original": {
@@ -595,16 +595,16 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1797257436,
-        "narHash": "sha256-mjXaWpZDsNfYJ6HX4ivopwV5QBvQypuxI1WxHKZzIYI=",
+        "lastModified": 1797693188,
+        "narHash": "sha256-HjE5xph8Vb+PnKeDx8xQqAz03qgkP2goAiUmJSTUk9k=",
         "owner": "superultrainc",
         "repo": "pods",
-        "rev": "d569ad66d9f4211411f2e10705414deb75a96eca",
+        "rev": "71396655d4525bfd4d5be42fb8a1a62a7613623a",
         "type": "github"
       },
       "original": {
         "owner": "superultrainc",
-        "ref": "v1.0.8",
+        "ref": "v1.0.9",
         "repo": "pods",
         "type": "github"
       }
@@ -714,11 +714,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1797689337,
-        "narHash": "sha256-QcOFiA1FFbd603R/+AqG8SewUTQs9gJJJy5hRGiWw5Y=",
+        "lastModified": 1797698516,
+        "narHash": "sha256-YkPKVfbH0Ae4eCrN0S0etA+oFaE2gjKX5/G+yedq84g=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "eb692c20f8ff94d8c8025cce74c9bf08c9b7dc0f",
+        "rev": "7b8bf79125ce839b775cb5d538976f041ebaa3e2",
         "type": "github"
       },
       "original": {
