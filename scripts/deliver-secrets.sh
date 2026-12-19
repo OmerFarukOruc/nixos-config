@@ -80,9 +80,13 @@ git -C "$folder" archive --format=tar HEAD -- policy.json secrets | tar -x -C "$
 
 nix=(nix)
 if command -v heavy >/dev/null; then nix=(heavy nix); fi
-logins=$("${nix[@]}" eval --json --no-write-lock-file .#nixosConfigurations \
-  --apply 'c: builtins.mapAttrs (_: h: h.config.oruc.machine.deployLogin)
-    (builtins.removeAttrs c (builtins.filter (n: !(((builtins.getAttr n c).options.oruc or { }) ? secretFiles)) (builtins.attrNames c)))')
+# The deploy login of each host that takes secrets. Only a NixOS system whose
+# options have neither oruc.secretFiles nor sops is left out; the hosts of a
+# test flake carry no options and stay in.
+secret_hosts='c: builtins.mapAttrs (_: h: h.config.oruc.machine.deployLogin) (builtins.removeAttrs c (builtins.filter
+  (n: let h = builtins.getAttr n c; in h ? options && !((h.options.oruc or { }) ? secretFiles || h.options ? sops))
+  (builtins.attrNames c)))'
+logins=$("${nix[@]}" eval --json --no-write-lock-file .#nixosConfigurations --apply "$secret_hosts")
 mapfile -t hosts < <(jq -r 'keys[]' <<<"$logins")
 for host in "${!offline_ok[@]}" "${!installer[@]}"; do
   jq -e --arg h "$host" 'has($h)' <<<"$logins" >/dev/null || refuse "$host is no host of this flake."

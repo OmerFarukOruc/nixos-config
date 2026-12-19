@@ -28,6 +28,20 @@ assert rates(start, end, 2)["disk"] == {
 assert not rates(end, start, 2)
 PYTHON
 
+# deliver-secrets.sh leaves out only a NixOS system without a secrets module;
+# the hosts of the VM tests' flake have no options and must stay in.
+secret_hosts=
+eval "$(sed -n "/^secret_hosts='/,/'$/p" scripts/deliver-secrets.sh)"
+kept=$(nix eval --json --expr "($secret_hosts) {
+  fixture = { config.oruc.machine.deployLogin = null; };
+  module = { options.oruc.secretFiles = { }; config.oruc.machine.deployLogin = \"root\"; };
+  sops = { options = { oruc = { }; sops = { }; }; config.oruc.machine.deployLogin = null; };
+  free = { options.oruc = { }; config = throw \"a host without secrets was evaluated\"; };
+}")
+[[ $kept == '{"fixture":null,"module":"root","sops":null}' ]] || {
+  echo "deliver-secrets.sh must keep every host but a NixOS system without a secrets module: $kept" >&2; exit 1
+}
+
 tmp=$(mktemp -d)
 trap 'rm -rf -- "${tmp:?}"' EXIT
 mkdir -p "$tmp"/{bin,ci,scripts}
