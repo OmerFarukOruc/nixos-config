@@ -8,17 +8,28 @@ usage() {
 Usage: assemble.sh <plan.md> <output base>
 
 Builds the film from the cut list in plan.md: the "## Scenes" table
-(Scene | Source | Start | End | Join | Kind | Content) and the "## Build"
+(Scene | Source | Start | End | Join | Kind | Gain | Content, Gain optional) and the "## Build"
 table (Key | Value). Paths in both tables and <output base> are relative to
 the folder of plan.md, such as cut/my-film.
 
 Scenes: Source is a clip file, a still image (.png, .jpg or .webp, fitted
 inside the frame on card-bg, silent), or a card file (cards/<name>.txt);
 Start and End are seconds in the clip, and a still or card row leaves Start
-empty and gives its length as End; Join is "cut" or "fade <s>" (a dissolve of picture and sound
-into the next scene); Kind is card, music, speech, clip or silent, as
+empty and gives its length as End; Join is "cut" or "fade <s>" (a
+dissolve of picture and sound into the next scene); Kind is card, music, speech, clip or silent, as
 check-export.sh reads it, and a music or silent row plays its clip without
-the clip's own sound; Content is free text this script ignores.
+the clip's own sound; Content is free text this script ignores. An optional
+Gain column raises or lowers the clip's own sound in dB, with its peaks held
+below -1 dBFS and a short fade at each end against clicks (0.04 s, or a
+quarter of a shorter clip); empty leaves the
+sound alone.
+
+Sounds, an optional "## Sounds" table (File | Start | Offset | Length | Gain |
+Fade in | Fade out | Duck), adds effects, ambience and music parts: Start is
+seconds in the film or a scene with an offset, such as S04, S04+0.85 or
+S04-0.5; Offset is seconds into the file; Length is seconds, default to the
+end of the file; Gain is dB; the fades are seconds; Duck "yes" lowers the
+sound while the clips' own sound is loud. Only File and Start must be filled.
 
 Card file: one line per text line, "<size>|<colour>|<text>[|box]", sizes in
 pixels of the full-size build, centred; "box" draws the card-box colour
@@ -27,14 +38,17 @@ the widest line fits 90 % of the width (estimated at 0.55 of the size per
 character).
 
 Build keys: size (WxH), fps, font (file, default: fc-match sans-serif),
-card-bg, card-box (rrggbb),
-music (file), music-offset (s into the music file), music-db (target mean of
+card-bg, card-box (rrggbb), music (a file, or "sounds" when the Sounds table
+carries the music instead; then music-offset and music-db do not apply), music-offset (s into the music file), music-db (target mean of
 the music-only scenes, default -29), end-fade (s, default 0), formats (extra
 aspect ratios, such as "9:16 1:1"), captions (pairs of "full" or a format
 and an .srt file, such as "full=subs.srt 9:16=subs.srt"), poster (s),
+loudness (LUFS of the finished film, such as -14 for phones and social apps;
+it also holds peaks below -1 dBFS; empty leaves the sound as mixed),
 allow-black (start-end ranges).
 
-Writes <output base>.mp4 (full-size build), <output base>-1080p.mp4,
+Writes <output base>.mp4 (full-size build), <output base>-1080p.mp4
+(a preview with a short side of at most 1080),
 <output base>-<w>x<h>.mp4 per extra format (clips centre-cropped, cards
 rendered again for that format), <output base>-poster.png, a .segments file
 beside each film, and runs check-export.sh on each film into
@@ -69,6 +83,8 @@ mkdir -p "$(dirname "$base")"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 sep=$'\037'
+# Scenes are encoded once more in the final build, so this step trades file size for speed.
+draft=(-c:v libx264 -preset ultrafast -crf 10)
 
 table() {
   awk -v h="## $1" '
@@ -97,26 +113,55 @@ font=${build["font"]:-}
 cardbg=${build["card-bg"]:-000000}
 cardbox=${build["card-box"]:-}
 music=${build["music"]:-}
+music_in_sounds=0
+if [ "$music" = sounds ]; then music_in_sounds=1 music=''; fi
 moff=${build["music-offset"]:-0}
 mdb=${build["music-db"]:--29}
 endfade=${build["end-fade"]:-0}
 poster=${build["poster"]:-}
+loudness=${build["loudness"]:-}
+loudness=${loudness//−/-}
+[[ $loudness =~ ^(-[0-9]+([.][0-9]+)?)?$ ]] || die "loudness must be LUFS below 0, such as -14"
 [ -z "$music" ] || [ -f "$music" ] || die "no such music file: $music"
 
 mapfile -t rows < <(table Scenes)
 [ "${#rows[@]}" -ge 2 ] || die "Scenes table has no rows"
-IFS=$sep read -r -a head <<<"${rows[0]}"
-col() {
+find_col() {
   local i
   for i in "${!head[@]}"; do [ "${head[$i]}" = "$1" ] && echo "$i" && return; done
-  die "Scenes table lacks column $1"
+  return 0
 }
-cS=$(col Scene)
-cSrc=$(col Source)
-cA=$(col Start)
-cB=$(col End)
-cJ=$(col Join)
-cK=$(col Kind)
+col() {
+  local i
+  i=$(find_col "$2")
+  [ -n "$i" ] || die "$1 table lacks column $2"
+  echo "$i"
+}
+IFS=$sep read -r -a head <<<"${rows[0]}"
+cS=$(col Scenes Scene)
+cSrc=$(col Scenes Source)
+cA=$(col Scenes Start)
+cB=$(col Scenes End)
+cJ=$(col Scenes Join)
+cK=$(col Scenes Kind)
+cG=$(find_col Gain)
+has_music=$music_in_sounds
+[ -z "$music" ] || has_music=1
+
+mapfile -t sounds < <(table Sounds)
+if [ "${#sounds[@]}" -ge 2 ]; then
+  IFS=$sep read -r -a head <<<"${sounds[0]}"
+  sFile=$(col Sounds File)
+  sAt=$(col Sounds Start)
+  sOff=$(col Sounds Offset)
+  sLen=$(col Sounds Length)
+  sGain=$(col Sounds Gain)
+  sIn=$(col Sounds "Fade in")
+  sOut=$(col Sounds "Fade out")
+  sDuck=$(col Sounds Duck)
+elif [ "$music_in_sounds" = 1 ]; then
+  die "Build music is sounds, and the plan has no Sounds table"
+fi
 
 dur_of() { ffprobe -v error -show_entries format=duration -of csv=p=0 "$1"; }
 calc() { awk "BEGIN{printf \"%.4f\", $1}"; }
@@ -141,7 +186,7 @@ card() {
     y=$(calc "$y + $px * 1.5")
   done <"$src"
   ffmpeg -nostdin -v error -y -f lavfi -i "color=c=0x$cardbg:s=${W}x$H:r=$fps:d=$len" -f lavfi -i "anullsrc=r=48000:cl=stereo" \
-    -vf "${vf:-null},format=yuv420p,setsar=1" -t "$len" -c:v libx264 -preset medium -crf 16 -c:a aac -b:a 256k "$out"
+    -vf "${vf:-null},format=yuv420p,setsar=1" -t "$len" "${draft[@]}" -c:a aac -b:a 256k "$out"
 }
 
 still() {
@@ -149,19 +194,66 @@ still() {
   ffmpeg -nostdin -v error -y -f lavfi -i "color=c=0x$cardbg:s=${W}x$H:r=$fps:d=$len" -loop 1 -framerate "$fps" -t "$len" -i "$src" \
     -f lavfi -i "anullsrc=r=48000:cl=stereo" \
     -filter_complex "[1:v]scale=$W:$H:force_original_aspect_ratio=decrease,format=rgba[img];[0:v][img]overlay=(W-w)/2:(H-h)/2:format=auto,setsar=1,format=yuv420p[v]" \
-    -map "[v]" -map 2:a -t "$len" -c:v libx264 -preset medium -crf 16 -c:a aac -b:a 256k "$out"
+    -map "[v]" -map 2:a -t "$len" "${draft[@]}" -c:a aac -b:a 256k "$out"
 }
 
 clip() {
-  local src=$1 a=$2 b=$3 W=$4 H=$5 out=$6 mute=$7
+  local src=$1 a=$2 b=$3 W=$4 H=$5 out=$6 mute=$7 gain=$8 af="aresample=48000,aformat=channel_layouts=stereo"
+  local fd
+  fd=$(awk -v l="$(calc "$b - $a")" 'BEGIN{d = l / 4; printf "%.4f", (d < 0.04 ? d : 0.04)}')
+  [ -z "$gain" ] || af+=",volume=${gain}dB,alimiter=limit=0.89:level=false,afade=t=in:d=$fd,afade=t=out:st=$(calc "$b - $a - $fd"):d=$fd"
   local vfc="scale=$W:$H:force_original_aspect_ratio=increase,crop=$W:$H,setsar=1,fps=$fps,format=yuv420p"
   if [ "$mute" = 0 ] && [ -n "$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$src")" ]; then
-    ffmpeg -nostdin -v error -y -ss "$a" -to "$b" -i "$src" -vf "$vfc" -af "aresample=48000,aformat=channel_layouts=stereo" \
-      -c:v libx264 -preset medium -crf 16 -c:a aac -b:a 256k "$out"
+    ffmpeg -nostdin -v error -y -ss "$a" -to "$b" -i "$src" -vf "$vfc" -af "$af" \
+      "${draft[@]}" -c:a aac -b:a 256k "$out"
   else
     ffmpeg -nostdin -v error -y -ss "$a" -to "$b" -i "$src" -f lavfi -i "anullsrc=r=48000:cl=stereo" -vf "$vfc" -map 0:v -map 1:a -shortest \
-      -c:v libx264 -preset medium -crf 16 -c:a aac -b:a 256k "$out"
+      "${draft[@]}" -c:a aac -b:a 256k "$out"
   fi
+}
+
+# Adds the Sounds table to the graph of render(), whose variables it reads and writes.
+add_sounds() {
+  local row file at from off len gain fin fout duck left k n=0 mixed="" bus=$au
+  local -a s
+  [ "${#sounds[@]}" -ge 2 ] || return 0
+  for row in "${sounds[@]:1}"; do
+    IFS=$sep read -r -a s <<<"$row"
+    file=${s[$sFile]:-} at=${s[$sAt]:-} off=${s[$sOff]:-0} len=${s[$sLen]:-} gain=${s[$sGain]:-0}
+    fin=${s[$sIn]:-0} fout=${s[$sOut]:-0} duck=${s[$sDuck]:-}
+    [ -f "$file" ] || die "Sounds: no such file '$file'"
+    from=''
+    for k in "${!labels[@]}"; do
+      if [ "$at" = "${labels[$k]}" ]; then
+        from=${starts[$k]}
+        break
+      elif [[ $at == "${labels[$k]}"[+-]* ]] && is_num "${at:${#labels[$k]}+1}"; then
+        from=$(calc "${starts[$k]} ${at:${#labels[$k]}:1} ${at:${#labels[$k]}+1}")
+      fi
+    done
+    [ -n "$from" ] || ! is_num "$at" || from=$at
+    awk -v s="${from:--1}" -v t="$t" 'BEGIN{exit !(s >= 0 && s < t)}' || die "Sounds: $file: Start '$at' is not a time or scene inside the film"
+    for k in "$off" "${len:-0}" "$fin" "$fout"; do is_num "$k" || die "Sounds: $file: '$k' is not seconds"; done
+    [[ $gain =~ ^[+-]?[0-9]+([.][0-9]+)?$ ]] || die "Sounds: $file: Gain must be dB, such as -4"
+    case $duck in "" | no | yes) ;; *) die "Sounds: $file: Duck must be yes or empty" ;; esac
+    left=$(calc "$(dur_of "$file") - $off")
+    len=$(awk -v l="${len:-$left}" -v a="$left" -v f="$t" -v s="$from" 'BEGIN{if (l > a) l = a; if (l > f - s) l = f - s; print l}')
+    awk -v l="$len" 'BEGIN{exit !(l > 0)}' || die "Sounds: $file ends before Offset $off"
+    ainput+=(-i "$file")
+    graph+="[$((${#segs[@]} + n)):a]atrim=start=$off:duration=$len,asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=${gain}dB"
+    [ "$fin" = 0 ] || graph+=",afade=t=in:d=$fin"
+    [ "$fout" = 0 ] || graph+=",afade=t=out:st=$(awk -v l="$len" -v o="$fout" 'BEGIN{printf "%.3f", (l > o ? l - o : 0)}'):d=$fout"
+    graph+=",adelay=$(awk -v s="$from" 'BEGIN{printf "%d", s * 1000 + 0.5}'):all=1[s$n];"
+    if [ "$duck" = yes ]; then
+      graph+="${bus}asplit[bus$n][key$n];[key$n]apad[pad$n];[s$n][pad$n]sidechaincompress=threshold=0.09:ratio=2.5:attack=25:release=300[d$n];"
+      bus="[bus$n]" mixed+="[d$n]"
+    else
+      mixed+="[s$n]"
+    fi
+    n=$((n + 1))
+  done
+  graph+="${bus}${mixed}amix=inputs=$((n + 1)):normalize=0:duration=first[snd];"
+  au="[snd]"
 }
 
 render() {
@@ -169,7 +261,9 @@ render() {
   local -a segs=() joins=() kinds=() labels=() f
   for row in "${rows[@]:1}"; do
     IFS=$sep read -r -a f <<<"$row"
-    local label=${f[$cS]:-} src=${f[$cSrc]:-} a=${f[$cA]:-} b=${f[$cB]:-} join=${f[$cJ]:-cut} kind=${f[$cK]:-}
+    local label=${f[$cS]:-} src=${f[$cSrc]:-} a=${f[$cA]:-} b=${f[$cB]:-} join=${f[$cJ]:-cut} kind=${f[$cK]:-} gain=''
+    [ -z "$cG" ] || gain=${f[$cG]:-}
+    [[ $gain =~ ^([+-]?[0-9]+([.][0-9]+)?)?$ ]] || die "scene $label: Gain must be dB, such as -4"
     local seg="$work/$ftag-$i.mp4"
     case $kind in card | music | speech | clip | silent) ;; *) die "scene $label: unknown kind '$kind'" ;; esac
     [ -f "$src" ] || die "scene $label: no such source $src"
@@ -181,7 +275,7 @@ render() {
     else
       mute=0
       [ "$kind" != music ] && [ "$kind" != silent ] || mute=1
-      clip "$src" "${a:-0}" "$b" "$W" "$H" "$seg" "$mute" || die "scene $label: clip build failed"
+      clip "$src" "${a:-0}" "$b" "$W" "$H" "$seg" "$mute" "$gain" || die "scene $label: clip build failed"
     fi
     segs+=("$seg") joins+=("$join") kinds+=("$kind") labels+=("$label")
     i=$((i + 1))
@@ -218,6 +312,8 @@ render() {
       'BEGIN{m = (l / 4 < 0.3 ? l / 4 : 0.3); printf "%s %.2f %.2f %s\n", n, s + m, s + l - m, k}' >>"${outf%.mp4}.segments"
   done
   fl=$t
+  local -a ainput=()
+  add_sounds
   if awk -v f="$endfade" 'BEGIN{exit !(f > 0)}'; then
     st=$(calc "$t - $endfade")
     graph+="${v}fade=t=out:st=${st}:d=${endfade}[vf];${au}afade=t=out:st=${st}:d=${endfade}[af];"
@@ -225,7 +321,7 @@ render() {
   fi
   local -a minput=()
   if [ -n "$music" ]; then
-    local mmean gain mi=${#segs[@]}
+    local mmean gain mi=$((${#segs[@]} + ${#ainput[@]} / 2))
     mmean=$(ffmpeg -nostdin -nostats -v info -ss "$moff" -t "$fl" -i "$music" -vn -af volumedetect -f null - 2>&1 | sed -nE 's/.*mean_volume: (-?[0-9.]+) dB.*/\1/p')
     [ -n "$mmean" ] || die "could not measure the music"
     gain=$(calc "$mdb - $mmean")
@@ -242,8 +338,44 @@ render() {
     v="[vc]"
   done
   graph+="${v}null[vout];${au}anull[aout]"
-  ffmpeg -nostdin -v error -y "${inputs[@]}" "${minput[@]}" -filter_complex "$graph" -map "[vout]" -map "[aout]" \
-    -c:v libx264 -preset medium -crf 17 -pix_fmt yuv420p -c:a aac -b:a 256k -movflags +faststart "$outf" || die "build of $outf failed"
+  local mix=$outf
+  local -a acodec=(-c:a aac -b:a 256k)
+  if [ -n "$loudness" ]; then mix="$work/$ftag-mix.mov" acodec=(-c:a pcm_s24le); fi
+  ffmpeg -nostdin -v error -y "${inputs[@]}" "${ainput[@]}" "${minput[@]}" -filter_complex "$graph" -map "[vout]" -map "[aout]" \
+    -c:v libx264 -preset medium -crf 17 -pix_fmt yuv420p "${acodec[@]}" -movflags +faststart "$mix" || die "build of $outf failed"
+  [ -z "$loudness" ] || master "$mix" "$outf"
+}
+
+lufs() {
+  ffmpeg -nostdin -nostats -i "$1" -vn -af ebur128=framelog=quiet -f null - 2>&1 | sed -nE 's/^ +I: +(-?[0-9.]+) LUFS.*/\1/p' | tail -1
+}
+
+encode_sound() {
+  ffmpeg -nostdin -v error -y -i "$1" -map 0:v -map 0:a -c:v copy \
+    -af "volume=${3}dB,aresample=192000,alimiter=limit=0.76:attack=3:release=60:level=false,aresample=48000" \
+    -c:a aac -b:a 256k -movflags +faststart "$2" || die "loudness pass of $2 failed"
+}
+
+master() {
+  local mix=$1 outf=$2 gain=0 now
+  now=$(lufs "$mix")
+  [ -n "$now" ] || die "could not measure the loudness of $outf"
+  if awk -v n="$now" 'BEGIN{exit !(n <= -70)}'; then
+    echo "$outf is silent: loudness left alone"
+    encode_sound "$mix" "$outf" 0
+    return
+  fi
+  # The limiter takes away some of the gain, so each pass corrects it from what it measures.
+  for _ in 1 2 3 4; do
+    gain=$(calc "$gain + $loudness - $now")
+    encode_sound "$mix" "$outf" "$gain"
+    now=$(lufs "$outf")
+    if awk -v n="$now" -v t="$loudness" 'BEGIN{d = n - t; exit !(d < 0.3 && d > -0.3)}'; then
+      echo "loudness of $outf: $now LUFS, target $loudness"
+      return
+    fi
+  done
+  die "loudness of $outf is $now LUFS after four passes, target $loudness: lower the loudest parts"
 }
 
 status=0
@@ -251,7 +383,7 @@ check() {
   local film=$1 name r
   local -a opts=()
   name=$(basename "${film%.mp4}")
-  [ -n "$music" ] || opts+=(--no-music)
+  [ "$has_music" = 1 ] || opts+=(--no-music)
   for r in ${build["allow-black"]:-}; do opts+=(--allow-black "$r"); done
   if bash "$here/check-export.sh" "${opts[@]}" "$film" "$(dirname "$film")/check-$name" "${film%.mp4}.segments" >"$(dirname "$film")/check-$name.log" 2>&1; then
     echo "PASS $film"
@@ -264,7 +396,7 @@ check() {
 render "$bw" "$bh" full "$base.mp4"
 echo "built $base.mp4"
 check "$base.mp4"
-ffmpeg -nostdin -v error -y -i "$base.mp4" -vf "scale=-2:'min(1080,ih)'" -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p -c:a copy -movflags +faststart "$base-1080p.mp4" || die "preview failed"
+ffmpeg -nostdin -v error -y -i "$base.mp4" -vf "scale='if(gt(iw,ih),-2,min(1080,iw))':'if(gt(iw,ih),min(1080,ih),-2)'" -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p -c:a copy -movflags +faststart "$base-1080p.mp4" || die "preview failed"
 echo "built $base-1080p.mp4"
 if [ -n "$poster" ]; then
   rm -f "$base-poster.png"

@@ -2,8 +2,11 @@
 
 Rules for the shot prompt of any video generator, from takes that failed or passed. The prompt review before the pilot checks each prompt against this list.
 
+- **Start picture first.** When the first frame of a shot is known, draw it from the approved masters and generate from it; use loose references only for a shot whose first frame is free. Eight of nine shots first made from references had to be made again from a start picture, and those retakes cost 183 of the run's 807 credits.
+- **Split at a change of state.** A shot in which the subject falls, rolls and lands in mud failed in five takes; as three short shots, each with its own start picture and the last with an end picture, it worked. Where the subject changes state, end the shot and start the next from a picture of the new state.
 - **One continuous shot.** Describe one camera setup and one move. A prompt with two places or two times invites a cut inside the take, which `check-take.sh` reports as a hard cut.
 - **Action sized to the length.** One main beat per 5 to 7 s. A take that must also walk, turn and react in 6 s drops a beat.
+- **Colours read off the approved picture.** Describe each character with the colours of the approved master, not of the first idea. A cat approved as warm grey-brown was described as "smoke-grey", and his fur drifted grey from take to take.
 - **Inputs by order.** Name each attached image by its place in the attach order and its role: "Image 1 is the woman, Image 2 is the office, Image 3 is the lantern." Repeat the role words in the action.
 - **No readable text.** Generators misspell text, so screens and papers face away or stay out of focus, and every text the viewer reads goes on a text card.
 - **Every sound named.** List each sound the take should have, such as rain, a door or a chime, with its moment. When the take needs none, write "no music, no speech", because a generator adds music by default. The pilot gate asks the user to confirm each named sound by ear.

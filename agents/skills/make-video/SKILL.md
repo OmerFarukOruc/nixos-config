@@ -18,6 +18,8 @@ Keep every file of the video in one project folder from the first file on, so an
 | `refs/` | reference images of real subjects |
 | `images/`, `images/rejected/` | generated stills with their prompt and request files |
 | `clips/`, `clips/rejected/` | clips as downloaded, named `<scene>_take<NN>_<res>.mp4` |
+| `shots/` | one prompt file per shot |
+| `audio/` | music takes with their prompt files, and effects |
 | `cards/` | one text file per text card |
 | `notes/` | tool facts measured in this run, one `notes/<tool>.md` per tool |
 | `run/` | runners and browser helpers, kept as files |
@@ -46,7 +48,7 @@ Cover each branch:
 - **Tools and spending**: the generators and the assembly route (`scripts/assemble.sh` or an editor such as Google Vids), and the budget, the spending cap of the run, which the user sets; a balance the user names is not a budget until the user says so. Before you build a runner or write the plan, find the **spending surface**, the place that spends the balance the budget comes from: read the balance there (a credits call of the API, a balance call of the MCP server, or the billing page of the web app through the `agent-browser` skill). One login can hold several accounts or organisations, and an API key may not reach the balance the web app shows. Use the API or MCP server when it spends that balance, and drive the web app only when the balance lives there alone. Ask who starts each paid generation: the user, or you, through an API runner, the MCP server, or `agent-browser` on the signed-in web app. An API key comes from the user's secret store or environment; never ask the user to paste it.
 - **Gates**: the points where the user approves. Two are fixed: the plan, and the pilot whenever paid generation follows it. Recommend two more: the look (the master images, approved before any clip is generated) and the final files.
 - **Authorship**: who writes the creative drafts (the story, lines, prompts and card texts): you, another model the user names, or the user.
-- **Delivery**: each channel the video goes to, such as a website, YouTube, Instagram or a message, and for each: the aspect ratio, captions burned in or none, whether it needs a poster frame, and the file name in `final/`. A channel that needs another length gets its own plan file with its own Scenes and Build tables, such as `plan-<channel>.md`, built by its own `assemble.sh` run. Ask whether an editable editor project must stay for later changes.
+- **Delivery**: each channel the video goes to, such as a website, YouTube, Instagram or a message, and for each: the aspect ratio, captions burned in or none, whether it needs a poster frame, and the file name in `final/`. A channel that needs another length gets its own plan file with its own Scenes and Build tables, such as `plan-<channel>.md`, built by its own `assemble.sh` run. Ask whether an editable editor project must stay for later changes. For a channel that labels AI content, tell the user that a new encode removes C2PA data but not an invisible watermark such as Google's SynthID, so a label may still appear.
 
 Done when every branch has an answer or the user's "you decide", and you have read back the decisions in one message.
 
@@ -58,7 +60,7 @@ Done when `plan.md` exists with every heading filled and the user's approval is 
 
 ## 3. Pilot
 
-Before you make every part, prove each route of the pipeline once, end to end, on the smallest real piece. Docs and earlier notes about a tool are claims until the pilot shows them.
+Before you make every part, prove each route of the pipeline once, end to end, on the smallest real piece. Docs and earlier notes about a tool are claims until the pilot shows them. Make the hardest shot of the story one of the pilot clips, so the biggest risk shows before the budget is spent.
 
 1. Have one model from another family review every shot prompt against [`references/video-prompts.md`](references/video-prompts.md) and the plan, through `model-consult`; fix each problem it lists.
 2. Make the pilot pieces:
@@ -66,7 +68,7 @@ Before you make every part, prove each route of the pipeline once, end to end, o
    - one text card with its real text, including every special letter of the language (for Turkish `ğ ı İ ş ç ö ü`);
    - the music at its planned level, when the plan has music;
    - one build through the assembly route the plan uses, checked with `scripts/check-export.sh` (stage 6); for `assemble.sh`, write the pilot's own Scenes and Build tables in `pilot.md` in the project folder and run `scripts/assemble.sh pilot.md cut/pilot`.
-3. Run `scripts/check-take.sh <clip>...` on every pilot clip. It prints size, frame rate, length, sound, black at the start or end, hard cuts, duplicates and the kept range without black edges. When a vertical or square output is planned, add `--crop <w:h>` and look at the crop sheet it writes.
+3. Run `scripts/check-take.sh <clip>...` on every pilot clip. It prints size, frame rate, length, sound, black at the start or end, hard cuts, duplicates and the kept range without black edges. When a vertical or square output is planned, add `--crop <w:h>` and look at the crop sheet it writes. Then look at the clip's frames with `scripts/sheet.sh`, and run `scripts/hear.py` on it to check each sound the shot card asks for.
 4. For a generator without a reference file in this skill, measure: the length and size controls, when a take is charged and whether a failed take costs, the download route, whether a seed makes the same take again at a higher size, and the output frame rate and size. Write what the pilot measures into the plan's Tool facts table with the date, and into `notes/<tool>.md`; adding it to this skill is a separate change in the skill's own repository.
 5. End the turn at the pilot gate with: the review page (`scripts/review-page.sh`, stage 4), the full path of each pilot file, the numbers `check-take.sh` printed, and each item only the user's eyes or ears can confirm, such as every sound the shot cards prompt. On a desktop session add a `! xdg-open <file>` line for each file.
 
@@ -74,14 +76,23 @@ Done when the pilot build passes `check-export.sh`, and, when paid generation fo
 
 ## 4. Make the parts
 
-- During the pilot and for images, make one part per request and look at it before you make the next. After the pilot gate, the takes of one approved shot card may go as one batch.
+Make the parts in rounds, so the budget goes to the shots that are weakest in the film rather than in isolation:
+
+1. Draw a start picture for every shot whose first frame is known ([`references/video-prompts.md`](references/video-prompts.md) says why), from the approved masters.
+2. Make one take of every shot; a pilot take that passed counts as its shot's take.
+3. Build a rough cut with music and sound through `assemble.sh`, and watch it.
+4. Retake only the shots that are weak in the rough cut, changing one thing per retake.
+
+- During the pilot, make one part per request and look at it before you make the next. After the pilot gate, the takes of one approved shot card may go as one batch, and images that do not depend on each other may be made in parallel.
+- The browser is one lane: drive it from one script at a time. While a batch renders, do the work that needs no browser, such as the next pictures, the music and the rough cut.
+- Read the balance again just before the first paid take; it can differ from the one read during the interview.
 - Before each paid generation, read back from the page or the request the settings and the attached inputs, and compare them with the shot card.
 - Track spending with `scripts/ledger.sh` (run it with `--help` for the file format), one file per unit: run `init` with the budget and the balance read at the start, `check <price>` before each paid take, `add` at submission, `settle` when the take finishes or fails, and `reconcile <balance now>` with the balance read after each batch; a ledger whose surface shows no balance has no reconcile, and `check` is its only guard. A non-zero exit stops spending until you find the difference or the user raises the budget.
 - After you submit a batch, start a background wait on it and end the turn with `ledger.sh show`, the takes still rendering and the expected finish.
-- Name each download from the prompt or job the tool shows for it, never from its place in a list, then run `check-take.sh` on it before you add it to `manifest.md`.
+- Name each download from the prompt or job the tool shows for it, never from its place in a list, then run `check-take.sh` and `sheet.sh` on it and look at every sheet before you add it to `manifest.md`. `check-take.sh` sees black, cuts and duplicates; only the frames show a bent leg, a swapped place or a face that changed.
 - Make new scenes from the approved master images, never from the latest scene, so the look does not drift.
 - Picks: write `review/list.tsv` from `manifest.md` and `check-take.sh`'s output, one row per take (scene, file, note, `*` on your pick, reason), run `scripts/review-page.sh review review/list.tsv`, and give the user the page it prints. The user picks in chat; write the picks into the Scenes table.
-- Tool notes: [`references/flux-video.md`](references/flux-video.md) for FLUX video, [`references/google-flow.md`](references/google-flow.md) for Flow clips, [`references/images.md`](references/images.md) for generated stills.
+- Tool notes: [`references/flux-video.md`](references/flux-video.md) for FLUX video, [`references/google-flow.md`](references/google-flow.md) for Flow clips, whose steps `scripts/flow.py` runs, [`references/images.md`](references/images.md) for generated stills, and [`references/sound.md`](references/sound.md) for music and effects.
 
 Done when every part in the plan has a picked take in `manifest.md` and the Scenes table, every ledger with a start balance reconciles and no row is pending, and the look gate, when the plan lists it, is approved.
 
@@ -92,20 +103,21 @@ The default route is `scripts/assemble.sh`. Use Google Vids when the plan requir
 - **assemble.sh**: fill the plan's Scenes and Build tables, taking Start and End from `check-take.sh`'s kept range, write each card file, and give a still image or a logo its own row with the image file as Source. Leave the Build table's `music` empty for a film without music, and give its muted clips and stills Kind `silent`; then run `scripts/assemble.sh plan.md cut/<name>` from the project folder (`--help` prints the table and card formats). It builds the full-size build, a 1080p preview, one file per extra aspect ratio with cards set again for it, captions, and a poster frame, and runs stage 6's check on each film.
 - **Google Vids**: trim clips to the Scenes table locally with ffmpeg (`nix shell nixpkgs#ffmpeg` when it is missing) before you upload them, so the editor only places them; then follow [`references/google-vids.md`](references/google-vids.md), whose helpers are in `scripts/vids.sh`. When the editor blocks a step twice after a fresh look at the cause, the fallback is `assemble.sh`; when the plan requires an editable project, ask the user before you switch.
 - For a clip with speech, find where the speech starts and ends with `silencedetect`, and keep at least 0.3 s of the clip before the first word and after the last, so no syllable is lost.
-- Set the music level by measurement, never by an editor's percent control: music-only parts at a mean of about −28 to −30 dB, speech parts at least 6 dB above the average of the music-only parts. `assemble.sh` does this from the Build table's `music-db`.
+- Set the music level by measurement, never by an editor's percent control: music-only parts at a mean of about −28 to −30 dB, speech parts at least 6 dB above the average of the music-only parts. `assemble.sh` does this from the Build table's `music-db` when `music` is a file.
+- For clips with their own sound, even them out with the Scenes table's Gain column, lay effects, ambience and music in parts in the Sounds table (with Build `music` set to `sounds`), and set the film's `loudness`, such as `-14` for phones; `assemble.sh --help` gives the formats and [`references/sound.md`](references/sound.md) the levels that worked.
 
 Done when `assemble.sh` exits 0, or on the Vids route when the editor's timeline matches the Scenes table: order, lengths, joins and music.
 
 ## 6. Export and check
 
-On the Vids route, export and download the file. Then, on either route, every film is checked with `scripts/check-export.sh <film> cut/check-<name>/ <segments file>` (`assemble.sh` runs it itself and writes the segments file; on the Vids route write it from the Scenes table, `--help` prints the format). The script writes a copy without subtitle and caption tracks, because a Vids MP4 carries automatic captions that misspell names, and prints the streams, the level of each segment, silences, black inside the film, loudness and true peak, then writes a frame sheet and one full frame per card. Pass `--no-music` for a film without music and `--allow-black <start>-<end>` for black the plan intends.
+On the Vids route, export and download the file. Then, on either route, every film is checked with `scripts/check-export.sh <film> cut/check-<name>/ <segments file>` (`assemble.sh` runs it itself and writes the segments file; on the Vids route write it from the Scenes table, `--help` prints the format). The script writes a copy without subtitle and caption tracks, because a Vids MP4 carries automatic captions that misspell names, and prints the streams, the level of each segment, silences, black inside the film, loudness and true peak, then writes a frame sheet and one full frame per card; a true peak above −1 dBFS fails. Pass `--no-music` for a film without music and `--allow-black <start>-<end>` for black the plan intends.
 
-Look at every frame image it writes. A check fails when the script prints a FAIL line, when the format or length differs from the plan, or when a frame shows a scene missing, out of order, or a wrong letter on a card. On a failure, fix the cut list or the editor, build again and rerun the check. Keep the previous delivered file until the new one passes.
+Look at every frame image it writes. A check fails when the script prints a FAIL line, when the format or length differs from the plan, or when a frame shows a scene missing, out of order, or a wrong letter on a card. On a failure, fix the cut list or the editor, build again and rerun the check. Keep the previous delivered file until the new one passes. When another model reviews the cut, check each of its findings on full-size frames before you change anything: a reviewer looking at small frames called a meow a yawn.
 
 Done when each channel's clean copy passes every check, sits in `final/` under the name in the plan, and, when the plan lists the final-files gate, the user has approved it.
 
 ## 7. Report
 
-Update `plan.md` (Status, Tool facts, any departure from the plan with its reason) and write a short report beside it: the full path of each file in `final/`, the editor project link on the Vids route, the checks with their numbers, the spending from `ledger.sh show`, the departures, and what the user could still check, such as watching it on a phone. Remove duplicate uploads the run made in a tool's library and close every browser tab you opened. Share or publish the video only when the plan says so and the final-files gate, when listed, is approved.
+Update `plan.md` (Status, Tool facts, any departure from the plan with its reason) and write a short report beside it: the full path of each file in `final/`, the editor project link on the Vids route, the checks with their numbers, the spending from `ledger.sh show`, the departures, and what the user could still check, such as watching it on a phone. Remove duplicate uploads the run made in a tool's library and close every browser tab you opened. Delete the builds in `cut/` that the delivered files and the report do not need; one run's builds filled 3.8 GB. Share or publish the video only when the plan says so and the final-files gate, when listed, is approved.
 
 A later change, such as new card text or another music level, edits the plan's tables and reruns `assemble.sh`, or on the Vids route reopens the same editor project; then rerun stage 6, replace the files in `final/` and update the report.

@@ -48,6 +48,8 @@ Checks:
 - black of 0.1 s or more that starts after 0.5 s and ends before the last
   0.5 s, unless an --allow-black range covers it or it lies mostly inside
   card segments, whose frames you look at (black-gap FAIL);
+- a true peak above -1 dBFS, which distorts on phones and after an app
+  encodes the file again;
 - audio segments in a file without an audio stream;
 - a black or silence detector that fails to run.
 
@@ -258,7 +260,14 @@ if [ -n "$has_audio" ]; then
     fi
   done <<<"$sil"
   echo "== loudness"
-  ffmpeg -nostdin -nostats -i "$clean" -vn -af ebur128=peak=true -f null - 2>&1 | grep -E '^\s+(I|Peak):' | tail -2 || true
+  loudness=$(ffmpeg -nostdin -nostats -i "$clean" -vn -af ebur128=peak=true:framelog=quiet -f null - 2>&1 | grep -E '^\s+(I|Peak):' | tail -2 || true)
+  echo "$loudness"
+  peak=$(sed -nE 's/.*Peak: +(-?[0-9.]+|-?inf) dBFS.*/\1/p' <<<"$loudness")
+  if [ -z "$peak" ]; then
+    failure "the loudness meter did not run"
+  elif [ "$peak" != -inf ] && awk -v p="$peak" 'BEGIN{exit !(p > -1)}'; then
+    failure "peak at $peak dBFS is above -1 dBFS: set loudness in the plan's Build table, or turn the editor's volumes down"
+  fi
 fi
 
 echo "== black runs (0.1 s, pixel threshold 0.08)"

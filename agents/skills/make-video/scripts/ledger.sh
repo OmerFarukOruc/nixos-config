@@ -18,7 +18,8 @@ Commands:
       Before a paid take: exit 1 when charged plus pending plus <price>
       exceeds the budget.
   add <file> <item> <price>
-      At submission: a pending row with the price the tool showed.
+      At submission: a pending row with the price the tool showed. An item
+      whose earlier rows are all uncharged may be added again.
   settle <file> <item> charged|uncharged [<actual price>]
       When the take finishes or fails. A failed take that the tool did not
       charge is uncharged.
@@ -95,7 +96,7 @@ case $cmd in
     num "$3"
     [[ $2 != *$'\t'* ]] || die "item name holds a tab"
     lock "$1"
-    ! awk -F'\t' -v i="$2" '!/^#/ && $2 == i {f = 1} END {exit !f}' "$1" || die "item exists: $2"
+    ! awk -F'\t' -v i="$2" '!/^#/ && $2 == i && $4 != "uncharged" {f = 1} END {exit !f}' "$1" || die "item exists and is pending or charged: $2"
     printf '%s\t%s\t%s\tpending\t0\n' "$(date -u +%FT%TZ)" "$2" "$3" >>"$1"
     ;;
   settle)

@@ -37,13 +37,14 @@ The concept in two or three sentences, and the research report or consult answer
 
 The cut list that `scripts/assemble.sh` reads; keep exactly these columns.
 
-| Scene | Source | Start | End | Join | Kind | Content |
-|---|---|---|---|---|---|---|
-| T0 | cards/title.txt | | 3 | fade 0.5 | card | title card |
+| Scene | Source | Start | End | Join | Kind | Gain | Content |
+|---|---|---|---|---|---|---|---|
+| T0 | cards/title.txt | | 3 | fade 0.5 | card | | title card |
 
 - **Source**: a clip path such as `clips/S1_take02_uhd.mp4`, a still image such as `images/logo.png`, or a card file `cards/<name>.txt`. Before a take is picked, write the planned route, such as `generated clip`, and replace it with the path after the pick.
 - **Start**, **End**: seconds in the source clip; take them from `check-take.sh`'s kept range. Before the pick, write Start 0 and the planned length as End. A still or card row leaves Start empty and gives its length as End.
 - **Join**: to the next scene, `cut` or `fade <s>`.
+- **Gain**: dB for the clip's own sound, to even out takes; empty leaves it alone.
 - **Content**: free text, which `assemble.sh` ignores.
 - **Kind** decides the scene's sound and is the kind `scripts/check-export.sh` checks:
 
@@ -56,6 +57,18 @@ The cut list that `scripts/assemble.sh` reads; keep exactly these columns.
 | silent | no sound: a muted clip or a still in a film without music |
 
 Length of the film = the sum of the scene lengths minus the fade overlaps.
+
+A clip whose speed, crop or colour changes is made as a new file in `clips/`, such as `clips/S14_fast.mp4`, with the command beside it in `run/`, and its Scenes row points at that file.
+
+## Sounds
+
+Effects, ambience and music in parts, laid over the scenes; "none" when the film needs only the Build table's `music`. The skill's `references/sound.md` says how to make and level them.
+
+| File | Start | Offset | Length | Gain | Fade in | Fade out | Duck |
+|---|---|---|---|---|---|---|---|
+| audio/forest.mp3 | S04 | 5 | 12 | -7 | 0.4 | 1.2 | yes |
+
+Start is seconds in the film or a scene with an offset, such as `S04+0.85`; Offset is seconds into the file; Duck `yes` lowers the sound under the clips' own sound. When this table carries the music, set Build `music` to `sounds`.
 
 ## Build
 
@@ -70,16 +83,17 @@ Length of the film = the sum of the scene lengths minus the fade overlaps.
 | music-offset | 0 |
 | music-db | -29 |
 | end-fade | 0.6 |
+| loudness | |
 | formats | |
 | captions | |
 | poster | |
 | allow-black | |
 
-`scripts/assemble.sh --help` describes each key. Leave a value empty to use the script's default (font: the system's sans-serif font) or to turn the key off; an empty `music` makes a film without music. `poster` is the time of the poster frame, taken from the full-size build.
+`scripts/assemble.sh --help` describes each key. Leave a value empty to use the script's default (font: the system's sans-serif font) or to turn the key off; an empty `music` makes a film without music. `poster` is the time of the poster frame, taken from the full-size build. `loudness` is the film's LUFS, such as -14 for phones and social apps. `music` is a file, or `sounds` when the Sounds table carries the music.
 
 ## Shot cards
 
-One card per generated part, here or in `shots/<scene>.md`: the exact prompt, the inputs with their roles in order, the settings to read back before generating (model, size, length, number of outputs, shown price), every sound the prompt asks for (or "no music, no speech"), the spoken line quoted unchanged, the speaker and the silent listener, and the take name to save. When a vertical or square output is planned, keep the action inside the centre crop of that aspect ratio.
+One card per generated part, here or in `shots/<scene>.md`: the exact prompt (for Flow in its own file, `shots/<scene>.txt`), the start picture and any end picture, or the inputs with their roles in order, the settings to read back before generating (model, size, length, number of outputs, shown price), every sound the prompt asks for (or "no music, no speech"), the spoken line quoted unchanged, the speaker and the silent listener, and the take name to save. When a vertical or square output is planned, keep the action inside the centre crop of that aspect ratio.
 
 ## References and looks
 
@@ -91,7 +105,7 @@ Each card's file in `cards/` and its exact text, line breaks included, with font
 
 ## Music and voice
 
-Music source, prompt and mood, and planned level: music-only parts about −28 to −30 dB mean, speech at least 6 dB above the average of the music-only parts. Voice source for each line.
+Music source, prompt and mood, and planned level: music-only parts about −28 to −30 dB mean, speech at least 6 dB above the average of the music-only parts, and the film's loudness. Effects and their sources. Voice source for each line.
 
 ## Pilot
 

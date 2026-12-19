@@ -1,26 +1,39 @@
 # Google Flow clips
 
-Facts about making clips in Google Flow (`flow.google.com`) through the `agent-browser` skill, measured on a Google AI Pro account on 2026-11-24 with the Omni Flash 1.2 model. Prices and limits change; confirm them on the page and record them in the plan's Tool facts table.
+Facts about making clips in Google Flow (`flow.google.com`) on a Google AI Pro account, measured on 2026-11-24 (16:9 clips) and 2026-12-19 (43 takes of 9:16 clips at 720p with the Omni 1.2 Flash model). Prices and controls change; confirm them in the pilot and record them in the plan's Tool facts table.
+
+## Driving it
+
+Run `scripts/flow.py` (`--help` for the commands) with `FLOW_BROWSER` set to the `agent-browser` command of the signed-in browser and the project page open. It reads every setting and input back before it generates, adds the take to the ledger, and names downloads by the prompt each clip was made from.
+
+1. Keep each shot's prompt in a file, such as `shots/S04.txt`, and upload the start pictures once: `flow.py upload images/S04-start.jpg ...`.
+2. Before the first paid take, run `flow.py fill` for one shot, such as `flow.py fill shots/S04.txt --ratio 9:16 --seconds 6 --start S04-start.jpg`: it sets everything and prints the price without generating.
+3. For each silent take: `flow.py submit shots/S04.txt --item S04_take01 --ledger ledger-credits.tsv --ratio 9:16 --seconds 6 --start S04-start.jpg` for each take. One submit took about 10 to 20 s. A speaking take needs a Character, which `flow.py` cannot attach: set it up by hand, read it back, and run `ledger.sh check` and `add` yourself before Generate.
+4. `flow.py list shots/*.txt` shows which clips are done and each one's take number, such as `shots/S04.txt#2`. `flow.py download shots/S04.txt#1=clips/S04_take01_1080.mp4 ...` saves many clips in one run, `#1` being the oldest take of that prompt: four clips took 29 s, against 54 s per clip by hand.
+5. `flow.py balance` after each batch, for `ledger.sh reconcile`.
 
 ## Before the first upload
 
-- Turn off "Help improve Google Flow" in the account settings, so uploads and outputs are not used to train models. Check the visible watermark setting too.
-- The image upload accepts `.png .jpg .jpeg .webp .gif .heif .heic` (the file input's `accept` list).
+- Turn off "Help improve Flow" under More options on the home page, so uploads and outputs are not used to train models. Check the visible watermark setting too.
+- The image upload accepts `.png .jpg .jpeg .webp .gif .heif .heic`.
 
-## Settings that cost
+## Settings and prices
 
-- The defaults are 720p with 2 outputs (48 credits for 8 s). Set 360p and 1 output (1 credit per second) for every draft, and read both back before each Generate.
-- The download menu of a 360p clip offers "720p Upscaled" for 0 credits, not 1080p. A Vids export of 720p clips is 1920x1080.
-- Seconds 11 to 15 of a clip cost double; keep each clip at 10 s or less.
+- 720p with one output cost 3 credits per second on 2026-12-19, and the price shows in the settings before you generate. The default makes 2 outputs; set x1.
+- Length is 3 to 15 s; seconds 11 to 15 cost double (2026-11-24), so keep each clip at 10 s or less.
+- A 720p clip downloads as "720p Original size" or "1080p Upscaled" at no cost and in the same time; "4K Upscaled" is not offered on Pro. On 2026-11-24 a 360p clip offered only "720p Upscaled".
+- The "Flow Agent" mode replaces the prompt box ("Describe your goal" instead of "What do you want to create?"); keep it off.
 
-## Characters and routes
+## Routes
 
-- A Character holds 1 or 2 images and a voice and is called with `@Name` in the prompt. Creating one costs 0 credits, and its portrait keeps the uploaded master image.
-- Speech needs the Ingredients route with the Characters attached. The Frames route (start and end frame) has no slot for a Character, so it has no character voice; use it for silent shots whose composition matters.
+- **Frames**: a start picture, and optionally an end picture where the shot must land. 18 of the 19 generated shots of the 2026-12-19 film used it; see the start-picture rule in [video-prompts.md](video-prompts.md).
+- **Ingredients**: reference images (three worked), for a shot whose first frame is free, and for speech: a Character (1 or 2 images and a voice, called with `@Name`, free to create) speaks only on this route. `flow.py` attaches images only, so attach a Character by hand on the page and read it back before Generate.
 - A speaking clip longer than its line lets the silent Character speak in the leftover seconds. Keep a speaking clip about 6 s for a line of 11 to 14 syllables, and write that the listener "stays completely silent throughout the entire clip without saying a single word".
-- Flow keeps the last selected start frame and ingredients for the next generation. Before each Generate, read the attached inputs from a snapshot and compare them with the shot card.
+- Flow keeps the last inputs for the next generation; `flow.py` clears them and counts what is attached.
 
-## Uploads and downloads
+## Gotchas
 
-- The upload button opens a hidden file input. Install the hook first with `<browser command> --session <session> eval --stdin < <skill dir>/scripts/upload-hook.js`; it exposes the input as `#vids-upload-input`, and `<browser command> --session <session> upload "#vids-upload-input" <file>` fills it.
-- Download through the clip's More options > Download menu; the file lands in the browser's download folder with a generated name. Move it to `clips/<scene>_take<NN>_<res>.mp4` at once. agent-browser's `download` command fails when the browser is attached over CDP, as a box browser is; click the menu item instead.
+- Titles are made up by Flow, repeat ("Two cats falling into mud" four times) and get cut short with "…". Takes can finish in another order than they were sent. Name a clip by its prompt; downloads by title or by place in the list saved a wrong clip under a right name.
+- "We noticed some unusual activity" on a take: Flow refunds it. Stop generating, settle the take as uncharged, read the balance, and tell the user; two such takes in a row ended generation for the 2026-12-19 run.
+- The account panel covers the toolbar until its "Close account panel" button is clicked, and a notice at the bottom can cover a button for a few seconds.
+- A file input is hidden behind the upload button; `scripts/upload-hook.js` exposes it as `#vids-upload-input`. agent-browser's `download` command fails when the browser is attached over CDP, so click the menu item.
