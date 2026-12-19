@@ -22,6 +22,7 @@ name="$run"
 
 ok=0
 csid=""
+cpane=""
 osid=""
 ovis_pid=""
 cleanup() {
@@ -43,6 +44,7 @@ cleanup() {
 }
 trap cleanup EXIT
 source "$(dirname "$0")/foreign-agent.sh"
+source "$(dirname "$0")/codex-answers.sh"
 fail() {
   echo "FAIL: $*"
   exit 1
@@ -199,6 +201,14 @@ if command -v opencode >/dev/null && [[ -d "$HOME/.config/opencode" ]]; then
   sed "s|^model: .*|model: $oc_model|" "$oc_files/opencode-review.md" >"$dir/opencode/agents/$oc_agent.md"
   oc_ready=1
 fi
+codex_ready=""
+if ! command -v codex >/dev/null; then
+  codex_skip="codex is missing on this host"
+elif unanswered=$(codex_answers "$dir/codex-probe" "$HOME/.codex"); then
+  codex_ready=1
+else
+  codex_skip="codex did not answer a one-line prompt: $unanswered"
+fi
 
 start=${CLS_E2E_ACCOUNT:-}
 if [[ -z $start ]]; then
@@ -350,14 +360,18 @@ said_in "$usid" '[.[] | select(.type == "assistant") | .message.model] | last' h
 claude_in "$upane" | cut -f2 | grep -q -- --model && fail "the rotate agent has --model in its arguments, so the restore of the transcript model proves nothing"
 echo "setup: unnamed rotate agent in $upane on $uaccount, session $usid, model from the pane shell's ANTHROPIC_MODEL, which the restarted server's shells lack"
 
-cpane=$(new_shell "$run-cx" codex --no-daemon -s read-only -a never)
-pre_sid=$(sid_of "$cpane")
-prompt_to "$cpane" "Remember the code word OTTER. Reply only OK."
-wait_ready "$cpane" 120
-check_codex_hook "$run-cx"
-csid=$(sid_of "$run-cx")
-[[ -n "$csid" && "$csid" != null && "$csid" == "$pre_sid" ]] || fail "Core reports no session id for the codex agent"
-echo "setup: codex agent $run-cx in $cpane, session $csid"
+if [[ -n $codex_ready ]]; then
+  cpane=$(new_shell "$run-cx" codex --no-daemon -s read-only -a never)
+  pre_sid=$(sid_of "$cpane")
+  prompt_to "$cpane" "Remember the code word OTTER. Reply only OK."
+  wait_ready "$cpane" 120
+  check_codex_hook "$run-cx"
+  csid=$(sid_of "$run-cx")
+  [[ -n "$csid" && "$csid" != null && "$csid" == "$pre_sid" ]] || fail "Core reports no session id for the codex agent"
+  echo "setup: codex agent $run-cx in $cpane, session $csid"
+else
+  echo "setup: codex agent skipped, $codex_skip"
+fi
 
 if [[ -n $oc_ready ]]; then
   OPENCODE_CONFIG_DIR="$dir/opencode" "$tools" agent start --background "$run-oc" --kind opencode --agent "$oc_agent" --cwd "$dir" ||
@@ -371,7 +385,7 @@ if [[ -n $oc_ready ]]; then
 fi
 
 rm -f "$state/switched.json"
-for target in "$name" "$run-cx"; do
+for target in "$name" ${codex_ready:+"$run-cx"}; do
   task=$(hc get "$target" --json | jq -er '.labels["claude-tools.owner"]')
   "$tools" agent report "$target" "$task" retry
 done
@@ -379,12 +393,12 @@ cls scan || fail "scan before the server stop exited $?"
 key="pane-$(tr ':' '-' <<<"$upane" | tr '[:upper:]' '[:lower:]')"
 jq -e --arg k "$key" --arg s "$usid" '.agents[$k] | .session == $s and .rotate and .named == false and (.model | test("haiku"))' \
   "$state/hc-agents.json" >/dev/null || fail "scan did not record the unnamed agent as $key: $(jq -c --arg k "$key" '.agents[$k]' "$state/hc-agents.json")"
-jq -e --arg n "$run-cx" --arg s "$csid" '.agents[$n] | .kind == "codex" and .session == $s' "$state/hc-agents.json" >/dev/null ||
+[[ -z $codex_ready ]] || jq -e --arg n "$run-cx" --arg s "$csid" '.agents[$n] | .kind == "codex" and .session == $s' "$state/hc-agents.json" >/dev/null ||
   fail "scan did not record the codex agent: $(jq -c --arg n "$run-cx" '.agents[$n]' "$state/hc-agents.json")"
 [[ -z $oc_ready ]] || jq -e --arg n "$run-oc" --arg d "$dir/opencode" '.agents[$n].opencode_config.OPENCODE_CONFIG_DIR == $d' \
   "$state/hc-agents.json" >/dev/null || fail "scan did not record the config folder of the opencode agent"
 
-python3 - "$dir" "$name" "$run-cx" <<'OVIS' >"$dir/ovis.log" 2>&1 &
+python3 - "$dir" "$name" ${codex_ready:+"$run-cx"} <<'OVIS' >"$dir/ovis.log" 2>&1 &
 import json
 import os
 import secrets
@@ -440,7 +454,7 @@ for _ in {1..60}; do
   ps -p "$ovis_pid" >/dev/null || fail "Ovis exited during startup"
   sleep 1
 done
-[[ -e $dir/ovis-ready ]] || fail "Ovis did not list both scratch agents"
+[[ -e $dir/ovis-ready ]] || fail "Ovis did not list the scratch agents"
 original=$(claude_in "$pane" | cut -f3)
 hc server restart --json >/dev/null
 wait_ready "$pane" 120
@@ -453,7 +467,7 @@ done
 [[ -z "$(claude_in "$pane")$(claude_in "$upane")" ]] || fail "claude outlived the stopped server"
 hc ls --json >/dev/null
 sites=("$(dirname "$(dirname "$tools")")"/lib/python*/site-packages)
-PYTHONPATH="${sites[0]}" python3 - "$pane" "$cpane" "$upane" ${opane:+"$opane"} <<'SHELLS'
+PYTHONPATH="${sites[0]}" python3 - "$pane" ${cpane:+"$cpane"} "$upane" ${opane:+"$opane"} <<'SHELLS'
 import json
 import subprocess
 import sys
@@ -461,11 +475,13 @@ import time
 from claude_tools.core import shell_ready
 targets = set(sys.argv[1:])
 deadline = time.monotonic() + 60
+since = None
 while time.monotonic() < deadline:
     rows = [json.loads(subprocess.check_output(["hc", "get", t, "--json"], timeout=5)) for t in targets]
     ready = {r["address"] for r in rows if r["address"] in targets and r["pid"]
              and (r.get("foreground") or {}).get("pid") == r["pid"] and shell_ready(r)}
-    if ready == targets:
+    since = (since or time.monotonic()) if ready == targets else None
+    if since and time.monotonic() - since >= 2:
         break
     time.sleep(0.25)
 else:
@@ -474,10 +490,12 @@ SHELLS
 ps -p "$ovis_pid" >/dev/null || fail "Ovis exited before recovery"
 cls scan || fail "automatic recovery failed"
 restored_claude=$(claude_in "$pane" | cut -f3)
-restored_codex=$(proc_in "$cpane" 'codex|\.codex-wrapped')
-[[ -n $restored_claude && -n $restored_codex && $restored_claude != "$original" ]] || fail "missing managed recovery"
+restored_codex=""
+[[ -z $codex_ready ]] || restored_codex=$(proc_in "$cpane" 'codex|\.codex-wrapped')
+[[ -n $restored_claude && $restored_claude != "$original" && (-z $codex_ready || -n $restored_codex) ]] || fail "missing managed recovery"
 cls scan || fail "repeated recovery failed"
-[[ $(claude_in "$pane" | cut -f3) == "$restored_claude" && $(proc_in "$cpane" 'codex|\.codex-wrapped') == "$restored_codex" ]] || fail "repeated scan changed a recovered process"
+[[ $(claude_in "$pane" | cut -f3) == "$restored_claude" ]] || fail "repeated scan changed the recovered claude"
+[[ -z $codex_ready || $(proc_in "$cpane" 'codex|\.codex-wrapped') == "$restored_codex" ]] || fail "repeated scan changed the recovered codex"
 [[ -z $(claude_in "$upane") ]] || fail "the unnamed conversation received an automatic launch"
 cls resume "$key" || fail "manual unnamed recovery failed"
 if [[ -n $oc_ready ]]; then cls resume "$run-oc" || fail "manual OpenCode recovery failed"; fi
@@ -504,19 +522,23 @@ grep -q "$key is running already in pane $upane" "$state/events.log" || fail "re
 (($(hc ls --json | jq '.terminals | length') == workspaces)) || fail "resume of the running unnamed agent opened a workspace"
 echo "resume: the running unnamed agent $key stays the only copy"
 
-wait_ready "$run-cx" 180 >/dev/null
-[[ "$(sid_of "$run-cx")" == "$csid" ]] || fail "restore changed the codex session"
-cpid=$(proc_in "$cpane" 'codex|\.codex-wrapped')
-[[ -n "$cpid" ]] || fail "restore started no codex in $cpane"
-ccmd=$(tr '\0' ' ' <"/proc/$cpid/cmdline")
-[[ "$ccmd" == *"codex --no-daemon resume $csid -s read-only -a never " ]] ||
-  fail "restore did not start codex as resume $csid with its options and without its first prompt: $ccmd"
-prompt_to "$run-cx" "What was the code word I gave you? Reply with only the code word followed directly by the digit 7, no space."
-wait_ready "$run-cx" 120 >/dev/null
-check_codex_hook "$run-cx"
-[[ "$(sid_of "$run-cx")" == "$csid" ]] || fail "SessionStart changed the restored thread"
-hc read "$run-cx" --lines 40 | grep -qi otter7 || fail "the codex agent lost its code word after the restore"
-echo "restore: codex agent back in $cpane on session $csid"
+if [[ -n $codex_ready ]]; then
+  wait_ready "$run-cx" 180 >/dev/null
+  [[ "$(sid_of "$run-cx")" == "$csid" ]] || fail "restore changed the codex session"
+  cpid=$(proc_in "$cpane" 'codex|\.codex-wrapped')
+  [[ -n "$cpid" ]] || fail "restore started no codex in $cpane"
+  ccmd=$(tr '\0' ' ' <"/proc/$cpid/cmdline")
+  [[ "$ccmd" == *"codex --no-daemon resume $csid -s read-only -a never " ]] ||
+    fail "restore did not start codex as resume $csid with its options and without its first prompt: $ccmd"
+  prompt_to "$run-cx" "What was the code word I gave you? Reply with only the code word followed directly by the digit 7, no space."
+  wait_ready "$run-cx" 120 >/dev/null
+  check_codex_hook "$run-cx"
+  [[ "$(sid_of "$run-cx")" == "$csid" ]] || fail "SessionStart changed the restored thread"
+  hc read "$run-cx" --lines 40 | grep -qi otter7 || fail "the codex agent lost its code word after the restore"
+  echo "restore: codex agent back in $cpane on session $csid"
+else
+  echo "restore of a codex agent: skipped, $codex_skip"
+fi
 
 if [[ -n $oc_ready ]]; then
   wait_ready "$run-oc" 180 >/dev/null
@@ -534,7 +556,7 @@ if [[ -n $oc_ready ]]; then
 else
   echo "restore of an opencode agent: skipped, opencode or its config is missing on this host"
 fi
-for target in "$upane" "$run-cx" ${oc_ready:+"$run-oc"}; do
+for target in "$upane" ${codex_ready:+"$run-cx"} ${oc_ready:+"$run-oc"}; do
   hc keys --json "$target" ctrl+c >/dev/null 2>&1 || true
 done
 hc send --json "$upane" /exit >/dev/null 2>&1 || true

@@ -54,6 +54,7 @@ source "$(dirname "$0")/background-jobs.sh"
 trap cleanup EXIT
 source "$(dirname "$0")/foreign-agent.sh"
 source "$(dirname "$0")/idle-account.sh"
+source "$(dirname "$0")/codex-answers.sh"
 fail() {
   echo "FAIL: $*"
   pane=$(hc get --json "$name" 2>/dev/null | jq -r '.address // empty') || true
@@ -151,13 +152,18 @@ if command -v opencode >/dev/null && [[ -d "$HOME/.config/opencode" ]]; then
   oc_ready=1
 fi
 codex_ready=""
+codex_skip="codex, its auth.json or its models_cache.json is missing on this host"
 codex_src="${CODEX_HOME:-$HOME/.codex}"
 if command -v codex >/dev/null && [[ -s "$codex_src/auth.json" && -s "$codex_src/models_cache.json" ]]; then
   mkdir -p "$dir/codex"
   ln -s "$codex_src/auth.json" "$codex_src/models_cache.json" "$dir/codex/"
   read -r codex_model codex_effort < <(jq -r '[.models[] | select(.visibility == "list")][0] | "\(.slug) \(.supported_reasoning_levels[0].effort)"' "$codex_src/models_cache.json")
   [[ -n "$codex_model" && "$codex_model" != null && -n "$codex_effort" ]] || fail "$codex_src/models_cache.json lists no codex model with an effort"
-  codex_ready=1
+  if unanswered=$(codex_answers "$dir/codex-probe" "$dir/codex" -m "$codex_model" -c "model_reasoning_effort=$codex_effort"); then
+    codex_ready=1
+  else
+    codex_skip="codex did not answer a one-line prompt: $unanswered"
+  fi
 fi
 export SHELL="$dir/shell"
 
@@ -437,7 +443,7 @@ if [[ -n "$codex_ready" ]]; then
   agent_listed "$cx" && fail "the codex agent is still listed after agent stop"
   tab_labelled "$cx" && fail "the codex agent's tab is still open after agent stop"
 else
-  echo "steps 14 and 15: skipped, codex, its auth.json or its models_cache.json is missing on this host"
+  echo "steps 14 and 15: skipped, $codex_skip"
 fi
 
 step 16 "agent start without --account spreads new agents, starts an account that burns its week fast last and never picks a manual account; a caller on a manual account falls back to the account free soonest"
