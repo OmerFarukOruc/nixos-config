@@ -22,6 +22,7 @@ in
     ../../nixosModules/agents.nix
     ../../nixosModules/install-reports.nix
     ../../nixosModules/envfs.nix
+    ../../nixosModules/gastrodili-uptime.nix
     ../../nixosModules/rootless-containers.nix
     ../../nixosModules/tailnet-web.nix
   ];
@@ -29,6 +30,8 @@ in
   boot.loader.efi.canTouchEfiVariables = false;
 
   services.qemuGuest.enable = true;
+
+  oruc.gastrodiliUptime.probe.enable = true;
 
   services.smartd.enable = false;
 

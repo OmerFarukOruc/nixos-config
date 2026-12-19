@@ -10,6 +10,7 @@
     ../../nixosModules/agents.nix
     ../../nixosModules/install-reports.nix
     ../../nixosModules/envfs.nix
+    ../../nixosModules/gastrodili-uptime.nix
     ../../nixosModules/fcitx5.nix
     ../../nixosModules/nextdns.nix
     ../../nixosModules/ssh-hosts.nix
@@ -31,6 +32,8 @@
   '';
 
   boot.kernelModules = [ "sp5100_tco" ];
+
+  oruc.gastrodiliUptime.staleCheck.enable = true;
 
   # Windows keeps the hardware clock in local time.
   time.hardwareClockInLocalTime = true;
