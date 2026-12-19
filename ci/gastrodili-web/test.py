@@ -208,12 +208,14 @@ with subtest("Caddy's error lines hold no client address, header or TLS detail")
     request("id-error")
     answered("id-error")
     client_ip = client.succeed("ip -4 -br addr show dev eth1").split()[2].split("/")[0]
-    status = client.succeed(
+    # Caddy issues the site's certificate after the reload, so the first
+    # handshakes can fail.
+    client.wait_until_succeeds(
         "curl -sk -o /dev/null -w '%{http_code}' --connect-to error.localhost:443:gastrodili-web:443"
         " -H 'User-Agent: agent-secret' -H 'Cookie: c=cookie-secret' -H 'Referer: http://referrer-secret.test/'"
-        " 'https://error.localhost/path?query=query-secret'"
+        " 'https://error.localhost/path?query=query-secret' | grep -qx 500",
+        timeout=60,
     )
-    assert status == "500", status
     lines = server.wait_until_succeeds("journalctl -u caddy.service -o cat --no-pager | grep -F gastrodili-test-error", timeout=60)
     assert '"status":500' in lines, lines
     for secret in ["remote_ip", "remote_port", "client_ip", '"headers"', '"tls"', client_ip, "agent-secret", "cookie-secret", "referrer-secret"]:
