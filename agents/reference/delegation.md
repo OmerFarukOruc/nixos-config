@@ -4,7 +4,7 @@
 
 Follow the coordinator and context rules in `~/.claude/shared/core.md` and reviewer eligibility in `~/.claude/shared/reviews.md`. When Sonnet is an eligible reviewer, start `code-reviewer`, which runs Sonnet, fresh with the fixed target, scope and intended behavior. For another Claude model line or an outside family use `model-consult`. Supply relevant constraints without the author’s conclusions. Split oversized scopes without losing coverage of integration. Check unfinished work and every material finding before delivery.
 
-When implementation goes to a model on another machine that works from a GitHub issue, such as GPT-6.2 Astra in ChatGPT, use `outside-implementer` for the briefing, the watch, the review and the landing.
+When implementation goes to a model on another machine that works from a GitHub issue, such as GPT-6.2 Astra in ChatGPT, use `outside-model` for the briefing, the watch, the review and the landing. Use the same skill to ask an outside model, such as Dudu, to review a pull request.
 
 When an agent implements a change, its prompt names the supported way you found (a docs page, a nixpkgs attribute, an existing helper) and any pin, patch, or workaround it must not add, because a brief that omits the method gets a pin.
 

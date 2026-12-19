@@ -16,6 +16,20 @@ Entry format:
 - Changed in the skill after this run:
 ```
 
+Entry format for a review by an outside model ([`review.md`](review.md)):
+
+```text
+## <date> <repository> PR #<n>, review by <outside reviewer, model and effort>
+
+- Change and who wrote it (model lines):
+- Request: how it was posted, time to the comment, anything Omer carried:
+- Comment check: head, model and effort, readiness:
+- Findings: count per priority, and how many were confirmed, refuted, unproven:
+- The reviewer got wrong:
+- The requester or the task text got wrong:
+- Changed in the skill after this run:
+```
+
 ## 2026-12-18 inbox #315 -> PR #317, GPT-6.2 Astra at Max in ChatGPT
 
 This run came before the skill and is its source. The coordinator was Claude Opus 5.5.
@@ -34,3 +48,26 @@ This run came before the skill and is its source. The coordinator was Claude Opu
   - The coordinator's session ran out of context once.
   - Merge authority changed mid-run from "stop before landing" to "take over and merge".
 - Changed in the skill after this run: everything; each rule in `SKILL.md` that cites "the first run" comes from a line above.
+
+## 2026-12-19 inbox PR #320, review by Dudu (GPT-6.2 Astra at Max)
+
+This run came before the review job and is its source.
+
+- Change and who wrote it (model lines): a retry around a database export lock, written by GPT-6.2 Astra, so the review was advisory.
+- Request: Omer posted `/dudu review` through the ChatGPT connector; the comment arrived 74 seconds later. The task was written for that one pull request and is paused. The Dot refused `gpt-6.3-astra` for a ChatGPT account. The same day Dudu answered Omer's direct message in Slack within a minute; a request posted by a program, in Slack or with `gh`, was not tried.
+- Comment check: it named the head and the test-merge commit; the first version started with the coordinator role line and had no marker with head and base.
+- Findings: 1 P1 and 1 P2, both from reading the source; no run confirmed them here.
+- The reviewer got wrong: it rewrote the posted comment several times, later adding a score, a diagram and an artifact, so the comment no longer showed what was first reviewed.
+- The requester or the task text got wrong: no check for a repeated request, no stale-head rule, and no receipt of the model in the comment.
+- Changed in the skill after this run: everything in `review.md` and `reviewer-task.md`.
+
+## 2026-12-19 Slack as a way to ask Dudu
+
+No pull request was reviewed; this run tested only how a request reaches Dudu in Slack.
+
+- Setup: a public channel with Dudu as a member, and a Slack app of Omer's whose user token may post messages and read public channels.
+- A message that mentioned Dudu, posted with `chat.postMessage` and that token, appeared under Omer's name and got no answer in 6 minutes. Slack attaches the app's id and bot id to such a message.
+- The same mention typed in the Slack web app got the answer "received" in the thread after 16 seconds.
+- A program read Dudu's thread reply with `conversations.replies` and the same token.
+- Dudu said it could read the first message and saw no sign that it was woken by it, and that Omer would have to allow the app's posts in his private ChatGPT chat before another test. That test has not run.
+- Dudu's own Slack app belongs to ChatGPT: its settings and credentials are not Omer's to change.
