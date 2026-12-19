@@ -95,9 +95,11 @@ let
   };
 
   # The nightly upgrade installs main only after the validate workflow passed
-  # for that commit, the rule scripts/upgrade-condition.sh applies on the
-  # other hosts. It moves the local branch validated to that commit, which
-  # system.autoUpgrade then builds.
+  # for the commit at its tip, the rule scripts/upgrade-condition.sh applies on
+  # the other hosts; a night whose tip has not passed yet installs nothing. It
+  # moves the local branch validated to that commit, which system.autoUpgrade
+  # then builds. The clone is only a cache: whatever a killed or stalled git
+  # left in it, the run clones main again, so no night blocks the next one.
   validatedMain = pkgs.writeShellApplication {
     name = "gastrodili-web-validated-main";
     runtimeInputs = [
@@ -108,12 +110,17 @@ let
     ];
     text = ''
       repo=${upgradeState}/repo.git
-      [[ -d $repo ]] || git -c core.fsync=committed clone --quiet --bare --single-branch --branch main "''${REPOSITORY:?}" "$repo"
-      if ! git -c core.fsync=committed -C "$repo" fetch --quiet origin +main:main; then
+      git_() { timeout --kill-after=10 300 git -c core.fsync=committed "$@"; }
+      clone() {
+        rm -rf "$repo" "$repo.new"
+        git_ clone --quiet --bare --single-branch --branch main "''${REPOSITORY:?}" "$repo.new" &&
+          mv -T "$repo.new" "$repo"
+      }
+      if ! { [[ -d $repo ]] && git_ -C "$repo" fetch --quiet origin +main:main; } && ! clone; then
         echo "Fetching main failed, so this run skips; the next night tries again."
         exit 1
       fi
-      main=$(git -C "$repo" rev-parse main)
+      main=$(git_ -C "$repo" rev-parse main)
       if ! curl -fsS --max-time 20 "''${VALIDATION_RUNS:?}?head_sha=$main&branch=main&status=success" |
         jq -e --arg sha "$main" 'any(.workflow_runs[];
           .head_sha == $sha and .head_branch == "main" and .conclusion == "success" and
@@ -122,7 +129,11 @@ let
         echo "Waiting for successful validation of ''${main:0:12}, so this run skips."
         exit 1
       fi
-      git -C "$repo" update-ref refs/heads/validated "$main"
+      if ! git_ -C "$repo" update-ref refs/heads/validated "$main"; then
+        rm -rf "$repo"
+        echo "Recording the validated commit failed, so this run skips; the next night clones main again."
+        exit 1
+      fi
       echo "Installing main at ''${main:0:12}."
     '';
   };
@@ -233,9 +244,10 @@ in
         persist_config off
       '';
       # The contract's global log, in place of nixpkgs' "level ERROR": no
-      # client address, port, header or TLS detail in any line, no access
-      # entry, and no line of Go's HTTP server, whose panic text holds the
-      # client's address. It goes to the journal.
+      # client address, port, header or TLS detail in any line, nor the
+      # requester's address or user agent that the certificate library and the
+      # TLS matcher write, no access entry, and no line of Go's HTTP server,
+      # whose panic text holds the client's address. It goes to the journal.
       logFormat = ''
         format filter {
           fields {
@@ -246,6 +258,10 @@ in
             request>tls delete
             remote_ip delete
             remote_port delete
+            remote delete
+            remote_addr delete
+            ip delete
+            user_agent delete
             headers delete
           }
         }
@@ -415,7 +431,7 @@ in
     # The hourly installer of nixosModules/auto-upgrade.nix skips a host with
     # less than 10 GiB of free memory and needs Tailscale, so this host runs
     # nixpkgs' own installer; its evaluation took 0.7 GB (2026-12-19). It
-    # builds the newest validated main once a night and reboots only for a new
+    # builds validated main once a night and reboots only for a new
     # kernel, initrd or kernel modules, in devbox's window of 03:00 to 07:00,
     # when the site has the fewest readers.
     system.autoUpgrade = {
@@ -439,6 +455,9 @@ in
       serviceConfig = {
         StateDirectory = "gastrodili-upgrade";
         ExecCondition = lib.getExe validatedMain;
+        # A oneshot has no start timeout, and the timer cannot start a run
+        # while one is still going, so a stalled run would block every night.
+        TimeoutStartSec = "3h";
       };
     };
     nix.settings = {

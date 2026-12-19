@@ -208,6 +208,20 @@ with subtest("Caddy restores the log folder and file before it starts"):
     answered("id-recount")
     client.succeed("curl -sf -H 'Host: count.localhost' http://gastrodili-web/")
     server.wait_until_succeeds(f"grep -q count.localhost {root}/logs/access*.log", timeout=30)
+    # A folder the deploy user deletes while Caddy runs, made again as the
+    # tool does before a reload: the reload passes, but Caddy keeps writing
+    # the deleted file until a restart binds the new folder writable.
+    as_deploy("rm -rf logs && mkdir -p -m 2770 logs")
+    write_host(stage_host("two") + count_host.replace("respond counted", "respond recounted"))
+    request("id-deleted")
+    answered("id-deleted")
+    client.succeed("curl -sf -H 'Host: count.localhost' http://gastrodili-web/ | grep -qx recounted")
+    server.sleep(2)
+    server.fail(f"grep -q count.localhost {root}/logs/access*.log")
+    server.succeed("systemctl restart caddy.service")
+    server.wait_for_unit("caddy.service")
+    client.succeed("curl -sf -H 'Host: count.localhost' http://gastrodili-web/")
+    server.wait_until_succeeds(f"grep -q count.localhost {root}/logs/access*.log", timeout=30)
     write_host(stage_host("two"))
     request("id-unrecount")
     answered("id-unrecount")
@@ -279,6 +293,27 @@ with subtest("unknown names get the catch-all's 404 and served names keep their 
     request("id-plain")
     answered("id-plain")
 
+with subtest("Caddy's lookup of an ACME challenge logs no requester address or user agent"):
+    # With a file where the folder of ACME data belongs, the lookup of a
+    # challenge for a public name fails with an error that certmagic logs at
+    # WARN with the requester's address and user agent, as the gastrodili
+    # rehearsal provokes it.
+    storage = server.succeed("find /var/lib/caddy -type d -name pki -printf '%h\\n'").strip()
+    assert storage.count("\n") == 0 and storage.startswith("/var/lib/caddy/"), storage
+    server.succeed(f"test ! -e {storage}/acme && touch {storage}/acme")
+    client.succeed(
+        "curl -s -o /dev/null -H 'Host: probe.gastrodili.test' -H 'User-Agent: agent-secret-acme'"
+        " http://gastrodili-web/.well-known/acme-challenge/probe-token"
+    )
+    lines = server.wait_until_succeeds(
+        "journalctl -u caddy.service -o cat --no-pager | grep -F 'looking up info for HTTP challenge'", timeout=30
+    )
+    server.succeed(f"rm {storage}/acme")
+    assert "probe-token" in lines, lines
+    client_ip = client.succeed("ip -4 -br addr show dev eth1").split()[2].split("/")[0]
+    for secret in ['"remote"', '"remote_addr"', '"user_agent"', '"ip"', client_ip, "agent-secret-acme"]:
+        assert secret not in lines, f"{secret} in {lines}"
+
 with subtest("the Caddyfile holds the contract's global options"):
     adapted = json.loads(as_deploy("caddy adapt --config /etc/caddy/caddy_config --adapter caddyfile"))
     assert adapted["admin"] == {"listen": "unix//run/caddy/admin.sock", "config": {"persist": False}}, adapted["admin"]
@@ -287,6 +322,9 @@ with subtest("the Caddyfile holds the contract's global options"):
     assert default["encoder"]["format"] == "filter", default
     deleted = [
         "headers",
+        "ip",
+        "remote",
+        "remote_addr",
         "remote_ip",
         "remote_port",
         "request>client_ip",
@@ -294,6 +332,7 @@ with subtest("the Caddyfile holds the contract's global options"):
         "request>remote_ip",
         "request>remote_port",
         "request>tls",
+        "user_agent",
     ]
     assert default["encoder"]["fields"] == {field: {"filter": "delete"} for field in deleted}, default
     assert "writer" not in default, default
@@ -352,9 +391,8 @@ with subtest("the firewall lets in TCP 22, 80 and 443 and drops other ports and 
 
 with subtest("the nightly upgrade installs only a main that the validate workflow passed"):
     upstream = "git -C /var/lib/upstream -c user.name=test -c user.email=test@example.invalid"
-    server.succeed(f"git init -q -b main /var/lib/upstream && {upstream} commit -q --allow-empty -m one")
-    main = server.succeed(f"{upstream} rev-parse main").strip()
-    validated = "git -C /var/lib/gastrodili-upgrade/repo.git rev-parse --verify -q refs/heads/validated"
+    cache = "/var/lib/gastrodili-upgrade/repo.git"
+    validated = f"git -C {cache} rev-parse --verify -q refs/heads/validated"
 
     def runs(sha, conclusion):
         run = {
@@ -366,20 +404,72 @@ with subtest("the nightly upgrade installs only a main that the validate workflo
         }
         server.succeed(f"printf '%s' {shlex.quote(json.dumps({'workflow_runs': [run]}))} > /var/lib/runs.json")
 
+    def commit(message):
+        server.succeed(f"{upstream} commit -q --allow-empty -m {message}")
+        return server.succeed(f"{upstream} rev-parse main").strip()
+
+    # A skipped night leaves the unit inactive; the repository here holds no
+    # flake, so a night that the condition admits fails once the build reads
+    # the validated commit. reset-failed keeps systemd's start limit away.
+    def night(installs):
+        server.execute("systemctl reset-failed nixos-upgrade.service")
+        started = "systemctl show -P ExecMainStartTimestampMonotonic nixos-upgrade.service"
+        before = server.succeed(started).strip()
+        if installs:
+            server.fail("systemctl start nixos-upgrade.service")
+        else:
+            server.succeed("systemctl start nixos-upgrade.service")
+            assert server.succeed(started).strip() in ["0", before]
+            assert server.succeed("systemctl show -P ActiveState nixos-upgrade.service").strip() == "inactive"
+
+    def journal(text):
+        server.succeed(f"journalctl -u nixos-upgrade.service | grep -qF {shlex.quote(text)}")
+
+    server.succeed("git init -q -b main /var/lib/upstream")
+    main = commit("one")
     for sha, conclusion in [("0" * 40, "success"), (main, "failure")]:
         runs(sha, conclusion)
-        server.succeed("systemctl start nixos-upgrade.service")
+        night(installs=False)
         server.fail(validated)
-        assert server.succeed("systemctl show -P ExecMainStartTimestampMonotonic nixos-upgrade.service").strip() == "0"
-    server.succeed(f"journalctl -u nixos-upgrade.service | grep -qF 'Waiting for successful validation of {main[:12]}'")
+    journal(f"Waiting for successful validation of {main[:12]}")
     runs(main, "success")
-    # The repository here holds no flake, so the build that the condition
-    # admits fails once it reads the validated commit.
-    server.fail("systemctl start nixos-upgrade.service")
+    night(installs=True)
     assert server.succeed(validated).strip() == main
-    server.succeed(f"journalctl -u nixos-upgrade.service | grep -qF 'Installing main at {main[:12]}'")
+    journal(f"Installing main at {main[:12]}")
     start = server.succeed("systemctl show -P ExecStart nixos-upgrade.service").split("path=")[1].split()[0]
     server.succeed(f"grep -qF 'git+file:///var/lib/gastrodili-upgrade/repo.git?ref=validated#gastrodili-web' {start}")
+
+with subtest("a killed, stalled or failed night of the upgrade does not block the next one"):
+    assert server.succeed("systemctl show -P TimeoutStartUSec nixos-upgrade.service").strip() == "3h"
+    # A killed fetch leaves a lock, and a killed clone a folder that is no
+    # repository: the same night clones main again.
+    for leftover in [f"touch {cache}/refs/heads/main.lock", f"rm -rf {cache} && mkdir {cache} {cache}.new"]:
+        main = commit("next")
+        runs(main, "success")
+        server.succeed(leftover)
+        night(installs=True)
+        assert server.succeed(validated).strip() == main
+    # A killed update-ref leaves its lock: the night skips without the cache,
+    # and the next one clones main again.
+    main = commit("locked")
+    runs(main, "success")
+    server.succeed(f"touch {cache}/refs/heads/validated.lock")
+    night(installs=False)
+    server.fail(f"test -e {cache}")
+    journal("Recording the validated commit failed")
+    night(installs=True)
+    assert server.succeed(validated).strip() == main
+    # An unreachable repository skips the night.
+    main = commit("unreachable")
+    runs(main, "success")
+    server.succeed("mv /var/lib/upstream /var/lib/upstream.away")
+    night(installs=False)
+    journal("Fetching main failed")
+    server.succeed("mv /var/lib/upstream.away /var/lib/upstream")
+    night(installs=True)
+    assert server.succeed(validated).strip() == main
+
+
 
 with subtest("the journal keeps entries for one month"):
     server.succeed("grep -qx MaxRetentionSec=1month /etc/systemd/journald.conf")

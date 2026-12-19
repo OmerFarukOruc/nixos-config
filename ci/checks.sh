@@ -163,6 +163,7 @@ other_job() {
     step "box browser feature" box_browser &&
     step "server record" server_record &&
     step "VM tests" vm_tests &&
+    step "gastrodili-web paths" web_paths &&
     step "binary cache copies" cache_copies
 }
 
@@ -332,6 +333,19 @@ cache_copies() {
     status=1
   done
   return "$status"
+}
+
+# An entry that matches no file, after a rename, silently stops the checks it
+# starts in ci/gate.sh and the validate workflow.
+web_paths() {
+  local entry missing=()
+  while read -r entry; do
+    git ls-files --error-unmatch -- "$entry" >/dev/null 2>&1 || missing+=("$entry")
+  done < <(grep -vE '^(#|$)' ci/gastrodili-web-paths.txt)
+  ((${#missing[@]} == 0)) || {
+    echo "ci/gastrodili-web-paths.txt names paths that match no tracked file: ${missing[*]}" >&2
+    return 1
+  }
 }
 
 vm_tests() {
