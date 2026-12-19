@@ -5,6 +5,9 @@
 #   slack-request post TEXT       post TEXT as a top-level message; prints its ts
 #   slack-request replies TS      print the replies in the thread of TS, one JSON object a line
 #   slack-request recent MINUTES  print the top-level messages of the last MINUTES minutes
+#   slack-request summary TS      print one JSON object for the thread of TS: the reactions on the
+#                                 request, the seconds from the request to each kind of reply, and
+#                                 the count of area and finding replies
 #
 # The channel is OUTSIDE_REVIEW_CHANNEL, by name, "dudu-reviews" when unset.
 # The token is SLACK_REVIEW_REQUESTER_USER_TOKEN from the environment, else
@@ -15,7 +18,7 @@ channel_name=${OUTSIDE_REVIEW_CHANNEL:-dudu-reviews}
 key=SLACK_REVIEW_REQUESTER_USER_TOKEN
 
 usage() {
-  sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -74,6 +77,27 @@ post)
 replies)
   api conversations.replies -G -d "channel=$(channel_id)" -d "ts=$2" |
     jq -c '.messages[1:][] | {user, ts, text}'
+  ;;
+summary)
+  # A reply's kind is its first word, which the reviewer's task text fixes.
+  api conversations.replies -G -d "channel=$(channel_id)" -d "ts=$2" -d limit=1000 |
+    jq -c '
+      def kind($w): select(.text | test("^[*_`\\s]*" + $w));
+      def secs($req; $w): [.[] | kind($w) | .ts | tonumber - $req | floor] | first // null;
+      .messages[0] as $r | ($r.ts | tonumber) as $req | .messages[1:] as $m |
+      {
+        request: $r.text,
+        reactions: [$r.reactions[]?.name],
+        replies: ($m | length),
+        started_s: ($m | secs($req; "Started:")),
+        plan_s: ($m | secs($req; "Plan:")),
+        review_s: ($m | secs($req; "Review:")),
+        run_s: ($m | secs($req; "Run:")),
+        done_s: ($m | secs($req; "Done:")),
+        areas: ([$m[] | kind("Area done:")] | length),
+        findings: ([$m[] | kind("Finding [0-9]+/[0-9]+:")] | length),
+        files: ([$m[] | .files[]?.name])
+      }'
   ;;
 recent)
   oldest=$(($(date +%s) - $2 * 60))

@@ -22,7 +22,7 @@ Entry format for a review by an outside model ([`review.md`](review.md)):
 ## <date> <repository> PR #<n>, review by <outside reviewer, model and effort>
 
 - Change and who wrote it (model lines):
-- Request: how it was posted, time to the comment, anything Omer carried:
+- Request: how it was posted, the times `scripts/slack-request summary` prints, anything Omer carried:
 - Comment check: head, model and effort, readiness:
 - Findings: count per priority, and how many were confirmed, refuted, unproven:
 - The reviewer got wrong:
@@ -86,3 +86,13 @@ No pull request was reviewed; this run tested only how a request reaches Dudu in
 - The reviewer got wrong: nothing; it followed the text.
 - The requester or the task text got wrong: the receipt rule asked for proof ChatGPT does not give, so no review could ever be posted, and the short form blocked a second request for the head.
 - Changed in the skill after this run: the reviewer line states what was requested and that the run completed, the short form is for a run that did not start or complete, and a head with only a short form can be requested again.
+
+## 2026-12-19 threadsift PR #1092 at `82da3cb`, review by Dudu (GPT-6.2 Astra at Max, as requested)
+
+- Change and who wrote it (model lines): the same pull request, 831 files, of which about 18,600 added lines are source and 103,000 are generated migration metadata.
+- Request: through Slack. `summary` prints "Started" after 22 seconds and "Done" after 123 seconds, so the review took about 100 seconds. Omer carried nothing.
+- Comment check: passed every line. Readiness 3/5, "Hold".
+- Findings: 2 P2, both from reading. A requester on another model line confirmed both with runs, and proved five more low-severity defects in the same commit that the review missed.
+- The reviewer got wrong: it read a sample of a change that size and said so only in the collapsed section.
+- The requester or the task text got wrong: one subagent for the whole change with no rule on how much to read; and "count a red check as required when the protection is not readable" turned the status of another review tool, which had skipped the diff as too large, into "Hold" while the required checks passed or still ran.
+- Changed in the skill after this run: the task text plans the review by parts with one subagent each, has a second subagent try to refute the findings, counts files read in full in the first line, and counts only a required check that ran and failed. The Slack thread now repeats the review with the statistics of the run, `scripts/slack-request summary` measures its times, and an eval request reviews a named commit without posting on GitHub. No run has shown the new thread or the eval request yet.
