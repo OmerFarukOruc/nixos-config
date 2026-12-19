@@ -118,3 +118,12 @@ No pull request was reviewed; this run tested only how a request reaches Dudu in
 - The requester or the task text got wrong: nothing new.
 - Changed in the skill after this run: nothing.
 - Changed later the same day, from this run and the one before: the canvas row is gone from the task text, because Slack denied Dudu the channel canvas in both runs, and a docs or test remark is P2 only when it misleads or lets a named fault pass.
+
+## 2026-12-19 reloading the task text through Slack
+
+No pull request was reviewed; this run tested how a new task text reaches Dudu without Omer.
+
+- A message posted with the request app's token in Omer's direct conversation with Dudu woke nothing; only the channel trigger does.
+- Omer saved a standing rule in Dudu for `/dudu reload <bytes> <SHA-256> <chunks>` from the request app, with the text as base64 chunks in the thread.
+- `scripts/slack-request reload` sent the 18,150-byte text in 9 chunks. Dudu answered "Reloaded: 18150 bytes, sha256 8793d1edc745" within 30 seconds, and the chunks read back from the thread decode to the same hash.
+- Changed in the skill after this run: `scripts/slack-request reload`, and `review.md` names it as the way to deliver a changed task text.

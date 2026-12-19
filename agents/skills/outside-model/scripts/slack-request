@@ -8,6 +8,9 @@
 #   slack-request summary TS      print one JSON object for the thread of TS: the reactions on the
 #                                 request, the seconds from the request to each kind of reply, and
 #                                 the count of area and finding replies
+#   slack-request reload FILE     send FILE as the reviewer's new task text: a "/dudu reload" message
+#                                 with its byte count, SHA-256 and chunk count, then the base64
+#                                 chunks as thread replies; prints the ts
 #
 # The channel is OUTSIDE_REVIEW_CHANNEL, by name, "dudu-reviews" when unset.
 # The token is SLACK_REVIEW_REQUESTER_USER_TOKEN from the environment, else
@@ -18,7 +21,7 @@ channel_name=${OUTSIDE_REVIEW_CHANNEL:-dudu-reviews}
 key=SLACK_REVIEW_REQUESTER_USER_TOKEN
 
 usage() {
-  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -98,6 +101,24 @@ summary)
         findings: ([$m[] | kind("Finding [0-9]+/[0-9]+:")] | length),
         files: ([$m[] | .files[]?.name])
       }'
+  ;;
+reload)
+  [ -r "$2" ] || { echo "slack-request: cannot read $2" >&2; exit 1; }
+  bytes=$(wc -c <"$2")
+  sum=$(sha256sum "$2" | cut -d' ' -f1)
+  # 3000 characters a chunk keeps each reply under Slack's 4000-character message size.
+  mapfile -t chunks < <(base64 -w0 "$2" | fold -w 3000)
+  n=${#chunks[@]}
+  channel=$(channel_id)
+  ts=$(api chat.postMessage -H 'Content-Type: application/json; charset=utf-8' \
+    --data "$(jq -n --arg c "$channel" --arg t "/dudu reload $bytes $sum $n" \
+      '{channel: $c, text: $t, unfurl_links: false, unfurl_media: false}')" | jq -r '.ts')
+  for i in "${!chunks[@]}"; do
+    api chat.postMessage -H 'Content-Type: application/json; charset=utf-8' \
+      --data "$(jq -n --arg c "$channel" --arg ts "$ts" --arg t "$((i + 1))/$n ${chunks[$i]}" \
+        '{channel: $c, thread_ts: $ts, text: $t, unfurl_links: false, unfurl_media: false}')" >/dev/null
+  done
+  printf '%s\n' "$ts"
   ;;
 recent)
   oldest=$(($(date +%s) - $2 * 60))
