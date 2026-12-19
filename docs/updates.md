@@ -100,7 +100,8 @@ Each host tries the new `main` at its next hourly run.
 
 `move-inputs.sh` and `update-release-tags.sh` run `nix flake update`, and
 `update-app.sh` runs `nix hash convert` for the APT packages Grok Bot, the
-Grok Build desktop app and Amp desktop, for the release-pointer packages
+Grok Build desktop app, Amp desktop and Brave Origin (only Brave Origin's index
+is signed, and it checks that with `gpgv` through Nix), for the release-pointer packages
 Claude Code and the Grok Build CLI and for Linear's local coding worker, whose
 channel it checks with `openssl`; npm and `prefetch-npm-deps` through Nix
 for cf and openchamber-web; and `nix flake prefetch` and a build for the apps
@@ -369,6 +370,21 @@ when llm-agents lags. Codex (`pkgs/codex.nix`) is llm-agents' package behind a
 `codex` script that adds `--no-daemon` inside Core. Latitude retains its
 own wrapper until its switch.
 
+Brave Origin (`pkgs/brave-origin.nix`) is nixpkgs' package, wrapper included,
+with the `.deb` of Brave's APT repository, so a browser release, mostly
+Chromium security fixes, reaches the hosts within hours instead of days and
+with no waiting period. Once nixpkgs has the same release or a newer one, the
+file returns nixpkgs' build. A running Brave keeps its build until its next
+restart. `pkgs/brave-origin/archive-keyring.gpg` is the keyring that
+brave.com/linux names (`https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg`).
+When Brave signs with a key it lacks, the update warns that `InRelease`
+carries no valid signature and Brave stays where it is: download the keyring
+again, compare its fingerprints (`gpg --show-keys`) with the Linux release keys
+on https://brave.com/signing-keys/, and commit it. `gpgv` trusts every key in
+the keyring, expired or revoked, so refresh it the same way when Brave revokes
+a key. Brave signs today with
+`DBF1 A116 C220 B8C7 164F  9823 0686 B784 2003 8257`, valid until 2032-12-24.
+
 Check every existing Core session separately before declaring an update
 complete. Inventory `systemctl --user list-units 'hc-serve-*.service'` and
 the sockets under `$XDG_RUNTIME_DIR/herdr-core`. Resolve the selector from
@@ -501,7 +517,7 @@ repository's package record names SpaceXAI as the vendor.
 
 | App | Release source |
 | --- | --- |
-| Grok Bot, Grok Build desktop, Amp desktop | an APT index in `passthru.aptIndex`; `passthru.aptPackage` names the package when it differs from the file name, as `cursor` does for the Grok Build desktop app |
+| Grok Bot, Grok Build desktop, Amp desktop, Brave Origin | an APT index in `passthru.aptIndex`; `passthru.aptPackage` names the package when it differs from the file name, as `cursor` does for the Grok Build desktop app. For Brave Origin, `passthru.aptKeyring` names `pkgs/brave-origin/archive-keyring.gpg`, so `update-app.sh` reads the index only through the suite's `InRelease`, signed by that keyring, and refuses a version below the current one |
 | Antigravity, OpenChamber | its electron-builder feed (`latest-x64-linux.yml`, `latest-linux.yml`) in `passthru.releaseFeed`; for Antigravity, `update-app.sh` also moves the build ID in its URL |
 | Ovis, KVitals, linctl, Vibe Proxy, pipewire-module-xrdp | the newest GitHub release tagged v and digits, in `passthru.githubRepo`; `update-app.sh` sets the source hash. For a package that names a dependency hash, it then builds once with a placeholder in each one to learn them: `vendorHash` for linctl, `cargoHash` for Vibe Proxy, and for the Ovis the `outputHash` of its Bun dependencies and the `cargoHash` of each of its two Rust programs, `ovis-pty-sidecar` (the PTY host that runs each terminal the web UI opens) and `ovis-acp-keeper` (which holds an ACP agent, an agent the web UI drives over the Agent Client Protocol). `passthru.depsBun` holds the bun version that produced the Ovis's hash, so `update-app.sh` learns the hash again when nixpkgs' bun differs |
 | Proton-CachyOS, Proton Wineland | the newest GitHub release in `passthru.githubRepo` whose tag is `passthru.releaseTagPrefix` and a dated Proton version (`cachyos-11.0-20261015-slr`, `wineland-11.0-20261103`); other tags of those repositories, such as `wineland-bleeding-edge-*` or `cachyos-wineland-*`, are skipped. `update-app.sh` takes the hash from the `.sha512sum` file beside the `x86_64_v3` tarball. GE-Proton comes from nixpkgs as `proton-ge-bin` |

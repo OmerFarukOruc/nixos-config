@@ -3,7 +3,15 @@
 # Moves pkgs/NAME.nix to the newest release its vendor publishes, and sets the
 # hash from the vendor's checksum. The file names one source:
 #   passthru.aptIndex     an APT Packages index that lists package NAME, or
-#                         the package that passthru.aptPackage names
+#                         the package that passthru.aptPackage names. With a
+#                         passthru.aptKeyring line, a keyring path relative
+#                         to pkgs/, the script reads the index only through
+#                         the suite's InRelease: it checks that file's
+#                         signature against the keyring with gpgv, fetches
+#                         the index by the SHA256 it lists and refuses a
+#                         version below the current one, because InRelease
+#                         carries no expiry date and an old signed copy
+#                         would otherwise move the package down.
 #   passthru.releaseFeed  an electron-builder latest-linux.yml feed
 #   passthru.npmPackage   an npm package, at its latest dist-tag. With a
 #                         pkgs/NAME/ folder, the package is a wrapper project
@@ -63,6 +71,7 @@ url_for() {
 }
 index=$(attr passthru.aptIndex)
 package=$(attr passthru.aptPackage)
+keyring=$(attr passthru.aptKeyring)
 feed=$(attr passthru.releaseFeed)
 npm=$(attr passthru.npmPackage)
 github=$(attr passthru.githubRepo)
@@ -85,10 +94,70 @@ if [[ -z $build ]] && grep -qF '${buildId}' "$file"; then
 fi
 
 if [[ -n $index ]]; then
-  entry=$(curl -fsSL --max-time 20 --retry 2 "$index" |
-    awk -v name="${package:-$name}" '/^Package:/ { p = $2 } /^Version:/ { v = $2 } /^SHA256:/ && p == name { print v, $2 }' |
-    sort -V | tail -n 1) || entry=
+  apt=$(mktemp -d)
+  trap 'rm -rf -- "$apt"' EXIT
+  if [[ -n $keyring ]]; then
+    keyring=$(dirname "$file")/$keyring
+    [[ -f $keyring ]] || {
+      echo "$file names the keyring $keyring, which does not exist" >&2
+      exit 1
+    }
+    dists='^(.*/dists/[^/]+)/(.+)$'
+    [[ $index =~ $dists ]] || {
+      echo "$index does not lie under dists/SUITE/" >&2
+      exit 1
+    }
+    suite=${BASH_REMATCH[1]}
+    member=${BASH_REMATCH[2]}
+    curl -fsSL --max-time 20 --retry 2 -o "$apt/InRelease" "$suite/InRelease" || {
+      echo "could not fetch $suite/InRelease" >&2
+      exit 1
+    }
+    nix shell --inputs-from "$root" nixpkgs#gnupg -c gpgv --version >/dev/null || {
+      echo "could not get gpgv from nixpkgs" >&2
+      exit 1
+    }
+    # --output keeps only the signed text, so nothing outside the signature
+    # reaches the parser.
+    nix shell --inputs-from "$root" nixpkgs#gnupg -c \
+      gpgv --homedir "$apt" --keyring "$keyring" --output "$apt/Release" "$apt/InRelease" 2>"$apt/gpgv.log" || {
+        cat "$apt/gpgv.log" >&2
+        echo "$suite/InRelease carries no valid signature from $keyring" >&2
+        exit 1
+      }
+    signed=$(awk -v m="$member" '/^[^ ]/ { s = $1 == "SHA256:" } s && NF == 3 && $3 == m { print $1 }' "$apt/Release")
+    [[ $signed =~ ^[0-9a-f]{64}$ ]] || {
+      echo "$suite/InRelease lists no SHA256 for $member" >&2
+      exit 1
+    }
+    # By hash, the index cannot change between the InRelease read and this one.
+    source=$index
+    grep -qx 'Acquire-By-Hash: yes' "$apt/Release" && source=$suite/${member%/*}/by-hash/SHA256/$signed
+    curl -fsSL --max-time 20 --retry 2 -o "$apt/Packages" "$source" || {
+      echo "could not fetch $source" >&2
+      exit 1
+    }
+    [[ $(sha256sum "$apt/Packages" | cut -d ' ' -f 1) == "$signed" ]] || {
+      echo "$source does not match the SHA256 that $suite/InRelease lists" >&2
+      exit 1
+    }
+  else
+    curl -fsSL --max-time 20 --retry 2 -o "$apt/Packages" "$index" || : >"$apt/Packages"
+  fi
+  entry=$(awk -v name="${package:-$name}" '/^Package:/ { p = $2 } /^Version:/ { v = $2 } /^SHA256:/ && p == name { print v, $2 }' "$apt/Packages" |
+    sort -V | tail -n 1)
+  rm -rf -- "$apt"
+  trap - EXIT
   read -r latest sha <<<"$entry"
+  [[ $sha =~ ^[0-9a-f]{64}$ ]] || sha=
+  if [[ -n $latest && ! $latest =~ ^[0-9A-Za-z.+~-]+$ ]]; then
+    echo "$index lists the version '$latest' for ${package:-$name}, which holds more than letters, digits and .+~-" >&2
+    exit 1
+  fi
+  if [[ -n $keyring && -n $latest ]] && ! printf '%s\n' "$current" "$latest" | sort -V -C; then
+    echo "$index lists ${package:-$name} $latest, below the current version $current" >&2
+    exit 1
+  fi
 elif [[ -n $github ]]; then
   auth=()
   token=${GITHUB_TOKEN:-${GH_TOKEN:-}}

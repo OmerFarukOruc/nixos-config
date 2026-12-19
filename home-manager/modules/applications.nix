@@ -31,11 +31,9 @@ let
         "AcceleratedVideoEncoder"
       ]
     );
-  brave =
-    if braveArgs == [ ] then
-      pkgs.brave-origin
-    else
-      pkgs.brave-origin.override { commandLineArgs = lib.concatStringsSep " " braveArgs; };
+  brave = pkgs.callPackage ../../pkgs/brave-origin.nix {
+    commandLineArgs = lib.concatStringsSep " " braveArgs;
+  };
   releaseAgeDays = 3;
   sessionPlugin = pkgs.replaceVars ./opencode-core.js {
     claudeTools = pkgs.callPackage ../../pkgs/claude-tools.nix { };
