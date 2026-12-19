@@ -33,8 +33,10 @@ script_dir=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 task_text=$script_dir/../reviewer-task.md
 keys=(CHANNEL REQUESTER_USER REQUESTER_APP REQUESTER_BOT DUDU_USER OWNERS)
 
-# Measured: 5 min for 11 files, 26 min for 817 files; "Started" came within 47 s.
+# Measured: 5 min for 11 files, 26 min for 817 files; "Started" came within 47 s. Dudu confirmed
+# reloads after 30 s, 80 s and 6 min.
 start_limit=300
+reload_limit=900
 done_limit=5400
 poll=60
 max_reviews=3
@@ -523,7 +525,7 @@ cmd_reload() {
   for i in "${!chunks[@]}"; do
     post "$((i + 1))/$n ${chunks[$i]}" "$ts" >/dev/null
   done
-  deadline=$(($(now) + start_limit))
+  deadline=$(($(now) + reload_limit))
   while (($(now) < deadline)); do
     sleep 15
     t=$(thread "$ts")
@@ -541,7 +543,7 @@ cmd_reload() {
       ;;
     esac
   done
-  echo "dudu-review: no answer to the reload within 5 minutes (thread $ts)" >&2
+  echo "dudu-review: no answer to the reload within 15 minutes (thread $ts); read the thread before sending it again" >&2
   exit 5
 }
 
