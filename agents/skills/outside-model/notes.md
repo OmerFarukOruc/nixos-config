@@ -107,3 +107,13 @@ No pull request was reviewed; this run tested only how a request reaches Dudu in
 - The requester or the task text got wrong: the plan line asked for every area name; P1 had no rule for rare triggers. An eval request for a commit Dudu had reviewed before was refused, rightly, because the text tells it to use nothing it remembers: an eval needs a change Dudu has not seen. The canvas row failed because Slack denied Dudu access to the canvas; the file upload worked.
 - Changed in the skill after this run: the plan line names groups, and the priority rule puts a rare trigger at P2 and an inert leftover at P3.
 - A message posted with the request app's token in Omer's direct conversation with Dudu got no answer in 20 minutes, while a message Omer typed there was answered in 12 seconds. So a reload of the task text still needs Omer to type or paste it.
+
+## 2026-12-19 statuslantern PR #1217, review by Dudu (GPT-6.2 Astra at Max, as requested)
+
+- Change and who wrote it (model lines): 11 files, +314 −44, a purpose field for announcements with a consent check, written in another session. Dudu had not seen it; the request was made to measure the task text.
+- Request: through Slack. `summary` prints "Started" after 30 seconds, "Plan" after 47, "Review" after 249 and "Done" after 294. The plan line named 2 groups for 3 areas.
+- Comment check: passed every line. Readiness 3/5, "No blockers found in reviewed scope"; 6 of 10 source files read in full, the 4 long documents in part.
+- Findings: 3 P2, all labelled docs and process, after 6 candidates, 2 merged and 1 refuted. A requester on another model line confirmed one with a schema validator run and two by reading. An independent reviewer on that line read the whole change and found nothing above P3, and missed the contract fault Dudu found.
+- The reviewer got wrong: two of the three fit P3 as well as P2.
+- The requester or the task text got wrong: nothing new.
+- Changed in the skill after this run: nothing.
