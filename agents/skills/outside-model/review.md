@@ -19,25 +19,25 @@ The request is a message in the reviewer's Slack channel, which [`scripts/slack-
 
 1. Finish your pushes first. One request covers one head, and the reviewer posts nothing for a head or base that moved before it could post.
 2. Pin the head and base: `gh pr view <n> --json headRefOid,baseRefOid,isDraft,state,url`. Record both commits and the URL. A draft or closed pull request gets no request: make it ready when the draft state is yours, and ask Omer when it is not.
-3. Look for an answer or a request that already exists. Read the comments: `gh pr view <n> --json comments --jq '.comments[] | {author: .author.login, at: .createdAt, body: .body}'`. When one passes the check of step 4 for the pinned head, use it and go to step 4. Then run `scripts/slack-request recent 15`: when it prints a request for this pull request whose thread has no reply yet (`scripts/slack-request replies <ts>` prints nothing), wait for that one in step 3 with its `ts`.
+3. Look for an answer or a request that already exists. Read the comments: `gh pr view <n> --json comments --jq '.comments[] | {author: .author.login, at: .createdAt, body: .body}'`. When one passes the check of step 4 for the pinned head, use it and go to step 4. Then run `scripts/slack-request recent 60`: when it prints a request for this pull request whose thread holds no answer yet (`scripts/slack-request replies <ts>` prints nothing, or only the "Started" line), wait for that one in step 3 with its `ts`.
 4. Otherwise post the request: `scripts/slack-request post '/dudu review <pull request URL>'`. The text is exactly that, because the reviewer accepts a message only when its whole text matches. The command prints the message's `ts`, which names the thread.
 
 Done when a request for the pinned head exists and `TASKS.md` holds its `ts`.
 
 ## 3. Wait
 
-Check once a minute for the first 15 minutes and every 5 minutes after that, inside one awaited command or script whose timeout exceeds the wait, so waiting costs no turns:
+Check once a minute until the "Started" reply and every 5 minutes after it, inside one awaited command or script whose timeout exceeds the wait, so waiting costs no turns:
 
 ```sh
 scripts/slack-request replies <ts>
 gh pr view <n> --json headRefOid,baseRefOid,comments --jq '{head: .headRefOid, base: .baseRefOid, comments: [.comments[] | {author: .author.login, at: .createdAt, start: .body[0:200]}]}'
 ```
 
-News is a reply in the Slack thread: the reviewer answers there with a link to its comment on the pull request, or with the reason it posted none. The review itself is the comment on the pull request that starts with `**From: dudu-review**`; the Slack reply only points to it, so step 4 checks the comment.
+News is a reply in the Slack thread. "Started: …" comes first and says the reviewer accepted the request and is working. The answer comes later: "Done:" with a link to its comment on the pull request, or the reason it posted none. The review itself is the comment on the pull request that starts with `**From: dudu-review**`; the Slack reply only points to it, so step 4 checks the comment.
 
 - **The head or base moved**, by your push or a merge into the base: the open request is void. Pin again and post one request for the new head, without waiting out the old one.
 - **The reply gives a reason and no link**: record the reason. A draft or closed pull request, or a repository outside the reviewer's list, is yours or Omer's to change before a new request; a head that already has a review needs none.
-- **Nothing moved and 15 minutes passed without a reply**: leave the request as it is, because a second message can start a second review of the same head. Give Omer one line, "Dudu has not answered the request for <PR URL> in its Slack channel; its task may be paused".
+- **Nothing moved and no "Started" reply came within 5 minutes, or no answer within 60 minutes after it**: leave the request as it is, because a second message can start a second review of the same head. Give Omer one line, "Dudu has not answered the request for <PR URL> in its Slack channel; its task may be paused". The 60 minutes is an estimate until `notes.md` holds measured times.
 
 In each case a review that `reviews.md` requires is still owed: when the outside review does not arrive, start another eligible reviewer through `model-consult`, and use the outside review as well if it comes later.
 
