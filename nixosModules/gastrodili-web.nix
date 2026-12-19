@@ -73,8 +73,15 @@ let
           echo "reload-request holds no request id, so nothing is reloaded" >&2
           exit 1
         fi
-        caddy validate --config ${caddyfile} --adapter caddyfile
-        caddy reload --config ${caddyfile} --adapter caddyfile --force
+        # A refusal goes to reload-failed: the id, then Caddy's error output.
+        if ! output=$(
+          caddy validate --config ${caddyfile} --adapter caddyfile 2>&1 &&
+            caddy reload --config ${caddyfile} --adapter caddyfile --force 2>&1
+        ); then
+          printf '%s\n' "$output" >&2
+          printf '%s\n%s\n' "$request" "$output" | dd of=reload-failed oflag=nofollow status=none
+          exit 1
+        fi
         printf '%s\n' "$request" | dd of=reload-done oflag=nofollow status=none
         answered=$request
       done
@@ -98,6 +105,12 @@ in
       example = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... gastrodili-deploy" ];
       description = "Public SSH keys that log in as ${deployUser}. Whoever holds one controls everything Caddy serves (Trust boundary in the contract).";
     };
+
+    pageCountMonths = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 25;
+      description = "The months of daily page-view totals that the daily job keeps (Page counts, Retention, in the gastrodili repository).";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -114,6 +127,8 @@ in
         pkgs.coreutils
         pkgs.findutils
         pkgs.gnused
+        pkgs.gawk
+        pkgs.util-linux
         pkgs.rsync
         caddy.package
       ];
@@ -131,6 +146,10 @@ in
           user = deployUser;
           group = deployUser;
         };
+        byCaddy = {
+          mode = "0644";
+          inherit (caddy) user group;
+        };
       in
       {
         ${root}.d = owned "0750";
@@ -138,10 +157,16 @@ in
         # An import of a missing file fails Caddy's whole load, so host.caddy
         # exists, empty, before Caddy first starts. f leaves an existing file.
         "${root}/host.caddy".f = owned "0644";
-        "${root}/reload-done".f = {
-          mode = "0644";
+        "${root}/reload-done".f = byCaddy;
+        "${root}/reload-failed".f = byCaddy;
+        # Files that Caddy creates in the setgid folder keep its group, so the
+        # daily job reads them through the group and deletes them as the
+        # folder's owner.
+        "${root}/logs".d = owned "2770";
+        "${root}/logs/access.log".f = {
+          mode = "0640";
           inherit (caddy) user;
-          inherit (caddy) group;
+          group = deployUser;
         };
       }
       //
@@ -167,6 +192,25 @@ in
         persist_config off
         grace_period 10s
       '';
+      # The contract's global log, in place of nixpkgs' "level ERROR": no
+      # client address, port, header or TLS detail in any line, no access
+      # entry, and no line of Go's HTTP server, whose panic text holds the
+      # client's address. It goes to the journal.
+      logFormat = ''
+        format filter {
+          fields {
+            request>remote_ip delete
+            request>remote_port delete
+            request>client_ip delete
+            request>headers delete
+            request>tls delete
+            remote_ip delete
+            remote_port delete
+            headers delete
+          }
+        }
+        exclude http.log.access http.stdlib
+      '';
       extraConfig = ''
         import ${root}/host.caddy
       '';
@@ -175,6 +219,8 @@ in
     systemd.services.caddy = {
       after = [ "systemd-tmpfiles-setup.service" ];
       serviceConfig = confinement // {
+        # "-": a missing folder must not keep Caddy from starting.
+        ReadWritePaths = [ "-${root}/logs" ];
         RuntimeDirectory = "caddy";
         RuntimeDirectoryMode = "0700";
         # The upstream unit also grants CAP_NET_ADMIN; the empty entry drops it.
@@ -197,6 +243,23 @@ in
       };
     };
 
+    # Caddy refuses to start when it cannot open the page-count log, so root
+    # restores the folder and the file before every start of Caddy. The
+    # contract's ExecStartPre=-+ in the Caddy unit cannot: systemd runs that
+    # command in the unit's mount namespace too, where /srv is read-only, and a
+    # missing folder fails the namespace itself. A oneshot that Caddy wants
+    # runs again at each start, and Caddy starts even when it fails.
+    systemd.services.gastrodili-logs = {
+      description = "Restore the folder and the file of the gastrodili page-count log";
+      wantedBy = [ "caddy.service" ];
+      before = [ "caddy.service" ];
+      after = [ "systemd-tmpfiles-setup.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${config.systemd.package}/bin/systemd-tmpfiles --create --prefix=${root}/logs";
+      };
+    };
+
     # The handshake: the tool writes an id to reload-request, and this unit
     # answers it in reload-done only after caddy validate and caddy reload pass.
     systemd.paths.gastrodili-reload = {
@@ -215,7 +278,13 @@ in
         User = caddy.user;
         Group = caddy.group;
         ExecStart = lib.getExe reload;
-        ReadWritePaths = [ "${root}/reload-done" ];
+        # caddy validate opens the page-count log a site names, and creates it
+        # when it is missing, so the folder is writable here too.
+        ReadWritePaths = [
+          "${root}/reload-done"
+          "${root}/reload-failed"
+          "${root}/logs"
+        ];
         # caddy validate provisions every module, and a local CA saves its root
         # in Caddy's data folder. It gets a throwaway one in the private /tmp,
         # so validating never touches Caddy's own state.
@@ -228,6 +297,39 @@ in
         SocketBindDeny = "any";
         # The tool waits 60 seconds for the answer.
         TimeoutStartSec = "50s";
+      };
+    };
+
+    # The daily page-count job of the release that current names.
+    systemd.services.gastrodili-count-views = {
+      description = "Count the page views of the gastrodili site";
+      path = [
+        pkgs.coreutils
+        pkgs.findutils
+        pkgs.gawk
+        pkgs.util-linux
+      ];
+      serviceConfig = {
+        Type = "oneshot";
+        User = deployUser;
+        Group = deployUser;
+        ExecStart = "${pkgs.bash}/bin/sh ${root}/current/count-views.sh ${root} ${toString cfg.pageCountMonths}";
+        ProtectSystem = "strict";
+        ReadWritePaths = [ root ];
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        PrivateNetwork = true;
+        NoNewPrivileges = true;
+      };
+    };
+    systemd.timers.gastrodili-count-views = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        # 15 minutes after Caddy's hourly roll at midnight; Persistent runs a
+        # missed night at the next boot.
+        OnCalendar = "*-*-* 00:15:00 Europe/Istanbul";
+        Persistent = true;
       };
     };
 

@@ -16,6 +16,10 @@
     ];
   };
 
+  # DECISION, Omer's to change: the journal, which holds Caddy's own log,
+  # keeps entries for one month.
+  services.journald.settings.Journal.MaxRetentionSec = "1month";
+
   # Root logs in by key alone, as on devbox, for nixos-anywhere and later
   # rebuilds. No user has a password, so a console login needs the provider's
   # rescue system.
