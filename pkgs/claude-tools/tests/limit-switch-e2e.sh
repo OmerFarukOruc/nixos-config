@@ -45,6 +45,8 @@ cleanup() {
 trap cleanup EXIT
 source "$(dirname "$0")/foreign-agent.sh"
 source "$(dirname "$0")/codex-answers.sh"
+source "$(dirname "$0")/without-impeccable.sh"
+without_impeccable "$dir"
 fail() {
   echo "FAIL: $*"
   exit 1

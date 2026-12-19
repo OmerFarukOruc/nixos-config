@@ -55,6 +55,8 @@ trap cleanup EXIT
 source "$(dirname "$0")/foreign-agent.sh"
 source "$(dirname "$0")/idle-account.sh"
 source "$(dirname "$0")/codex-answers.sh"
+source "$(dirname "$0")/without-impeccable.sh"
+without_impeccable "$work"
 fail() {
   echo "FAIL: $*"
   pane=$(hc get --json "$name" 2>/dev/null | jq -r '.address // empty') || true

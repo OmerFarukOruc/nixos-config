@@ -27,6 +27,8 @@ fail() {
 
 "$tools" usage --json --max-age 600 >"$dir/real-usage.json"
 source "$(dirname "$0")/idle-account.sh"
+source "$(dirname "$0")/without-impeccable.sh"
+without_impeccable "$dir"
 R=${CR_E2E_R:-$(idle_profile)}
 other() { profiles names | grep -vxF -e "$R" -e "${A:-$R}" -f <(manual_names) | head -n 1 || true; }
 A=${CR_E2E_A:-$(other)}
