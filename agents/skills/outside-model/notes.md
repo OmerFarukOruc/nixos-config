@@ -76,3 +76,13 @@ No pull request was reviewed; this run tested only how a request reaches Dudu in
 - The first real request, for a pull request of 815 files, woke Dudu and was rejected without an answer: Slack had added a link preview one second after the post, which marks the message as edited, and the task text rejects edited requests. `scripts/slack-request` now posts with the previews off. The second request got the `eyes` reaction and the "Started" line after 29 seconds.
 - Changed in the skill after this run: the request in `review.md` step 2 and the task text's checks moved from a pull request comment to a Slack message, and `scripts/slack-request` was added.
 - Dudu's own Slack app belongs to ChatGPT: its settings and credentials are not Omer's to change.
+
+## 2026-12-19 threadsift PR #1092, review by Dudu
+
+- Change and who wrote it (model lines): 815 files that move meanings into the data model, written in another session; this run only tested the request path.
+- Request: through Slack. "Started" after 29 seconds, the answer after 5 minutes 50 seconds.
+- Comment check: passed every line; it was the short form, "Not assessed".
+- Findings: none posted. Dudu held back one P2 from reading, because the task text told it to discard a review whose model the platform did not confirm.
+- The reviewer got wrong: nothing; it followed the text.
+- The requester or the task text got wrong: the receipt rule asked for proof ChatGPT does not give, so no review could ever be posted, and the short form blocked a second request for the head.
+- Changed in the skill after this run: the reviewer line states what was requested and that the run completed, the short form is for a run that did not start or complete, and a head with only a short form can be requested again.

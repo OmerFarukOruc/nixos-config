@@ -50,8 +50,8 @@ The role line is text anyone can type, so the comment is the outside review only
 - It is the comment the reviewer's Slack reply links, and its author is the account the reviewer posts under, which the reviewer's section below names.
 - It starts with `**From: dudu-review**`, and its last line is the marker `<!-- dudu-review v1 head=<commit> base=<commit> -->`.
 - The marker's head and base equal the commits you pinned and the ones `gh pr view <n> --json headRefOid,baseRefOid` returns now. A comment for an older head is no review of the current one; read its findings as hints about code that may have changed.
-- It names the model and effort the reviewer's section lists.
-- Its readiness is "Hold" or "No blockers found in reviewed scope". "Not assessed" means the reviewer could not review, and the comment says why. The reviewer does not review that head again, so the owed review goes to another reviewer.
+- Its reviewer line names the model and effort the reviewer's section lists, as requested and completed.
+- Its readiness is "Hold" or "No blockers found in reviewed scope". "Not assessed" means the reviewer could not review, and the comment says why. A comment in the short form, with no findings table, is no review: ask again for the same head once its reason is gone, and send the owed review to another reviewer when it stays.
 
 It counts as the independent review of step 1 only when it also covers the change: its "Not reviewed" line says nothing was left out, or you compared what it lists as reviewed with the diff and the rest is not where a mistake could do the harm that set the change's risk level. Otherwise it is advisory, and the owed review remains.
 
@@ -89,7 +89,7 @@ Done when the entry is delivered.
 Dudu is Omer's Dot, an assistant inside ChatGPT. A task Omer saved in ChatGPT wakes it for each new top-level message in the Slack channel `dudu-reviews`. For a request it accepts, Dudu hands the review to a `gpt-6.2-astra` subagent at `max` effort, posts the comment through Omer's GitHub connection and answers in the Slack thread.
 
 - **Account**: the comment appears under Omer's GitHub login, the same one your `gh` uses (`gh api user --jq .login`), so the role line and the marker tell it apart from his and yours.
-- **Model and effort** to expect in step 4: `gpt-6.2-astra`, `max`.
+- **Model and effort** to expect in step 4: `gpt-6.2-astra`, `max`, as requested. ChatGPT reports no effective model for a subagent run, so the line proves the request and the completion, and the family is OpenAI's either way.
 - **The task text** is [`reviewer-task.md`](reviewer-task.md). Omer saves it in the Dot and pauses or resumes it in ChatGPT under Scheduled. After a change to that file, tell Omer to save the new text, because the Dot keeps its own copy.
 - **The request** counts only as a message that Omer's Slack app for requests posts, which is what `scripts/slack-request` does with that app's token. Dudu ignores every other message of that app, so put nothing else in the channel.
 - **What runs have shown** is in [`notes.md`](notes.md). A second request on one head, a review of work that is not pushed, and the cost of one review to Omer's plan are open until an entry there settles them.
