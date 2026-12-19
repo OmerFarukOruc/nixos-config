@@ -178,8 +178,9 @@ stay readable.
   is free for the first six (`PubkeyAuthOptions` `max-pk-ok`, default 6),
   and each one after that counts against `MaxAuthTries`, so sshd ends a
   connection at the ninth refused key: a client may offer eight keys before
-  the right one (VM test). A client with more keys in its agent, or whose
-  key is only a file that ssh tries after the agent's keys, is refused, and
+  the right one (VM test). A client with more than eight other keys in its
+  agent, or whose key is only a file that ssh tries after more than eight
+  of the agent's keys, is refused, and
   each refused connection adds to sshd's penalty for its address
   (`PerSourcePenalties`). So every login to this host pins one key with
   `IdentitiesOnly` and an identity file, as the commands below do, written
@@ -450,7 +451,13 @@ is public once pushed. Then:
    before the nights can install anything ([Memory and disk during an
    upgrade](#access-upgrades-and-logs)). A run that only prints `Waiting for
    successful validation of` measured nothing; run it again once `validate`
-   has passed.
+   has passed. The run does what a night does, reboot included: when the
+   new system has another kernel, initrd or kernel modules, a run inside
+   03:00 to 07:00 reboots a minute later (`shutdown -r +1`), and one outside
+   that window installs the system for the next boot, logs `Outside of
+   configured reboot window, skipping.` and leaves the switch to the next
+   night. So start it outside 03:00 to 07:00, or cancel a reboot it
+   scheduled with `shutdown -c`.
 5. After the first nights, the runbook's checks of the page counts (When the
    VPS exists, step 6, where a Caddy restart restores `access.log` through
    `gastrodili-logs.service`), `journalctl -u caddy | grep -cE
@@ -464,8 +471,10 @@ is public once pushed. Then:
 6. Join the tailnet, below.
 
 Later changes reach the server at night, or at once from a PC with
-`NIX_SSHOPTS='-o IdentitiesOnly=yes -i <Omer's key file>' nixos-rebuild switch --flake .#gastrodili-web --target-host root@<vps-address>`;
-`NIX_SSHOPTS` holds the options nixos-rebuild passes to ssh (its manual). `deploy.sh` does not serve this host: it needs a machine record
+`NIX_SSHOPTS='-o IdentitiesOnly=yes -i <key file>' nixos-rebuild switch --flake .#gastrodili-web --target-host root@<vps-address>`,
+where `<key file>` is the path of Omer's shared private key; `NIX_SSHOPTS`
+holds the options nixos-rebuild passes to ssh (its manual). `deploy.sh`
+does not serve this host: it needs a machine record
 and the installer of [Updater](workstations.md#updater).
 
 ### Join the tailnet
