@@ -16,6 +16,14 @@ let
   own = lib.attrNames (
     lib.filterAttrs (_: type: type == "directory") (builtins.readDir ../../../agents/skills)
   );
+  # flyer-carousel's renderer (scripts/render.mjs) loads Playwright, pngjs,
+  # pdf-lib and fflate from a node_modules folder above it. Claude Code runs the
+  # plugin's copy under ~/.claude/plugins/cache/, so Node finds them in
+  # ~/.claude/plugins/node_modules; the other agents' copy carries its own link.
+  flyerCarouselModules = pkgs.importNpmLock.buildNodeModules {
+    npmRoot = "${inputs.skills-flyer-carousel}/skills/flyer-carousel";
+    inherit (pkgs) nodejs;
+  };
   matt = path: {
     src = inputs.skills-mattpocock;
     inherit path;
@@ -56,6 +64,7 @@ let
       src = inputs.skills-flyer-carousel;
       path = "skills/flyer-carousel";
       plugin = true;
+      postPatch = "ln -s ${flyerCarouselModules}/node_modules node_modules";
     };
     impeccable = {
       src = inputs.skills-impeccable;
@@ -129,7 +138,8 @@ let
           sed -i '1a disable-model-invocation: true' SKILL.md
           [ "$(sed -n 2p SKILL.md)" = 'disable-model-invocation: true' ]
         fi
-      '';
+      ''
+      + skill.postPatch or "";
     };
   built = lib.mapAttrs build upstream;
   coreSkill = pkgs.runCommand "herdr-core-skill" { } ''
@@ -203,9 +213,21 @@ in
         path = installedSkill name;
       }) (lib.filterAttrs (_: skill: lib.elem ".claude/skills" (dirsFor skill)) upstream)
     );
-    home.sessionVariables.ARCHIFY_UPDATE_CHECK_DISABLED = "1";
-    home.packages = [ inputs.nodepkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}.nodejs_26 ];
-    home.file = lib.listToAttrs (
+    home.sessionVariables = {
+      ARCHIFY_UPDATE_CHECK_DISABLED = "1";
+      # The flyer-carousel renderer launches this Chromium, so it keeps working
+      # when the skill's Playwright and nixpkgs' Playwright browsers differ.
+      CHROMIUM_PATH = lib.getExe pkgs.chromium;
+    };
+    home.packages = [
+      inputs.nodepkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}.nodejs_26
+      # Skills crop, resize and compare images with magick (make-video, image reviews).
+      pkgs.imagemagick
+    ];
+    home.file = {
+      ".claude/plugins/node_modules".source = "${flyerCarouselModules}/node_modules";
+    }
+    // lib.listToAttrs (
       lib.concatMap (
         name:
         links skillDirs (config.lib.file.mkOutOfStoreSymlink "${cfg.checkout}/agents/skills/${name}") name
