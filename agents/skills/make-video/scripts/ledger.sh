@@ -19,7 +19,9 @@ Commands:
       exceeds the budget.
   add <file> <item> <price>
       At submission: a pending row with the price the tool showed. An item
-      whose earlier rows are all uncharged may be added again.
+      whose earlier rows are all uncharged may be added again. Exits 1 and
+      adds nothing when the row would go over the budget, so takes sent in
+      parallel cannot pass check together and overspend.
   settle <file> <item> charged|uncharged [<actual price>]
       When the take finishes or fails. A failed take that the tool did not
       charge is uncharged.
@@ -97,6 +99,12 @@ case $cmd in
     [[ $2 != *$'\t'* ]] || die "item name holds a tab"
     lock "$1"
     ! awk -F'\t' -v i="$2" '!/^#/ && $2 == i && $4 != "uncharged" {f = 1} END {exit !f}' "$1" || die "item exists and is pending or charged: $2"
+    read -r charged pending < <(totals "$1")
+    budget=$(header "$1" budget)
+    if [ $((charged + pending + $(milli "$3"))) -gt "$(milli "$budget")" ]; then
+      echo "OVER BUDGET: charged $(show_milli "$charged") + pending $(show_milli "$pending") + $3 > budget $budget $(header "$1" unit)"
+      exit 1
+    fi
     printf '%s\t%s\t%s\tpending\t0\n' "$(date -u +%FT%TZ)" "$2" "$3" >>"$1"
     ;;
   settle)

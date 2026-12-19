@@ -92,7 +92,7 @@ Make the parts in rounds, so the budget goes to the shots that are weakest in th
 - Name each download from the prompt or job the tool shows for it, never from its place in a list, then run `check-take.sh` and `sheet.sh` on it and look at every sheet before you add it to `manifest.md`. `check-take.sh` sees black, cuts and duplicates; only the frames show a bent leg, a swapped place or a face that changed.
 - Make new scenes from the approved master images, never from the latest scene, so the look does not drift.
 - Picks: write `review/list.tsv` from `manifest.md` and `check-take.sh`'s output, one row per take (scene, file, note, `*` on your pick, reason), run `scripts/review-page.sh review review/list.tsv`, and give the user the page it prints. The user picks in chat; write the picks into the Scenes table.
-- Tool notes: [`references/flux-video.md`](references/flux-video.md) for FLUX video, [`references/google-flow.md`](references/google-flow.md) for Flow clips, whose steps `scripts/flow.py` runs, [`references/images.md`](references/images.md) for generated stills, and [`references/sound.md`](references/sound.md) for music and effects.
+- Tool notes: [`references/flux-video.md`](references/flux-video.md) for FLUX video, [`references/google-flow.md`](references/google-flow.md) for Flow clips, made in the browser with `scripts/flow.py` or through the Gemini API with `scripts/omni.py`, [`references/images.md`](references/images.md) for generated stills, and [`references/sound.md`](references/sound.md) for music and effects.
 
 Done when every part in the plan has a picked take in `manifest.md` and the Scenes table, every ledger with a start balance reconciles and no row is pending, and the look gate, when the plan lists it, is approved.
 

@@ -1,6 +1,6 @@
 # Google Flow clips
 
-Facts about making clips in Google Flow (`flow.google.com`) on a Google AI Pro account, measured on 2026-11-24 (16:9 clips) and 2026-12-19 (43 takes of 9:16 clips at 720p with the Omni 1.2 Flash model). Prices and controls change; confirm them in the pilot and record them in the plan's Tool facts table.
+Facts about making clips in Google Flow (`flow.google.com`), and with the same model through the Gemini API ([Without the browser](#without-the-browser)), on a Google AI Pro account, measured on 2026-11-24 (16:9 clips) and 2026-12-19 (43 takes of 9:16 clips at 720p with the Omni 1.2 Flash model). Prices and controls change; confirm them in the pilot and record them in the plan's Tool facts table.
 
 ## Driving it
 
@@ -37,3 +37,13 @@ Run `scripts/flow.py` (`--help` for the commands) with `FLOW_BROWSER` set to the
 - "We noticed some unusual activity" on a take: Flow refunds it. Stop generating, settle the take as uncharged, read the balance, and tell the user; two such takes in a row ended generation for the 2026-12-19 run.
 - The account panel covers the toolbar until its "Close account panel" button is clicked, and a notice at the bottom can cover a button for a few seconds.
 - A file input is hidden behind the upload button; `scripts/upload-hook.js` exposes it as `#vids-upload-input`. agent-browser's `download` command fails when the browser is attached over CDP, so click the menu item.
+
+## Without the browser
+
+Flow's model is `gemini-omni-1.2-flash` in the Gemini API. Run `scripts/omni.py` (`--help`) to make one clip per call from a prompt file and image files, with no browser; it checks the budget and adds the take with `ledger.sh` before it sends, and `--dry-run` prints the request and the price.
+
+- Choose by the money. Flow spends the credits of the user's Google AI plan, which are already paid for. The API spends new money on a Google Cloud bill: $0.07 a second at 720p and $0.104 at 1080p, with no free tier (2026-12-19). Use Flow while the plan's credits cover the budget. Use the API when they run out, when Flow refuses takes with "unusual activity", when no signed-in browser is at hand, or when many takes should run at once; the plan then names a budget in US dollars and a ledger such as `ledger-usd-video.tsv`, which has no balance to reconcile.
+- The limits match Flow's: 9:16 or 16:9, 3 to 15 s, a first and last frame only for 3 to 10 s, up to 6 reference images (3 per character, for 2 characters), and sound in the clip.
+- The model decides from the prompt how to use each image, so a start picture needs a line such as "Image 1 is the first frame of the video"; check with `sheet.sh` that the take opens on it.
+- Measured on 2026-12-19 without generating: the Gemini API key reached the model, and a request for 20 s came back `invalid_request` for its length, so the request reaches the model's checks. Not yet measured: a generated clip, the time one takes, whether a start picture stays the first frame, whether a failed or refused take is billed, and a character's voice. The pilot measures them; write them here.
+- Google's guide to the model, with its prompt tips: `https://aistudio.google.com/docs/omni` (plain Markdown at `/docs/omni.md`).
