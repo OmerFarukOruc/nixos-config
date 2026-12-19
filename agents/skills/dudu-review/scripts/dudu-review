@@ -1,0 +1,575 @@
+#!/usr/bin/env bash
+# Asks Dudu, the outside reviewer, to review a GitHub pull request through its
+# Slack channel, waits for the answer and checks it.
+#
+#   dudu-review PR_URL               review the PR's current head: reuse a review or an open request
+#                                    for it, or post one; wait; print one JSON line; exit by status
+#   dudu-review --no-post PR_URL     the same without posting: "not-requested" when nothing exists
+#   dudu-review report PR_URL FILE   post the coordinator comment that gives each finding of the last
+#                                    review its outcome, from FILE (JSON); print the comment's URL
+#   dudu-review reload               send reviewer-task.md, filled from the values file, as Dudu's
+#                                    task text and wait for Dudu to confirm its hash
+#   dudu-review stats                print per task text: reviews, minutes, outcomes, misses, rounds
+#
+# Exit status: 0 reviewed, 3 refused, 4 head-moved, 5 no-answer, 6 stalled, 7 unverified,
+# 8 not-requested, 1 error, 2 usage.
+#
+# Needs curl, jq, flock and a logged-in gh. The Slack token is SLACK_REVIEW_REQUESTER_USER_TOKEN from
+# the environment, else from Infisical, folder /harness/outside-model of personal-secrets.
+# DUDU_REVIEW_HOME (default ~/.local/share/dudu-review) holds the private values file
+# values.env (mode 0600; keys CHANNEL, REQUESTER_USER, REQUESTER_APP, REQUESTER_BOT, DUDU_USER,
+# OWNERS), the ledger ledger.jsonl, the hash of the loaded task text and the review bodies.
+set -euo pipefail
+
+home=${DUDU_REVIEW_HOME:-$HOME/.local/share/dudu-review}
+ledger=$home/ledger.jsonl
+loaded=$home/loaded-task.sha256
+script_dir=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+task_text=$script_dir/../reviewer-task.md
+
+# Measured: 5 min for 11 files, 26 min for 817 files; "Started" came within 47 s.
+start_limit=300
+done_limit=5400
+poll=60
+max_reviews=3
+
+usage() {
+  sed -n '5,15p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+die() {
+  echo "dudu-review: $*" >&2
+  exit 1
+}
+
+read_values() {
+  local file=$home/values.env key value
+  [ -r "$file" ] || die "missing $file (see the head of this script)"
+  while IFS='=' read -r key value; do
+    case $key in
+    CHANNEL | REQUESTER_USER | REQUESTER_APP | REQUESTER_BOT | DUDU_USER | OWNERS)
+      printf -v "$key" '%s' "$value"
+      ;;
+    esac
+  done <"$file"
+  for key in CHANNEL REQUESTER_USER REQUESTER_APP REQUESTER_BOT DUDU_USER OWNERS; do
+    [ -n "${!key:-}" ] || die "$file has no $key"
+  done
+}
+
+token() {
+  if [ -n "${SLACK_REVIEW_REQUESTER_USER_TOKEN:-}" ]; then
+    printf '%s' "$SLACK_REVIEW_REQUESTER_USER_TOKEN"
+    return
+  fi
+  local agent_token="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/infisical-agent/token"
+  local args=(secrets get SLACK_REVIEW_REQUESTER_USER_TOKEN --plain --silent
+    --projectId "$INFISICAL_PERSONAL_SECRETS_PROJECT" --domain https://eu.infisical.com
+    --env secrets --path /harness/outside-model)
+  if [ -r "$agent_token" ]; then
+    INFISICAL_TOKEN=$(<"$agent_token") infisical "${args[@]}"
+  else
+    infisical "${args[@]}"
+  fi
+}
+
+# The token and the channel id are looked up once, before any subshell needs them.
+slack_init() {
+  slack_token=$(token)
+  [ -n "$slack_token" ] || die "no Slack token"
+  local cursor='' out page
+  chan=''
+  for ((page = 1; page <= 20; page++)); do
+    out=$(api conversations.list -G -d types=public_channel -d limit=1000 -d exclude_archived=true \
+      ${cursor:+-d "cursor=$cursor"})
+    chan=$(jq -r --arg n "$CHANNEL" '.channels[] | select(.name == $n) | .id' <<<"$out")
+    cursor=$(jq -r '.response_metadata.next_cursor // ""' <<<"$out")
+    [ -z "$chan" ] || return 0
+    [ -n "$cursor" ] || die "no public channel named $CHANNEL"
+  done
+  die "no channel named $CHANNEL in the first 20 pages of the channel list"
+}
+
+# A read is tried three times, so a passing network error does not end a long wait. A post is
+# tried once, because a post whose answer was lost may still have reached Slack. The token
+# reaches curl on stdin, so it is in no argument list.
+api() {
+  local method=$1 tries=3 out='' i
+  shift
+  [ "$method" != chat.postMessage ] || tries=1
+  for ((i = 1; i <= tries; i++)); do
+    if out=$(printf 'Authorization: Bearer %s\n' "$slack_token" |
+      curl -sS --max-time 30 -H @- "$@" "https://slack.com/api/$method") &&
+      [ "$(jq -r '.ok' <<<"$out" 2>/dev/null)" = true ]; then
+      printf '%s\n' "$out"
+      return 0
+    fi
+    ((i == tries)) || sleep 10
+  done
+  die "$method failed: $(jq -r '.error // "no answer"' <<<"$out" 2>/dev/null || echo "no answer")"
+}
+
+# Slack marks a message as edited when it adds a link preview, and Dudu rejects an edited
+# request, so previews are off.
+post() { # TEXT [THREAD_TS] -> ts
+  api chat.postMessage -H 'Content-Type: application/json; charset=utf-8' \
+    --data "$(jq -n --arg c "$chan" --arg t "$1" --arg th "${2:-}" \
+      '{channel: $c, text: $t, unfurl_links: false, unfurl_media: false}
+       + (if $th == "" then {} else {thread_ts: $th} end)')" | jq -r '.ts'
+}
+
+# One JSON object for the thread of TS: the request's reactions and Dudu's replies by kind.
+# A reply's kind is its first word, which reviewer-task.md fixes.
+thread() {
+  api conversations.replies -G -d "channel=$chan" -d "ts=$1" -d limit=1000 |
+    jq -c --arg dudu "$DUDU_USER" '
+      def first_of($w): [.[] | select(.text | test("^[*_`\\s]*" + $w))] | first // null;
+      .messages[0] as $r | [.messages[1:][] | select(.user == $dudu)] as $d |
+      {
+        ts: $r.ts,
+        reactions: [$r.reactions[]?.name],
+        started: ($d | first_of("Started:")),
+        done: ($d | first_of("Done:")),
+        refused: ($d | first_of("Refused:")),
+        reloaded: ($d | first_of("Reload(ed|\\s+refused):")),
+        last: ($d | last // null)
+      }'
+}
+
+now() { date +%s; }
+
+log_entry() {
+  mkdir -p "$home"
+  jq -c --arg at "$(date -u +%FT%TZ)" '{at: $at} + .' >>"$ledger"
+}
+
+loaded_hash() {
+  if [ -r "$loaded" ]; then cat "$loaded"; else printf 'unknown'; fi
+}
+
+# result STATUS [JSON]: print the result line and exit with the status's code.
+result() {
+  local status=$1 fields=${2:-'{}'} code
+  case $status in
+  reviewed) code=0 ;; refused) code=3 ;; head-moved) code=4 ;;
+  no-answer) code=5 ;; stalled) code=6 ;; unverified) code=7 ;; not-requested) code=8 ;;
+  *) die "unknown status $status" ;;
+  esac
+  jq -c --arg s "$status" --arg pr "$pr_url" --arg head "$head" --arg base "$base" \
+    '{status: $s, pr: $pr, head: $head, base: $base} + .' <<<"$fields"
+  exit "$code"
+}
+
+owner_allowed() {
+  local owner=${1,,} o
+  for o in ${OWNERS//,/ }; do
+    [ "${o,,}" = "$owner" ] && return 0
+  done
+  return 1
+}
+
+current_head() {
+  local i
+  for i in 1 2 3; do
+    gh pr view "$pr_url" --json headRefOid --jq .headRefOid 2>/dev/null && return 0
+    sleep 10
+  done
+  die "cannot read the head of $pr_url"
+}
+
+# Checks the comment a "Done:" reply links. Prints the parsed review as JSON and returns 0, or
+# prints the reason on stderr and returns 3 when the comment is gone, 4 for a short form,
+# 5 when a check fails, 6 when GitHub cannot be read, and 7 for another head's review.
+check_comment() { # COMMENT_ID
+  local c body marker verdict h b counts i errors
+  errors=$(mktemp)
+  for i in 1 2 3; do
+    if c=$(gh api "repos/$repo/issues/comments/$1" 2>"$errors"); then break; fi
+    if grep -q 'HTTP 404' "$errors"; then
+      rm -f "$errors"
+      echo "comment $1 is gone" >&2
+      return 3
+    fi
+    if ((i == 3)); then
+      echo "cannot read comment $1: $(<"$errors")" >&2
+      rm -f "$errors"
+      return 6
+    fi
+    sleep 10
+  done
+  rm -f "$errors"
+  if [ "$(jq -r '.user.login' <<<"$c")" != "$gh_login" ]; then
+    echo "comment $1 is not by $gh_login" >&2
+    return 5
+  fi
+  if [[ "$(jq -r '.issue_url' <<<"$c")" != */issues/"$number" ]]; then
+    echo "comment $1 belongs to another pull request" >&2
+    return 5
+  fi
+  body=$(jq -r '.body' <<<"$c")
+  if [[ "$body" != "**From: dudu-review**"* ]]; then
+    echo "comment $1 lacks the dudu-review role line" >&2
+    return 5
+  fi
+  marker=$(grep -oE '<!-- dudu-review v[12] [^>]*-->' <<<"$body" | tail -n 1) || true
+  if [ -z "$marker" ]; then
+    echo "comment $1 has no dudu-review marker" >&2
+    return 5
+  fi
+  h=$(sed -nE 's/.* head=([0-9a-f]+).*/\1/p' <<<"$marker")
+  b=$(sed -nE 's/.* base=([0-9a-f]+).*/\1/p' <<<"$marker")
+  if [ "$h" != "$head" ]; then
+    echo "comment $1 reviews ${h:0:7}, not ${head:0:7}" >&2
+    return 7
+  fi
+  # A review holds a findings table, or the line "No findings." without the short form's
+  # "No review was made of".
+  if ! grep -q '^| Priority |' <<<"$body" &&
+    { ! grep -qx 'No findings\.' <<<"$body" || grep -q 'No review was made of' <<<"$body"; }; then
+    echo "Dudu could not review ${head:0:7}: $(grep -m1 -oE 'Not assessed\.\*\*.*' <<<"$body" || echo "short form")" >&2
+    return 4
+  fi
+  if [[ "$marker" == *" v2 "* ]]; then
+    counts=$(jq -nc --arg m "$marker" '$m | capture("verdict=(?<verdict>[a-z-]+) p0=(?<p0>[0-9]+) p1=(?<p1>[0-9]+) p2=(?<p2>[0-9]+)")
+      | .p0 |= tonumber | .p1 |= tonumber | .p2 |= tonumber' 2>/dev/null) || {
+      echo "comment $1 has a malformed v2 marker" >&2
+      return 5
+    }
+  else
+    # Comments from before marker v2 carry the verdict and the counts only in their text.
+    verdict=not-assessed
+    if grep -q 'Readiness: [0-9]/5 (Hold)' <<<"$body"; then verdict=hold; fi
+    if grep -q 'No blockers found in reviewed scope)' <<<"$body"; then verdict=clear; fi
+    counts=$(jq -nc --arg v "$verdict" --argjson p0 "$(grep -c '^| \*\*P0' <<<"$body" || true)" \
+      --argjson p1 "$(grep -c '^| \*\*P1' <<<"$body" || true)" \
+      --argjson p2 "$(grep -c '^| \*\*P2' <<<"$body" || true)" \
+      '{verdict: $v, p0: $p0, p1: $p1, p2: $p2}')
+  fi
+  jq -c --arg b "$b" --arg id "$1" --arg url "$(jq -r '.html_url' <<<"$c")" --arg body "$body" \
+    '. + {marker_base: $b, comment: $url, comment_id: $id, body: $body}' <<<"$counts"
+}
+
+# Verifies the "Done:" reply of a thread for the pinned head; when it holds and the head has
+# not moved, saves the review, logs it and exits with "reviewed". Otherwise returns
+# check_comment's code, or 2 when the reply links no comment, with the reason in $why.
+accept_done() { # THREAD_JSON REUSED
+  local t=$1 reused=$2 id review file minutes th errors rc=0
+  th=$(jq -r '.ts' <<<"$t")
+  id=$(jq -r '.done.text' <<<"$t" | grep -oE 'issuecomment-[0-9]+' | head -n 1 | cut -d- -f2) || true
+  if [ -z "$id" ]; then
+    why="Dudu posted no review: $(jq -r '.done.text' <<<"$t")"
+    return 2
+  fi
+  errors=$(mktemp)
+  review=$(check_comment "$id" 2>"$errors") || rc=$?
+  why=$(<"$errors")
+  rm -f "$errors"
+  ((rc == 0)) || return "$rc"
+  now_head=$(current_head)
+  [ "$now_head" = "$head" ] || result head-moved "$(jq -n --arg th "$th" '{thread: $th, reason: "a push came after the review"}')"
+  mkdir -p "$home/reviews"
+  file=$home/reviews/${repo//\//-}-$number-${head:0:7}.md
+  jq -r '.body' <<<"$review" >"$file"
+  minutes=$(jq -rn --argjson t "$t" '(($t.done.ts | tonumber) - ($t.ts | tonumber)) / 60 | . * 10 | round / 10')
+  if ! { [ -r "$ledger" ] && jq -se --arg pr "$pr_url" --arg h "$head" \
+    'any(.[]; .type == "review" and .pr == $pr and .head == $h)' "$ledger" >/dev/null; }; then
+    jq -n --arg pr "$pr_url" --arg h "$head" --arg b "$base" --argjson r "$review" \
+      --arg th "$th" --argjson m "$minutes" --arg task "$(loaded_hash)" \
+      '{type: "review", pr: $pr, head: $h, base: $b, verdict: $r.verdict, p0: $r.p0, p1: $r.p1,
+        p2: $r.p2, comment: $r.comment, thread: $th, minutes: $m, task: $task}' | log_entry
+  fi
+  result reviewed "$(jq -n --argjson r "$review" --arg f "$file" --arg th "$th" \
+    --argjson m "$minutes" --argjson reused "$reused" \
+    '{verdict: $r.verdict, p0: $r.p0, p1: $r.p1, p2: $r.p2, comment: $r.comment, body: $f,
+      thread: $th, minutes: $m, reused: $reused}')"
+}
+
+# The ts of each request for this pull request in the channel since the PR opened, newest first.
+requests() {
+  local oldest cursor='' page out
+  oldest=$(date -d "$created" +%s)
+  for ((page = 1; page <= 50; page++)); do
+    out=$(api conversations.history -G -d "channel=$chan" -d "oldest=$oldest" -d limit=200 \
+      ${cursor:+-d "cursor=$cursor"})
+    jq -r --arg u "$REQUESTER_USER" --arg url "$pr_url" '.messages[]
+      | select(.user == $u and (.text | gsub("[<>]"; "") | gsub("^\\s+|\\s+$"; "")) == "/dudu review " + $url)
+      | .ts' <<<"$out"
+    cursor=$(jq -r '.response_metadata.next_cursor // ""' <<<"$out")
+    [ -n "$cursor" ] || return 0
+  done
+  die "more than 10,000 messages since the pull request opened; look for its request by hand"
+}
+
+wait_for() { # TS
+  local ts=$1 t started req rc unread=0
+  req=${ts%.*}
+  while :; do
+    t=$(thread "$ts")
+    if [ "$(jq -r '.done != null' <<<"$t")" = true ]; then
+      rc=0
+      accept_done "$t" false || rc=$?
+      now_head=$(current_head)
+      [ "$now_head" = "$head" ] || result head-moved "$(jq -n --arg th "$ts" '{thread: $th}')"
+      case $rc in
+      2 | 4) result refused "$(jq -n --arg r "$why" --arg th "$ts" '{by: "dudu", reason: $r, thread: $th}')" ;;
+      6)
+        # Dudu answered but GitHub did not: try again for 10 polls, then stop as an error.
+        ((++unread < 10)) || die "$why (thread $ts)"
+        sleep "$poll"
+        continue
+        ;;
+      *) result unverified "$(jq -n --arg r "$why" --arg th "$ts" '{reason: $r, thread: $th}')" ;;
+      esac
+    fi
+    if [ "$(jq -r '.refused != null' <<<"$t")" = true ]; then
+      result refused "$(jq -n --arg r "$(jq -r '.refused.text' <<<"$t")" --arg th "$ts" '{by: "dudu", reason: $r, thread: $th}')"
+    fi
+    started=$(jq -r '.started != null' <<<"$t")
+    # A refusal under a task text older than the "Refused:" reply: a warning and a reason, no start.
+    if [ "$started" = false ] && [ "$(jq -r '(.reactions | index("warning")) != null and .last != null' <<<"$t")" = true ]; then
+      result refused "$(jq -n --arg r "$(jq -r '.last.text' <<<"$t")" --arg th "$ts" '{by: "dudu", reason: $r, thread: $th}')"
+    fi
+    now_head=$(current_head)
+    [ "$now_head" = "$head" ] || result head-moved "$(jq -n --arg th "$ts" '{thread: $th}')"
+    if [ "$started" = false ] && (($(now) - req > start_limit)); then
+      result no-answer "$(jq -n --arg th "$ts" '{thread: $th, reason: "no Started reply within 5 minutes; the task may be paused"}')"
+    fi
+    if (($(now) - req > done_limit)); then
+      result stalled "$(jq -n --arg th "$ts" '{thread: $th, reason: "no Done reply within 90 minutes"}')"
+    fi
+    sleep "$poll"
+  done
+}
+
+reviews_of_pr() { # -> JSON array of this PR's review entries, oldest first
+  if [ -r "$ledger" ]; then
+    jq -sc --arg pr "$pr_url" '[.[] | select(.type == "review" and .pr == $pr)]' "$ledger"
+  else
+    echo '[]'
+  fi
+}
+
+# The head a request was posted for, when this host posted it.
+request_head() { # TS
+  [ -r "$ledger" ] || return 0
+  jq -sr --arg pr "$pr_url" --arg ts "$1" \
+    '[.[] | select(.type == "request" and .pr == $pr and .thread == $ts)] | last.head // ""' "$ledger"
+}
+
+script_refuse() { result refused "$(jq -n --arg r "$1" '{by: "script", reason: $r}')"; }
+
+cmd_review() { # PR_URL MAY_POST
+  pr_url=$1 head='' base=''
+  local may_post=$2 pr state draft owner ts t open='' reviews last report reqs rc posted_for
+  read_values
+  pr=$(gh pr view "$pr_url" --json url,number,headRefOid,baseRefOid,isDraft,state,createdAt 2>/dev/null) ||
+    die "cannot read $pr_url with gh"
+  pr_url=$(jq -r .url <<<"$pr")
+  number=$(jq -r .number <<<"$pr")
+  head=$(jq -r .headRefOid <<<"$pr")
+  base=$(jq -r .baseRefOid <<<"$pr")
+  created=$(jq -r .createdAt <<<"$pr")
+  repo=$(sed -E 's#https://github.com/([^/]+/[^/]+)/pull/.*#\1#' <<<"$pr_url")
+  owner=${repo%%/*}
+  state=$(jq -r .state <<<"$pr")
+  draft=$(jq -r .isDraft <<<"$pr")
+  mkdir -p "$home/locks"
+  gh_login=$(gh api user --jq .login) || die "gh cannot read the logged-in user"
+  slack_init
+
+  owner_allowed "$owner" || script_refuse "$owner is not in Dudu's owner list"
+  [ "$state" = OPEN ] || script_refuse "the pull request is $state"
+  [ "$draft" = false ] || script_refuse "the pull request is a draft"
+
+  # One run at a time looks for a request and posts, so two runs cannot both post.
+  exec 9>"$home/locks/${repo//\//-}-$number.lock"
+  flock 9
+
+  # A review or a request that already exists for this head costs no run, and a request is
+  # posted at most once per head: one that never ended is waited on, whatever its age.
+  reqs=$(requests)
+  while read -r ts; do
+    [ -n "$ts" ] || continue
+    t=$(thread "$ts")
+    if [ "$(jq -r '.done != null' <<<"$t")" = true ]; then
+      rc=0
+      accept_done "$t" true || rc=$?
+      case $rc in
+      2 | 3 | 4 | 7) ;; # no review, a deleted comment, a short form or another head's: look further
+      6) die "$why" ;;
+      *) result unverified "$(jq -n --arg r "$why" --arg th "$ts" '{reason: $r, thread: $th}')" ;;
+      esac
+    elif [ -z "$open" ] && [ "$(jq -r '.refused == null and (.reactions | index("warning")) == null' <<<"$t")" = true ]; then
+      if [ "$(jq -r '.started != null' <<<"$t")" = true ]; then
+        if [ "$(jq -r --arg h "${head:0:7}" '.started.text | contains($h)' <<<"$t")" = true ]; then open=$ts; fi
+      else
+        posted_for=$(request_head "$ts")
+        if [ "$posted_for" = "$head" ] || { [ -z "$posted_for" ] && (($(now) - ${ts%.*} < done_limit)); }; then
+          open=$ts
+        fi
+      fi
+    fi
+  done <<<"$reqs"
+  if [ -n "$open" ]; then
+    [ "$may_post" = true ] || result not-requested "$(jq -n --arg th "$open" '{reason: "a request for this head is open", thread: $th}')"
+    flock -u 9
+    wait_for "$open"
+  fi
+  [ "$may_post" = true ] || result not-requested '{"reason": "no review or open request for this head"}'
+
+  # A new round: at most max_reviews per PR, and after the first only once a P0 or P1 was fixed.
+  reviews=$(reviews_of_pr)
+  if (($(jq length <<<"$reviews") >= max_reviews)); then
+    script_refuse "cap: this pull request already had $max_reviews Dudu reviews"
+  fi
+  last=$(jq -r 'last.head // ""' <<<"$reviews")
+  if [ -n "$last" ]; then
+    report=$(jq -sc --arg pr "$pr_url" --arg h "$last" \
+      '[.[] | select(.type == "report" and .pr == $pr and .reviewed == $h)] | last' "$ledger")
+    [ "$report" != null ] || script_refuse "post the outcomes of the review of ${last:0:7} first (dudu-review report)"
+    [ "$(jq -r '.fixed_p0_p1' <<<"$report")" -gt 0 ] ||
+      script_refuse "no P0 or P1 was fixed after the review of ${last:0:7}, so no fix review is due"
+  fi
+
+  ts=$(post "/dudu review $pr_url")
+  jq -n --arg pr "$pr_url" --arg h "$head" --arg th "$ts" '{type: "request", pr: $pr, head: $h, thread: $th}' | log_entry
+  flock -u 9
+  wait_for "$ts"
+}
+
+cmd_report() {
+  pr_url=$1
+  local in=$2 pr reviewed review n body url fixed
+  read_values
+  [ -r "$in" ] || die "cannot read $in"
+  jq -e . "$in" >/dev/null || die "$in is not JSON"
+  pr=$(gh pr view "$pr_url" --json url,headRefOid 2>/dev/null) || die "cannot read $pr_url with gh"
+  pr_url=$(jq -r .url <<<"$pr")
+  head=$(jq -r .headRefOid <<<"$pr")
+  reviewed=$(jq -r '.reviewed_head // ""' "$in")
+  [ -n "$reviewed" ] || reviewed=$(reviews_of_pr | jq -r 'last.head // ""')
+  [ -n "$reviewed" ] || die "the ledger holds no review of $pr_url; run dudu-review $pr_url first"
+  review=$(reviews_of_pr | jq -c --arg h "$reviewed" '[.[] | select(.head == $h)] | last')
+  [ "$review" != null ] || die "the ledger holds no review of $reviewed for $pr_url"
+
+  n=$(jq -r '.p0 + .p1 + .p2' <<<"$review")
+  jq -e --argjson n "$n" '
+    (.findings | length) == $n and
+    all(.findings[]; (.title | type) == "string" and (.title | length) > 0
+      and (.priority | test("^P[012]$"))
+      and (.outcome | IN("fixed", "deferred", "refuted", "unproven", "escalated"))
+      and (.evidence | type) == "string" and (.evidence | length) > 0
+      and ((.rerated // "P0") | test("^P[0-3]$")))
+    and all((.misses // [])[]; (.title | length) > 0 and (.found_by | length) > 0)' "$in" >/dev/null ||
+    die "$in needs $n findings, in the order of the review, each with title, priority (P0-P2), outcome (fixed, deferred, refuted, unproven or escalated) and evidence, and optionally rerated (P0-P3); each miss needs title and found_by"
+
+  body=$(jq -r --arg rev "$reviewed" --arg head "$head" --arg url "$(jq -r .comment <<<"$review")" '
+    def cell: tostring | gsub("\\|"; "\\|") | gsub("\n"; " ");
+    def outcome_label: {fixed: "Confirmed, fixed", deferred: "Confirmed, deferred", refuted: "Refuted",
+                unproven: "Unproven", escalated: "Confirmed, for the maintainer"}[.];
+    [
+      "**From: coordinator**", "",
+      "### Outcomes of [Dudu Review · `\($rev[0:7])`](\($url))", "",
+      "Current head: `\($head)`.", "",
+      "| # | Priority | Finding | Outcome | Evidence |",
+      "| ---: | :--- | :--- | :--- | :--- |",
+      (.findings | to_entries[] |
+        "| \(.key + 1) | \(.value.priority)\(if .value.rerated and .value.rerated != .value.priority then " → " + .value.rerated else "" end) | \(.value.title | cell) | \(.value.outcome | outcome_label) | \(.value.evidence | cell) |"),
+      (if (.misses // []) | length > 0 then
+        "", "Found by other reviewers and missed by Dudu:", "",
+        ((.misses // [])[] | "- \(.priority // "P?"): \(.title | cell) (\(.found_by | cell))")
+       else empty end),
+      "", "<!-- dudu-review-outcomes v1 reviewed=\($rev) head=\($head) -->"
+    ] | .[]' "$in")
+  url=$(gh pr comment "$pr_url" --body-file - <<<"$body") || die "posting the comment failed"
+  # A fix earns a fix review by the priority the requester confirmed, Dudu's when not re-rated.
+  fixed=$(jq '[.findings[] | select(.outcome == "fixed" and ((.rerated // .priority) | IN("P0", "P1")))] | length' "$in")
+  jq -c --arg pr "$pr_url" --arg rev "$reviewed" --arg head "$head" --arg url "$url" \
+    --arg task "$(jq -r .task <<<"$review")" --argjson fixed "$fixed" '
+    {type: "report", pr: $pr, reviewed: $rev, head: $head, comment: $url, task: $task,
+     findings: (.findings | length),
+     outcomes: (reduce .findings[] as $f ({}; .[$f.outcome] += 1)),
+     rerated: ([.findings[] | select(.rerated and .rerated != .priority)] | length),
+     misses: ((.misses // []) | length), fixed_p0_p1: $fixed}' "$in" | log_entry
+  printf '%s\n' "$url"
+}
+
+cmd_reload() {
+  read_values
+  local filled=$home/dudu-review-task.md bytes sum n ts t deadline reply i
+  local -a chunks
+  [ -r "$task_text" ] || die "cannot read $task_text"
+  mkdir -p "$home"
+  slack_init
+  umask 077
+  # Each value replaces its placeholder literally, whatever characters it holds.
+  CHANNEL="#$CHANNEL" REQUESTER_USER=$REQUESTER_USER REQUESTER_APP=$REQUESTER_APP \
+    REQUESTER_BOT=$REQUESTER_BOT OWNERS=$OWNERS jq -Rrs '
+    gsub("\\{\\{CHANNEL\\}\\}"; env.CHANNEL) | gsub("\\{\\{REQUESTER_USER\\}\\}"; env.REQUESTER_USER)
+    | gsub("\\{\\{REQUESTER_APP\\}\\}"; env.REQUESTER_APP) | gsub("\\{\\{REQUESTER_BOT\\}\\}"; env.REQUESTER_BOT)
+    | gsub("\\{\\{OWNERS\\}\\}"; env.OWNERS)' <"$task_text" | head -c -1 >"$filled.tmp"
+  if grep -q '{{' "$filled.tmp"; then
+    die "a placeholder in $task_text has no value: $(grep -o '{{[A-Z_]*}}' "$filled.tmp" | sort -u | tr '\n' ' ')"
+  fi
+  mv "$filled.tmp" "$filled"
+  bytes=$(wc -c <"$filled")
+  sum=$(sha256sum "$filled" | cut -d' ' -f1)
+  # 3000 characters a chunk keeps each reply under Slack's 4000-character message size.
+  mapfile -t chunks < <(base64 -w0 "$filled" | fold -w 3000)
+  n=${#chunks[@]}
+  ts=$(post "/dudu reload $bytes $sum $n")
+  for i in "${!chunks[@]}"; do
+    post "$((i + 1))/$n ${chunks[$i]}" "$ts" >/dev/null
+  done
+  deadline=$(($(now) + start_limit))
+  while (($(now) < deadline)); do
+    sleep 15
+    t=$(thread "$ts")
+    reply=$(jq -r '.reloaded.text // ""' <<<"$t")
+    case $reply in
+    "") ;;
+    *Reloaded:*"${sum:0:12}"*)
+      printf '%s\n' "$sum" >"$loaded"
+      echo "reloaded: $bytes bytes, sha256 ${sum:0:12}, thread $ts"
+      return 0
+      ;;
+    *)
+      echo "dudu-review: reload not confirmed: $reply (thread $ts)" >&2
+      exit 3
+      ;;
+    esac
+  done
+  echo "dudu-review: no answer to the reload within 5 minutes (thread $ts)" >&2
+  exit 5
+}
+
+cmd_stats() {
+  [ -s "$ledger" ] || die "the ledger $ledger is empty"
+  jq -rs '
+    map(select(.type == "review" or .type == "report")) | group_by(.task)[] | . as $g
+    | [$g[] | select(.type == "review")] as $rv | [$g[] | select(.type == "report")] as $rp
+    | ([$rp[].findings] | add // 0) as $f
+    | def pct($x): if $f == 0 then "-" else ($x * 100 / $f | round | tostring) + "%" end;
+    [
+      ($g[0].task[0:12]),
+      ($rv | length),
+      (if ($rv | length) == 0 then "-" else ([$rv[].minutes] | add / length | . * 10 | round / 10 | tostring) end),
+      $f,
+      pct([$rp[].outcomes.refuted // 0] | add // 0),
+      pct([$rp[].rerated] | add // 0),
+      ([$rp[].misses] | add // 0),
+      (if ($rv | length) == 0 then "-" else (($rv | length) / ($rv | map(.pr) | unique | length) | . * 10 | round / 10 | tostring) end)
+    ] | @tsv' "$ledger" |
+    { printf 'task\treviews\tminutes\tfindings\trefuted\tre-rated\tmisses\treviews/PR\n'; cat; } |
+    column -t -s "$(printf '\t')"
+}
+
+case ${1:-} in
+report) [ $# -eq 3 ] || usage; cmd_report "$2" "$3" ;;
+reload) [ $# -eq 1 ] || usage; cmd_reload ;;
+stats) [ $# -eq 1 ] || usage; cmd_stats ;;
+https://github.com/*/pull/*) [ $# -eq 1 ] || usage; cmd_review "$1" true ;;
+--no-post) [ $# -eq 2 ] || usage; cmd_review "$2" false ;;
+*) usage ;;
+esac
