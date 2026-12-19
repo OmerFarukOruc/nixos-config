@@ -21,7 +21,8 @@ concurrency:
 jobs:
   # A run for a commit whose run already succeeded ends here, with the same
   # eligibility rule as scripts/upgrade-condition.sh. The upgrade VM tests run
-  # unless the lifecycle paths match those of the newest successful run.
+  # unless the lifecycle paths match those of the newest successful run, and
+  # the gastrodili-web checks unless the paths of ci/gastrodili-web-paths.txt do.
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -30,7 +31,7 @@ jobs:
       contents: read
     outputs:
       validated: ${{ steps.plan.outputs.validated }}
-      vm: ${{ steps.plan.outputs.vm }}
+      checks: ${{ steps.plan.outputs.checks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,10 +53,10 @@ jobs:
               .path == ".github/workflows/validate.yml" and
               (.event == "push" or .event == "workflow_run" or .event == "workflow_dispatch"))]' <<<"$runs"
           }
-          validated=false vm=true base=
+          validated=false vm=true web=true base=
           if exact=$(successes -f head_sha="$GITHUB_SHA"); then
             if jq -e --arg sha "$GITHUB_SHA" 'any(.[]; .head_sha == $sha)' <<<"$exact" >/dev/null; then
-              validated=true vm=false
+              validated=true vm=false web=false
             fi
           else
             echo "::warning::The list of runs for this commit is unavailable, so this run validates in full."
@@ -64,15 +65,24 @@ jobs:
             recent=$(successes) || recent='[]'
             base=$(jq -r '.[0].head_sha // empty' <<<"$recent")
             mapfile -t paths < <(grep -vE '^(#|$)' ci/lifecycle-paths.txt)
+            mapfile -t web_paths < <(grep -vE '^(#|$)' ci/gastrodili-web-paths.txt)
             if [[ -n $base ]] && git fetch --quiet --no-tags --depth=1 origin "$base"; then
               rc=0
               git diff --quiet "$base" "$GITHUB_SHA" -- "${paths[@]}" || rc=$?
               if ((rc == 0)); then vm=false; fi
+              rc=0
+              git diff --quiet "$base" "$GITHUB_SHA" -- "${web_paths[@]}" || rc=$?
+              if ((rc == 0)); then web=false; fi
             fi
           fi
+          checks=()
+          if [[ $vm == true ]]; then
+            checks+=(deploy-script upgrade-boot-check upgrade-power-cut upgrade-boot-counting upgrade-secrets fresh-install)
+          fi
+          if [[ $web == true ]]; then checks+=(gastrodili-web gastrodili-web-system); fi
           echo "validated=$validated" >>"$GITHUB_OUTPUT"
-          echo "vm=$vm" >>"$GITHUB_OUTPUT"
-          echo "validated=$validated vm=$vm base=${base:-none} sha=$GITHUB_SHA branch=$BRANCH" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "checks=$(jq -cn '$ARGS.positional' --args "${checks[@]}")" >>"$GITHUB_OUTPUT"
+          echo "validated=$validated vm=$vm web=$web base=${base:-none} sha=$GITHUB_SHA branch=$BRANCH" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Reports a push that skipped the local hook: the same ci/public-ciphertext.py
   # check that ci/gate.sh runs, on the pushed range and tree. It needs no secret
@@ -137,13 +147,13 @@ jobs:
 
   deploy-vm:
     needs: plan
-    if: needs.plan.outputs.validated != 'true' && needs.plan.outputs.vm == 'true'
+    if: needs.plan.outputs.validated != 'true' && needs.plan.outputs.checks != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        check: [deploy-script, upgrade-boot-check, upgrade-power-cut, upgrade-boot-counting, upgrade-secrets, fresh-install]
+        check: ${{ fromJSON(needs.plan.outputs.checks) }}
     name: deploy-vm (${{ matrix.check }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

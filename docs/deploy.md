@@ -857,6 +857,8 @@ branch. It also runs when no such run exists, when the compared commit cannot
 be fetched, or when the list of earlier runs is unavailable. Standard hosted
 Linux runners need a udev rule before the Nix builders can open `/dev/kvm`; the
 `deploy-vm` job sets the `enable_kvm` input of `cachix/install-nix-action`, which adds it.
+The same job runs the `gastrodili-web` checks under the same rule with their own
+list of paths, `ci/gastrodili-web-paths.txt` ([Tests](gastrodili-web.md#tests)).
 
 Limine installs to a separate ESP on `/dev/vdb`, while the VM boots its kernel
 directly, and the VM's specialisations are the candidates; each phase of

@@ -1,0 +1,16 @@
+# Git pathspecs, one per line, of the files whose change needs the gastrodili-web
+# VM test and system build: ci/gate.sh runs both before a push, and the validate
+# workflow runs both on GitHub. flake.lock is here because a nixpkgs move can
+# change Caddy or systemd, and the host installs validated main by itself.
+# The workflow and this list are named so that a change to how the test is chosen runs it too.
+.github/workflows/validate.yml
+ci/gastrodili-web-paths.txt
+flake.lock
+flake.nix
+machines/inventory.nix
+machines/gastrodili-web/
+nixosModules/gastrodili-web.nix
+nixosModules/ssh.nix
+nixosModules/server-root-keys.nix
+ci/gastrodili-web.nix
+ci/gastrodili-web/

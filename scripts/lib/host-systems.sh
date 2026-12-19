@@ -6,7 +6,7 @@ HOST_SYSTEM_EXPR='h: {
   deployLogin = h.config.oruc.machine.deployLogin or null;
   deployUser = h.config.oruc.machine.deployUser or null;
   snapshot = h.config.environment.etc.secrets-snapshot.text or null;
-  secrets = (h.options.oruc or { }) ? secretFiles;
+  secrets = (h.options.oruc or { }) ? secretFiles || h.options ? sops;
 }'
 
 fetch_inputs() {

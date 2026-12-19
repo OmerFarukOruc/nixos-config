@@ -85,9 +85,11 @@ fixture_system() {
   host_system "$1" fixture "${SECRETS_INPUT[@]}" || return 1
   if secret_free "$1"; then
     # No lock may name such a host, so one that loses the module while its
-    # secrets stay fails here.
-    ! jq -se --arg h "$1" 'any(.[]; .hosts | has($h))' "$SECRETS_LOCK" "$SECRETS_FIXTURES/lock.json" >/dev/null || {
-      echo "$1 imports no secrets module, but a secrets lock names it." >&2
+    # secrets stay fails here. jq -e exits 1 only for false.
+    local named=0
+    jq -se --arg h "$1" 'any(.[]; .hosts | has($h))' "$SECRETS_LOCK" "$SECRETS_FIXTURES/lock.json" >/dev/null || named=$?
+    ((named == 1)) || {
+      echo "$1 imports no secrets module, but a secrets lock names it or cannot be read." >&2
       return 1
     }
     return 0
@@ -337,8 +339,8 @@ vm_tests() {
   out=$(nix eval "${NIX_OPTS[@]}" --json --no-write-lock-file .#checks.x86_64-linux \
     --apply builtins.attrNames) || return 1
   # Exact names: contains() would accept any name that holds one as a substring.
-  jq -e '["devbox-boot-bios", "deploy-script", "host-identity", "recovery-kit-stick", "secrets-fixture", "upgrade-boot-check", "upgrade-power-cut", "upgrade-boot-counting", "upgrade-secrets", "fresh-install"] - . == []' <<<"$out" >/dev/null || {
-    echo "The flake checks lack the boot test of devbox, the deploy.sh test, the host identity test, the recovery kit stick test, the fixture system test or an upgrade or install VM test: $out" >&2
+  jq -e '["devbox-boot-bios", "deploy-script", "host-identity", "recovery-kit-stick", "secrets-fixture", "upgrade-boot-check", "upgrade-power-cut", "upgrade-boot-counting", "upgrade-secrets", "fresh-install", "gastrodili-web", "gastrodili-web-system"] - . == []' <<<"$out" >/dev/null || {
+    echo "The flake checks lack the boot test of devbox, the deploy.sh test, the host identity test, the recovery kit stick test, the fixture system test, an upgrade or install VM test or a gastrodili-web check: $out" >&2
     return 1
   }
 }

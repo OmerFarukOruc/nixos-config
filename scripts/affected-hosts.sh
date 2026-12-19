@@ -14,7 +14,7 @@
 # commits it lacks, so the reader can tell whose merges they are), other (the
 # host runs a release that is not an ancestor of REV, or one with no release
 # record), unreachable, or unmanaged (a host without a machine record, such as
-# gastrodili-web, which installs main by itself and which this script does not
+# gastrodili-web, which installs validated main by itself and which this script does not
 # reach).
 # REV defaults to origin/main and must be pushed, because this host evaluates
 # it from GitHub. This host keeps each commit's systems in
@@ -278,7 +278,7 @@ runs_new() {
 
 for host in "${hosts[@]}"; do
   if [[ $(jq -r --arg h "$host" '.[$h] | .deployUser == null and .secrets == false' <<<"$new") == true ]]; then
-    printf '%s\tunmanaged\tno machine record; it installs main by itself\n' "$host"
+    printf '%s\tunmanaged\tno machine record; it installs validated main by itself\n' "$host"
     continue
   fi
   if ! state=$(

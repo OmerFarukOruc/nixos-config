@@ -7,9 +7,9 @@
 # scripts/check.sh makes: it checks the staged tree of the copy and treats every path as changed. Unless every path
 # they touch is under agents/, named by no .nix file, and neither inside a skill folder nor a Codex agent file that only one of the two revisions holds (home-manager/modules/agent-skills lists agents/skills and
 # home-manager/modules/agents.nix lists agents/codex/agents at evaluation), it then runs ci/checks.sh. Before that it
-# runs the deploy-script, host-identity and secrets-fixture VM tests and the script tests whose paths changed, or all of
-# them when no merge base exists; --no-private-scan skips deploy-script, host-identity and the lifecycle script tests,
-# not secrets-fixture.
+# runs the deploy-script, host-identity, secrets-fixture and gastrodili-web VM tests and the script tests whose paths
+# changed, or all of them when no merge base exists; --no-private-scan skips deploy-script, host-identity, gastrodili-web
+# and the lifecycle script tests, not secrets-fixture.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -113,6 +113,13 @@ fi
 if $scan && changed nixosModules/host-identity.nix nixosModules/secrets-readable.nix scripts/secrets-readable.sh \
   ci/host-identity.nix ci/host-identity/ scripts/host-identity.sh scripts/lib/deploy-target.sh; then
   scripts/build.sh .#checks.x86_64-linux.host-identity
+fi
+
+# gastrodili-web installs validated main by itself, so a change to it or to
+# nixpkgs runs its VM test and system build.
+mapfile -t web < <(grep -vE '^(#|$)' ci/gastrodili-web-paths.txt)
+if $scan && changed "${web[@]}"; then
+  scripts/build.sh .#checks.x86_64-linux.gastrodili-web .#checks.x86_64-linux.gastrodili-web-system
 fi
 
 if command -v heavy >/dev/null; then

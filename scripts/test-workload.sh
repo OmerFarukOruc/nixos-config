@@ -31,7 +31,7 @@ PYTHON
 tmp=$(mktemp -d)
 trap 'rm -rf -- "${tmp:?}"' EXIT
 mkdir -p "$tmp"/{bin,ci,scripts}
-cp ci/{gate,build-hosts}.sh ci/lifecycle-paths.txt "$tmp/ci"
+cp ci/{gate,build-hosts}.sh ci/lifecycle-paths.txt ci/gastrodili-web-paths.txt "$tmp/ci"
 # The gate runs this guard on the staged tree; this stand-in fails unless it gets
 # the tree id that the git stub below prints for write-tree.
 printf 'import sys\nsys.exit(sys.argv[1:] != ["tree0123"])\n' >"$tmp/ci/public-ciphertext.py"
@@ -92,7 +92,11 @@ case "$1 ${2:-}" in
         drv=fixture snapshot='"kind=fixture\nhost=desktop\n"'
         if [[ -n ${BREAK_HASH:-} ]]; then touch "$TEST_DIR/hash-broken"; fi
       fi
-      echo '{"drv":"'"$drv"'","out":"out","deployUser":"test","snapshot":'"$snapshot"'}'
+      if [[ -n ${SECRET_FREE:-} ]]; then
+        echo '{"drv":"'"$drv"'","out":"out","deployUser":null,"snapshot":null,"secrets":false}'
+      else
+        echo '{"drv":"'"$drv"'","out":"out","deployUser":"test","snapshot":'"$snapshot"'}'
+      fi
     fi ;;
   'build --no-link')
     [[ ${TEST_SCOPE:-} == 1 ]]
@@ -117,9 +121,11 @@ ci/gate.sh --working-copy || {
   echo "gate ran checks outside heavy" >&2; exit 1
 }
 # In a working copy nothing shows what changed, so the gate runs every test;
-# the updater's --no-private-scan run leaves out the deploy-script VM test.
+# the updater's --no-private-scan run leaves out the deploy-script and
+# gastrodili-web VM tests.
 printf '%s\n' 'build .#checks.x86_64-linux.deploy-script' test-install-report test-upgrade-policy test-update-fixer \
-  'build .#checks.x86_64-linux.secrets-fixture' 'build .#checks.x86_64-linux.host-identity' |
+  'build .#checks.x86_64-linux.secrets-fixture' 'build .#checks.x86_64-linux.host-identity' \
+  'build .#checks.x86_64-linux.gastrodili-web .#checks.x86_64-linux.gastrodili-web-system' |
   cmp - gate-calls
 rm gate-calls
 ci/gate.sh --working-copy --no-private-scan
@@ -219,6 +225,15 @@ rm hash-broken
     echo "ci/checks.sh stored systems without their key" >&2; exit 1
   fi
   rm hash-broken
+  # A host that imports no secrets module carries no snapshot, whichever
+  # secrets the others were evaluated with.
+  free='{"desktop":{"drv":"drv","out":"out","deployUser":null,"snapshot":null,"secrets":false}}'
+  if ! valid_host_systems <<<"$free" || ! valid_host_systems fixture-key <<<"$free"; then
+    echo "a host without secrets was refused" >&2; exit 1
+  fi
+  if valid_host_systems fixture-key <<<"$(jq -c '.desktop.snapshot = "kind=fixture\n"' <<<"$free")"; then
+    echo "a host without secrets carried a snapshot" >&2; exit 1
+  fi
 )
 # ci/checks.sh evaluates each host with the public fixtures only, and stores the
 # systems of a commit but not of a dirty tree.
@@ -238,7 +253,11 @@ case " $* " in
     kind=tracked snapshot=null
     if [[ " $* " == *' --override-input secrets '* ]]; then kind=fixture snapshot='"kind=fixture\n"'; fi
     echo "$kind" >>evaluated
-    echo '{"desktop":{"drv":"drv","out":"out","deployUser":"test","snapshot":'"$snapshot"'}}' ;;
+    if [[ -n ${SECRET_FREE:-} ]]; then
+      echo '{"desktop":{"drv":"drv","out":"out","deployUser":null,"snapshot":null,"secrets":false}}'
+    else
+      echo '{"desktop":{"drv":"drv","out":"out","deployUser":"test","snapshot":'"$snapshot"'}}'
+    fi ;;
 esac
 NIX
   chmod +x tree/bin/nix
@@ -272,6 +291,22 @@ NIX
   [[ -s ${stored[0]} && ! -e $tmp/nixos-config/affected-hosts/$first-nix-test.json ]] || {
     echo "ci/checks.sh must store the commit's systems with their fixtures key and no others" >&2; exit 1
   }
+  # A host without a secrets module passes the fixture check only while no
+  # secrets lock names it and both locks can be read.
+  # shellcheck disable=SC2016 # the inner shell expands it
+  free_check() { SECRET_FREE=1 bash -c '. <(sed "/^check /,\$d" "$0"); fixture_system desktop' ci/checks.sh 2>/dev/null; }
+  mkdir -p secrets-snapshot
+  echo '{"hosts":{}}' >ci/secrets-fixtures/lock.json
+  echo '{"hosts":{"other":"0123456789ab"}}' >secrets-snapshot/lock.json
+  free_check || {
+    echo "ci/checks.sh refused a host without secrets that no lock names" >&2; exit 1
+  }
+  for lock in '{"hosts":{"desktop":"0123456789ab"}}' 'not json'; do
+    echo "$lock" >secrets-snapshot/lock.json
+    if free_check; then
+      echo "ci/checks.sh accepted a host without secrets next to the lock $lock" >&2; exit 1
+    fi
+  done
 )
 # The host runs the revision abc, or the same with another snapshot.
 cat >bin/ssh <<'SSH'
@@ -289,3 +324,7 @@ for state in 0123456789ab1:moved 0123456789ab2:same :same; do
     echo "a host with snapshot '${state%:*}' is behind ${state#*:}" >&2; exit 1
   }
 done
+# A host without a machine record and without secrets is not reached.
+[[ $(SECRET_FREE=1 RUNS_DIGEST='' scripts/affected-hosts.sh --running free) == $'desktop\tunmanaged\t'* ]] || {
+  echo "a host without a machine record and without secrets is unmanaged" >&2; exit 1
+}
