@@ -220,6 +220,10 @@
           host = box;
         }
         // import ./ci/deploy-script.nix { inherit inputs; }
+        // import ./ci/gastrodili-web.nix {
+          inherit inputs;
+          host = inventory.pendingConfigurations.gastrodili-web;
+        }
         // import ./ci/work-scopes.nix {
           inherit inputs;
           inherit (inventory) nixosConfigurations;

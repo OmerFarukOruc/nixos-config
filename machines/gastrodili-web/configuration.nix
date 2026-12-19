@@ -1,0 +1,34 @@
+# gastrodili-web, the VPS that serves the gastrodili website
+# (docs/gastrodili-web.md). ./facts.nix holds what only the rented server
+# decides.
+{
+  imports = [ ../../nixosModules/gastrodili-web.nix ];
+
+  networking.hostName = "gastrodili-web";
+  # The night window of the automatic upgrades is local time.
+  time.timeZone = "Europe/Istanbul";
+
+  oruc.gastrodiliWeb = {
+    enable = true;
+    # Omer's shared key: the deploy tool runs on his PCs.
+    deployKeys = [
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMV6Kg6JIDEOFDbA5ezTsHnxFq2fXzB75x0+tybHlB/h omer-all-devices"
+    ];
+  };
+
+  # Root logs in by key alone, as on devbox, for nixos-anywhere and later
+  # rebuilds. No user has a password, so a console login needs the provider's
+  # rescue system.
+  users.mutableUsers = false;
+  users.users.root.openssh.authorizedKeys.keys = import ../../nixosModules/server-root-keys.nix;
+  services.openssh = {
+    settings = {
+      PermitRootLogin = "prohibit-password";
+      AllowUsers = [ "root" ];
+    };
+    extraConfig = ''
+      Match User root
+        AuthorizedKeysFile /etc/ssh/authorized_keys.d/%u
+    '';
+  };
+}
