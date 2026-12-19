@@ -39,7 +39,8 @@ an older generation's install can write Limine unsigned.
 
 Every host installs `main` every hour on top of a generation you restored
 ([Updater](workstations.md#updater)), and that install makes a new newest
-generation. So every rollback recipe below pauses `nixos-upgrade.timer` before
+generation; gastrodili-web, which has its own nightly install, is not covered
+here ([gastrodili-web](gastrodili-web.md#access-upgrades-and-logs)). So every rollback recipe below pauses `nixos-upgrade.timer` before
 it changes the system profile, and resumes it once `main` holds a fix. The mask survives
 reboot. A missed run can start as soon as you resume the timer. [Updater](workstations.md#updater) has the pause, the wait for a
 running install, and the resume.

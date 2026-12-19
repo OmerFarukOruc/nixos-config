@@ -1,3 +1,4 @@
+import json
 import shlex
 
 root = "/srv/gastrodili"
@@ -168,13 +169,21 @@ with subtest("the daily job runs count-views.sh of the current release as the de
     assert "OnCalendar=*-*-* 00:15:00 Europe/Istanbul" in calendar, calendar
     assert server.succeed("systemctl show -P Persistent gastrodili-count-views.timer").strip() == "yes"
     server.succeed("systemctl is-active gastrodili-count-views.timer")
-    # A stand-in for the release's job with the rights it needs: it reads the
-    # rolled files through the group, deletes them and writes counts/.
-    job = (
-        'set -eu\n[ "$2" = 25 ]\nmkdir -p "$1/counts"\n'
-        'for f in "$1"/logs/access-*.log; do\n'
-        '\t[ -e "$f" ] || continue\n\tcat -- "$f" >>"$1/counts/stand-in.tsv"\n\trm -f -- "$f"\ndone\n'
-    )
+    # A stand-in for the release's job with the rights and programs it needs:
+    # it takes a lock, reads an Istanbul day with date -f, reads the rolled
+    # files through the group with awk, deletes them and writes counts/.
+    job = r"""set -eu
+[ "$2" = 25 ]
+mkdir -p "$1/counts"
+exec 9>"$1/counts/.lock"
+flock -n 9
+[ "$(echo 2026-12-18T22:30:00Z | TZ=Europe/Istanbul date -f - +%F)" = 2026-12-19 ]
+for f in "$1"/logs/access-*.log; do
+	[ -e "$f" ] || continue
+	awk '{ print }' "$f" >>"$1/counts/stand-in.tsv"
+	rm -f -- "$f"
+done
+"""
     as_deploy(f"mkdir -p releases/count && printf '%s' {shlex.quote(job)} > releases/count/count-views.sh && ln -sfn releases/count current")
     server.succeed("systemctl start gastrodili-count-views.service")
     assert server.succeed("systemctl show -P Result gastrodili-count-views.service").strip() == "success"
@@ -224,6 +233,154 @@ with subtest("Caddy's error lines hold no client address, header or TLS detail")
     request("id-noerror")
     answered("id-noerror")
 
+with subtest("unknown names get the catch-all's 404 and served names keep their redirect"):
+    site("pv", "preview")
+    as_deploy("cp auth/stage auth/preview")
+
+    def hidden(name, auth, release):
+        return (
+            f"{name} {{\n\theader X-Robots-Tag noindex\n\tbasic_auth {{\n\t\timport {root}/auth/{auth}\n\t}}\n"
+            f"\timport {root}/releases/{release}/site.caddy\n}}\n"
+        )
+
+    # The form the deploy tool writes for production: names without a scheme,
+    # so Caddy serves them over HTTPS (its local CA for .localhost) and
+    # redirects HTTP, and a catch-all for every other name over HTTP.
+    catch_all = "http:// {\n\theader X-Robots-Tag noindex\n\trespond 404\n}\n"
+    write_host(hidden("stage.localhost", "stage", "two") + hidden("pv.preview.localhost", "preview", "pv") + catch_all)
+    request("id-https")
+    answered("id-https")
+
+    def over_http(name):
+        return client.succeed(f"curl -s -D - -o /tmp/body -H 'Host: {name}' http://gastrodili-web/")
+
+    for name in ["stage.localhost", "pv.preview.localhost"]:
+        head = over_http(name)
+        assert head.startswith("HTTP/1.1 308") and f"Location: https://{name}/" in head, head
+    basic = f"-u gastrodili:{password}"
+    https = f"curl -sk {basic} --connect-to ::gastrodili-web:443"
+    client.wait_until_succeeds(f"{https} https://stage.localhost/ | grep -qx second", timeout=60)
+    client.wait_until_succeeds(f"{https} https://pv.preview.localhost/ | grep -qx preview", timeout=60)
+    head = over_http("unknown.localhost")
+    assert head.startswith("HTTP/1.1 404") and "X-Robots-Tag: noindex" in head, head
+    client.succeed("test ! -s /tmp/body")
+    # A removed Preview is an unknown name.
+    write_host(hidden("stage.localhost", "stage", "two") + catch_all)
+    request("id-unpreview")
+    answered("id-unpreview")
+    head = over_http("pv.preview.localhost")
+    assert head.startswith("HTTP/1.1 404") and "X-Robots-Tag: noindex" in head, head
+    # Go's HTTP server logs a failed TLS handshake with the client's address,
+    # which the global log's exclude keeps out.
+    client.execute("curl -sk --connect-to ::gastrodili-web:443 https://unknown.localhost/")
+    client_ip = client.succeed("ip -4 -br addr show dev eth1").split()[2].split("/")[0]
+    server.fail(f"journalctl -u caddy.service -o cat --no-pager | grep -F {client_ip}")
+    write_host(stage_host("two"))
+    request("id-plain")
+    answered("id-plain")
+
+with subtest("the Caddyfile holds the contract's global options"):
+    adapted = json.loads(as_deploy("caddy adapt --config /etc/caddy/caddy_config --adapter caddyfile"))
+    assert adapted["admin"] == {"listen": "unix//run/caddy/admin.sock", "config": {"persist": False}}, adapted["admin"]
+    default = adapted["logging"]["logs"]["default"]
+    assert sorted(default["exclude"]) == ["http.log.access", "http.stdlib"], default
+    assert default["encoder"]["format"] == "filter", default
+    deleted = [
+        "headers",
+        "remote_ip",
+        "remote_port",
+        "request>client_ip",
+        "request>headers",
+        "request>remote_ip",
+        "request>remote_port",
+        "request>tls",
+    ]
+    assert default["encoder"]["fields"] == {field: {"filter": "delete"} for field in deleted}, default
+    assert "writer" not in default, default
+
+with subtest("the reload unit writes only its two files and the log folder"):
+    writable = server.succeed("systemctl show -P ReadWritePaths gastrodili-reload.service").split()
+    assert sorted(writable) == sorted(f"-{root}/{path}" for path in ["reload-done", "reload-failed", "logs"]), writable
+
+with subtest("the deploy user breaks only its own handshake, and root repairs it"):
+    # A missing reload-failed keeps the unit from nothing.
+    as_deploy("rm -f reload-failed")
+    request("id-nofail")
+    answered("id-nofail")
+    # A FIFO in place of reload-done fails the run at once instead of blocking it.
+    as_deploy("rm -f reload-done && mkfifo reload-done")
+    request("id-fifo")
+    server.wait_until_succeeds("systemctl is-failed gastrodili-reload.service", timeout=20)
+    server.succeed(f"rm -f {root}/reload-done && systemd-tmpfiles --create --prefix={root}/reload-done --prefix={root}/reload-failed")
+    for path in ["reload-done", "reload-failed"]:
+        assert owners(f"{root}/{path}") == "caddy caddy 644", owners(f"{root}/{path}")
+    request("id-repaired")
+    answered("id-repaired")
+
+with subtest("root's restore of the log folder follows no link the deploy user planted"):
+    protected = "stat -c '%U %G %a %n' /etc /etc/passwd /etc/shadow"
+    before = server.succeed(protected)
+    as_deploy("rm -rf logs && ln -s /etc logs")
+    server.execute("systemctl restart caddy.service")
+    server.wait_until_succeeds("systemctl show -P ActiveState gastrodili-logs.service | grep -qx -e inactive -e failed")
+    assert server.succeed(protected) == before, server.succeed(protected)
+    as_deploy("rm logs && mkdir logs && ln -s /etc/passwd logs/access.log")
+    server.execute("systemctl restart caddy.service")
+    server.wait_until_succeeds("systemctl show -P ActiveState gastrodili-logs.service | grep -qx -e inactive -e failed")
+    assert server.succeed(protected) == before, server.succeed(protected)
+    as_deploy("rm -rf logs")
+    server.succeed("systemctl restart caddy.service")
+    server.wait_for_unit("caddy.service")
+    assert owners(f"{root}/logs") == "gastrodili-deploy gastrodili-deploy 2770"
+    assert owners(f"{root}/logs/access.log") == "caddy gastrodili-deploy 640"
+    assert "second" in stage()
+
+with subtest("the firewall lets in TCP 22, 80 and 443 and drops other ports and IPv4 ping"):
+    def connect(port):
+        status, _ = client.execute(f"timeout 5 bash -c '</dev/tcp/gastrodili-web/{port}'")
+        return status
+
+    assert connect(22) == 0 and connect(80) == 0
+    # Caddy listens on 443 only while a site uses HTTPS, which none does now,
+    # and nothing listens on 8080. A port the firewall lets in refuses the
+    # connection at once; one it drops leaves it to the timeout.
+    assert connect(443) == 1, connect(443)
+    assert connect(8080) == 124, connect(8080)
+    # allowPing covers IPv4; NixOS accepts ICMPv6, echo included (RFC 4890).
+    client.fail("ping -4 -c 1 -W 2 gastrodili-web")
+    client.succeed("ping -6 -c 1 -W 2 gastrodili-web")
+
+with subtest("the nightly upgrade installs only a main that the validate workflow passed"):
+    upstream = "git -C /var/lib/upstream -c user.name=test -c user.email=test@example.invalid"
+    server.succeed(f"git init -q -b main /var/lib/upstream && {upstream} commit -q --allow-empty -m one")
+    main = server.succeed(f"{upstream} rev-parse main").strip()
+    validated = "git -C /var/lib/gastrodili-upgrade/repo.git rev-parse --verify -q refs/heads/validated"
+
+    def runs(sha, conclusion):
+        run = {
+            "head_sha": sha,
+            "head_branch": "main",
+            "conclusion": conclusion,
+            "event": "push",
+            "path": ".github/workflows/validate.yml",
+        }
+        server.succeed(f"printf '%s' {shlex.quote(json.dumps({'workflow_runs': [run]}))} > /var/lib/runs.json")
+
+    for sha, conclusion in [("0" * 40, "success"), (main, "failure")]:
+        runs(sha, conclusion)
+        server.succeed("systemctl start nixos-upgrade.service")
+        server.fail(validated)
+        assert server.succeed("systemctl show -P ExecMainStartTimestampMonotonic nixos-upgrade.service").strip() == "0"
+    server.succeed(f"journalctl -u nixos-upgrade.service | grep -qF 'Waiting for successful validation of {main[:12]}'")
+    runs(main, "success")
+    # The repository here holds no flake, so the build that the condition
+    # admits fails once it reads the validated commit.
+    server.fail("systemctl start nixos-upgrade.service")
+    assert server.succeed(validated).strip() == main
+    server.succeed(f"journalctl -u nixos-upgrade.service | grep -qF 'Installing main at {main[:12]}'")
+    start = server.succeed("systemctl show -P ExecStart nixos-upgrade.service").split("path=")[1].split()[0]
+    server.succeed(f"grep -qF 'git+file:///var/lib/gastrodili-upgrade/repo.git?ref=validated#gastrodili-web' {start}")
+
 with subtest("the journal keeps entries for one month"):
     server.succeed("grep -qx MaxRetentionSec=1month /etc/systemd/journald.conf")
 
@@ -244,3 +401,31 @@ with subtest("the deploy user logs in with its key and gets no terminal"):
     client.succeed(f"{ssh} gastrodili-deploy@gastrodili-web 'command -v rsync caddy find sed sha256sum' | wc -l | grep -qx 5")
     client.fail(f"{ssh} -tt gastrodili-deploy@gastrodili-web tty | grep -q /dev/pts")
     client.fail(f"{ssh} root@gastrodili-web true")
+    refusal = client.fail(
+        "ssh -o StrictHostKeyChecking=no -o BatchMode=yes -o PubkeyAuthentication=no"
+        " -o PreferredAuthentications=password,keyboard-interactive gastrodili-deploy@gastrodili-web true 2>&1"
+    )
+    assert "Permission denied (publickey)" in refusal, refusal
+
+with subtest("sshd takes keys only and confines the deploy user's session"):
+    def sshd(user):
+        settings = {}
+        for line in server.succeed(f"sshd -T -C user={user},host=client,addr=192.168.1.1").splitlines():
+            key, _, value = line.partition(" ")
+            settings.setdefault(key.lower(), []).append(value)
+        return settings
+
+    for user in ["root", "gastrodili-deploy"]:
+        settings = sshd(user)
+        for key, value in [
+            ("permitrootlogin", "prohibit-password"),
+            ("passwordauthentication", "no"),
+            ("kbdinteractiveauthentication", "no"),
+            ("authenticationmethods", "publickey"),
+            ("authorizedkeysfile", "/etc/ssh/authorized_keys.d/%u"),
+        ]:
+            assert settings[key] == [value], f"{user} {key}: {settings[key]}"
+        assert sorted(" ".join(settings["allowusers"]).split()) == ["gastrodili-deploy", "root"], settings["allowusers"]
+    settings = sshd("gastrodili-deploy")
+    for key in ["permittty", "allowtcpforwarding", "allowstreamlocalforwarding", "allowagentforwarding", "x11forwarding", "permittunnel", "permituserrc"]:
+        assert settings[key] == ["no"], f"{key}: {settings[key]}"

@@ -35,7 +35,9 @@ This is my own setup, not a framework. Read it and copy the parts you need.
 | `devbox` | dev server | netcup KVM guest, 2 TiB virtio disk | none | nixpkgs | Limine, BIOS (UEFI unverified) |
 | `gastrodili-web` | web server of gastrodili, not installed yet | rented VPS, 1 vCPU, 2 GB RAM, 25 GB disk | none | nixpkgs | GRUB, BIOS or UEFI |
 
-`machines/inventory.nix` is the source of truth for this table.
+`machines/inventory.nix` is the source of truth for this table, except the
+`gastrodili-web` row: that host has no machine record
+([docs/gastrodili-web.md](docs/gastrodili-web.md)).
 
 ## Stack
 
@@ -106,7 +108,8 @@ This is my own setup, not a framework. Read it and copy the parts you need.
   cache holds their builds, keeps an app only when it builds, and pushes to
   `main` what passes the checks. Every hour each host checks the latest
   commit on `main` for a successful validation before trying a guarded
-  install. Manual `upgrade` bypasses that validation gate.
+  install; gastrodili-web checks once a night. Manual `upgrade` bypasses that
+  validation gate.
   [`.github/workflows/update.yml`](.github/workflows/update.yml),
   [`ci/update.sh`](ci/update.sh),
   [`nixosModules/auto-upgrade.nix`](nixosModules/auto-upgrade.nix)

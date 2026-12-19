@@ -35,8 +35,9 @@ the machine only: no address, no account, no password and no site rule.
 ## The server contract
 
 `docs/runbooks/deploy.md`, Server contract, in the gastrodili repository names
-what the server provides. `nixosModules/gastrodili-web.nix` provides it and
-nothing of the site:
+what the server provides; this host follows it as of gastrodili commit
+`69f31de` (2026-12-19), with `docs/runbooks/page-counts.md` of the same
+commit. `nixosModules/gastrodili-web.nix` provides it and nothing of the site:
 
 - **Site root.** `oruc.gastrodiliWeb.siteRoot`, `/srv/gastrodili` by default.
   tmpfiles.d makes it (0750) and its folders `releases`, `previews`,
@@ -57,14 +58,23 @@ nothing of the site:
   turned off and no user has a password, so only root changes user.
 - **Caddy.** Caddy from nixpkgs runs as `caddy`, which is in the group
   `gastrodili-deploy` to read `auth/*` (640) and to write into `logs/`. The
-  Caddyfile holds the global options `admin unix//run/caddy/admin.sock`,
-  `persist_config off` and `grace_period 10s`, the contract's `log` block in
-  place of nixpkgs' `level ERROR` (`services.caddy.logFormat`), and `import
-  <site root>/host.caddy`. That block deletes the client's address, port,
+  Caddyfile holds the global options `admin unix//run/caddy/admin.sock` and
+  `persist_config off`, so a restart starts from the Caddyfile, the
+  contract's `log` block in place of nixpkgs' `level ERROR`
+  (`services.caddy.logFormat`), and `import <site root>/host.caddy`. Caddy's
+  default grace period applies: a reload waits for the old connections to
+  end. That block deletes the client's address, port,
   headers and TLS details from every line, keeps access entries and Go's HTTP
   server messages out, and has no output, so Caddy's own log goes to the
   journal at Caddy's default level. The admin socket has Caddy's default mode
   0200 in a 0700 runtime folder, so only `caddy` and root can open it.
+- **Host configuration.** The tool writes `host.caddy.new`, renames it over
+  `host.caddy` only after `caddy validate` passes, and keeps the previous
+  file as the hard link `host.caddy.previous`, all in the site root it owns;
+  Caddy imports only `host.caddy`. `host.caddy` ends with the catch-all
+  `http:// { header X-Robots-Tag noindex; respond 404 }`, which needs port 80,
+  so an unknown name gets 404 over HTTP while the served names keep Caddy's
+  redirect to HTTPS.
 - **Confinement.** Caddy keeps only `CAP_NET_BIND_SERVICE` (the upstream
   unit also grants `CAP_NET_ADMIN`) and may bind only TCP 80 and 443 and UDP
   443 (`SocketBindAllow=`, `SocketBindDeny=any`). It sees the file system
@@ -79,7 +89,11 @@ nothing of the site:
 - **The page-count log.** Caddy refuses to start when it cannot open
   `logs/access.log`, so `gastrodili-logs.service`, a oneshot that Caddy
   wants and that runs before it, applies the tmpfiles.d lines of `logs/` as
-  root (`systemd-tmpfiles --create --prefix=<site root>/logs`). It runs again
+  root (`systemd-tmpfiles --create --prefix=<site root>/logs`). It may write
+  only the site root and keeps only `CAP_CHOWN`, `CAP_FOWNER`,
+  `CAP_DAC_OVERRIDE` and `CAP_FSETID`, because it works in a folder the
+  deploy user owns; a link the deploy user puts in place of `logs` or
+  `access.log` changes no file outside it (VM test). It runs again
   at every start of Caddy, so a deleted folder or file comes back and a
   folder's owner and mode are reset. Caddy starts even when it fails, and its
   `ReadWritePaths=` entry is `-`, ignored while the folder is missing. The
@@ -94,8 +108,9 @@ nothing of the site:
   and `logs/` as its only writable paths and Unix sockets as its only network.
   It reads the id, accepts only letters, digits and `-`, runs `caddy validate`
   on the Caddyfile and `caddy reload` through the admin socket, and only then
-  writes the id to `reload-done`, with `dd oflag=nofollow` so a symlink there
-  is refused. A failed validation or reload writes the id as the first line of
+  writes the id to `reload-done`, with `dd oflag=nofollow,nonblock` so a
+  symlink or a FIFO there fails the run at once instead of being followed or
+  waited on. A failed validation or reload writes the id as the first line of
   `reload-failed` and Caddy's output below it, and nothing to `reload-done`;
   the tool then stops at once with that error. `logs/` is writable here, which
   the contract does not name, because `caddy validate` opens the page-count
@@ -107,7 +122,13 @@ nothing of the site:
   because a local CA saves its root while it is validated. The service has no
   start limit: one deploy reloads several times within seconds, and systemd's
   default of 5 starts in 10 seconds failed the path unit in the VM test, which
-  then stopped watching.
+  then stopped watching. Its writable paths carry `-`, so a missing file does
+  not keep it from starting.
+- **A broken handshake.** The deploy user owns the site root, so it can
+  delete or replace `reload-done` and `reload-failed`, which only root can
+  restore. Then reloads time out or fail. As root, remove a replaced file and
+  run `systemd-tmpfiles --create --prefix=/srv/gastrodili/reload-done
+  --prefix=/srv/gastrodili/reload-failed`; a reboot does the same.
 
 - **The daily page-count job.** `gastrodili-count-views.timer` starts
   `gastrodili-count-views.service` at `*-*-* 00:15:00 Europe/Istanbul`, with
@@ -117,7 +138,10 @@ nothing of the site:
   names, with `oruc.gastrodiliWeb.pageCountMonths` (25) as the months of daily
   totals it keeps. It sees the file system read-only except the site root, and
   has no network. A run that cannot read or delete a file exits 1, and the unit
-  shows as failed.
+  shows as failed. Before the first deploy there is no `current`, so the job
+  fails each night and `systemctl --failed` lists it; the contract wants a
+  missing or withdrawn release to show as a failure, so the unit has no
+  condition that would hide it.
 
 The contract's trust boundary holds: whoever has the deploy key decides what
 Caddy serves, and Caddy can serve only the site root and its own state, which
@@ -133,18 +157,45 @@ includes its certificate keys.
   `/etc/ssh/authorized_keys.d`. nixos-anywhere and later rebuilds log in as
   root. `users.mutableUsers` is false and no user has a password, so a
   console login needs the provider's rescue system.
-- **Firewall.** TCP 22, 80 and 443 and UDP 443 (HTTP/3, which Caddy offers by
-  default); ping gets no answer.
-- **Upgrades.** nixpkgs' `system.autoUpgrade` builds
-  `github:OmerFarukOruc/nixos-config#gastrodili-web` from `main` at 04:00
-  Istanbul time, up to 30 minutes later, and switches to it. When the new
-  system has another kernel, initrd or kernel modules, it reboots instead, and
-  only between 03:00 and 07:00: the window devbox uses, when the site has the
-  fewest readers. The evaluation of the host took 0.7 GB on nixos-rog
-  (2026-12-19), well inside 2 GB. The run does not wait for the `validate`
-  workflow, does not test the new system first and has no rollback; a broken
-  `main` reaches the server the next night. `nix.gc` deletes generations
-  older than 14 days each week, and GRUB keeps 10 entries.
+- **Open decision: the deploy key.** `deployKeys` holds Omer's shared key,
+  which `server-root-keys.nix` also gives root, so whoever holds it is root
+  here too, beyond the deploy user of the contract's trust boundary. That
+  changes nothing while the key stays on Omer's PCs. Before the deploy key goes
+  to CI or another person, give the deploy user a key of its own, in
+  `configuration.nix`: `deployKeys = [ "ssh-ed25519 <new public key> gastrodili-deploy" ];`.
+  The `co-admin` key of `server-root-keys.nix` is root here as on devbox;
+  whether it belongs on this public server is Omer's call.
+- **Firewall.** TCP 22, 80 and 443 and UDP 443, plus the ICMPv6 and DHCPv6
+  rules NixOS adds. DECISION, Omer's to change: UDP 443 stays open for HTTP/3,
+  which Caddy offers by default; dropping it leaves TCP 443 only. DECISION,
+  Omer's to change: `allowPing = false`, so IPv4 ping gets no answer; NixOS
+  still answers IPv6 ping, because its firewall accepts ICMPv6 as RFC 4890
+  asks. Ping makes a first diagnosis and the provider's monitoring easier and
+  shows little an attacker could not find otherwise.
+- **Upgrades.** nixpkgs' `system.autoUpgrade` runs at 04:00 Istanbul time, up
+  to 30 minutes later, and installs only what the other hosts would install:
+  its `ExecCondition` fetches `main` into
+  `/var/lib/gastrodili-upgrade/repo.git` and asks GitHub's API whether the
+  `validate` workflow succeeded for that commit, the rule
+  `scripts/upgrade-condition.sh` applies on the other hosts. Only then does it
+  move the local branch `validated` to the commit, which the run builds as
+  `git+file:///var/lib/gastrodili-upgrade/repo.git?ref=validated#gastrodili-web`
+  and switches to. Otherwise the night is skipped with `Waiting for successful
+  validation of <commit>` in `journalctl -u nixos-upgrade`. `validate` runs
+  this host's VM test and system build for a commit that changes one of the
+  paths in `ci/gastrodili-web-paths.txt`, `flake.lock` included
+  ([Tests](#tests)). The evaluation of the host took 0.7 GB on nixos-rog
+  (2026-12-19); zram swap gives the 2 GB some room. Only root may use the Nix
+  daemon. `nix.gc` deletes generations older than 14 days each week, and
+  GRUB keeps 10 entries.
+- **Reboots.** DECISION, Omer's to change: when the new system has another
+  kernel, initrd or kernel modules, the run reboots instead of switching, and
+  only between 03:00 and 07:00, the window devbox uses, when the site has the
+  fewest readers. There is no boot counting or rollback, so a validated
+  system that does not boot here needs the provider's rescue system. With
+  `system.autoUpgrade.allowReboot = false` the run only switches, which
+  cannot leave the machine unbootable, and a kernel move then needs a reboot
+  by hand.
 - **Time and logs.** systemd-timesyncd keeps the clock. The journal is
   persistent and holds at most 512 MB. It keeps entries for one month
   (`MaxRetentionSec=1month` in `configuration.nix`). That length is a
@@ -178,22 +229,28 @@ own files there; that path has not run.
 
 gastrodili-web imports no secrets module, so it has no secrets snapshot, and
 neither `secrets-snapshot/lock.json` nor `ci/secrets-fixtures/lock.json`
-names it. The tools tell such a host by the missing option
-`oruc.secretFiles` (`secrets` in `HOST_SYSTEM_EXPR` of
-`scripts/lib/host-systems.sh`):
+names it. The tools tell such a host by the missing options
+`oruc.secretFiles` and `sops` (`secrets` in `HOST_SYSTEM_EXPR` of
+`scripts/lib/host-systems.sh`), so a host that declares sops secrets
+without the repository's module does not pass as one:
 
 - `ci/checks.sh` evaluates and checks it like every host, without the
-  fixture marker and the sops manifests, and fails when a lock names it, so a
-  host that loses the module while it still has secrets does not pass.
+  fixture marker and the sops manifests, and fails when a lock names it or
+  cannot be read, so a host that loses the module while it still has secrets
+  does not pass. `scripts/test-workload.sh` covers this, the `secrets` field
+  in `valid_host_systems` and the `unmanaged` status.
 - `scripts/affected-hosts.sh` lists it as affected or unchanged. With
   `--running` it prints `unmanaged`: the host has no machine record, so the
-  script cannot reach it, and it installs `main` by itself.
+  script cannot reach it, and it installs validated `main` by itself.
 - `scripts/deliver-secrets.sh` leaves it out.
 - `deploy.sh` does not serve it ([After the first boot](#after-the-first-boot)).
 
 ## Install
 
-Once the facts are in `facts.nix`:
+Commit and push `facts.nix` with the real values first: the nightly upgrade
+builds `main`, and with `FACT-disk` there its GRUB install fails every
+night. A disk's by-id name is its serial number; it is not secret-class, but it
+is public once pushed. Then:
 
 1. Run the tests ([Tests](#tests)).
 2. Boot the VPS into the provider's rescue system with root SSH, and check
@@ -208,10 +265,12 @@ Once the facts are in `facts.nix`:
 1. On the provider's console, `ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key`,
    then pin the key on each PC that deploys as the gastrodili runbook says
    (When the VPS exists, step 3).
-2. As root: `systemctl --failed` prints nothing; `systemctl is-active caddy
+2. As root: `systemctl --failed` prints nothing, or before the first deploy
+   only `gastrodili-count-views.service`; `systemctl is-active caddy
    gastrodili-reload.path nixos-upgrade.timer`; `stat -c '%U %G %a %n'
    /srv/gastrodili /srv/gastrodili/*` matches [The server contract](#the-server-contract);
-   `iptables -S nixos-fw` accepts only TCP 22, 80, 443 and UDP 443;
+   `iptables -S nixos-fw` accepts only TCP 22, 80, 443 and UDP 443, and
+   `ip6tables -S nixos-fw` the same plus ICMPv6 and DHCPv6;
    `sshd -T | grep -iE '^(permitrootlogin|passwordauthentication|allowusers) '`;
    `timedatectl show -p NTPSynchronized` prints `yes`; `journalctl --disk-usage`;
    `systemctl list-timers gastrodili-count-views.timer` shows the next run at
@@ -219,8 +278,11 @@ Once the facts are in `facts.nix`:
 3. The gastrodili runbook's `set-password stage`, the first `deploy`, and
    `journalctl -u caddy` for the certificate orders of the stage host.
 4. After the first nights, the runbook's checks of the page counts (When the
-   VPS exists, step 6), and `journalctl -u caddy | grep -cE
-   'remote_ip|client_ip|"headers":|"tls":'` prints `0`.
+   VPS exists, step 6, where a Caddy restart restores `access.log` through
+   `gastrodili-logs.service`), `journalctl -u caddy | grep -cE
+   'remote_ip|client_ip|"headers":|"tls":'` prints `0`, and `journalctl -u
+   nixos-upgrade` shows `Installing main at` or `Waiting for successful
+   validation of` for each night.
 
 Later changes reach the server at night, or at once with
 `nixos-rebuild switch --flake .#gastrodili-web --target-host root@<vps-address>`
@@ -240,13 +302,29 @@ namespace shows, a site whose rules point outside the site root serving
 nothing from there, Caddy writing and rolling a page-count log that the
 deploy user reads and deletes, the timer's calendar and a run of the job as
 the deploy user (with a stand-in `count-views.sh`, because this repository
-holds no site code), `logs/` and `access.log` restored at a start of Caddy
-after they were deleted or locked, a Caddy error line with no client
-address, header or TLS detail, the journal's retention, that the deploy user
-has no sudo, no `su`, no write to the Caddyfile, `reload-done` or
-`reload-failed`, no admin socket and no `systemctl` reload, and its SSH
-login without a terminal. `gastrodili-web-system` builds the system with the
-placeholder facts.
+holds no site code, that uses `flock`, `awk` and `date -f` with
+`TZ=Europe/Istanbul`), `logs/` and `access.log` restored at a start of
+Caddy after they were deleted or locked, a Caddy error line with no client
+address, header or TLS detail, a `host.caddy` of the production form (stage
+and a Preview over HTTPS with Caddy's local CA, the `http://` catch-all)
+redirecting served names and answering unknown and removed names with 404 and
+noindex, no client address in Caddy's journal after a failed TLS handshake,
+the adapted global options (`admin`, `persist_config`, the log's filter and
+excludes), the reload unit's writable paths, a handshake that survives a
+deleted `reload-failed` and fails at once on a FIFO, root's tmpfiles run
+leaving `/etc` alone when `logs` or `access.log` is a link, the firewall
+(TCP 22, 80 and 443 in, other ports and IPv4 ping dropped), the gate of the
+nightly upgrade against a local repository and a file in place of GitHub's
+list of runs, the journal's retention, that the deploy user has no sudo, no
+`su`, no write to the Caddyfile, `reload-done` or `reload-failed`, no admin
+socket and no `systemctl` reload, its SSH login without a terminal and
+without a password, and sshd's effective settings for root and the deploy
+user. `gastrodili-web-system` builds the system with the placeholder facts.
+
+`ci/gate.sh` runs both before a push, and the `deploy-vm` job of the
+`validate` workflow runs both on GitHub, for a commit that changes a path in
+`ci/gastrodili-web-paths.txt`: this host's files, the shared modules it
+imports, `flake.nix`, `flake.lock` and the workflow.
 
 ```sh
 scripts/build.sh .#checks.x86_64-linux.gastrodili-web .#checks.x86_64-linux.gastrodili-web-system
@@ -258,11 +336,16 @@ upload killed midway, two rollbacks, and a Preview added and removed, over
 SSH, with plain HTTP under `.localhost` names. A second run deployed a
 release with the page-count log on the canonical host, had a reload refused,
 and ran the release's own `count-views.sh` from the timer's service on an
-hourly roll that Caddy wrote. Such a run needs the VM's SSH
-port and key in an ssh wrapper first on `PATH`, because the tool takes no
-port, and the VM's Caddy as HTTP proxy (`NODE_USE_ENV_PROXY=1`,
-`HTTP_PROXY=http://127.0.0.1:<forwarded port>`), because a port in the tool's
-host settings becomes the port Caddy binds, which the confinement refuses.
+hourly roll that Caddy wrote. A third run, with the tool at gastrodili
+`69f31de`, set both passwords, deployed to the launched canonical and stage
+hosts, added a Preview, had a reload refused and saw the tool put
+`host.caddy.previous` back byte for byte, removed the Preview, and got 404
+with noindex and an empty body for the removed and an unknown name. Such a
+run gives the tool the VM's SSH port, key and pinned host key with
+`--ssh-config <file>`, and the VM's Caddy as HTTP proxy
+(`NODE_USE_ENV_PROXY=1`, `HTTP_PROXY=http://127.0.0.1:<forwarded port>`),
+because a port in the tool's host settings becomes the port Caddy binds, which
+the confinement refuses.
 
 ## What no test covers
 
@@ -270,9 +353,7 @@ host settings becomes the port Caddy binds, which the confinement refuses.
   plain HTTP and one site with Caddy's local CA.
 - The provider's disk, firmware and network, nixos-anywhere, GRUB and the
   first boot.
-- The nightly upgrade and its reboot.
-- A `host.caddy` that failed validation stays on disk until the tool writes
-  the next one, and a Caddy restart in between, such as a reboot, fails to
-  load it.
-- A request for a name Caddy does not serve over plain HTTP, such as a removed
-  Preview, gets Caddy's empty `200`.
+- The nightly upgrade against GitHub, its build and switch, and its reboot.
+  The VM test shows the gate and the `git+file` reference the build reads,
+  not a build of this flake on the host.
+- UDP 443; the firewall test connects over TCP only.

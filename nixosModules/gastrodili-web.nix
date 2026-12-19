@@ -17,6 +17,7 @@ let
   # The file the Caddy module of nixpkgs links its configFile to.
   caddyfile = "/etc/caddy/caddy_config";
   adminSocket = "/run/caddy/admin.sock";
+  upgradeState = "/var/lib/gastrodili-upgrade";
 
   # Caddy and the reload unit both run as caddy. In their namespace /var and
   # /srv are empty except for the site root and Caddy's state, home folders are
@@ -59,13 +60,18 @@ let
     text = ''
       cd ${lib.escapeShellArg root}
       # The id of the newest request, or nothing while the request file is
-      # missing or not a regular file.
+      # missing or not a regular file. The deploy user can replace any file
+      # here, so the answers are written without following a link and without
+      # waiting for a reader of a FIFO.
       newest() {
         if [[ -f reload-request && ! -L reload-request ]]; then
           head -c 65 reload-request | tr -d '\n'
         fi
       }
-      answered=$(head -c 65 reload-done | tr -d '\n')
+      answered=
+      if [[ -f reload-done && ! -L reload-done ]]; then
+        answered=$(head -c 65 reload-done | tr -d '\n')
+      fi
       # A request written while this run answers the one before it starts no
       # second run of the running unit, so the loop answers it here.
       while request=$(newest) && [[ -n $request && $request != "$answered" ]]; do
@@ -79,12 +85,45 @@ let
             caddy reload --config ${caddyfile} --adapter caddyfile --force 2>&1
         ); then
           printf '%s\n' "$output" >&2
-          printf '%s\n%s\n' "$request" "$output" | dd of=reload-failed oflag=nofollow status=none
+          printf '%s\n%s\n' "$request" "$output" | dd of=reload-failed oflag=nofollow,nonblock status=none
           exit 1
         fi
-        printf '%s\n' "$request" | dd of=reload-done oflag=nofollow status=none
+        printf '%s\n' "$request" | dd of=reload-done oflag=nofollow,nonblock status=none
         answered=$request
       done
+    '';
+  };
+
+  # The nightly upgrade installs main only after the validate workflow passed
+  # for that commit, the rule scripts/upgrade-condition.sh applies on the
+  # other hosts. It moves the local branch validated to that commit, which
+  # system.autoUpgrade then builds.
+  validatedMain = pkgs.writeShellApplication {
+    name = "gastrodili-web-validated-main";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.curl
+      pkgs.gitMinimal
+      pkgs.jq
+    ];
+    text = ''
+      repo=${upgradeState}/repo.git
+      [[ -d $repo ]] || git -c core.fsync=committed clone --quiet --bare --single-branch --branch main "''${REPOSITORY:?}" "$repo"
+      if ! git -c core.fsync=committed -C "$repo" fetch --quiet origin +main:main; then
+        echo "Fetching main failed, so this run skips; the next night tries again."
+        exit 1
+      fi
+      main=$(git -C "$repo" rev-parse main)
+      if ! curl -fsS --max-time 20 "''${VALIDATION_RUNS:?}?head_sha=$main&branch=main&status=success" |
+        jq -e --arg sha "$main" 'any(.workflow_runs[];
+          .head_sha == $sha and .head_branch == "main" and .conclusion == "success" and
+          .path == ".github/workflows/validate.yml" and
+          (.event == "push" or .event == "workflow_run" or .event == "workflow_dispatch"))' >/dev/null; then
+        echo "Waiting for successful validation of ''${main:0:12}, so this run skips."
+        exit 1
+      fi
+      git -C "$repo" update-ref refs/heads/validated "$main"
+      echo "Installing main at ''${main:0:12}."
     '';
   };
 in
@@ -95,7 +134,7 @@ in
     enable = lib.mkEnableOption "the server side of the gastrodili deploy tool";
 
     siteRoot = lib.mkOption {
-      type = lib.types.strMatching "/srv/[A-Za-z0-9_.-]+";
+      type = lib.types.strMatching "/srv/[A-Za-z0-9_-][A-Za-z0-9_.-]*";
       default = "/srv/gastrodili";
       description = "The site root that the deploy tool's --target names. It is a folder of /srv, because Caddy's namespace shows nothing else of /srv.";
     };
@@ -184,13 +223,14 @@ in
 
     services.caddy = {
       enable = true;
+      # DECISION, Omer's to change: TCP 80 and 443 and UDP 443 for HTTP/3
+      # (docs/gastrodili-web.md).
       openFirewall = true;
       # The admin socket's default mode, 0200, lets only caddy open it, so other
       # users change Caddy through the reload handshake alone.
       globalConfig = ''
         admin unix/${adminSocket}
         persist_config off
-        grace_period 10s
       '';
       # The contract's global log, in place of nixpkgs' "level ERROR": no
       # client address, port, header or TLS detail in any line, no access
@@ -248,7 +288,9 @@ in
     # contract's ExecStartPre=-+ in the Caddy unit cannot: systemd runs that
     # command in the unit's mount namespace too, where /srv is read-only, and a
     # missing folder fails the namespace itself. A oneshot that Caddy wants
-    # runs again at each start, and Caddy starts even when it fails.
+    # runs again at each start, and Caddy starts even when it fails. It works
+    # in a folder the deploy user owns, so it may write only the site root and
+    # keeps only the capabilities that setting owners and modes needs.
     systemd.services.gastrodili-logs = {
       description = "Restore the folder and the file of the gastrodili page-count log";
       wantedBy = [ "caddy.service" ];
@@ -257,6 +299,17 @@ in
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${config.systemd.package}/bin/systemd-tmpfiles --create --prefix=${root}/logs";
+        ProtectSystem = "strict";
+        ReadWritePaths = [ "-${root}" ];
+        ProtectHome = true;
+        PrivateNetwork = true;
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = [
+          "CAP_CHOWN"
+          "CAP_FOWNER"
+          "CAP_DAC_OVERRIDE"
+          "CAP_FSETID"
+        ];
       };
     };
 
@@ -279,11 +332,13 @@ in
         Group = caddy.group;
         ExecStart = lib.getExe reload;
         # caddy validate opens the page-count log a site names, and creates it
-        # when it is missing, so the folder is writable here too.
+        # when it is missing, so the folder is writable here too. "-": a
+        # missing file, which the deploy user can cause, must not keep the unit
+        # from starting; systemd-tmpfiles --create restores them.
         ReadWritePaths = [
-          "${root}/reload-done"
-          "${root}/reload-failed"
-          "${root}/logs"
+          "-${root}/reload-done"
+          "-${root}/reload-failed"
+          "-${root}/logs"
         ];
         # caddy validate provisions every module, and a local CA saves its root
         # in Caddy's data folder. It gets a throwaway one in the private /tmp,
@@ -350,6 +405,7 @@ in
       '';
     };
 
+    # DECISION, Omer's to change: ping gets no answer (docs/gastrodili-web.md).
     networking.firewall = {
       enable = true;
       allowPing = false;
@@ -359,25 +415,42 @@ in
     # The hourly installer of nixosModules/auto-upgrade.nix skips a host with
     # less than 10 GiB of free memory and needs Tailscale, so this host runs
     # nixpkgs' own installer; its evaluation took 0.7 GB (2026-12-19). It
-    # builds main once a night and reboots only for a new kernel, initrd or
-    # kernel modules, in devbox's window of 03:00 to 07:00, when the site has
-    # the fewest readers.
+    # builds the newest validated main once a night and reboots only for a new
+    # kernel, initrd or kernel modules, in devbox's window of 03:00 to 07:00,
+    # when the site has the fewest readers.
     system.autoUpgrade = {
       enable = true;
-      flake = "github:OmerFarukOruc/nixos-config#${config.networking.hostName}";
+      flake = "git+file://${upgradeState}/repo.git?ref=validated#${config.networking.hostName}";
       upgrade = false;
       dates = "04:00";
       randomizedDelaySec = "30min";
+      # DECISION, Omer's to change: reboot for a new kernel (docs/gastrodili-web.md).
       allowReboot = true;
       rebootWindow = {
         lower = "03:00";
         upper = "07:00";
       };
     };
-    nix.settings.experimental-features = [
-      "nix-command"
-      "flakes"
-    ];
+    systemd.services.nixos-upgrade = lib.mkIf config.system.autoUpgrade.enable {
+      environment = {
+        REPOSITORY = "https://github.com/OmerFarukOruc/nixos-config.git";
+        VALIDATION_RUNS = "https://api.github.com/repos/OmerFarukOruc/nixos-config/actions/workflows/validate.yml/runs";
+      };
+      serviceConfig = {
+        StateDirectory = "gastrodili-upgrade";
+        ExecCondition = lib.getExe validatedMain;
+      };
+    };
+    nix.settings = {
+      experimental-features = [
+        "nix-command"
+        "flakes"
+      ];
+      # Only root builds; no service of this host needs the Nix daemon.
+      allowed-users = [ "root" ];
+    };
+    # 2 GB of memory, of which the nightly evaluation takes 0.7 GB.
+    zramSwap.enable = true;
     # Each night can add a generation, and the disk is small.
     nix.gc = {
       automatic = true;
