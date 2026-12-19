@@ -534,6 +534,16 @@ with subtest("sshd limits a connection before login and has only an ed25519 host
     host_keys = server.succeed("find /etc/ssh -maxdepth 1 -name 'ssh_host_*' -printf '%f\\n' | sort").split()
     assert host_keys == ["ssh_host_ed25519_key", "ssh_host_ed25519_key.pub"], host_keys
 
+with subtest("sshd takes eight refused keys before the right one and ends the connection at the ninth"):
+    # OpenSSH counts a refused key query against MaxAuthTries only after the
+    # six of PubkeyAuthOptions max-pk-ok, so 3 ends the connection at the ninth.
+    ssh_only = "ssh -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o BatchMode=yes"
+    client.succeed("for k in 1 2 3 4 5 6 7 8 9; do ssh-keygen -q -t ed25519 -N '' -f /tmp/wrong-$k; done")
+    eight = " ".join(f"-i /tmp/wrong-{k}" for k in range(1, 9))
+    client.succeed(f"{ssh_only} {eight} -i /tmp/key gastrodili-deploy@gastrodili-web true")
+    refusal = client.fail(f"{ssh_only} {eight} -i /tmp/wrong-9 -i /tmp/key gastrodili-deploy@gastrodili-web true 2>&1")
+    assert "Too many authentication failures" in refusal, refusal
+
 with subtest("the kernel hides its pointers, takes and sends no redirects and reboots after a panic"):
     for key, value in [
         ("kernel.kptr_restrict", "2"),
@@ -559,27 +569,77 @@ with subtest("Caddy takes a release's certificates only from Let's Encrypt's pro
     letsencrypt = [{"module": "acme", "ca": "https://acme-v02.api.letsencrypt.org/directory"}]
     assert issuers and all(issuer == letsencrypt for issuer in issuers), policies
 
-with subtest("tailscaled runs logged out with its features off and no automatic login"):
-    server.wait_for_unit("tailscaled.service")
+def backend_state(expected):
+    state = None
+    for _ in range(30):
+        state = json.loads(server.succeed("tailscale status --json"))["BackendState"]
+        if state == expected:
+            break
+        server.sleep(2)
+    return state
+
+
+def tailscaled_set_started():
+    return server.succeed("systemctl show -P ExecMainStartTimestampMonotonic tailscaled-set.service").strip()
+
+
+def tailscaled_set_ran_after(started):
     server.wait_until_succeeds(
-        "[ $(systemctl show -P ExecMainStartTimestampMonotonic tailscaled-set.service) != 0 ]"
+        f"[ $(systemctl show -P ExecMainStartTimestampMonotonic tailscaled-set.service) != {started} ]"
         " && systemctl show -P ActiveState tailscaled-set.service | grep -qx inactive",
         timeout=60,
     )
     assert server.succeed("systemctl show -P Result tailscaled-set.service").strip() == "success"
+
+
+with subtest("tailscaled runs logged out with no automatic login"):
+    server.wait_for_unit("tailscaled.service")
+    tailscaled_set_ran_after("0")
     server.fail("systemctl cat tailscaled-autoconnect.service")
     # The VM never logs in, and the field name is pinned because Tailscale
     # marks the JSON format as subject to change.
-    state = None
-    for _ in range(30):
-        state = json.loads(server.succeed("tailscale status --json"))["BackendState"]
-        if state == "NeedsLogin":
-            break
-        server.sleep(2)
+    state = backend_state("NeedsLogin")
     assert state == "NeedsLogin", state
-    prefs = json.loads(server.succeed("tailscale debug prefs"))
-    for key, value in [("RunSSH", False), ("CorpDNS", False), ("RouteAll", False), ("RunWebClient", False), ("AdvertiseRoutes", None)]:
-        assert prefs.get(key) == value, f"{key}: {prefs.get(key)}"
+
+tailscaled_pid = server.succeed("systemctl show -P MainPID tailscaled.service").strip()
+tailscaled_environment = server.succeed(f"tr '\\0' '\\n' < /proc/{tailscaled_pid}/environ").split()
+for knob in ["TS_NO_LOGS_NO_SUPPORT=true", "TS_DISABLE_TAILDROP=true"]:
+    with subtest(f"the running tailscaled has {knob}"):
+        assert knob in tailscaled_environment, tailscaled_environment
+
+with subtest("the running tailscaled reports its client logs off"):
+    server.succeed(f"journalctl -o cat _PID={tailscaled_pid} | grep -qF 'You have disabled logging'")
+
+with subtest("tailscaled-set runs again at every start of tailscaled"):
+    started = tailscaled_set_started()
+    server.succeed("systemctl restart tailscaled.service")
+    tailscaled_set_ran_after(started)
+    state = backend_state("NeedsLogin")
+    assert state == "NeedsLogin", state
+
+# Logged out, tailscaled keeps no prefs across its own restart, so the unit
+# runs again against the running daemon after each feature is turned on.
+with subtest("a feature turned on by hand stays on until tailscaled-set runs"):
+    server.succeed("tailscale set --ssh --webclient --accept-routes --accept-dns --advertise-exit-node --advertise-routes=10.9.0.0/24")
+    turned_on = json.loads(server.succeed("tailscale debug prefs"))
+    assert turned_on["RunSSH"] and turned_on["RunWebClient"] and turned_on["RouteAll"] and turned_on["CorpDNS"], turned_on
+    assert sorted(turned_on["AdvertiseRoutes"]) == ["0.0.0.0/0", "10.9.0.0/24", "::/0"], turned_on["AdvertiseRoutes"]
+    started = tailscaled_set_started()
+    server.succeed("systemctl start tailscaled-set.service")
+    tailscaled_set_ran_after(started)
+
+prefs = json.loads(server.succeed("tailscale debug prefs"))
+routes = prefs["AdvertiseRoutes"] or []
+for flag, off in [
+    ("--ssh=false", prefs["RunSSH"] is False),
+    ("--webclient=false", prefs["RunWebClient"] is False),
+    ("--accept-routes=false", prefs["RouteAll"] is False),
+    ("--accept-dns=false", prefs["CorpDNS"] is False),
+    ("--advertise-exit-node=false", "0.0.0.0/0" not in routes and "::/0" not in routes),
+    ("--advertise-routes=", "10.9.0.0/24" not in routes),
+]:
+    with subtest(f"tailscaled-set turns the feature off again with {flag}"):
+        assert off, f"{flag}: {prefs}"
 
 with subtest("TCP 22 stays open on the public interface beside Tailscale"):
     rules = server.succeed("iptables -S nixos-fw")

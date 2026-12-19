@@ -3,6 +3,7 @@
 # decides.
 { lib, ... }:
 let
+  sharedKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMV6Kg6JIDEOFDbA5ezTsHnxFq2fXzB75x0+tybHlB/h omer-all-devices";
   # DECISION, Omer's to change: root takes only Omer's shared key of the
   # servers' list, not devbox's key nor the co-admin's.
   rootKeys = builtins.filter (lib.hasSuffix " omer-all-devices") (
@@ -19,9 +20,7 @@ in
   oruc.gastrodiliWeb = {
     enable = true;
     # Omer's shared key: the deploy tool runs on his PCs.
-    deployKeys = [
-      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMV6Kg6JIDEOFDbA5ezTsHnxFq2fXzB75x0+tybHlB/h omer-all-devices"
-    ];
+    deployKeys = [ sharedKey ];
   };
 
   # DECISION, Omer's to change: the journal, which holds Caddy's own log,
@@ -35,8 +34,8 @@ in
   users.users.root.openssh.authorizedKeys.keys = rootKeys;
   assertions = [
     {
-      assertion = builtins.length rootKeys == 1;
-      message = "gastrodili-web: nixosModules/server-root-keys.nix must hold exactly one key with the comment omer-all-devices, or root has no way in.";
+      assertion = rootKeys == [ sharedKey ];
+      message = "gastrodili-web: nixosModules/server-root-keys.nix must hold Omer's shared key, and no other key with its comment omer-all-devices, or root has no way in.";
     }
   ];
   services.openssh = {

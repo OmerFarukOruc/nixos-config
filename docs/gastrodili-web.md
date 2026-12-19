@@ -174,17 +174,27 @@ stay readable.
   `AllowUsers` lists root and `gastrodili-deploy`. Before a login, sshd
   gives a connection 20 seconds (`LoginGraceTime`), three tries
   (`MaxAuthTries`) and one address four connections at a time
-  (`PerSourceMaxStartups`). A key the client offers and the server refuses
-  counts as a try, so a client that offers more than three keys before the
-  right one is refused: name the key with `IdentityFile` and
-  `IdentitiesOnly yes`. The only host key is ed25519; NixOS's default RSA
+  (`PerSourceMaxStartups`). A key that the client offers and sshd refuses
+  is free for the first six (`PubkeyAuthOptions` `max-pk-ok`, default 6),
+  and each one after that counts against `MaxAuthTries`, so sshd ends a
+  connection at the ninth refused key: a client may offer eight keys before
+  the right one (VM test). A client with more keys in its agent, or whose
+  key is only a file that ssh tries after the agent's keys, is refused, and
+  each refused connection adds to sshd's penalty for its address
+  (`PerSourcePenalties`). So every login to this host pins one key with
+  `IdentitiesOnly` and an identity file, as the commands below do, written
+  with `<Omer's key file>` for the path of Omer's shared private key. The
+  deploy tool must do the same: its ssh calls set neither `IdentitiesOnly`
+  nor an identity file today, and the gastrodili repository owns that
+  change. The only host key is ed25519; NixOS's default RSA
   and ML-DSA-44/ed25519 keys are not made. Root logs in by key only
   (`PermitRootLogin prohibit-password`), read only from
   `/etc/ssh/authorized_keys.d`. DECISION, Omer's to change: root takes only
   Omer's shared key (`omer-all-devices`) of
   `nixosModules/server-root-keys.nix`, not devbox's key nor the co-admin's,
   which devbox and the other servers take; `configuration.nix` selects it by
-  its comment and fails the evaluation unless exactly one key matches.
+  its comment and fails the evaluation unless the selection is exactly the
+  shared key that `deployKeys` also holds.
   nixos-anywhere and later rebuilds log in as root. `users.mutableUsers` is
   false and no user has a password, so a console login needs the provider's
   rescue system.
@@ -201,8 +211,9 @@ stay readable.
   answer, which makes a first diagnosis and the provider's monitoring easier
   and shows little an attacker could not find otherwise; `false` drops it.
   NixOS answers IPv6 ping either way, because its firewall accepts ICMPv6 as
-  RFC 4890 asks. Traffic from the tailnet passes Tailscale's own chain before
-  this firewall ([Tailscale](#tailscale)).
+  RFC 4890 asks. Once the node is logged in, tailscaled's own chain, ahead
+  of this firewall, also accepts UDP 41641 from anywhere and all traffic from
+  the tailnet ([Tailscale](#tailscale)).
 - **Kernel.** `kernel.kptr_restrict` 2 hides kernel addresses from every
   user, root included (NixOS sets 1). ICMP redirects are not accepted, for
   IPv4 and IPv6, nor sent, for IPv4, on all interfaces and new ones
@@ -401,18 +412,22 @@ is public once pushed. Then:
 
 1. Run the tests ([Tests](#tests)).
 2. Boot the VPS into the provider's rescue system with root SSH, and check
-   that Omer's key logs in.
+   that Omer's key logs in:
+   `ssh -o IdentitiesOnly=yes -i <Omer's key file> root@<vps-address> true`.
 3. From a PC, run
-   `nix run github:nix-community/nixos-anywhere/<release> -- --flake .#gastrodili-web --target-host root@<vps-address>`.
+   `nix run github:nix-community/nixos-anywhere/<release> -- --flake .#gastrodili-web --target-host root@<vps-address> -i <Omer's key file> --ssh-option IdentitiesOnly=yes`.
    It boots a NixOS installer with kexec, partitions the disk with disko, which
-   erases it, installs the system and reboots.
+   erases it, installs the system and reboots. `-i` selects the key and
+   `--ssh-option` passes one ssh option (nixos-anywhere's reference).
 
 ## After the first boot
 
 1. On the provider's console, `ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key`,
    then pin the key on each PC that deploys as the gastrodili runbook says
    (When the VPS exists, step 3).
-2. As root: `systemctl --failed` prints nothing, or before the first deploy
+2. As root, logged in with
+   `ssh -o IdentitiesOnly=yes -i <Omer's key file> root@<vps-address>`:
+   `systemctl --failed` prints nothing, or before the first deploy
    only `gastrodili-count-views.service`; `systemctl is-active caddy
    gastrodili-reload.path nixos-upgrade.timer`; `stat -c '%U %G %a %n'
    /srv/gastrodili /srv/gastrodili/*` matches [The server contract](#the-server-contract);
@@ -428,7 +443,15 @@ is public once pushed. Then:
    00:15 Istanbul time.
 3. The gastrodili runbook's `set-password stage`, the first `deploy`, and
    `journalctl -u caddy` for the certificate orders of the stage host.
-4. After the first nights, the runbook's checks of the page counts (When the
+4. Before the first night, run one upgrade by hand as root,
+   `systemctl start nixos-upgrade`, which does what a night does, then
+   `journalctl -u nixos-upgrade | grep 'memory peak'`. A peak near 1200 MB,
+   or a run that failed with `oom-kill`, means the ceiling must rise
+   before the nights can install anything ([Memory and disk during an
+   upgrade](#access-upgrades-and-logs)). A run that only prints `Waiting for
+   successful validation of` measured nothing; run it again once `validate`
+   has passed.
+5. After the first nights, the runbook's checks of the page counts (When the
    VPS exists, step 6, where a Caddy restart restores `access.log` through
    `gastrodili-logs.service`), `journalctl -u caddy | grep -cE
    'remote_ip|remote_port|client_ip|"(headers|tls|remote|remote_addr|user_agent|ip)":'`
@@ -438,11 +461,11 @@ is public once pushed. Then:
    `journalctl -u nixos-upgrade | grep 'memory peak'` shows how close each
    night came to the 1200 MB ceiling ([Memory and disk during an
    upgrade](#access-upgrades-and-logs)).
-5. Join the tailnet, below.
+6. Join the tailnet, below.
 
-Later changes reach the server at night, or at once with
-`nixos-rebuild switch --flake .#gastrodili-web --target-host root@<vps-address>`
-from a PC. `deploy.sh` does not serve this host: it needs a machine record
+Later changes reach the server at night, or at once from a PC with
+`NIX_SSHOPTS='-o IdentitiesOnly=yes -i <Omer's key file>' nixos-rebuild switch --flake .#gastrodili-web --target-host root@<vps-address>`;
+`NIX_SSHOPTS` holds the options nixos-rebuild passes to ssh (its manual). `deploy.sh` does not serve this host: it needs a machine record
 and the installer of [Updater](workstations.md#updater).
 
 ### Join the tailnet
@@ -481,7 +504,10 @@ Once, after the first boot, with root's SSH over the public address.
    ```
 
    No grant names `tag:gastrodili-web` as a source, so the server reaches no
-   other device; the `deny` test holds that for the two sources.
+   other device; the `deny` test holds that for the two sources. devbox
+   holds no key that root takes here, so its grant matters only once devbox
+   has a login of its own on this host, such as the health check the
+   research proposed.
 3. On the server, as root:
 
    ```sh
@@ -493,7 +519,10 @@ Once, after the first boot, with root's SSH over the public address.
    the login turns key expiry off. The other flags repeat the module's
    `extraSetFlags`, because a later `tailscale up` must repeat every
    setting that differs from its default; `--webclient` is a `tailscale
-   set` flag only. The netfilter mode stays at its default.
+   set` flag only. The netfilter mode stays at its default. Then
+   `iptables -S INPUT` lists `-j ts-input` before `-j nixos-fw`, the
+   order that lets the tailnet policy, not the NixOS firewall, filter
+   tailnet traffic ([Tailscale](#tailscale), Firewall).
 4. If device approval is on, approve the machine on the Machines page;
    until then it sends and receives nothing on the tailnet.
 5. If Tailnet Lock is on, sign the node from a signing device, with
@@ -503,7 +532,11 @@ Once, after the first boot, with root's SSH over the public address.
    console keeps expiry on: run the command of step 3 again with
    `--force-reauth`, over the public address because the tailnet
    connection can drop, or choose Disable key expiry.
-7. From a PC, `ssh root@<tailnet name of the server>` logs in.
+7. From a PC,
+   `ssh -o IdentitiesOnly=yes -i <Omer's key file> root@<tailnet name of the server>`
+   logs in. ssh meets the same host key under a new name and asks to trust
+   it: accept only when the fingerprint it shows is the one step 1 of
+   [After the first boot](#after-the-first-boot) read on the console.
 
 Three states, from the narrowest:
 
@@ -564,8 +597,14 @@ user. It also checks that root takes only the key with the comment
 `omer-all-devices`, sshd's limits before a login and its only host key, the
 kernel settings, that a release's site blocks adapt to Let's Encrypt's
 production directory as the only issuer, tailscaled active and logged out
-(`BackendState` `NeedsLogin`) with `tailscaled-set` run and its features
-off and no `tailscaled-autoconnect`, TCP 22 still open on the public
+(`BackendState` `NeedsLogin`) with no `tailscaled-autoconnect`, client logs
+and Taildrop off in the running daemon's environment, client logs off in
+its own log,
+`tailscaled-set` run again at every start of tailscaled and turning each
+feature off again after `tailscale set` turned it on (logged out,
+tailscaled keeps no settings across its own restart, so the test runs the
+unit against the running daemon), sshd taking eight refused keys and ending
+the connection at the ninth, TCP 22 still open on the public
 interface with no firewall rule for the tailscale interface or UDP 41641,
 the upgrade's memory limits, the out-of-memory scores of sshd, tailscaled
 and Caddy, and the Nix daemon's idle priority and `min-free` and
@@ -614,6 +653,9 @@ the confinement refuses.
   deletes both fields, not a line that holds them.
 - A git call of the nightly upgrade that stalls on the network. Its 5-minute
   limit was shown outside the VM test, against a server that never answers.
+- A root login by key. Root's only key is Omer's shared key, whose private
+  half the VM lacks; the test checks root's key file and sshd's settings for
+  root, and logs in by key as the deploy user.
 - Tailscale's login, the tagged node, the tailnet policy and SSH over the
   tailnet, and the order of tailscaled's chain and the NixOS firewall in
   `INPUT`. The VM has no internet, so its tailscaled stays logged out; after

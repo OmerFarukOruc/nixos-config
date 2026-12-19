@@ -414,8 +414,10 @@ in
       ports = [ 22 ];
       settings = {
         AllowUsers = [ deployUser ];
-        # A client that offers more than three keys before the right one is
-        # refused, so the deploy tool and admins name their key.
+        # A refused key counts against MaxAuthTries only after the six of
+        # PubkeyAuthOptions max-pk-ok, so sshd ends a connection at the ninth
+        # refused key (VM test). Logins pin one key with IdentitiesOnly
+        # (docs/gastrodili-web.md, SSH).
         LoginGraceTime = 20;
         MaxAuthTries = 3;
         PerSourceMaxStartups = 4;
