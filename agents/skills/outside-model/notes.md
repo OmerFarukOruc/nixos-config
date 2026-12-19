@@ -69,5 +69,10 @@ No pull request was reviewed; this run tested only how a request reaches Dudu in
 - A message that mentioned Dudu, posted with `chat.postMessage` and that token, appeared under Omer's name and got no answer in 6 minutes. Slack attaches the app's id and bot id to such a message.
 - The same mention typed in the Slack web app got the answer "received" in the thread after 16 seconds.
 - A program read Dudu's thread reply with `conversations.replies` and the same token.
-- Dudu said it could read the first message and saw no sign that it was woken by it, and that Omer would have to allow the app's posts in his private ChatGPT chat before another test. That test has not run.
+- Dudu said it could read the first message and saw no sign that it was woken by it.
+- After Omer allowed one test in his private ChatGPT chat, the app posted `/dudu receipt-test` and Dudu answered "received" after 27 seconds. Dudu said the chat message had made it read the channel, and the post had not woken it.
+- Omer then asked Dudu in chat to set up a trigger for new top-level messages in the channel. The app's next `/dudu receipt-test`, with no mention and no chat before it, got "received by trigger" after 21 seconds, and Dudu confirmed the post had woken it.
+- A third `/dudu receipt-test`, posted with `scripts/slack-request` after the test was over, got no reply in 4 minutes. Dudu's saved rule ignores every message of the app except a review request, so this shows neither that the trigger fired nor that it did not.
+- No review has been requested this way yet.
+- Changed in the skill after this run: the request in `review.md` step 2 and the task text's checks moved from a pull request comment to a Slack message, and `scripts/slack-request` was added.
 - Dudu's own Slack app belongs to ChatGPT: its settings and credentials are not Omer's to change.

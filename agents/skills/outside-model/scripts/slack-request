@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Posts a request for the outside reviewer in its Slack channel and reads the
+# answers, as the Slack user whose token the secret store holds.
+#
+#   slack-request post TEXT       post TEXT as a top-level message; prints its ts
+#   slack-request replies TS      print the replies in the thread of TS, one JSON object a line
+#   slack-request recent MINUTES  print the top-level messages of the last MINUTES minutes
+#
+# The channel is OUTSIDE_REVIEW_CHANNEL, by name, "dudu-reviews" when unset.
+# The token is SLACK_REVIEW_REQUESTER_USER_TOKEN from the environment, else
+# from Infisical, folder /harness/outside-model of personal-secrets.
+set -euo pipefail
+
+channel_name=${OUTSIDE_REVIEW_CHANNEL:-dudu-reviews}
+key=SLACK_REVIEW_REQUESTER_USER_TOKEN
+
+usage() {
+  sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+token() {
+  if [ -n "${SLACK_REVIEW_REQUESTER_USER_TOKEN:-}" ]; then
+    printf '%s' "$SLACK_REVIEW_REQUESTER_USER_TOKEN"
+    return
+  fi
+  local agent_token="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/infisical-agent/token"
+  if [ -r "$agent_token" ]; then
+    INFISICAL_TOKEN=$(<"$agent_token") infisical secrets get "$key" --plain --silent \
+      --projectId "$INFISICAL_PERSONAL_SECRETS_PROJECT" --domain https://eu.infisical.com \
+      --env secrets --path /harness/outside-model
+  else
+    infisical secrets get "$key" --plain --silent \
+      --projectId "$INFISICAL_PERSONAL_SECRETS_PROJECT" --domain https://eu.infisical.com \
+      --env secrets --path /harness/outside-model
+  fi
+}
+
+# The token reaches curl on stdin, so it is in no argument list.
+api() {
+  local method=$1
+  shift
+  local out
+  out=$(token | sed 's/^/Authorization: Bearer /' |
+    curl -sS --max-time 30 -H @- "$@" "https://slack.com/api/$method")
+  if [ "$(jq -r '.ok' <<<"$out")" != true ]; then
+    echo "slack-request: $method failed: $(jq -r '.error // "no answer"' <<<"$out")" >&2
+    exit 1
+  fi
+  printf '%s\n' "$out"
+}
+
+channel_id() {
+  local id
+  id=$(api conversations.list -G -d types=public_channel -d limit=1000 |
+    jq -r --arg n "$channel_name" '.channels[] | select(.name == $n) | .id')
+  if [ -z "$id" ]; then
+    echo "slack-request: no public channel named $channel_name" >&2
+    exit 1
+  fi
+  printf '%s' "$id"
+}
+
+[ $# -eq 2 ] || usage
+case $1 in
+post)
+  api chat.postMessage -H 'Content-Type: application/json; charset=utf-8' \
+    --data "$(jq -n --arg c "$(channel_id)" --arg t "$2" '{channel: $c, text: $t}')" |
+    jq -r '.ts'
+  ;;
+replies)
+  api conversations.replies -G -d "channel=$(channel_id)" -d "ts=$2" |
+    jq -c '.messages[1:][] | {user, ts, text}'
+  ;;
+recent)
+  oldest=$(($(date +%s) - $2 * 60))
+  api conversations.history -G -d "channel=$(channel_id)" -d "oldest=$oldest" -d limit=100 |
+    jq -c '.messages[] | select(.subtype == null) | {user, app_id, ts, text}'
+  ;;
+*) usage ;;
+esac
