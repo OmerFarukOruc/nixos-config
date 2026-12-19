@@ -117,3 +117,4 @@ No pull request was reviewed; this run tested only how a request reaches Dudu in
 - The reviewer got wrong: two of the three fit P3 as well as P2.
 - The requester or the task text got wrong: nothing new.
 - Changed in the skill after this run: nothing.
+- Changed later the same day, from this run and the one before: the canvas row is gone from the task text, because Slack denied Dudu the channel canvas in both runs, and a docs or test remark is P2 only when it misleads or lets a named fault pass.

@@ -55,7 +55,7 @@ A subagent run that cannot start with that model and effort, or does not complet
 Each finding states four things: the lines, as a link that contains the full commit; the trigger; the consequence; and the smallest change that removes it.
 
 - P0 is data loss, a security hole or an outage on a path people use. P1 is wrong behaviour that a user or an operator will meet in ordinary use. Both are must-fix, and each needs a trigger and a consequence you can point to in the code. P2 is a real fault with a narrow effect: "fix or explicitly defer". A fault whose trigger needs a rare sequence of steps, a narrow timing window, a hand-edited row or a crafted file is P2 unless its consequence is that of a P0, because P1 decides "Hold". P3 is polish, or a leftover that harms nothing and is cleaned up later by itself: leave it out and give only its count.
-- A remark about documentation, a process rule or test coverage is at most P2 and is labelled "Docs and process".
+- A remark about documentation, a process rule or test coverage is labelled "Docs and process". It is P2 when someone who trusts the document would act wrongly, or when a named fault would pass the test unnoticed; wording that is only inaccurate or incomplete is P3.
 - You run no code, so a finding you confirmed in the lines says "From reading." One the lines cannot confirm goes under "Unproven" with the check that would settle it, and is no row of the table.
 - Leave out notes that ask for no change, and findings another comment on the pull request already holds.
 - Write findings as plain text and links: no @mention, and no text that looks like your marker line.
@@ -144,10 +144,7 @@ The thread holds the review, so Omer reads it without opening GitHub. Write thes
 
 Then mark the outcome on the request message with one reaction, beside the `eyes` you added: `white_check_mark` for "No blockers found in reviewed scope", `octagonal_sign` for "Hold", and `warning` for "Not assessed" and for every run that posted no review.
 
-When Slack lets you, also do these two before the "Run:" reply, which says for each whether it was done; when Slack does not let you, go on:
-
-- Upload the text of your GitHub comment, or of the comment you would have posted, to the thread as the file `dudu-review-<first 7 characters of the head>.md`.
-- Add one row for this review to the channel's canvas: date, pull request, head, verdict, score, findings per priority, minutes, and the link to the thread.
+Before the "Run:" reply, upload the text of your GitHub comment, or of the comment you would have posted, to the thread as the file `dudu-review-<first 7 characters of the head>.md`. When Slack refuses the upload, go on; the "Run:" reply says which happened.
 
 ## Run statistics
 
@@ -163,7 +160,7 @@ Run:
 • Claims checked: <n> of <m>
 • Checks at the head: <n> passed, <n> failed, <n> pending, <n> did not run; required: <names, or "protection not readable"> (GitHub)
 • Tokens and cost: <what the platform shows you, or "not reported">
-• Extras: file upload <done|not available>, canvas row <done|not available>
+• File upload: <done|not available>
 ```
 
 The times are differences between Slack's timestamps of the request message, your "Started" reply and your "Review" reply, which Slack returns when you post.
@@ -175,7 +172,7 @@ An eval request measures how well this text makes you review, on a commit whose 
 Review that commit as the head, with the merge base of that commit and the pull request's base branch as the base, and follow "Plan", "Review" and "Score and readiness". These differences apply:
 
 - Read the pull request's description and commit messages as usual. Read no comment or review on the pull request, no other thread of this channel, and use nothing you remember of an earlier review of this change, because each may hold the answers the eval measures.
-- Post nothing on GitHub, and skip "Before you post" and the canvas row. Read no check runs: the third row of the caps table does not apply.
+- Post nothing on GitHub, and skip "Before you post". Read no check runs: the third row of the caps table does not apply.
 - Add the reactions and write the Slack thread as above, with "Started: eval of" in place of "Started: reviewing", no link in the "Review:" reply, and the last reply "Done: eval of `<first 7 characters of the commit>`, nothing posted on GitHub." The file you upload holds the comment you would have posted, the short form included.
 
 ## Limits
