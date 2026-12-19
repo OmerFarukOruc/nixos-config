@@ -57,3 +57,4 @@ Use `scratch-dir <task>` for logs, evidence and temporary files. Retain linked e
 
 - Before headless agent calls follow `~/.claude/reference/headless-clis/INDEX.md` and the CLI's operational notes. For cross-model calls use `model-consult`. Before Linear operations use `linear` from the configured repository.
 - For host-specific work, privileged operations, builds or checks read the relevant part of `~/.claude/reference/nixos-hosts.md` or `~/.claude/reference/devbox.md`. Use `heavy` where required. Before shell, GitHub, SSH, browser or background-job operations consult the applicable section of `~/.claude/reference/tool-gotchas.md`.
+- Before delegating to or messaging an agent on another machine, or when a worker cannot be reached, read `~/.claude/reference/headless-clis/core.md`, Agents on another machine.

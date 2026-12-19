@@ -20,4 +20,4 @@ For Antigravity, read [Headless mode](https://antigravity.google/docs/cli/headle
 Two files here are written from live sessions, not vendor pages:
 
 - `operational-notes.md`: what the docs pages omit or get wrong, per CLI.
-- `herdr.md`: herdr on devbox: install, sessions, starting and reading Claude agents, gotchas.
+- `core.md`: managed Core terminals and agents on another machine.
