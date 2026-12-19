@@ -91,7 +91,7 @@ No pull request was reviewed; this run tested how a new task text reaches Dudu w
 - `scripts/slack-request reload` sent the 18,150-byte text in 9 chunks. Dudu answered "Reloaded: 18150 bytes, sha256 8793d1edc745" within 30 seconds, and the chunks read back from the thread decode to the same hash.
 - Changed in the skill after this run: `scripts/slack-request reload`, and `review.md` names it as the way to deliver a changed task text.
 
-## 2026-12-19 <hash after reload>: one command, a fix review, and five replies in Slack
+## 2026-12-19 f18f3cac9fd9: one command, a fix review, and five replies in Slack
 
 - Pattern, and the pull requests that showed it: an adversarial review of the MVP after threadsift #1092 and statuslantern #1217. The requester ran five manual steps and, in both reviews, never posted the coordinator comment of step 5; the threadsift thread held 67 replies; the eval request cannot work with a reviewer that remembers; the score followed mechanically from the counts; the CI rule came from one false "Hold"; no rule said when a fix push earns another review.
 - Stats row before: none; the ledger starts with this change.
