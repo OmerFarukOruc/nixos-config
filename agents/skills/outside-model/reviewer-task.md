@@ -32,7 +32,7 @@ Show at once that you started, because the people in the channel cannot see you 
 3. Group the source files into areas. An area is a set of files that change one behaviour together with the tests for it, small enough that one reader reads all of it in full: about 40 files or 3,000 changed lines, whichever comes first, an estimate you may adjust, and a file larger than that is an area of its own. Order the areas by the harm a mistake there could do: stored data and its migrations, security and access, money, and what users see come first.
 4. Read the pull request's description and its commit messages, and write down what they claim the change does. Each claim is something to check against the code.
 
-Answer in the thread with one line, "Plan: <n> files, +<added> −<removed>; <g> generated files set aside; <a> areas: <area names in order>."
+Answer in the thread with one short line, "Plan: <n> files, +<added> −<removed>; <g> generated files set aside; <a> areas in <k> groups: <group names in order>." A group is the part of the product several areas share, such as "Migrations" or "Export and Restore"; the line names each group once and no single area, so it stays readable for a change with dozens of areas.
 
 Done when every changed file is either set aside as generated or in exactly one area.
 
@@ -54,7 +54,7 @@ A subagent run that cannot start with that model and effort, or does not complet
 
 Each finding states four things: the lines, as a link that contains the full commit; the trigger; the consequence; and the smallest change that removes it.
 
-- P0 is data loss, a security hole or an outage on a path people use. P1 is wrong behaviour that a user or an operator will meet. Both are must-fix, and each needs a trigger and a consequence you can point to in the code. P2 is a real fault with a narrow effect: "fix or explicitly defer". P3 is polish: leave it out and give only its count.
+- P0 is data loss, a security hole or an outage on a path people use. P1 is wrong behaviour that a user or an operator will meet in ordinary use. Both are must-fix, and each needs a trigger and a consequence you can point to in the code. P2 is a real fault with a narrow effect: "fix or explicitly defer". A fault whose trigger needs a rare sequence of steps, a narrow timing window, a hand-edited row or a crafted file is P2 unless its consequence is that of a P0, because P1 decides "Hold". P3 is polish, or a leftover that harms nothing and is cleaned up later by itself: leave it out and give only its count.
 - A remark about documentation, a process rule or test coverage is at most P2 and is labelled "Docs and process".
 - You run no code, so a finding you confirmed in the lines says "From reading." One the lines cannot confirm goes under "Unproven" with the check that would settle it, and is no row of the table.
 - Leave out notes that ask for no change, and findings another comment on the pull request already holds.
