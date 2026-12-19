@@ -1,20 +1,20 @@
 # Unattended agents on devbox
 
-Contents: an agent waits after its turn ends; a notice waits until its agent is idle; a restart keeps some loops; `/exit` waits on a dialog; a usage limit; a subagent stops on a usage limit; a herdr restart or reboot; an agent exits; a Status Lantern merge deploys staging; branches outlive their item; a rule given mid-run; `rm` on a variable path; `rm` inside a `-c` string; `pr-land` removes a worktree; the daily sweep removes a merged worktree; a review's fuzz runs a command.
+Contents: an agent waits after its turn ends; a notice waits until its agent is idle; a restart keeps some loops; `/exit` waits on a dialog; a usage limit; a subagent stops on a usage limit; a Core restart or reboot; an agent exits; a Status Lantern merge deploys staging; branches outlive their item; a rule given mid-run; `rm` on a variable path; `rm` inside a `-c` string; `pr-land` removes a worktree; the daily sweep removes a merged worktree; a review's fuzz runs a command.
 
-This page covers Claude agents left running in herdr's default session while Omer is away. Each entry names a failure point, what handles it now, how to check it, and who sees a failure. A change to any of these paths names its own failure and who sees it, as nixos-config `agents/shared/reviews.md` (Reviews and audits) requires.
+This page covers Claude agents left running in the default Core session while Omer is away. Each entry names a failure point, what handles it now, how to check it, and who sees a failure. A change to any of these paths names its own failure and who sees it, as nixos-config `agents/shared/reviews.md` (Reviews and audits) requires.
 
 Terms used below:
 
 - **Orchestrator**: an agent that prompts other agents and keeps their state in a board file, such as `~/handoffs/orchestrator/BOARD.md`.
-- **Named agent**: a Claude agent that has a herdr name (`herdr agent list` shows it). `claude-tools limit-switch` moves only named agents at a usage limit, and restores every recorded agent after a herdr restart, named or not.
+- **Named agent**: an agent that `claude-tools agent start NAME` started in its own Core tab, with a task ID (`hc get NAME --json`, label `claude-tools.owner`). `claude-tools limit-switch` moves only named agents at a usage limit.
 - **Resume message**: the first prompt `claude-tools limit-switch` sends to an agent after it starts the agent again (switch, restore, and `resume`). It is the text of `~/.config/claude-tools/resume/NAME` when that file exists, else "... Continue where you stopped."
 
 ## An agent waits forever after its turn ends
 
 Claude Code acts only when a prompt arrives, so an agent that finished its turn stays idle until something sends it one.
 
-- **Handled by:** a `/loop` in the agent's session, or an orchestrator that prompts it. The orchestrator wakes when one of its agents ends a turn or blocks, through a Monitor that runs `claude-tools agent watch` on herdr's agent events. It watches the agent names its regex argument matches, so an agent outside that regex gets no wake-up. An agent that needs the orchestrator while it keeps working sends `herdr agent prompt <orchestrator> "NEED <name>: <text>"`, which Claude takes into the orchestrator's running turn (`agents/reference/headless-clis/herdr.md`, section Orchestrating agents). The Monitor expires, so the orchestrator re-arms it, and a fixed-interval `/loop` stays as a fallback that re-arms the Monitor when it is missing.
+- **Handled by:** a `/loop` in the agent's session, or an orchestrator that prompts it. The orchestrator wakes when one of its agents ends a turn or blocks, through a Monitor that runs `claude-tools agent watch` on Core events. It watches the agent names its regex argument matches, so an agent outside that regex gets no wake-up; after the watch reconnects to Core, recheck each agent's task with `hc get`. An agent that needs the orchestrator while it keeps working sends `hc send <orchestrator> "NEED <name>: <text>"`, which Claude takes into the orchestrator's running turn.
 - **Check:** after starting a `/loop`, run `CronList` in that session and record the job id in the board file ("Wake-up" in the orchestrator's `BOARD.md`). A loop that someone planned but nobody started looks the same as a working one until its first missed round, so a loop counts as started only when `CronList` shows its job.
 - **Who sees a failure:** nobody, until a person or another agent reads the session. Rounds that stop leave no log entry.
 
@@ -22,8 +22,8 @@ Claude Code acts only when a prompt arrives, so an agent that finished its turn 
 
 An orchestrator that prompts only idle agents holds back a notice an agent is waiting on, such as a merge it depends on, until that agent's turn ends.
 
-- **Handled by:** the orchestrator, which sends such a notice at once with `herdr agent prompt`. Claude Code does not interrupt a working agent; 2.1.316 takes the queued text into the turn it is running.
-- **Check:** the agent's pane shows `Press up to edit queued messages` after the prompt.
+- **Handled by:** the orchestrator, which checks the target with `hc get` and sends the notice at once with `hc send`, without waiting for the turn to end. Claude Code does not interrupt a working agent; it takes the queued text into the turn it is running.
+- **Check:** the agent's terminal shows `Press up to edit queued messages` after the prompt.
 - **Who sees a failure:** the orchestrator, when the agent's next report does not act on the notice.
 
 ## A restart keeps some loops and drops others
@@ -38,7 +38,7 @@ An orchestrator that prompts only idle agents holds back a notice an agent is wa
 
 When the session has a scheduled task, `/exit` opens "Background work is running" with the choices "Exit and stop tasks", "Move to background and exit", and "Stay", and Claude keeps running until someone answers (seen on Claude Code 2.1.300). On Claude Code 2.1.329, "Exit and stop tasks" deletes the session's `/loop`, so `claude --resume` no longer finds it.
 
-- **Handled by:** `claude-tools limit-switch`. After it types `/exit`, it watches the pane for 10 s and, when the dialog shows, sends SIGHUP to the Claude process, which ends it and keeps the `/loop` for `claude --resume` (the switch's e2e checks both). A Claude process of another user gets Enter on "Exit and stop tasks" instead, and its loop ends. When the process is still there 30 s after that watch, it sends `ctrl+c` twice, which also closes the dialog (2.1.300 probe), and fails with `claude pid ... did not exit` after another 15 s.
+- **Handled by:** `claude-tools limit-switch`. After it types `/exit`, it watches the terminal for 10 s and, when the dialog shows, sends SIGHUP to the Claude process, which ends it and keeps the `/loop` for `claude --resume` (the switch's e2e checks both). A Claude process of another user gets Enter on "Exit and stop tasks" instead, and its loop ends. When the process is still there 30 s after that watch, it sends `ctrl+c` twice, which also closes the dialog (2.1.300 probe), and fails with `claude pid ... did not exit` after another 15 s.
 - **Check:** `grep -E 'background-work dialog|did not exit' ~/.local/state/claude-tools/limit-switch/events.log`.
 - **Who sees a failure:** `events.log` (next section). The agent stays on its old account.
 
@@ -56,25 +56,17 @@ An Agent-tool subagent that runs when its parent's account hits the limit ends w
 - **Check:** the `SendMessage` result reads `Resuming agent <id>`, and no second `failed` notice arrives.
 - **Who sees a failure:** the orchestrator only; `events.log` has no line for a subagent. A second `failed` notice means send the message again after the new reset time.
 
-## The herdr server restarts, crashes, or the box reboots
+## Core restarts or the host reboots
 
-herdr's own restore starts a Claude pane as plain `claude --resume <id>`. That command loses the pane's `CLAUDE_CONFIG_DIR` (the account) and `--dangerously-skip-permissions`, so the agent runs on the default account and stops at every permission prompt.
-
-- **Handled by:**
-  - `[session] resume_agents_on_restore = false` in `~/.config/herdr/config.toml` turns herdr's own restore off, so the panes come back as shells. nixos-config `home-manager/modules/herdr.nix` writes it at each switch on every host that runs `claude-tools limit-switch`.
-  - `claude-tools limit-switch scan` records each Claude, Codex and opencode agent that reports a session, named or not, in `~/.local/state/claude-tools/limit-switch/agents.json`, with its pane, session and arguments, and the boot ID. An unnamed agent is recorded as `pane-<pane id>`, such as `pane-w34-p1`. A Claude record also keeps the account, whether `rotate` started it, and the model of its last transcript entry, because the Home Manager switch at boot resets the default model that a `/model` choice changed. When the scan finds a new server process, it starts each missing agent again in its pane: Claude like `clauded --resume <session>` on its recorded account and model (through `rotate` when `rotate` started it), Codex like `codex resume <session>` with its options but without its first prompt, opencode like `opencode --session <session>` with its options and its `OPENCODE_CONFIG*` variables. It clears the herdr name of an unnamed agent again, so the usage-limit switch still skips it, and sends the resume message; when the message does not arrive, the next scan after 5 minutes sends only the message.
-  - The default resume message says whether the box rebooted or only the herdr server restarted, that every background task, Monitor, subagent and self-paced loop has ended, and that the agent checks what a cut-off command already did before it runs it again. An agent with its own resume message needs the same text.
-  - `statuslantern-nightly` and `statuslantern-audit` start again 5 minutes after a boot when a shutdown cut their run short (nixos-config `docs/devbox.md`, the failure marker).
-  - Inside the reboot window, a `nixos-upgrade` run that finds a working or blocked herdr agent, an agent with a shell child, an `activating` user unit or a shutdown lock skips with a `reboot-check: postpones the reboot` line, for at most 2 nights; after that, running work no longer holds back the first run of a later night. A postponement shows only in `journalctl -u nixos-upgrade -g reboot-check` and as `behind` in `scripts/affected-hosts.sh --running` (nixos-config `docs/deploy.md`, "What a reboot cuts off").
-  - When no server runs, the scan starts `herdr-default.service`. Lingering is on for `omer`, and the timer is enabled, so this also happens after a reboot.
-- **Check:** `grep -A1 '^\[session\]' ~/.config/herdr/config.toml` shows the setting, `jq '.agents | keys' ~/.local/state/claude-tools/limit-switch/agents.json` lists the agents the last scan recorded (it leaves out agents of other users and agents that report no session), `events.log` has a `restored in pane` line for each agent, and `journalctl -u nixos-upgrade -g reboot-check` shows what was running when each upgrade run in the reboot window started.
-- **Who sees a failure:** the log only. An agent whose restore failed stays in the record, and a scan tries again after 5 minutes (`COOLDOWN`); `claude-tools limit-switch restore` or `resume NAME` tries again at once.
+- **Handled by:** `herdr-core.service`, which starts the default Core session again after a reboot, and `claude-tools-limit-switch.timer`, which runs `claude-tools limit-switch scan` every minute. The scan keeps one record per Core session in `~/.local/state/claude-tools/limit-switch/SESSION/hc-agents.json`. It starts an agent whose terminal was lost again only when its ownership, task and conversation are certain; a launch or a send whose outcome it cannot tell is left for manual recovery. `statuslantern-nightly` and `statuslantern-audit` start again 5 minutes after a boot when a shutdown cut their run short (nixos-config `docs/devbox.md`, the failure marker).
+- **Check:** `systemctl --user status herdr-core.service claude-tools-limit-switch.timer`. A server restart can leave holders (`hc-hold-*.service`, which keep the programs of terminals running) alive, so run `hc ls` to see which agents survived before you recover one by hand.
+- **Who sees a failure:** the log only, `journalctl --user -u claude-tools-limit-switch`. Manual recovery falls to the orchestrator, or to Omer when none runs.
 
 ## An agent exits by accident
 
-- **Handled by:** an agent that exits while the same server runs moves to `ended` in `agents.json` with its last session. `claude-tools limit-switch resume NAME` starts it again like `clauded --resume <session>` on its recorded account and sends it its resume message. An ended entry leaves the record after 30 days (`ENDED_KEEP` in the script), and `resume` then fails with `no record of NAME`. A hand-written start loses the account or the flag.
-- **Check:** `jq '.ended | keys' ~/.local/state/claude-tools/limit-switch/agents.json` lists the agents `resume` can start.
-- **Who sees a failure:** the agent is gone from `herdr agent list`, which the orchestrator's round sees.
+- **Handled by:** an agent that exits while the same server runs moves to `ended` in its session's `hc-agents.json` with its last session. `claude-tools limit-switch resume NAME` starts it again like `clauded --resume <session>` on its recorded account and sends it its resume message. An ended entry leaves the record after 30 days (`ENDED_KEEP` in the script), and `resume` then fails with `no record of NAME`. A hand-written start loses the account or the flag.
+- **Check:** `jq '.ended | keys' ~/.local/state/claude-tools/limit-switch/default/hc-agents.json` lists the agents `resume` can start.
+- **Who sees a failure:** the agent is gone from `hc --json ls`, which the orchestrator's round sees.
 
 ## A Status Lantern merge deploys staging
 
@@ -117,8 +109,8 @@ Claude Code asks before an `rm` whose path starts with a variable that could be 
 Claude Code holds a Bash call whose `bash -c`, `sh -c`, or `zsh -c` string contains `rm`, with the prompt "This shell -c script runs rm and could not be checked", in bypass permissions mode too. An agent hit it, and the orchestrator pressed Esc on it twice. The orchestrator reports that the prompt fires on any `rm` inside a `-c` string, a guarded path included, and saw no auto-deny countdown on it. Claude Code 2.1.300's source shows this prompt only when it cannot check the script, for example when the script defines a function or quotes `$@`. Nobody watched a held prompt to its end, so count on an unattended agent waiting until someone answers. This differs from the prompt in the previous section, which a timeout denies.
 
 - **Handled by:** the `rm` rule under "Claude Code" in nixos-config `agents/claude/CLAUDE.md`, which says never to put `rm` inside a `bash -c`, `sh -c`, `zsh -c`, or `eval` string, a literal path included. On 2.1.300 Claude Code also held a call that names `rm` anywhere, in quoted text or a here-doc too, beside a `-c` string with a function, a positional parameter, and a word that starts with `$` where a command goes, such as `$1` or `p+=("$*")`. Clean up on its own line with a guarded path, such as `rm -f "${q:?}"`. When the cleanup must run inside a script, write the script to a file and run `bash <file>`. The orchestrator reports that Claude Code does not check `rm` inside a script file, and a reviewer whose `-c` call was held reran it from a script file without a prompt; no other case is recorded. An agent passes the rule to each subagent it runs, as the section on rules given mid-run says.
-- **Check:** the agent's pane shows the prompt. For an agent the orchestrator's watcher follows, the watcher also prints a `BLOCKED` line for it. A prompt herdr does not recognise as a question shows as a `finished a turn` line after which the agent makes no progress.
-- **Who sees a failure:** the orchestrator, through that watcher event, which it then clears by pressing Esc on the prompt. A held prompt in a subagent or an unwatched agent shows only in its own pane.
+- **Check:** the agent's terminal shows the prompt. For an agent the orchestrator's watcher follows, the watcher also prints a `BLOCKED` line for it. Check the transcript when the reported state is inconclusive.
+- **Who sees a failure:** the orchestrator, through that watcher event, which it then clears by pressing Esc on the prompt. A held prompt in a subagent or an unwatched agent shows only in its own terminal.
 
 ## `pr-land` removes the PR branch's worktree, whoever made it
 

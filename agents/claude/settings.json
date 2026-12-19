@@ -68,11 +68,6 @@
             "type": "command",
             "command": "${HOME}/.claude/hooks/agent-left-open.py",
             "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "${HOME}/.claude/hooks/herdr-watch-lapsed.py",
-            "timeout": 10
           }
         ]
       }

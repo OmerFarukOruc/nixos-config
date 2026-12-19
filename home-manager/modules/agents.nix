@@ -21,19 +21,6 @@ let
     install -m755 ${./core-watch-lapsed.py} $out/core-watch-lapsed.py
     echo '{"stop_hook_active":true}' | ${pkgs.python3}/bin/python3 -EsB $out/core-watch-lapsed.py
   '';
-  baseSettings = lib.importJSON ../../agents/claude/settings.json;
-  coreStop =
-    group:
-    group
-    // {
-      hooks = map (
-        hook:
-        if (hook.command or "") == "\${HOME}/.claude/hooks/herdr-watch-lapsed.py" then
-          hook // { command = "${pkgs.python3}/bin/python3 ${coreWatch}/core-watch-lapsed.py"; }
-        else
-          hook
-      ) group.hooks;
-    };
   live = path: {
     source = config.lib.file.mkOutOfStoreSymlink "${cfg.checkout}/agents/${path}";
     force = true;
@@ -139,8 +126,19 @@ in
           };
         };
         settings = lib.mkMerge [
-          (lib.recursiveUpdate baseSettings { hooks.Stop = map coreStop baseSettings.hooks.Stop; })
+          (lib.importJSON ../../agents/claude/settings.json)
           {
+            hooks.Stop = [
+              {
+                hooks = [
+                  {
+                    type = "command";
+                    command = "${pkgs.python3}/bin/python3 ${coreWatch}/core-watch-lapsed.py";
+                    timeout = 10;
+                  }
+                ];
+              }
+            ];
             env = {
               CLAUDE_ENV_FILE = "${config.home.homeDirectory}/.claude/hooks/bash-env.sh";
               CLAUDE_CODE_PLUGIN_DIRS = "${cfg.checkout}/agents/claude/mods";
