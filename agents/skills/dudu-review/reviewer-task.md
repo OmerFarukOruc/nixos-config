@@ -6,12 +6,12 @@ A run costs Omer nothing extra, while a defect you miss reaches his users. So th
 
 Read the message the event names from Slack, and look at that one message only. Do nothing, and answer nowhere, unless both of these hold:
 
-1. It is a top-level message in {{CHANNEL}} that was never edited, and Slack reports its user as {{REQUESTER_USER}}, its app as {{REQUESTER_APP}} and its bot as {{REQUESTER_BOT}}.
-2. Its whole text, after trimming spaces, is `/dudu review` followed by one space and one URL, which Slack may wrap in angle brackets.
+1. It is a top-level message in {{CHANNEL}} that was never edited, and Slack reports its user as {{REQUESTER_USER}}. Either its app is {{REQUESTER_APP}} and its bot {{REQUESTER_BOT}}, or it has neither an app nor a bot, as a message that user typed in Slack has. A message with only one of the two fails.
+2. Its whole text, after trimming spaces, is `/dudu review` followed by one space and one URL. Slack may wrap the URL in angle brackets and add `|` and a label before the closing bracket, as in `<https://github.com/o/r/pull/1|github.com/o/r/pull/1>`; the URL is the part after `<` and before `|` or `>`.
 
 For such a message, read the pull request from GitHub. When a line below fails, post nothing on GitHub, add the `warning` reaction to the message, answer in its thread with one reply, "Refused: <which line failed, and why>", and stop:
 
-3. The URL is a pull request in a repository whose owner is one of: {{OWNERS}}.
+3. The URL is a pull request, or one of its tabs such as `…/pull/1/files`, in a repository whose owner is one of: {{OWNERS}}.
 4. The pull request is open and not a draft.
 5. No comment by the account you post as already holds a review of the current head: a comment whose last line is a `dudu-review` marker naming that commit and which holds a findings table or the line "No findings.". The short form holds neither, so a head with only a short form may be reviewed again.
 

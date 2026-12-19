@@ -22,7 +22,7 @@
 # ledger.jsonl, the hash of the loaded task text, the filled task text and the review bodies.
 #
 # Measured on Slack: Dudu wakes only for a new top-level message in its channel (a message from
-# this app in a direct conversation wakes nothing); a link preview marks a message as edited and
+# this app in a direct conversation wakes nothing); a link preview on a posted message marks it as edited and
 # Dudu rejects an edited request; a reload goes as base64 chunks under Slack's message size.
 set -euo pipefail
 
@@ -276,15 +276,26 @@ accept_done() { # THREAD_JSON REUSED
       thread: $th, minutes: $m, reused: $reused}')"
 }
 
-# The ts of each request for this pull request in the channel since the PR opened, newest first.
+# The ts of each request for this pull request in the channel since the PR opened, newest first:
+# the ones this script posted and the ones Omer typed himself.
 requests() {
   local oldest cursor='' page out
   oldest=$(date -d "$created" +%s)
   for ((page = 1; page <= 50; page++)); do
     out=$(api conversations.history -G -d "channel=$chan" -d "oldest=$oldest" -d limit=200 \
       ${cursor:+-d "cursor=$cursor"})
-    jq -r --arg u "$REQUESTER_USER" --arg url "$pr_url" '.messages[]
-      | select(.user == $u and (.text | gsub("[<>]"; "") | gsub("^\\s+|\\s+$"; "")) == "/dudu review " + $url)
+    # Omer's own typed request has no app and no bot; Slack may add "|label" to the link.
+    jq -r --arg u "$REQUESTER_USER" --arg app "$REQUESTER_APP" --arg bot "$REQUESTER_BOT" \
+      --arg url "$pr_url" '
+      def bare: ascii_downcase | sub("^https?://(www\\.)?"; "")
+        | sub("^(?<p>github\\.com/[^/]+/[^/]+/pull/[0-9]+)([/?#].*)?$"; "\(.p)");
+      .messages[]
+      | select(.user == $u and .edited == null
+          and ((.app_id == $app and .bot_id == $bot) or (.app_id == null and .bot_id == null))
+          and ((((.text // "") | gsub("^\\s+|\\s+$"; "")
+                | capture("^/dudu review (<(?<a>[^|<>\\s]+)(\\|[^<>]*)?>|(?<b>[^|<>\\s]+))$")
+                | (.a // .b) | bare) // "")
+               == ($url | bare)))
       | .ts' <<<"$out"
     cursor=$(jq -r '.response_metadata.next_cursor // ""' <<<"$out")
     [ -n "$cursor" ] || return 0
@@ -300,7 +311,8 @@ request_head() { # TS
 }
 
 # Whether a request that has not ended is for the pinned head: its "Started:" reply names the
-# head, or this host's ledger says so; one of unknown origin counts while younger than the limit.
+# head, or this host's ledger says so; one of unknown origin, such as a request Omer typed, counts
+# while younger than the limit.
 open_for_head() { # THREAD_JSON TS
   local started posted_for
   started=$(jq -r '.started // ""' <<<"$1")
