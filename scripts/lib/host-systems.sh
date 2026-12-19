@@ -3,9 +3,10 @@ NIX_OPTS=(--option allow-import-from-derivation false)
 HOST_SYSTEM_EXPR='h: {
   drv = h.config.system.build.toplevel.drvPath;
   out = h.config.system.build.toplevel.outPath;
-  inherit (h.config.oruc.machine) deployLogin;
+  deployLogin = h.config.oruc.machine.deployLogin or null;
   deployUser = h.config.oruc.machine.deployUser or null;
   snapshot = h.config.environment.etc.secrets-snapshot.text or null;
+  secrets = (h.options.oruc or { }) ? secretFiles;
 }'
 
 fetch_inputs() {
@@ -42,11 +43,13 @@ host_systems_file() {
 
 # valid_host_systems [FIXTURES]: whether standard input holds one JSON object
 # with systems that were all evaluated the way the key FIXTURES says, by the
-# marker each one carries.
+# marker each one carries. A host that imports no secrets module (secrets is
+# false; systems stored before that field lack it) carries no snapshot.
 valid_host_systems() {
   jq -se --arg fixtures "${1:-}" 'length == 1 and (.[0] | type == "object" and length > 0)
     and all(.[0][]; (.drv | type) == "string" and (.out | type) == "string" and has("deployUser")
-      and ((.snapshot // "" | startswith("kind=fixture\n")) == ($fixtures != "")))' \
+      and if .secrets == false then .snapshot == null
+        else (.snapshot // "" | startswith("kind=fixture\n")) == ($fixtures != "") end)' \
     >/dev/null 2>&1
 }
 

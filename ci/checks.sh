@@ -76,8 +76,22 @@ host_system() {
   }
 }
 
+# secret_free HOST: whether HOST imports no secrets module.
+secret_free() {
+  jq -e '.[].secrets == false' "$records/fixture/$1.json" >/dev/null
+}
+
 fixture_system() {
   host_system "$1" fixture "${SECRETS_INPUT[@]}" || return 1
+  if secret_free "$1"; then
+    # No lock may name such a host, so one that loses the module while its
+    # secrets stay fails here.
+    ! jq -se --arg h "$1" 'any(.[]; .hosts | has($h))' "$SECRETS_LOCK" "$SECRETS_FIXTURES/lock.json" >/dev/null || {
+      echo "$1 imports no secrets module, but a secrets lock names it." >&2
+      return 1
+    }
+    return 0
+  fi
   jq -e '.[].snapshot | startswith("kind=fixture\n")' "$records/fixture/$1.json" >/dev/null || {
     echo "$1 evaluated without the public fixtures, so it lacks their marker and the refusals of nixosModules/secrets-fixture.nix." >&2
     return 1
@@ -87,6 +101,7 @@ fixture_system() {
 # The build of a sops manifest checks that each file holds the keys the host
 # declares.
 secrets_manifest() {
+  ! secret_free "$1" || return 0
   nix build "${NIX_OPTS[@]}" "${SECRETS_INPUT[@]}" --no-link --no-write-lock-file \
     "$flake#nixosConfigurations.$1.config.system.build."{sops-nix-manifest,sops-nix-users-manifest} || {
       echo "$1 declares a secret that ci/secrets-fixtures lacks. Add it to ci/secrets-fixtures.json and run scripts/make-secrets-fixtures.sh." >&2
@@ -303,8 +318,8 @@ cache_copies() {
   local want have file status=0
   want=$(nix eval "${NIX_OPTS[@]}" --json --no-write-lock-file .#nixosConfigurations --apply '
     hosts: builtins.concatMap (host: let s = host.config.nix.settings; in
-      map (v: "extra-substituters " + v) s.extra-substituters
-      ++ map (v: "extra-trusted-public-keys " + v) s.extra-trusted-public-keys) (builtins.attrValues hosts)
+      map (v: "extra-substituters " + v) (s.extra-substituters or [ ])
+      ++ map (v: "extra-trusted-public-keys " + v) (s.extra-trusted-public-keys or [ ])) (builtins.attrValues hosts)
   ' | jq -r '.[]' | grep -v -F 'cache.statuslantern.com' | LC_ALL=C sort -u) || return 1
   for file in docs/install-nixos-desktop.md docs/install-nixos-latitude.md .github/workflows/update.yml; do
     have=$(sed -nE "s/^ *(extra-(substituters|trusted-public-keys)) = (.*)/\1 \3/p" "$file" | tr -d "'" |

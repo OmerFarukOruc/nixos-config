@@ -222,7 +222,7 @@
         // import ./ci/deploy-script.nix { inherit inputs; }
         // import ./ci/gastrodili-web.nix {
           inherit inputs;
-          host = inventory.pendingConfigurations.gastrodili-web;
+          host = inventory.nixosConfigurations.gastrodili-web;
         }
         // import ./ci/work-scopes.nix {
           inherit inputs;

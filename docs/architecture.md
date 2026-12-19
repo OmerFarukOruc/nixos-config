@@ -232,9 +232,9 @@ These rules follow from the list:
   `nixosConfigurations.<name>` block in the same file, with `hostModules` that
   name `machines/<name>/configuration.nix` and `hardware-configuration.nix`.
   The host's `configuration.nix` imports each opt-in module it wants
-  ([Inventory](#inventory)). `pendingConfigurations` in the same file holds a
-  host that is defined but cannot be installed yet, outside the records and the
-  shared modules: gastrodili-web ([gastrodili-web](gastrodili-web.md)).
+  ([Inventory](#inventory)). gastrodili-web is the exception: a
+  `nixosConfigurations` host with no record, no shared module and no secrets
+  module ([gastrodili-web](gastrodili-web.md)).
 - **A launcher.** Add it to `launcherSpecs` in `machines/selectors.nix` and
   create `home-manager/modules/launchers/<name>.nix`. `launchers/default.nix`
   imports a file for each name in `selectors.nix`.

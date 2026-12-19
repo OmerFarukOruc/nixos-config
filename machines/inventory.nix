@@ -178,14 +178,12 @@ assert builtins.deepSeq machines true;
     ];
   };
 
-  # The VPS of the gastrodili website, which does not exist yet. It has no
+  # The VPS of the gastrodili website (docs/gastrodili-web.md). It has no
   # machine record and none of the shared modules: those bring Tailscale's
   # closed firewall, Home Manager and an installer that needs 10 GiB of memory,
-  # and this server has 2 GB and serves the public. It also reads no secret, and
-  # every host in nixosConfigurations has a secrets snapshot. So it waits here,
-  # outside nixosConfigurations, until its facts are known and that question is
-  # settled (docs/gastrodili-web.md, Before the install).
-  pendingConfigurations.gastrodili-web = lib.nixosSystem {
+  # and this server has 2 GB and serves the public. It imports no secrets
+  # module, so no secrets lock names it, and deploy.sh does not serve it.
+  nixosConfigurations.gastrodili-web = lib.nixosSystem {
     modules = [
       inputs.disko.nixosModules.disko
       ./gastrodili-web/configuration.nix

@@ -13,7 +13,9 @@
 # release the host runs is an ancestor of REV; DETAIL lists the subjects of the
 # commits it lacks, so the reader can tell whose merges they are), other (the
 # host runs a release that is not an ancestor of REV, or one with no release
-# record), or unreachable.
+# record), unreachable, or unmanaged (a host without a machine record, such as
+# gastrodili-web, which installs main by itself and which this script does not
+# reach).
 # REV defaults to origin/main and must be pushed, because this host evaluates
 # it from GitHub. This host keeps each commit's systems in
 # ${XDG_CACHE_HOME:-~/.cache}/nixos-config/affected-hosts, one file per commit
@@ -255,7 +257,7 @@ if ! $running; then
   exit 0
 fi
 
-if [[ -n $(jq -r 'to_entries[] | select(.value.deployUser == null) | .key' <<<"$new") ]]; then
+if [[ -n $(jq -r 'to_entries[] | select(.value.deployUser == null and .value.secrets != false) | .key' <<<"$new") ]]; then
   echo "$sha predates the deployUser field of the machine records, so --running cannot tell whose deploy records the hourly install reads; pass a later commit." >&2
   exit 1
 fi
@@ -275,6 +277,10 @@ runs_new() {
 }
 
 for host in "${hosts[@]}"; do
+  if [[ $(jq -r --arg h "$host" '.[$h] | .deployUser == null and .secrets == false' <<<"$new") == true ]]; then
+    printf '%s\tunmanaged\tno machine record; it installs main by itself\n' "$host"
+    continue
+  fi
   if ! state=$(
     {
       cat scripts/lib/running-revision.sh

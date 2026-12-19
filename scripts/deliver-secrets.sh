@@ -81,7 +81,8 @@ git -C "$folder" archive --format=tar HEAD -- policy.json secrets | tar -x -C "$
 nix=(nix)
 if command -v heavy >/dev/null; then nix=(heavy nix); fi
 logins=$("${nix[@]}" eval --json --no-write-lock-file .#nixosConfigurations \
-  --apply 'builtins.mapAttrs (_: h: h.config.oruc.machine.deployLogin)')
+  --apply 'c: builtins.mapAttrs (_: h: h.config.oruc.machine.deployLogin)
+    (builtins.removeAttrs c (builtins.filter (n: !(((builtins.getAttr n c).options.oruc or { }) ? secretFiles)) (builtins.attrNames c)))')
 mapfile -t hosts < <(jq -r 'keys[]' <<<"$logins")
 for host in "${!offline_ok[@]}" "${!installer[@]}"; do
   jq -e --arg h "$host" 'has($h)' <<<"$logins" >/dev/null || refuse "$host is no host of this flake."
@@ -91,7 +92,7 @@ secrets_program . "${hosts[0]}"
 secrets_snapshot bundle "$work/private/policy.json" "$work/private/secrets" "$work/bundles" || exit 1
 lock=$work/bundles/lock.json
 [[ $(jq -c '.hosts | keys' "$lock") == "$(jq -c keys <<<"$logins")" ]] ||
-  refuse "policy.json must name exactly the hosts of this flake: ${hosts[*]}"
+  refuse "policy.json must name exactly the hosts of this flake that import the secrets module: ${hosts[*]}"
 
 # on_host HOST: runs the script on stdin with bash on HOST, as deploy.sh does.
 on_host() {

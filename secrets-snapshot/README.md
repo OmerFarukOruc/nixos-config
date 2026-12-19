@@ -316,7 +316,8 @@ network.
 
 ## Delivery
 
-`scripts/deliver-secrets.sh FOLDER` changes the secrets of every host. FOLDER
+`scripts/deliver-secrets.sh FOLDER` changes the secrets of every host that
+imports the secrets module, which gastrodili-web does not. FOLDER
 holds `policy.json` and the sops files in `secrets/`, committed in a private Git
 repository. Run it on a PC that deploys, from an up-to-date checkout of this
 repository:
