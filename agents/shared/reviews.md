@@ -14,7 +14,7 @@ Start each independent reviewer fresh, with the same fixed target, intended beha
 
 Prefer families outside **all** contributing families. If necessary, map each contribution and the integration work to the model lines that implemented it. Split by contribution, even within a file. Include who authored the glue, resolved conflicts or changed behavior at the boundaries. Review the combined behavior explicitly. Each part, including integration, retains the full review count for the change. Exclude every model line that implemented that part, count only distinct eligible model lines per part, and keep the outside-family reviewer for a critical part. When attribution is unclear, count all possible contributors. A file split alone proves no independence.
 
-For a pull request in Dudu's owner list that no OpenAI-family model wrote any part of, Dudu is the first eligible independent reviewer: use the `dudu-review` skill, whose script knows the list.
+A consequential or critical change in a pull request in Dudu's owner list, with no part written by an OpenAI-family model, gets Dudu as its first independent reviewer through the `dudu-review` skill, which holds the owner list and says when to ask.
 
 Try other eligible models or providers within the authorized limits when a reviewer is unavailable. Record the target, scope, implementing model lines, reviewer model lines and report for each part. Missing required coverage blocks delivery. Report the gap and failed attempts. A launch, transcript match or partial report cannot fill it.
 
