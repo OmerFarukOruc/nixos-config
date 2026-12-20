@@ -9,6 +9,10 @@ from checkouts import is_shared_checkout
 from . import hook_run
 
 
+def setUpModule():
+    hook_run.isolate()
+
+
 def refs(directory):
     return subprocess.run(["git", "-C", directory, "for-each-ref", "--format=%(refname) %(objectname)"], check=True,
                           capture_output=True, text=True, env=hook_run.clean_environment()).stdout
