@@ -33,15 +33,25 @@ done
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 
-if git cat-file -e "$head:agents/claude/hooks/tests" 2>/dev/null; then
+# A git hook exports GIT_DIR and its kin, and the test fixtures' git commands would then act on this repository.
+if ! git cat-file -e "$head:agents/claude/hooks" 2>/dev/null; then
+  :
+elif ! git cat-file -e "$head:agents/claude/hooks/tests" 2>/dev/null; then
+  fail "agents/claude/hooks has no tests folder"
+else
   mkdir "$scratch/hooks"
   git archive "$head" agents/claude/hooks | tar -x -C "$scratch/hooks"
-  if (cd "$scratch/hooks/agents/claude/hooks" && PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s tests -t .) \
-    >"$scratch/hooks.log" 2>&1; then
-    echo "agents-checks: hook tests passed$(sed -n 's/^Ran \([0-9][0-9]*\) tests\{0,1\} in .*/ (\1 tests)/p' "$scratch/hooks.log")"
+  status=0
+  (cd "$scratch/hooks/agents/claude/hooks" &&
+    env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY \
+      -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_PREFIX -u GIT_NAMESPACE PYTHONDONTWRITEBYTECODE=1 \
+      python3 -I -m unittest discover -s tests -t .) >"$scratch/hooks.log" 2>&1 || status=$?
+  ran=$(sed -n 's/^Ran \([0-9][0-9]*\) tests\{0,1\} in .*/\1/p' "$scratch/hooks.log")
+  if ((status == 0 && ${ran:-0} > 0)); then
+    echo "agents-checks: hook tests passed ($ran tests)"
   else
     tail -n 60 "$scratch/hooks.log" >&2
-    fail "hook tests failed in agents/claude/hooks/tests"
+    fail "hook tests failed or none ran in agents/claude/hooks/tests"
   fi
 fi
 

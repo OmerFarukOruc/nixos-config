@@ -5,6 +5,7 @@ import unittest
 
 import git_checks
 from bash_call import parse
+from checkouts import is_shared_checkout
 
 from . import hook_run
 
@@ -12,13 +13,14 @@ MARK = "throws away uncommitted work across the whole checkout"
 
 
 def setUpModule():
-    global ROOT, MAIN, WORKTREE
-    ROOT = hook_run.scratch_root()
-    MAIN, WORKTREE = hook_run.make_repository(ROOT)
-
-
-def tearDownModule():
-    hook_run.remove(ROOT)
+    global MAIN, WORKTREE
+    hook_run.isolate()
+    root = hook_run.scratch_root()
+    unittest.addModuleCleanup(hook_run.remove, root)
+    MAIN, WORKTREE = hook_run.make_repository(root)
+    if not is_shared_checkout(MAIN):
+        raise AssertionError(f"is_shared_checkout does not count the fixture {MAIN} as a shared main checkout, so every "
+                             "refusal test would fail: it must lie outside /tmp and $TMPDIR")
 
 
 def reason(command, cwd):
