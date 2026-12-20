@@ -317,6 +317,9 @@ in
       wantedBy = [ "caddy.service" ];
       before = [ "caddy.service" ];
       after = [ "systemd-tmpfiles-setup.service" ];
+      # It runs at every start of Caddy, so systemd's default of 5 starts in
+      # 10 seconds would leave a sixth restart of Caddy without its log folder.
+      startLimitIntervalSec = 0;
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${config.systemd.package}/bin/systemd-tmpfiles --create --prefix=${root}/logs";

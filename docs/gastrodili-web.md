@@ -105,7 +105,10 @@ commit. `nixosModules/gastrodili-web.nix` provides it and nothing of the site:
   deploy user owns; a link the deploy user puts in place of `logs` or
   `access.log` changes no file outside it (VM test). It runs again
   at every start of Caddy, so a deleted folder or file comes back and a
-  folder's owner and mode are reset. Caddy starts even when it fails, and its
+  folder's owner and mode are reset. It has no start limit: with systemd's
+  default of 5 starts in 10 seconds, the sixth restart of Caddy in that time
+  ran without it and left a deleted `logs/` missing (VM test, 2026-12-20).
+  Caddy starts even when it fails, and its
   `ReadWritePaths=` entry is `-`, ignored while the folder is missing. A
   separate service is needed because systemd 262 runs even a `+` command of
   Caddy's own unit in its mount namespace, where `/srv` is read-only (VM
