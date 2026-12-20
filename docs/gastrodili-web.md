@@ -374,7 +374,7 @@ them read again before the install:
 | Boot mode | BIOS; the layout is GPT with a BIOS boot partition and an ESP, and GRUB installs both stages | `[ -d /sys/firmware/efi ] && echo UEFI \|\| echo BIOS` |
 | CPU architecture | `x86_64-linux` | `uname -m` |
 | Hypervisor | KVM guest (`profiles/qemu-guest.nix`) | `systemd-detect-virt`, `lsblk -o NAME,TRAN` |
-| Network | one static IPv4 address, no DHCP and no global IPv6 address | `ip -br addr`, `ip route`, `/etc/netplan/50-cloud-init.yaml` |
+| Network | one static IPv4 address and no DHCP; no global IPv6 address seen on 2026-12-20 | `ip -br addr`, `ip route`, `/etc/netplan/50-cloud-init.yaml` |
 | NixOS release of the first install | `27.05` (`system.stateVersion`) | `nixos-version` of the installer that nixos-anywhere boots |
 | Host key | made at the first boot | [After the first boot](#after-the-first-boot) |
 
@@ -406,8 +406,8 @@ interface. It matches by MAC address because the interface is `eth0` on the
 provider's image and `ens18` on NixOS. systemd-resolved takes the resolvers
 from it. No generation holds the file: a rollback keeps it, a reinstall must
 bring it again, and deleting it takes the server off the network until the
-provider's console or a reinstall. The gastrodili repository's
-`docs/runbooks/secrets.md` names the record that holds the four values.
+provider's rescue system or a reinstall. The gastrodili repository's
+`docs/runbooks/secrets.md` names the record that holds the file's values.
 
 ## How the repository's tools treat it
 
@@ -446,7 +446,9 @@ reinstall:
    Read the facts above again.
 3. Make a folder that holds only
    `etc/systemd/network/10-gastrodili-web.network` with the values of
-   [Facts](#facts), outside every repository.
+   [Facts](#facts), outside every repository. nixos-anywhere keeps the
+   modes, so make the folders inside it 755 and the file 644:
+   systemd-networkd runs as its own user and must read the file.
 4. From a PC, run
    `nix run github:nix-community/nixos-anywhere/<release> -- --flake .#gastrodili-web --target-host root@<vps-address> --ssh-option IdentityFile=<Omer's public key file> --ssh-option IdentitiesOnly=yes --extra-files <that folder>`.
    It boots a NixOS installer with kexec, which keeps the running system's
@@ -455,7 +457,8 @@ reinstall:
    reboots. `--ssh-option` passes one ssh option (nixos-anywhere's
    reference); the public key file as `IdentityFile` selects that key from
    the ssh agent. nixos-anywhere's `-i` copies the private key file and
-   cannot ask for its passphrase, so it fails with a key that has one.
+   uses the copy; with a key that has a passphrase the run of 2026-12-20
+   stopped with `incorrect passphrase supplied to decrypt private key`.
 5. sshd counts connections that close before a login against their address
    (`PerSourcePenalties`), so a loop of `ssh-keyscan` while the server
    reboots gets `Connection closed by remote host` for a minute or two

@@ -11,7 +11,7 @@ let
 in
 {
   # The system with the server's facts, so a change that no longer builds
-  # shows before the install.
+  # shows before the nightly upgrade or a reinstall.
   gastrodili-web-system = host.config.system.build.toplevel;
 
   gastrodili-web = pkgs.testers.runNixOSTest {

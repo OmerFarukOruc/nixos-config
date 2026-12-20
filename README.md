@@ -33,7 +33,7 @@ This is my own setup, not a framework. Read it and copy the parts you need.
 | `nixos-desktop` | home desktop | MSI MAG B650 Tomahawk WiFi, Ryzen 7 7800X3D, RX 7900 XTX | Plasma | CachyOS LTO `zen4` | Limine, signed for Secure Boot, next to Windows |
 | `nixos-latitude` | home lab box | Dell Latitude 3550 | niri + Noctalia | CachyOS LTO `x86_64-v3` | systemd-boot |
 | `devbox` | dev server | netcup KVM guest, 2 TiB virtio disk | none | nixpkgs | Limine, BIOS (UEFI unverified) |
-| `gastrodili-web` | web server of gastrodili, not installed yet | rented VPS, 1 vCPU, 2 GB RAM, 25 GB disk | none | nixpkgs | GRUB, BIOS or UEFI |
+| `gastrodili-web` | web server of gastrodili | rented VPS, 1 vCPU, 2 GB RAM, 25 GB disk | none | nixpkgs | GRUB, BIOS |
 
 `machines/inventory.nix` is the source of truth for this table, except the
 `gastrodili-web` row: that host has no machine record
@@ -298,7 +298,7 @@ when someone needs a move now ([Update by hand](docs/updates.md#update-by-hand))
 | [Home network](docs/home-network.md) | the home router's Discord bypass and DNS, the shared NextDNS profile, the NixOS hosts' resolver, and the Windows PC |
 | [nixos-latitude](docs/nixos-latitude.md) | the hardware facts and measured dead ends |
 | [devbox](docs/devbox.md) | the server host: disk, boot, access, secrets, web names, containers, agent runtime, streamed desktop, and its tests in a VM |
-| [gastrodili-web](docs/gastrodili-web.md) | the gastrodili website's server, which waits for its VPS: the deploy tool's server contract, its facts, the install and its VM test |
+| [gastrodili-web](docs/gastrodili-web.md) | the gastrodili website's server: the deploy tool's server contract, its facts, the install and its VM test |
 | [Install nixos-latitude](docs/install-nixos-latitude.md) | a first install from the NixOS ISO |
 | [Install nixos-desktop](docs/install-nixos-desktop.md) | a first install from the NixOS ISO |
 | [Home Manager](home-manager/README.md) | the user layer and the services a switch leaves running |

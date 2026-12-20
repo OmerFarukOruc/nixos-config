@@ -64,8 +64,8 @@
   # static IPv4 address, which cannot live in this public repository. The
   # install puts it on the server as
   # /etc/systemd/network/10-gastrodili-web.network, which matches the
-  # interface before the DHCP unit below does (docs/gastrodili-web.md,
-  # Install).
+  # interface before NixOS's 99-ethernet-default-dhcp.network does
+  # (docs/gastrodili-web.md, Facts).
   networking.useNetworkd = true;
   networking.useDHCP = true;
 }
