@@ -21,6 +21,7 @@
       "Read(~/.ssh/id_*[0-9a-tv-z_.+=@-]b)",
       "Read(~/.ssh/id_*[0-9a-oq-z_.+=@-]ub)",
       "Read(~/.ssh/id_*[0-9a-z_+=@-]pub)",
+      "Read(~/.ssh/id_*~)",
       "Read(~/.config/sops/age/**)",
       "Read(~/.aws/**)",
       "Read(~/.gnupg/**)",
