@@ -93,6 +93,8 @@ in
         pull
         (pkgs.callPackage ../../pkgs/agent-tools.nix { })
         pkgs.bubblewrap
+        pkgs.corepack
+        pkgs.go_latest
       ];
     }
     {
