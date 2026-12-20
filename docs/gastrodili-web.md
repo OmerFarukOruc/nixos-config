@@ -52,8 +52,8 @@ commit. `nixosModules/gastrodili-web.nix` provides it and nothing of the site:
   `gastrodili-deploy` (mode 640). An `f` line leaves an existing file's
   content alone. The daily job makes `counts/` itself.
 - **Deploy user.** `gastrodili-deploy`, a system user with its own group, logs
-  in with the keys in `oruc.gastrodiliWeb.deployKeys` (Omer's shared key) and
-  no password. sshd gives it no terminal, no forwarding of any kind and no
+  in with the keys in `oruc.gastrodiliWeb.deployKeys` (Omer's shared key and
+  the key of `omer` on devbox) and no password. sshd gives it no terminal, no forwarding of any kind and no
   `~/.ssh/authorized_keys`. Its shell is bash, because the tool runs `sh -c`
   scripts and `rsync --server` through the login shell. Its packages are the
   contract's programs: coreutils, findutils, sed, awk (gawk), `flock`
@@ -207,9 +207,15 @@ stay readable.
 - **The deploy key.** DECISION, Omer's to change: `deployKeys` holds
   Omer's shared key, which is also root's key, so whoever holds it is root
   here too, beyond the deploy user of the contract's trust boundary. That
-  changes nothing while the key stays on Omer's PCs. Before the deploy key goes
-  to CI or another person, give the deploy user a key of its own, in
-  `configuration.nix`: `deployKeys = [ "ssh-ed25519 <new public key> gastrodili-deploy" ];`.
+  changes nothing while the key stays on Omer's PCs. Before a deploy key goes
+  to CI or another person, give the deploy user a key of its own in place
+  of the shared key, in `configuration.nix`:
+  `"ssh-ed25519 <new public key> gastrodili-deploy"` in `deployKeys`.
+  Since 2026-12-20 `deployKeys` also holds the key of `omer` on devbox
+  (`~/.ssh/id_ed25519` there, comment `omer@devbox-deploy` here), so agents
+  on devbox can deploy the site over the tailnet. That key is the deploy
+  user's only: whoever holds devbox decides what the site serves and is
+  not root here.
 - **Firewall.** TCP 80 and 443, UDP 443 and IPv4 ping, plus the ICMPv6
   and DHCPv6 rules NixOS adds, and TCP 22 only while the SSH fallback holds
   it open ([The SSH fallback](#the-ssh-fallback)). DECISION, Omer's to
@@ -464,8 +470,9 @@ Each is marked DECISION, Omer's to change, in the code:
   UDP 443 for HTTP/3 and the deploy key shared with root, and the journal's
   one-month retention.
 - **Changed:** IPv4 ping is answered, where it was dropped, root takes
-  only Omer's shared key, so the co-admin's key, and devbox's, no longer log
-  in here, and public TCP 22 is closed while Tailscale works.
+  only Omer's shared key, so the co-admin's key and devbox's key of the
+  servers' list no longer log in here, while the key of `omer` on devbox
+  logs in as the deploy user only, and public TCP 22 is closed while Tailscale works.
 - **New:** Tailscale, stage 2 with the SSH fallback and its rule
   ([Tailscale](#tailscale)), and the certificate authority pinned to Let's
   Encrypt ([Certificates](#access-upgrades-and-logs)).
@@ -661,8 +668,8 @@ minutes run from the login, so sign it at once.
      and no `ssh` rule's `dst` may cover tagged devices.
    - Under Logs, network flow logs must be off, or the node takes itself
      offline ([Tailscale](#tailscale), No client logs).
-2. Add the tag, the two grants and their tests to the policy, merged into
-   the sections that exist, with the real values in place of the two
+2. Add the tag, the three grants and their tests to the policy, merged into
+   the sections that exist, with the real values in place of the three
    placeholders, and save. Tailscale runs the tests at the save and refuses
    a file that fails one.
 
@@ -672,20 +679,24 @@ minutes run from the login, so sign it at once.
    },
    "grants": [
      { "src": ["<Omer's login>"], "dst": ["tag:gastrodili-web"], "ip": ["tcp:22"] },
-     { "src": ["<devbox's tag>"], "dst": ["tag:gastrodili-web"], "ip": ["tcp:22"] }
+     { "src": ["<devbox's tag>"], "dst": ["tag:gastrodili-web"], "ip": ["tcp:22"] },
+     { "src": ["<nixos-desktop's tag>"], "dst": ["tag:gastrodili-web"], "ip": ["tcp:22"] }
    ],
    "tests": [
      { "src": "<Omer's login>", "proto": "tcp", "accept": ["tag:gastrodili-web:22"] },
      { "src": "<devbox's tag>", "proto": "tcp", "accept": ["tag:gastrodili-web:22"] },
+     { "src": "<nixos-desktop's tag>", "proto": "tcp", "accept": ["tag:gastrodili-web:22"] },
      { "src": "tag:gastrodili-web", "deny": ["<Omer's login>:22", "<devbox's tag>:22"] }
    ]
    ```
 
    No grant names `tag:gastrodili-web` as a source, so the server reaches no
    other device; the `deny` test holds that for the two sources. devbox
-   holds no key that root takes here, so its grant matters only once devbox
-   has a login of its own on this host, such as the health check the
-   research proposed.
+   holds no key that root takes here. Its grant carries the deploys that
+   agents on devbox run as the deploy user with the key of `omer` there,
+   so dropping the grant stops those deploys. Since 2026-12-20 the policy
+   also lets nixos-desktop's tag reach `tag:gastrodili-web` on TCP 22,
+   because that PC joins the tailnet with a tag and not as Omer's login.
 3. On the server, as root:
 
    ```sh
