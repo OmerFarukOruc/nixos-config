@@ -392,12 +392,20 @@ the unit's runtime environment. Leave custom or uncertain sockets alone.
 Home Manager checks the peer UID, executable, service and version on the
 running socket. Before writing settings it rejects a build change that
 would strand active work. A Core that lists `server.restart_if_idle` is
-replaced while its local terminals live, idle or working: its holders keep the
-programs, and agents that run all day would otherwise hold every update. An
-exec or a transfer always waits. A downgrade with live programs waits until
-they end. A Core without that method waits while an agent works and, unless it
-is older than the new Core, while any program lives. An unresolved managed
-session blocks activation.
+replaced while its local terminals live, whether their agents are idle,
+working or blocked: its holders keep the programs, and agents that run all day
+would otherwise hold every update. The replacement still waits for every exec,
+transfer and terminal start. A downgrade with live programs waits until they
+end. A Core without that method waits while an agent works or is blocked and,
+unless it is older than the new Core, while any program lives. An unresolved
+managed session blocks activation.
+The system switch puts the new `hc` on PATH before Home Manager runs, and that
+client refuses the old Core with exit status 5 until it is replaced, so Home
+Manager replaces it right after `writeBoundary`, before slower steps such as
+`agentsPull`. A client connection open across the restart, such as an
+`hc wait` or an output stream, ends; the programs keep running. A local patch
+that changes how Core talks to its holders keeps the version number, so drain
+the sessions by hand before such a change lands.
 A terminal of another machine, listed with an address such as `devbox/t1b`,
 belongs to that machine's Core: its process ID is that machine's, and a restart
 here only drops the line to it, which Core opens again while the program keeps
@@ -465,7 +473,8 @@ through their holders; the check before the switch allows that, and the
 activation step performs it. There is no marker per host: each running Core
 that lists no method and shows no work is migrated this way when Home Manager
 reconciles its session, and the replacement lists the method. A same-version
-Core with live programs is still refused under the drain rule below. If the
+Core of that kind with live programs is still refused under the drain rule
+below. If the
 scan sees work, the session is deferred as before. A Core that lists the
 method is never restarted any other way: `busy`, or `-32601` from it, defers
 without `server.restart`. A session that starts work between the scan and the

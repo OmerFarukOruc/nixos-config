@@ -124,7 +124,7 @@ UNGUARDED = "server.restart"
 
 
 def restart_core(conn, reader, name, hello, check, seen):
-    """Replaces a Core that the scan found idle, or refuses to change anything.
+    """Replaces a Core that the scan found without work, or changes nothing.
 
     A Core that lists the guarded method is asked only through it, with
     the terminals the scan saw and the pid of each program. It checks
@@ -322,7 +322,7 @@ def reconcile(folder, binary, target, check):
     env["XDG_RUNTIME_DIR"] = str(folder.parent)
     try:
         for attempt in range(1, ATTEMPTS + 1):
-            started = subprocess.run(
+            subprocess.run(
                 [binary, "ls", "--json"], env=env, check=False, timeout=60,
                 capture_output=True
             )
@@ -332,7 +332,8 @@ def reconcile(folder, binary, target, check):
                 new_pid, uid = peer(updated)
                 exe = Path(f"/proc/{new_pid}/exe").resolve(strict=True)
                 ours = uid == os.getuid() and exe == binary.resolve()
-                if started.returncode == 0 and ours:
+                # An agent's hc may start the new build before this one does.
+                if ours:
                     with updated.makefile("rb") as stream:
                         reply = request(updated, stream, "hello")
                         if version(reply["version"]) != target:
@@ -340,7 +341,12 @@ def reconcile(folder, binary, target, check):
                                 "Unexpected replacement Core version"
                             )
                         rows = request(updated, stream, "terminal.list")
-                        after = programs(own_terminals(rows["terminals"]))
+                        # A terminal an agent starts once the new Core is up
+                        # is not one the restart could have cut.
+                        after = programs([
+                            row for row in own_terminals(rows["terminals"])
+                            if row["address"] in before
+                        ])
                     break
             if attempt == ATTEMPTS or not displace(
                     path, folder.parent, binary, target, name, before):

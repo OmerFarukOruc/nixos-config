@@ -408,13 +408,23 @@ run_case "the upgrade restarts that Core and keeps the working agent" \
 params_check "through the guarded method, with the working agent's program" server.restart_if_idle \
   "{\"programs\": {\"t1\": $program}}"
 sent_check "and never with the unconditional restart, despite the working agent" server.restart no
+run_case "a blocked local agent leaves that upgrade nothing to drain" \
+  check 0.1.22 "$remote,$(row t1 live '{"state":"blocked"}' "$program")" "" 0 ""
+run_case "a terminal started on the replacement Core is not a lost program" \
+  restart 0.1.22 "$remote,$local_idle" "$local_idle,$(row t2 starting null null)" 0 \
+  "$unit: Core updated, 1 programs preserved"
 run_case "another build of the same version with a live local agent passes the check" \
   check 0.1.23 "$remote,$local_idle" "" 0 ""
+run_case "and with a working local agent" \
+  check 0.1.23 "$remote,$local_working" "" 0 ""
 run_case "and is replaced with that agent's program kept" \
   restart 0.1.23 "$remote,$local_idle" "$local_idle,$(row devbox/t1b starting null null)" 0 \
   "$unit: Core updated, 1 programs preserved"
 run_case "a downgrade with a live local program still needs a drain" \
   check 0.1.24 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
+run_case "and its activation step restarts nothing" \
+  restart 0.1.24 "$remote,$local_idle" "$local_idle" 1 "error: $unit: drain before changing Core builds"
+sent_check "no restart reaches the Core of a refused downgrade" server.restart_if_idle no
 echo old >"$work/fakemode"
 run_case "another build of the same version without the guarded method still needs a drain" \
   check 0.1.23 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
@@ -481,6 +491,8 @@ rm "$note" "$work/job" "$work/job-slice"
 start_client exec HC_SESSION=default XDG_RUNTIME_DIR="$work/run"
 run_case "an hc exec through this Core needs a drain" \
   check 0.1.22 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
+run_case "an hc exec through another build of the same version needs a drain" \
+  check 0.1.23 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
 stop_client
 start_client put HC_SESSION=default XDG_RUNTIME_DIR="$work/run"
 run_case "an hc put through this Core needs a drain" \

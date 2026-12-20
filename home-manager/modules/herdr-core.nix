@@ -47,12 +47,29 @@ in
     home.activation.checkCoreUpgrade = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
       run ${config.oruc.coreCheck}
     '';
-    home.activation.coreSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      run ${settings} ${settingsPath}
-    '';
-    home.activation.reconcileCore = lib.hm.dag.entryBetween [ "reloadSystemd" ] [ "coreSettings" ] ''
-      run ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version}
-    '';
+    # The system switch has already put the new hc on PATH, and it refuses the
+    # running Core of another build until reconcileCore replaces it, so both
+    # run before the slower steps after writeBoundary.
+    home.activation.coreSettings =
+      lib.hm.dag.entryBetween
+        [ "agentsPull" "linkGeneration" ]
+        [
+          "writeBoundary"
+        ]
+        ''
+          run ${settings} ${settingsPath}
+        '';
+    home.activation.reconcileCore =
+      lib.hm.dag.entryBetween
+        [
+          "agentsPull"
+          "linkGeneration"
+          "reloadSystemd"
+        ]
+        [ "coreSettings" ]
+        ''
+          run ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version}
+        '';
     systemd.user.services.herdr-core = {
       Unit.Description = "Initialize the default Herdr Core session";
       Service = {

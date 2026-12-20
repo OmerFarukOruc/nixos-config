@@ -794,8 +794,21 @@ def reconcile_module():
     refusal, shown = reconcile(live, OLD, False)
     assert refusal is None and "Core updated, 1 programs preserved" in shown, (refusal, shown)
     live.reap()
-    rows = Client(live).call("terminal.list")["terminals"]
+    c = Client(live)
+    rows = c.call("terminal.list")["terminals"]
     assert [r["pid"] for r in rows] == [pid], rows
+    # The kept program stays with the old build's holder; a new terminal starts beside it,
+    # and each ends on its own.
+    c.call("terminal.run", argv=["/bin/sh", "-c", "exec sleep 60"])
+    rows = c.call("terminal.list")["terminals"]
+    assert [r["state"] for r in rows] == ["live", "live"] and rows[1]["pid"] not in (None, pid), rows
+    second = rows[1]
+    os.kill(pid, signal.SIGTERM)
+    waitfor(lambda: all(r["state"] != "live" for r in c.call("terminal.list")["terminals"]
+                        if r["address"] == "t1"))
+    rows = [r for r in c.call("terminal.list")["terminals"] if r["address"] == second["address"]]
+    assert [(r["state"], r["pid"]) for r in rows] == [("live", second["pid"])], rows
+    os.kill(second["pid"], 0)
     stop_replacement(live)
 
 
