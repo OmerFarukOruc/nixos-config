@@ -230,7 +230,7 @@ def restart_owner(path, folder, binary, target, name, check, allowed=None):
     """
     with socket.socket(socket.AF_UNIX) as conn:
         conn.settimeout(30)
-        conn.connect(str(path))
+        connect(conn, path)
         pid, uid = peer(conn)
         proc = Path("/proc") / str(pid)
         running = (proc / "exe").resolve(strict=True)
@@ -279,13 +279,13 @@ def restart_owner(path, folder, binary, target, name, check, allowed=None):
             # agents need no drain. Agents run all day, so waiting for them
             # would hold the update forever. That holds for a downgrade too,
             # which is how a failed install rolls back after the restart.
-            # Only work ends on its own, so only work is worth a wait.
-            drain = Busy if work else RuntimeError
-            if (work or (allowed is not None and before != allowed) or (
-                    not guarded and (
-                        (running_version >= target and before) or agent_busy
-                    ))):
-                raise drain(
+            lasting = (allowed is not None and before != allowed) or (
+                not guarded and (
+                    (running_version >= target and before) or agent_busy
+                ))
+            if lasting or work:
+                # Only work ends on its own, so only work is worth a wait.
+                raise (RuntimeError if lasting else Busy)(
                     f"{folder.name}: drain before changing Core builds"
                 )
             restart_core(conn, reader, folder.name, hello, check, before)
@@ -318,8 +318,13 @@ def displace(path, runtime, binary, target, name, allowed):
     try:
         with socket.socket(socket.AF_UNIX) as conn:
             conn.settimeout(30)
-            conn.connect(str(path))
-            pid = peer(conn)[0]
+            connect(conn, path)
+            pid, uid = peer(conn)
+        exe = (Path("/proc") / str(pid) / "exe").resolve(strict=True)
+        if uid == os.getuid() and exe == binary.resolve():
+            # The new build took the socket meanwhile; the next attempt
+            # verifies it.
+            return
         group = (Path("/proc") / str(pid) / "cgroup").read_text()
         unit = group.strip().split("/")[-1]
         if not re.fullmatch(r"hc-serve-[0-9a-f]{8}\.service", unit):
@@ -327,8 +332,6 @@ def displace(path, runtime, binary, target, name, allowed):
         folder = runtime / unit.removesuffix(".service")
         if selector(folder) != name:
             raise Deferred("another session")
-        # When the new build took the socket meanwhile this restarts
-        # nothing, and the next attempt verifies it.
         restart_owner(path, folder, binary, target, name, False, allowed)
     except (OSError, ValueError, KeyError, TypeError, IndexError,
             Deferred, LeftAlone) as exc:
