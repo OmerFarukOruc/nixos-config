@@ -80,6 +80,11 @@ class Refused(unittest.TestCase):
                         "git log --grep=pushd && git clean -fd"):
             self.assert_refused(command)
 
+    def test_directory_settings_after_the_discard(self):
+        for command in ("git restore .; popd", "git restore .; pushd /", "git restore .; export GIT_DIR=x",
+                        "git restore .; export GIT_COMMON_DIR=x", "git stash && GIT_WORK_TREE=x true"):
+            self.assert_refused(command)
+
     def test_compound_commands(self):
         self.assert_refused(f"cd {MAIN} && git restore .", "/")
         self.assert_refused(f"cd {MAIN}/sub && git restore ..", "/")
@@ -138,11 +143,13 @@ class Allowed(unittest.TestCase):
                         f"env GIT_DIR={git_dir} git stash", f"export GIT_DIR={git_dir}; git restore .",
                         f"git --work-tree={WORKTREE} restore .", f"git --git-dir={git_dir} stash",
                         f"env -C {WORKTREE} git restore .", f"direnv exec {WORKTREE} git restore .",
-                        f"pushd {WORKTREE} && git restore .", f"pushd {WORKTREE}; git stash; popd"):
+                        f"pushd {WORKTREE} && git restore .", f"pushd {WORKTREE}; git stash; popd",
+                        f"bash -c 'pushd {WORKTREE}; git restore .'"):
             self.assert_allowed(command, MAIN)
 
     def test_help_and_interactive(self):
         for command in ("git clean -h", "git clean --help", "git clean -i", "git clean -fdi", "git stash -h",
+                        "git stash save -h", "git stash save --help",
                         "git restore -h", "git checkout -h", "git reset -h"):
             self.assert_allowed(command)
 
@@ -160,6 +167,7 @@ class Allowed(unittest.TestCase):
         for command in ("git restore '", "git -C", "git -C", "git restore --source", "git stash push -m",
                         "git clean -e", ")))", "", "$(", "git restore ':(top'", "git checkout -- :", "git restore :",
                         "git restore $'\\x00'", "git stash push --pathspec-from-file", "cd && git restore .",
+                        "git -C ~a\0b restore .", "cd ~a\0b && git restore .",
                         "git -C '' restore .", "git restore ''", "git checkout '' --", "git restore a\0b",
                         "git checkout x\0 -- .", f"git -C {MAIN}\0 restore .", "git -C /nonexistent restore ."):
             with self.subTest(command=command):
@@ -188,7 +196,9 @@ class EndToEnd(unittest.TestCase):
         """A NUL byte or a lone surrogate, which no path can hold, gets an answer and no failed check."""
         for command, cwd in (("git restore -- \ud800", MAIN), ("git checkout \udc80 -- .", MAIN),
                              ("git -C /bad\u0000dir reset --hard", "/"), ("cd /x\u0000y && git checkout -b x", "/"),
-                             ("git restore a\u0000b", MAIN), ("git -C \ud800 stash", "/")):
+                             ("git restore a\u0000b", MAIN), ("git -C \ud800 stash", "/"),
+                             ("git -C ~a\u0000b restore .", "/"), ("cd ~a\u0000b && git restore .", "/"),
+                             ("cd ~\ud800 && git stash", "/")):
             with self.subTest(command=command):
                 code, answer, stderr = hook_run.run_guard(command, cwd)
                 self.assertEqual(code, 0, stderr)

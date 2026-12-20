@@ -235,7 +235,12 @@ class _Group(list):
             return found
 
         out = VARIABLE.sub(value, word)
-        return None if unknown or "$" in out or "`" in out else os.path.expanduser(out)
+        if unknown or "$" in out or "`" in out:
+            return None
+        try:
+            return os.path.expanduser(out)
+        except ValueError:  # a NUL byte or a lone surrogate, which no path holds
+            return None
 
     def _moved(self, here, word, names):
         target = self._value(word, names, here)

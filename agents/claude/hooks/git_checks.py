@@ -759,7 +759,7 @@ def _discarded_pathspecs(git):
         return None
     if verb == "stash" and args and not args[0].startswith("-"):
         if args[0] == "save":
-            return []
+            return None if _discard_words(verb, args[1:])[0] & HELP else []
         if args[0] != "push":
             return None
         args = args[1:]
@@ -786,17 +786,29 @@ def _discarded_pathspecs(git):
     return before or None
 
 
+def _commands_before(command, call):
+    """The commands of the call that run before the git command, in the order of `call.commands`, which also holds the
+    commands of a `bash -c` script in their order; every command when the git command is not found there."""
+    ordered = call.commands
+    at = next((k for k, other in enumerate(ordered) if other is command), None)
+    if at is None:
+        at = next((k for k, other in enumerate(ordered) if other.span == command.span and other.git
+                   and other.git.args == command.git.args), len(ordered))
+    return ordered[:at]
+
+
 def _location_unknown(command, call):
     """Whether the folder the git command works in may differ from the one bash_call resolves: a `--git-dir` or
     `--work-tree` option, a GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR assignment before the command or as a command of
     the call (`export` and its kin included), a wrapper that moves it (`env -C`, `direnv exec <dir>`), or a `pushd`
-    or `popd` the call runs. Only parsed commands count, so a comment or a message that names one does not."""
+    or `popd` the call runs before it. Only parsed commands count, so a comment or a message that names one does not, and
+    only commands before the git command, which cannot be moved by what runs after it."""
     if any(name in ("--git-dir", "--work-tree") for name, _ in command.git.options):
         return True
     lead = command.full[:len(command.full) - len(command.invocation)]
     if any(GIT_LOCATION.match(word) for word in lead) or _directory_unknown(command, ""):
         return True
-    for other in call.commands:
+    for other in _commands_before(command, call):
         if other.program in DIRECTORY_STACK:
             return True
         if (other.program in DECLARERS or not other.program) and any(GIT_LOCATION.match(w) for w in other.full):
