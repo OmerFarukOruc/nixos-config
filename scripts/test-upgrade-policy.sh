@@ -2716,7 +2716,7 @@ SH
     # The output failed before, so the run defers it right after the evaluation.
     echo "$((clock - 10)) $3" >upgrade/rejected
     (HOST=h revision=$2 PATH=$WORK/fakes:$PATH install)
-    grep -qx deferred upgrade/phase
+    grep -qx skipped-rejected upgrade/phase
   }
   # A switch, a deploy or a boot check accepts a system that runs.
   switch_to() {

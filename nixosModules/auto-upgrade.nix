@@ -254,8 +254,12 @@ in
         ExecStartPost = pkgs.writeShellScript "nixos-upgrade-installed" (
           ''
             set -eu
-            # Neither run installed anything, so the records of earlier runs stay.
-            case $(<${state}/phase) in deferred | unchanged) exit 0 ;; esac
+            # Neither run installed anything, so the records of earlier runs
+            # stay. install-report reports a day of deferred runs.
+            case $(<${state}/phase) in
+              deferred) ${lib.optionalString cfg.issueReports "${pkgs.coreutils}/bin/touch ${state}/postponing; "}exit 0 ;;
+              unchanged | skipped-rejected) exit 0 ;;
+            esac
             running=$(${pkgs.coreutils}/bin/readlink -f /run/current-system)
             if [[ $running -ef ${state}/built && $running == "$(${pkgs.coreutils}/bin/readlink -f /nix/var/nix/profiles/system)" ]]; then
               ${lifecycle} record-installed "$running" "$(<${state}/candidate)"
@@ -356,12 +360,22 @@ in
       description = "Deliver queued installation reports to GitHub";
       environment = reportEnvironment;
       restartIfChanged = false;
-      unitConfig.ConditionPathExistsGlob = "${state}/outbox/*.json";
+      # Any of these starts it: a queued report, a deferred hourly install, or
+      # the receipt of a postponed-install issue that may need closing.
+      unitConfig.ConditionPathExistsGlob = "|${state}/outbox/*.json";
+      unitConfig.ConditionPathExists = [
+        "|${state}/postponing"
+        "|${state}/postponed"
+      ];
       serviceConfig = {
         Type = "oneshot";
-        TimeoutStartSec = "2min";
-        # A delivery outage must not make a concurrent activation fail.
-        ExecStart = "-${pkgs.coreutils}/bin/timeout -k 5 100 ${lib.getExe report} drain";
+        TimeoutStartSec = "4min";
+        # A delivery outage must not make a concurrent activation fail, and
+        # neither command waits on the other's failure.
+        ExecStart = [
+          "-${pkgs.coreutils}/bin/timeout -k 5 100 ${lib.getExe report} drain"
+          "-${pkgs.coreutils}/bin/timeout -k 5 100 ${lib.getExe report} postponed"
+        ];
       };
     };
 

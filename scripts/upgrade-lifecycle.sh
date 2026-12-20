@@ -1182,7 +1182,8 @@ install() {
   fi
   if [[ ! -e $state/manual && -s $state/rejected ]] && read -r when rejected <"$state/rejected" &&
     [[ $target == "$rejected" ]] && (($(date +%s) - when < 21600)); then
-    record deferred
+    # The failure report covers this output, so this is no postponed install.
+    record skipped-rejected
     exit 0
   fi
   # A scheduled run of an accepted main has nothing to do; upgrade always

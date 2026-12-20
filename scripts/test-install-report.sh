@@ -610,4 +610,196 @@ expect is "$(cut -f3 "$HOME/state/incidents" 2>/dev/null)" build
 installs "$B" build
 expect is "$(queued)" installed
 
+# An episode of deferred runs that spans a day opens one issue, which closes
+# once a run finishes an install.
+cat >"$HOME/gh" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+[[ -e $HOME/online ]] || exit 1
+echo "$*" >>"$HOME/calls"
+case "$1 $2" in
+  'api --paginate')
+    case $3 in
+      *'/comments') cat "$HOME/comments" ;;
+      *'issues?state=all&labels=install-postponed'*)
+        if [[ -e $HOME/title ]]; then printf '77\t%s\n' "$(<"$HOME/title")"; fi
+        # A later page: a reader that stops at the match would break the pipe.
+        sleep 0.2
+        printf '78\tanother host: hourly install postponed\n' ;;
+      *) exit 2 ;;
+    esac ;;
+  'api repos/'*'/issues/77') printf 'HTTP/2.0 200 OK\r\n\r\n'; if [[ -f $HOME/issue ]]; then echo open; else echo closed; fi ;;
+  'label create') ;;
+  'issue create')
+    printf '%s\n' "$@" >"$HOME/issue"
+    echo create >>"$HOME/actions"
+    while (($#)); do
+      if [[ $1 == --title ]]; then echo "$2" >"$HOME/title"; fi
+      shift
+    done
+    if [[ -e $HOME/lose-reply ]]; then rm "$HOME/lose-reply"; exit 1; fi
+    echo https://github.com/OmerFarukOruc/nixos-config/issues/77 ;;
+  'issue comment') printf '%s\n' "$@" >>"$HOME/comments"; echo comment >>"$HOME/actions" ;;
+  'issue close') echo close >>"$HOME/actions"; mv "$HOME/issue" "$HOME/closed" ;;
+  *) exit 2 ;;
+esac
+EOF
+postponed_case() {
+  fresh "$1"
+  rm -f "$HOME"/{title,calls,lose-reply}
+  touch "$HOME/online" "$HOME/state/postponing"
+  echo "$A" >"$HOME/state/candidate"
+  echo "Activation postponed by the new system's Core check. hc-serve-1: drain before changing Core builds" >"$HOME/journal"
+}
+# An hourly run, $2 seconds after the last, records the phases from $1 on.
+run() {
+  local phase
+  tick "${2:-3600}"
+  for phase in $1; do echo "$(<"$HOME/clock") $A $phase hourly-$RANDOM" >>"$HOME/state/events"; done
+}
+# Deferred runs every hour for a day from now.
+defers_for_a_day() {
+  for _ in $(seq 24); do run 'evaluation build preflight deferred'; done
+}
+actions() {
+  paste -sd ' ' "$HOME/actions"
+}
+
+postponed_case 'deferred runs that span a day open one issue, which closes once an install finishes'
+run 'evaluation build preflight deferred'
+first=$(<"$HOME/clock")
+for _ in $(seq 23); do run 'evaluation build preflight deferred'; done
+run deferred 3540
+install-report postponed
+expect is "$(actions)" ''
+expect test ! -e "$HOME/calls"
+expect test -e "$HOME/state/postponing"
+run deferred 60
+install-report postponed
+expect is "$(actions)" create
+expect grep -Fxq "test: hourly install postponed since $(date -u -d "@$first" '+%F %H:%M UTC')" "$HOME/issue"
+expect grep -Fxq install-postponed "$HOME/issue"
+expect grep -Fq 'drain before changing Core builds' "$HOME/issue"
+expect grep -Fq "Waiting to install: \`$A\`" "$HOME/issue"
+expect is "$(<"$HOME/state/postponed")" "$first 77"
+run deferred
+install-report postponed
+expect is "$(actions)" create
+# A trial that rolls back is no finished install.
+run 'activation health rollback rolled-back'
+install-report postponed
+expect is "$(actions)" create
+run 'activation health boot healthy'
+install-report postponed
+expect is "$(actions)" 'create comment close'
+expect grep -Fq "healthy, \`${A:0:12}\`" "$HOME/comments"
+expect grep -Fxq "<!-- install-postponed $first -->" "$HOME/comments"
+expect test ! -e "$HOME/state/postponed"
+expect test -e "$HOME/state/postponing"
+install-report postponed
+expect test ! -e "$HOME/state/postponing"
+expect is "$(actions)" 'create comment close'
+
+postponed_case 'one deferral followed by a day without one opens nothing'
+run deferred
+run build 50000
+run skipped-power 50000
+install-report postponed
+expect is "$(actions)" ''
+expect test ! -e "$HOME/calls"
+
+postponed_case 'deferred runs that end before a day open nothing'
+run deferred
+run unchanged 86000
+run deferred 1000
+install-report postponed
+expect is "$(actions)" ''
+expect test -e "$HOME/state/postponing"
+
+postponed_case 'a staged boot that passes its check ends the episode'
+run deferred
+defers_for_a_day
+install-report postponed
+accepted_by_boot "$A" ''
+install-report postponed
+expect is "$(actions)" 'create comment close'
+
+postponed_case 'a lost reply to the create finds the issue by its title'
+touch "$HOME/lose-reply"
+run deferred
+first=$(<"$HOME/clock")
+defers_for_a_day
+if install-report postponed 2>/dev/null; then expect false; fi
+expect is "$(<"$HOME/state/postponed")" "$first new"
+install-report postponed
+expect is "$(actions)" create
+expect is "$(<"$HOME/state/postponed")" "$first 77"
+
+postponed_case 'an episode that ends before a lost reply is retried still closes its issue'
+touch "$HOME/lose-reply"
+run deferred
+defers_for_a_day
+if install-report postponed 2>/dev/null; then expect false; fi
+run unchanged
+install-report postponed
+expect is "$(actions)" 'create comment close'
+expect test ! -e "$HOME/state/postponed"
+
+postponed_case 'a new episode opens its own issue'
+run deferred
+first=$(<"$HOME/clock")
+defers_for_a_day
+install-report postponed
+run awaiting-reboot
+run deferred
+second=$(<"$HOME/clock")
+install-report postponed
+expect is "$(actions)" 'create comment close'
+rm "$HOME/title"
+defers_for_a_day
+install-report postponed
+expect is "$(actions)" 'create comment close create'
+expect is "$(<"$HOME/state/postponed")" "$second 77"
+
+postponed_case 'an issue closed by hand gets no comment when the install moves on'
+run deferred
+defers_for_a_day
+install-report postponed
+mv "$HOME/issue" "$HOME/closed"
+run unchanged
+install-report postponed
+expect is "$(actions)" create
+expect test ! -e "$HOME/state/postponed"
+
+postponed_case 'a reason that names a private value is left out'
+echo 'Activation postponed by the work probe or maintenance hold. private-unit' >"$HOME/journal"
+run deferred
+defers_for_a_day
+install-report postponed
+expect test -z "$(grep private-unit "$HOME/issue")"
+expect grep -Fq 'left out: it names a private value' "$HOME/issue"
+
+postponed_case 'a malformed receipt is removed'
+printf 'garbage' >"$HOME/state/postponed"
+install-report postponed 2>/dev/null
+expect test ! -e "$HOME/state/postponed"
+: >"$HOME/state/postponed"
+install-report postponed 2>/dev/null
+expect test ! -e "$HOME/state/postponed"
+printf 'garbage' >"$HOME/state/postponed"
+run deferred
+first=$(<"$HOME/clock")
+defers_for_a_day
+install-report postponed 2>/dev/null
+expect is "$(actions)" create
+expect is "$(<"$HOME/state/postponed")" "$first 77"
+
+postponed_case 'a stuck report in the outbox does not hold the postponed issue back'
+run deferred
+defers_for_a_day
+legacy failed 'b' 1
+if install-report drain 2>/dev/null; then expect false; fi
+install-report postponed
+expect is "$(actions)" create
+
 ((failures == 0))

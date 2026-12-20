@@ -375,13 +375,38 @@ The local sequence orders failures and recoveries even across clock changes.
 Each writer numbers the next file after the last pending one under a lock.
 The UUID distinguishes events even when an empty queue starts over.
 
-Every five minutes `install-report.timer` runs `install-report drain` for
-up to two minutes, even when the installer skips. It mints an App token only
-when events are pending. Delivery stops at the first error, leaving that event
+Every five minutes `install-report.timer` starts `install-report.service`
+when a report is queued, an install is postponed or a postponed-install issue
+is open, even when the installer skips. The service runs `install-report drain`
+and then `install-report postponed` (below), each for up to 100 seconds. Drain
+mints an App token only when events are pending. Delivery stops at the first error, leaving that event
 and later events for the next run. Check `journalctl -u install-report` for
 errors. The worker sets aside malformed files with a `.rejected` suffix.
 A GitHub rejection delays all later reports for that host until corrected.
 Delivery errors stay in the journal so they do not fail a concurrent switch.
+
+A run that defers activation keeps the running system and exits cleanly, so
+it raises no failure: the new system's Core check refused, or on devbox the
+work probe or a held start lock postponed it. Each such run records
+`deferred` and creates `/var/lib/nixos-upgrade/postponing`, which lets the
+timer start the service. A run that skips an output rejected within six hours
+records `skipped-rejected` instead, since the failure report covers it. The
+service's second command, `install-report postponed`, reads `events`. An
+episode runs from the first `deferred` line after the last run that
+finished, which recorded `healthy`, `unchanged`, `awaiting-reboot` or
+`accepted`, to the latest `deferred` line. A failed build or a rolled-back
+trial finishes nothing. Once an episode spans a day, the command opens one
+issue for it, with the labels `install-postponed` and `host:<host>` and a
+title that holds its start time. The issue names the last recorded install,
+the candidate and the latest `Activation postponed` line of
+`journalctl -u nixos-upgrade`, after the private-value filter. `postponed`
+stores the episode and the issue number, and holds `new` in place of the
+number until GitHub answers the create; a lost answer is found again by the
+title. When a run finishes, the command comments with that run and closes the
+issue; an issue closed by hand gets no comment. A later deferral starts a new
+episode. Each command of the service runs even when the other fails, so a
+stuck report in `outbox` holds back no postponed issue. A staged boot that
+waits for a quiet night counts as finished; its two-night notice is separate.
 
 `reported` stores the open issue number so a queued recovery can close it
 without waiting for a label lookup. Older empty markers use a label lookup.

@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# usage: install-report failed|installed|drain
-# Producers snapshot the event locally. Only the retry timer contacts GitHub.
+# usage: install-report failed|installed|drain|postponed
+# Producers snapshot the event locally. Only the retry timer contacts GitHub:
+# drain delivers the queued events, and postponed reports a day of deferred
+# installs.
 set -euo pipefail
 
 mode=${1:-}
 case $mode in
-  failed | installed | drain) ;;
+  failed | installed | drain | postponed) ;;
   *)
-    echo "usage: install-report failed|installed|drain" >&2
+    echo "usage: install-report failed|installed|drain|postponed" >&2
     exit 2
     ;;
 esac
@@ -532,6 +534,129 @@ deliver() {
   ) 8>"$queue/write.lock"
 }
 
+# A run that defers activation keeps the running system and exits cleanly.
+# One issue reports an episode of such runs that spans a day, and it closes
+# once a run finishes an install, stages one or finds nothing to install.
+postponed=$state/postponed
+finished='^(healthy|unchanged|awaiting-reboot|accepted)$'
+
+# The first and last deferred run since the last run that finished, if any.
+episode() {
+  awk -v finished="$finished" '$3 ~ finished { first = last = 0; next }
+    $3 == "deferred" { if (!first) first = $1; last = $1 }
+    END { if (first) print first, last }' "$state/events" 2>/dev/null || true
+}
+
+postponed_title() {
+  echo "$host: hourly install postponed since $(date -u -d "@$1" '+%F %H:%M UTC')"
+}
+
+# The issue of an episode, found by its title: a lost reply to the create
+# leaves an issue the receipt does not name.
+find_postponed() {
+  local title
+  title=$(postponed_title "$1")
+  gh api --paginate "repos/$repo/issues?state=all&labels=install-postponed,host:$host&per_page=100" \
+    --jq '.[] | select(.pull_request | not) | [.number, .title] | @tsv' |
+    awk -F '\t' -v title="$title" '$2 == title && !found { found = $1 } END { print found }'
+}
+
+postponed_body() {
+  local reason candidate
+  reason=$(journalctl -u nixos-upgrade.service --since "@$1" -o cat 2>/dev/null | grep '^Activation postponed' | tail -n 1) || true
+  reason=$(public_text <<<"${reason:-(the journal holds no reason since then)}")
+  candidate=$(cat "$state/candidate" 2>/dev/null) ||
+    candidate=$(awk '$3 == "deferred" { rev = $2 } END { print rev }' "$state/events")
+  cat <<EOF
+Hourly installs on $host have postponed activating \`main\` since $(date -u -d "@$1" '+%F %H:%M UTC'), the latest at $(date -u -d "@$2" '+%F %H:%M UTC'). Each such run keeps the running system and reports no failure.
+
+- Last recorded install: \`$(revision_of | grep . || echo unknown)\`
+- Waiting to install: \`${candidate:-unknown}\`
+- Latest reason, from \`journalctl -u nixos-upgrade\` on $host: ${reason:-(left out: it names a private value)}
+
+What postpones an install: docs/workstations.md, Failures and notifications. This issue closes on its own once an hourly install finishes, stages a system for the next boot or finds nothing to install.
+EOF
+}
+
+write_receipt() {
+  printf '%s\n' "$1" >"$postponed.new" && sync "$postponed.new" && mv "$postponed.new" "$postponed" && sync "$state"
+}
+
+close_postponed() {
+  local noted=$1 number=$2 status when='' rev phase text marker posts
+  if [[ $number == new ]]; then number=$(find_postponed "$noted"); fi
+  if [[ -n $number ]]; then
+    status=$(issue_state "$number")
+    if [[ $status == open ]]; then
+      read -r when rev phase _ < <(awk -v finished="$finished" -v since="$noted" \
+        '$1 >= since && $3 ~ finished { line = $0 } END { print line }' "$state/events" 2>/dev/null) || true
+      text="No hourly install defers now."
+      if [[ $when =~ ^[0-9]+$ ]]; then
+        text="The hourly install moved on at $(date -u -d "@$when" '+%F %H:%M UTC'): $phase, \`${rev:0:12}\`."
+      fi
+      marker="<!-- install-postponed $noted -->"
+      posts=$(gh api --paginate "repos/$repo/issues/$number/comments" --jq '.[].body')
+      if ! grep -Fxq -- "$marker" <<<"${posts//$'\r'/}"; then
+        gh issue comment "$number" -R "$repo" --body "$text"$'\n\n'"$marker" >/dev/null
+      fi
+      gh issue close "$number" -R "$repo" >/dev/null
+    fi
+  fi
+  rm -f "$postponed"
+  sync "$state"
+}
+
+open_postponed() {
+  local first=$1 last=$2 number url
+  # The receipt goes first, so an episode that ends before the reply still
+  # finds its issue to close.
+  write_receipt "$first new"
+  number=$(find_postponed "$first")
+  if [[ -z $number ]]; then
+    gh label create install-postponed -R "$repo" --color FBCA04 --description "A host has postponed installing main for a day" --force >/dev/null
+    gh label create "host:$host" -R "$repo" --color 5319E7 --description "Reported by $host" --force >/dev/null
+    url=$(gh issue create -R "$repo" --title "$(postponed_title "$first")" --label install-postponed --label "host:$host" \
+      --assignee "${repo%%/*}" --body "$(postponed_body "$first" "$last")")
+    number=${url##*/}
+  fi
+  [[ $number =~ ^[0-9]+$ ]]
+  write_receipt "$first $number"
+}
+
+report_postponed() {
+  local first='' last='' noted='' number='' close=false open=false
+  exec 9>"$state/postponed.lock"
+  flock -n 9 || exit 0
+  read -r first last < <(episode) || true
+  if [[ -e $postponed ]]; then
+    read -r noted number <"$postponed" || true
+    if ! [[ $noted =~ ^[0-9]+$ && $number =~ ^([0-9]+|new)$ ]]; then
+      echo "install-report: removing the malformed receipt $postponed" >&2
+      rm -f "$postponed"
+      noted='' number=''
+    fi
+  fi
+  if [[ -z $first && -z $noted ]]; then
+    rm -f "$state/postponing"
+    # A run that defers after the read above sets the flag again only after
+    # this removal; one that deferred before it is in this read.
+    read -r first last < <(episode) || true
+    if [[ -n $first ]]; then touch "$state/postponing"; fi
+    exit 0
+  fi
+  if [[ -n $noted && $noted != "$first" ]]; then close=true; fi
+  if [[ -n $first ]] && ((last - first >= 86400)) && [[ $noted != "$first" || $number == new ]]; then open=true; fi
+  $close || $open || exit 0
+  GH_TOKEN=$(gh-token generate --app-id "$(<"${APP_ID_FILE:?}")" --key "${KEY_FILE:?}" --token-only)
+  export GH_TOKEN
+  if $close; then close_postponed "$noted" "$number"; fi
+  if $open; then open_postponed "$first" "$last"; fi
+}
+
+if [[ $mode == postponed ]]; then
+  report_postponed
+  exit 0
+fi
 if [[ $mode != drain ]]; then
   enqueue
   exit 0
