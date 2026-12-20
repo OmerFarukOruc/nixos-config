@@ -8,8 +8,8 @@ Run `scripts/flow.py` (`--help` for the commands) with `FLOW_BROWSER` set to the
 
 1. Keep each shot's prompt in a file, such as `shots/S04.txt`, and upload the start pictures once: `flow.py upload images/S04-start.jpg ...`.
 2. Before the first paid take, run `flow.py fill` for one shot, such as `flow.py fill shots/S04.txt --ratio 9:16 --seconds 6 --start S04-start.jpg`: it sets everything and prints the price without generating.
-3. For each silent take: `flow.py submit shots/S04.txt --item S04_take01 --ledger ledger-credits.tsv --ratio 9:16 --seconds 6 --start S04-start.jpg` for each take. One submit took about 10 to 20 s. A speaking take needs a Character, which `flow.py` cannot attach: set it up by hand, read it back, and run `ledger.sh check` and `add` yourself before Generate.
-4. `flow.py list shots/*.txt` shows which clips are done and each one's take number, such as `shots/S04.txt#2`. `flow.py download shots/S04.txt#1=clips/S04_take01_1080.mp4 ...` saves many clips in one run, `#1` being the oldest take of that prompt: four clips took 29 s, against 54 s per clip by hand.
+3. For each silent take: `flow.py submit shots/S04.txt --item S04_take01 --ledger ledger-credits.tsv --ratio 9:16 --seconds 6 --start S04-start.jpg --wait`. One submit took about 10 to 20 s. With `--wait` it returns when the clip is ready, stops with Flow's message when a take fails, and exits 3 after 540 s with a `flow.py wait` command to run next, which keeps the count of failed takes from before Generate. A speaking take needs a Character, which `flow.py` cannot attach: set it up by hand, read it back, and run `ledger.sh check` and `add` yourself before Generate.
+4. `flow.py list shots/*.txt` shows which clips are done and each one's take number, such as `shots/S04.txt#2`. It knows a take by its prompt text, so before you edit a prompt file that already has takes, copy it to `shots/S04.take01.txt`; the old takes then list and download under that name. `flow.py download shots/S04.txt#1=clips/S04_take01_1080.mp4 ...` saves many clips in one run, `#1` being the oldest take of that prompt: four clips took 29 s, against 54 s per clip by hand.
 5. `flow.py balance` after each batch, for `ledger.sh reconcile`.
 
 ## Before the first upload
@@ -34,6 +34,7 @@ Run `scripts/flow.py` (`--help` for the commands) with `FLOW_BROWSER` set to the
 ## Gotchas
 
 - Titles are made up by Flow, repeat ("Two cats falling into mud" four times) and get cut short with "…". Takes can finish in another order than they were sent. Name a clip by its prompt; downloads by title or by place in the list saved a wrong clip under a right name.
+- "This result was blocked because it may include a minor in an unsafe context": Flow refunds the take, so settle it as uncharged after reading the balance. A big-head caricature of a man seen from behind, kneeling over a victim, got it twice on 2026-12-20, also after the victim was redrawn as an adult; side views that showed both adult faces passed on their first take, so the back view is the probable trigger. Show the adults' faces in a violent shot, and ask the user before you change a shot to get past a refusal.
 - "We noticed some unusual activity" on a take: Flow refunds it. Stop generating, settle the take as uncharged, read the balance, and tell the user; two such takes in a row ended generation for the 2026-12-19 run.
 - The account panel covers the toolbar until its "Close account panel" button is clicked, and a notice at the bottom can cover a button for a few seconds.
 - A file input is hidden behind the upload button; `scripts/upload-hook.js` exposes it as `#vids-upload-input`. agent-browser's `download` command fails when the browser is attached over CDP, so click the menu item.

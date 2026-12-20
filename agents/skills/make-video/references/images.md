@@ -4,7 +4,10 @@ How to make the master images, scene backgrounds, props and start frames a video
 
 ## Generating
 
-Read [`../../openai-image-gen/SKILL.md`](../../openai-image-gen/SKILL.md) and follow it for each OpenAI image: route, model, size, cost and the API call. Only the user can start that skill, so read the file instead of invoking it. Recommend its API route, because the video needs exact sizes, such as `1536x864` for 16:9, and one model for every image.
+Use one route and model for every image of a film, so the look holds and the sizes match the video. Two routes have made a film's images:
+
+- **OpenAI**: read [`../../openai-image-gen/SKILL.md`](../../openai-image-gen/SKILL.md) and follow it for each image: route, model, size, cost and the API call. Only the user can start that skill, so read the file instead of invoking it. Recommend its API route, because it takes exact sizes, such as `1536x864` for 16:9.
+- **Nano Banana 3** (`gemini-nano-banana-3`) through the Gemini API: run `scripts/image.py` (`--help`) for each image, with input images for an edit or a reference. It reserves the list price plus $0.05 in the ledger and settles at the price the answer's usage gives, because thinking tokens add to the list price: 31 images at 9:16 4K came as 3060x5440 PNG and cost $0.120 to $0.152 against a list price of $0.113, in 30 to 60 s each (2026-12-20).
 
 ## Masters first
 
@@ -18,7 +21,7 @@ Read [`../../openai-image-gen/SKILL.md`](../../openai-image-gen/SKILL.md) and fo
 
 ## Start frames
 
-For a realistic film, draw the characters inside the real place, lit by it, rather than pasting a cut-out into a background; cut-outs look pasted in. A start frame for a generated clip has a settled pose, the speaker's face unobstructed, room along the path of the movement, a quiet background, and no generated text. Where an approved pose already fits, composite the approved art into the scene with local tools instead of drawing it again.
+For a realistic film, draw the characters inside the real place, lit by it, rather than pasting a cut-out into a background; cut-outs look pasted in. Ask for the picture to fill the frame edge to edge, with no paper margins or border: masters drawn on paper passed their margins to two start pictures, and a clip copies the frame it starts from. A start frame for a generated clip has a settled pose, the speaker's face unobstructed, room along the path of the movement, a quiet background, and no generated text. Where an approved pose already fits, composite the approved art into the scene with local tools instead of drawing it again.
 
 To remove or change one thing in an approved picture, edit it instead of drawing it again: "Edit image 1. Remove only the blue and white vase on the console table. Keep everything else exactly the same." This removed a vase and a bear without changing the rest.
 

@@ -19,15 +19,25 @@ Commands:
         (none)                            text only
       A Character for a speaking shot is attached by hand on the page.
       --res <size> defaults to 720p.
-  submit <prompt file> --item <take> --ledger <file> [the options of fill]
+  submit <prompt file> --item <take> --ledger <file> [--wait [--timeout <s>]]
+         [the options of fill]
       Run fill, check the budget and add the take with ledger.sh, then start
-      the generation, which spends credits.
+      the generation, which spends credits. --wait then waits for the new
+      clip as wait does, counting failed takes from before Generate; when the
+      take fails, read the balance and settle it.
   clear
       Empty the prompt and the attached inputs.
   list [<prompt file>...]
       One line per clip, newest first: number, seconds, title, and the prompt
       file it was made from with its take number, such as shots/S04.txt#2,
       counted oldest first. Titles repeat and Flow shortens them.
+  wait <prompt file>[#<n>] [--timeout <s>] [--failed <count>]
+      Wait until the nth clip made from the prompt file is ready, checking
+      every 20 s, and stop early when the page shows more "Failed" takes than
+      --failed, printing Flow's message. Without --failed it counts them when
+      it starts, so a take that failed earlier is not seen. --timeout defaults
+      to 540 s, under a 10-minute tool limit; on exit 3 run the wait command
+      the message prints, which carries the count.
   download [--size original|1080p] <prompt file>[#<n>]=<out.mp4>...
       Save the clip that was made from each prompt file. #<n> picks the nth
       clip made from the same prompt, counted oldest first as list shows it,
@@ -40,8 +50,9 @@ Environment:
                   agent-browser), such as "agent-browser --session film"
   FLOW_DOWNLOADS  where that browser saves files (default ~/Downloads)
 
-Exit codes: 0 done; 1 the page did not do what was asked, or the ledger
-refused; 2 bad arguments. The message says what to look at.
+Exit codes: 0 done; 1 the page did not do what was asked, a take failed, or
+the ledger refused; 2 bad arguments; 3 the wait timed out while the take
+still renders. The message says what to look at.
 """
 
 import argparse
@@ -99,6 +110,14 @@ TO_TOP = """(() => {
   return 'top';
 })()"""
 
+FAILED_COUNT = "document.body.innerText.split('Failed').length - 1"
+
+FAILED_TEXT = """(() => {
+  const text = document.body.innerText;
+  const at = text.indexOf('Failed');
+  return at < 0 ? '' : text.slice(at, at + 300).replace(/\\s+/g, ' ');
+})()"""
+
 TILE_COUNT = "document.querySelectorAll('flow-video-tile').length"
 
 OPEN_CLIP = """(() => location.pathname.includes('/edit/')
@@ -106,6 +125,10 @@ OPEN_CLIP = """(() => location.pathname.includes('/edit/')
 
 
 class Stop(Exception):
+    pass
+
+
+class NotYet(Stop):
     pass
 
 
@@ -289,7 +312,13 @@ def refusals():
 
 
 def submit(args):
+    if args.wait:
+        # Read the clips before fill, which then sets and checks the composer.
+        text = squash(args.prompt.read_text())
+        nth = len(takes(clips(), text)) + 1
     price = fill(args)
+    if args.wait:
+        failed = evaluate(FAILED_COUNT)
     ledger("check", args.ledger, price)
     ledger("add", args.ledger, args.item, price)
     before = refusals()
@@ -304,7 +333,16 @@ def submit(args):
             f"{args.item}: Flow reports unusual activity. Stop generating, read the "
             "balance, settle the take, and tell the user"
         )
-    print(f"submitted {args.item}")
+    print(f"submitted {args.item}", flush=True)
+    if args.wait:
+        try:
+            await_clip(args.prompt, text, nth, failed, args.timeout)
+        except NotYet:
+            raise
+        except Stop as problem:
+            raise Stop(
+                f"{problem}. Read the balance, settle {args.item}, and tell the user"
+            ) from None
 
 
 def toolbar():
@@ -376,6 +414,34 @@ def list_clips(args):
         if text in texts:
             name = f"{texts[text]}#{takes(found, text).index(number - 1) + 1}"
         print(number, clip["seconds"] or "-", clip["title"] or "-", name, sep="\t")
+
+
+def await_clip(path, text, nth, failed, timeout):
+    """Return once the nth clip made from text has its length shown."""
+    end = time.monotonic() + timeout
+    while True:
+        found = clips()
+        ready = [i for i in takes(found, text) if found[i]["seconds"]]
+        if len(ready) >= nth:
+            print(f"ready: {path}#{nth} is clip {ready[nth - 1] + 1} of the list")
+            return
+        if evaluate(FAILED_COUNT) > failed:
+            raise Stop(
+                f"a take failed while waiting for {path}#{nth}: {evaluate(FAILED_TEXT)}"
+            )
+        if time.monotonic() > end:
+            raise NotYet(
+                f"{path}#{nth} is not ready after {timeout} s; run "
+                f"flow.py wait {path}#{nth} --failed {failed}"
+            )
+        time.sleep(20)
+
+
+def wait(args):
+    source, _, number = args.take.partition("#")
+    path = pathlib.Path(source)
+    failed = evaluate(FAILED_COUNT) if args.failed is None else args.failed
+    await_clip(path, squash(path.read_text()), int(number or 1), failed, args.timeout)
 
 
 def parse_spec(spec):
@@ -474,6 +540,8 @@ def main():
     sub = commands.add_parser("submit", parents=[make])
     sub.add_argument("--item", required=True)
     sub.add_argument("--ledger", required=True, type=pathlib.Path)
+    sub.add_argument("--wait", action="store_true")
+    sub.add_argument("--timeout", type=int, default=540)
     sub.set_defaults(run=submit)
     up = commands.add_parser("upload")
     up.add_argument("images", nargs="+", type=pathlib.Path)
@@ -481,6 +549,11 @@ def main():
     ls = commands.add_parser("list")
     ls.add_argument("prompts", nargs="*", type=pathlib.Path)
     ls.set_defaults(run=list_clips)
+    wt = commands.add_parser("wait")
+    wt.add_argument("take")
+    wt.add_argument("--timeout", type=int, default=540)
+    wt.add_argument("--failed", type=int)
+    wt.set_defaults(run=wait)
     down = commands.add_parser("download")
     down.add_argument("--size", choices=MENU_ITEM, default="1080p")
     down.add_argument("clips", nargs="+")
@@ -493,11 +566,22 @@ def main():
         parser.error("use --start and --end, or --ref, not both")
     if getattr(args, "end", None) and not args.start:
         parser.error("--end needs --start")
-    for path in [getattr(args, "prompt", None), *getattr(args, "prompts", [])]:
+    take = getattr(args, "take", "")
+    if take and not re.fullmatch(r"[^#]+(#[1-9]\d*)?", take):
+        parser.error(f"write <prompt file>[#<n>] with n from 1, not {take}")
+    take_file = pathlib.Path(take.partition("#")[0]) if take else None
+    for path in [
+        getattr(args, "prompt", None),
+        *getattr(args, "prompts", []),
+        take_file,
+    ]:
         if path and not path.is_file():
             parser.error(f"no such prompt file: {path}")
     try:
         args.run(args)
+    except NotYet as problem:
+        print(f"WAIT: {problem}", file=sys.stderr)
+        return 3
     except (Stop, subprocess.TimeoutExpired, OSError) as problem:
         print(f"STOP: {problem}", file=sys.stderr)
         return 1

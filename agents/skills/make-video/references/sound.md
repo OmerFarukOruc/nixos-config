@@ -1,6 +1,6 @@
 # Sound
 
-How to make the music, find the effects and set the levels of a film whose clips carry their own sound. Measured in one run on 2026-12-19: a 91 s vertical film of 20 clips with Lyria 4 music and CC0 effects.
+How to make the music, find the effects and set the levels of a film whose clips carry their own sound. Measured on 2026-12-19 in a 91 s vertical film of 20 clips with instrumental Lyria 4 music and CC0 effects, and on 2026-12-20 in a 43 s film with a sung rap track.
 
 ## Listening without ears
 
@@ -9,7 +9,9 @@ Run `scripts/hear.py <file>...` on takes and builds. For each second it prints t
 ## Music
 
 - Make the music after the first rough cut, when the scene times are known. A track made before the cut did not go quiet where the story did. The pilot's track only proves the route and the level.
-- Ask for timed sections, one line each, with the instruments and the mood: `[0:48 - 0:59] Near silence: only one very quiet, low tremolo note, no melody, no drums.` Lyria 4 kept section times within about 1 s. Ask for the whole length plus a few seconds, and say "Instrumental only, no vocals, no choir, no spoken words".
+- When the user gives a track they like, describe its style in words: send the audio to a Gemini model (`POST .../v1beta/models/gemini-3.8-flash:generateContent` with the file inline; about $0.01 a track on 2026-12-20) and ask for tempo, key, instruments, beat, vocal style and mix, then write those into the prompt without the artist's or the track's name. Keep a downloaded reference in scratch and delete it after.
+- Ask for timed sections, one line each, with the instruments and the mood: `[0:48 - 0:59] Near silence: only one very quiet, low tremolo note, no melody, no drums.` Ask for the whole length plus a few seconds, and for a track without voice say "Instrumental only, no vocals, no choir, no spoken words". An instrumental track kept its section times within about 1 s. With vocals, the beat dropped 5 to 7 s later than asked while the model's own section plan still showed the asked times, so find where each section starts from the level jump in `hear.py --levels <track>` before you set the Sounds table.
+- Lyria 4 may change sung words and skip a verse even when told to keep them: check the words by ear or with `hear.py`, and tell the user what differs.
 - Make two or three versions and pick by ear and by `hear.py --levels`: the quiet sections must measure quiet.
 - Line a big hit up with its moment by splitting the track into rows of the plan's Sounds table, each with its own Offset into the file, so a later part starts where the hit lands. Music in the Sounds table replaces the Build table's music file: set Build `music` to `sounds`, so the track does not play twice and the checks treat the film as one with music.
 - Lyria 4 ([model page](https://aistudio.google.com/docs/models/lyria-4)) makes tracks of about 45 s to 5 min, so cut a track for a shorter film. The page also describes editing a track with `previous_interaction_id` and an instrumental audio reference for the style; neither was tested in a run of this skill.
