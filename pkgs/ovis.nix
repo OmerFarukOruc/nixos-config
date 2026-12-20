@@ -9,12 +9,12 @@
   makeWrapper,
 }:
 let
-  version = "0.5.16";
+  version = "0.5.17";
   src = fetchFromGitHub {
     owner = "ovis-sh";
     repo = "ovis";
     tag = "v${version}";
-    hash = "sha256-CXz6TYx2MpXuIFHp59fdqCnbFFVQcr0CDTAoYY0EEsM=";
+    hash = "sha256-0ofeOQOLARMArEfmHm5Y0dN5XxnHbWe827evcmJg/MQ=";
   };
   deps = stdenvNoCC.mkDerivation {
     pname = "ovis-deps";
@@ -29,34 +29,14 @@ let
     dontFixup = true;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-6mvNK9FHe9UnR49qeC8ThfpGcRTRRDSv9FEwOQiOYYs=";
+    outputHash = "sha256-GEXb+u2svW8IU6ZXSvvQK7WfHCJehHGokFdWIlH5r2g=";
   };
-  crate =
-    {
-      name,
-      cargoHash,
-      checkFlags ? [ ],
-    }:
-    rustPlatform.buildRustPackage {
-      pname = "ovis-${name}";
-      inherit
-        version
-        src
-        cargoHash
-        checkFlags
-        ;
-      sourceRoot = "${src.name}/crates/${name}";
-      meta.mainProgram = "ovis-${name}";
-    };
-  ptyHost = crate {
-    name = "pty-sidecar";
+  ptyHost = rustPlatform.buildRustPackage {
+    pname = "ovis-pty-sidecar";
+    inherit version src;
     cargoHash = "sha256-vin5SGninwkDlpWIK4Cc5oO4cZ7DjTXDovUpu0fWwlE=";
-  };
-  acpKeeper = crate {
-    name = "acp-keeper";
-    cargoHash = "sha256-3eyrGrkgc8zW7VIpCXW1iiIrNjmChRf/ylVE2b8LRRc=";
-    # The test runs /bin/sleep and /bin/true, which the Nix build sandbox lacks.
-    checkFlags = [ "--skip=a_stuck_scope_probe_does_not_stop_the_keeper_running" ];
+    sourceRoot = "${src.name}/crates/pty-sidecar";
+    meta.mainProgram = "ovis-pty-sidecar";
   };
 in
 stdenv.mkDerivation {
@@ -69,6 +49,8 @@ stdenv.mkDerivation {
     makeWrapper
   ];
   buildInputs = [ stdenv.cc.cc.lib ];
+  # Packages ship musl builds of their native modules beside the glibc ones; Bun loads the glibc ones.
+  autoPatchelfIgnoreMissingDeps = [ "libc.musl-x86_64.so.1" ];
 
   configurePhase = ''
     cp -a ${deps} node_modules
@@ -76,28 +58,23 @@ stdenv.mkDerivation {
   '';
   buildPhase = ''
     export HOME=$TMPDIR
-    bun --bun node_modules/vite/bin/vite.js build
+    bun --bun node_modules/vite/bin/vite.js build apps/web
   '';
   installPhase = ''
-    rm -rf -- node_modules/lightningcss-linux-x64-musl node_modules/@rolldown/binding-linux-x64-musl
     mkdir -p $out/lib/ovis $out/bin
     cp -a . $out/lib/ovis
-    for bin in ${lib.getExe ptyHost} ${lib.getExe acpKeeper}; do
-      release=$out/lib/ovis/crates/''${bin##*/ovis-}/target/release
-      mkdir -p $release
-      ln -s $bin $release/
-    done
+    mkdir -p $out/lib/ovis/crates/pty-sidecar/target/release
+    ln -s ${lib.getExe ptyHost} $out/lib/ovis/crates/pty-sidecar/target/release/
     makeWrapper ${lib.getExe bun} $out/bin/ovis \
       --chdir $out/lib/ovis \
-      --add-flags "run server/managed.ts"
+      --add-flags "run apps/host/managed.ts"
   '';
   doInstallCheck = true;
   installCheckPhase = ''
     runHook preInstallCheck
     (cd $out/lib/ovis && ${lib.getExe bun} -e '
-      import { rustSidecar } from "./server/pty/host.ts";
-      import { acpKeeperBin } from "./server/acp/keeper-bin.ts";
-      process.exit(rustSidecar() === null || acpKeeperBin() === null ? 1 : 0);
+      import { rustSidecar } from "./apps/host/pty/host.ts";
+      process.exit(rustSidecar() === null ? 1 : 0);
     ')
     runHook postInstallCheck
   '';
