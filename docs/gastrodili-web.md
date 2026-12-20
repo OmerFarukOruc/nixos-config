@@ -864,12 +864,21 @@ the confinement refuses.
   `INPUT`, on which SSH over the tailnet with public TCP 22 closed depends.
   The VM has no internet, so its tailscaled stays logged out, and the SSH
   fallback reads `Running` and the other states from a stand-in; after the
-  login, `iptables -S INPUT` on the server shows the order.
+  login, `iptables -S INPUT` on the server shows the order. Seen on the
+  server on 2026-12-20, with the node `Running` and public TCP 22 closed:
+  root and the deploy user logged in over the tailnet, a connection to the
+  public address on port 22 timed out, and `INPUT` listed `ts-input` before
+  `nixos-fw`.
 - The SSH fallback across a real reboot, and its first run on a server that
   has been up for longer than the timer's 1 minute, as at the switch that
   adds it: systemd starts a new timer whose `OnBootSec=` has passed at once
   (systemd.timer(5)). The VM test removes the record instead of rebooting,
-  and starts `timers.target` by hand in place of a whole switch.
+  and starts `timers.target` by hand in place of a whole switch. Seen on the
+  server on 2026-12-20: the switch that added the timer ran the unit within
+  10 seconds, and after a reboot the unit ran 56 seconds after boot and
+  again 5 minutes later, each time leaving the port closed, with both logins
+  working over the tailnet. Not seen on the server: Tailscale not usable, so
+  the port opening.
 - Whether 1200 MB holds a real night's evaluation, and which process the
   out-of-memory killer takes. The VM test checks the settings; a NixOS test
   VM panics on out-of-memory instead of killing.
