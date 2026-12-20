@@ -15,7 +15,19 @@
     "pr": ""
   },
   "permissions": {
-    "defaultMode": "auto"
+    "defaultMode": "auto",
+    "deny": [
+      "Read(~/.ssh/id_*[0-9ac-z_.+=@-])",
+      "Read(~/.ssh/id_*[0-9a-tv-z_.+=@-]b)",
+      "Read(~/.ssh/id_*[0-9a-oq-z_.+=@-]ub)",
+      "Read(~/.ssh/id_*[0-9a-z_+=@-]pub)",
+      "Read(~/.config/sops/age/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.gnupg/**)",
+      "Read(~/.config/gh/hosts.yml)",
+      "Read(~/.codex/auth.json)",
+      "Read(~/.claude*/.credentials.json)"
+    ]
   },
   "model": "claude-fable-5-2",
   "skillOverrides": {
