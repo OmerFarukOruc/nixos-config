@@ -143,12 +143,15 @@ let
   # fallback adds or deletes it between them. The fallback's record, the kind
   # of state and the time it began, lives in /run, so after a boot the time
   # counts from the boot.
-  fallbackState = "/run/public-ssh-fallback";
+  fallbackName = "public-ssh-fallback";
+  fallbackState = "/run/${fallbackName}";
   sshRule = "nixos-fw -p tcp --dport 22 -j nixos-fw-accept";
   iptablesCommands = [ "iptables" ] ++ lib.optional config.networking.enableIPv6 "ip6tables";
 
+  # The port is decided and set before the record is written, so a failed
+  # write cannot hold back a due opening; the run then fails to show it.
   sshFallback = pkgs.writeShellApplication {
-    name = "public-ssh-fallback";
+    name = fallbackName;
     runtimeInputs = [
       pkgs.coreutils
       pkgs.jq
@@ -169,36 +172,45 @@ let
       now=$(date +%s)
       last="" since=""
       if [[ -f $record ]]; then read -r last since <"$record" || true; fi
-      if [[ ! $since =~ ^[0-9]+$ ]]; then
+      # A record the unit did not write counts as missing: from the boot.
+      if [[ ! ($last =~ ^(up|down)$ && $since =~ ^[1-9][0-9]{0,11}$) ]]; then
         last=$kind
         since=$((now - $(cut -d. -f1 /proc/uptime)))
       fi
-      if [[ $last != "$kind" ]]; then
+      # A time ahead of the clock, as after the clock was set back, counts
+      # as now, so no wait is longer than the grace period.
+      if [[ $last != "$kind" ]] || ((since > now)); then
         since=$now
-        echo "Tailscale is $backend."
       fi
-      printf '%s %s\n' "$kind" "$since" >"$record.new"
-      mv "$record.new" "$record"
-
+      if [[ $last != "$kind" ]]; then echo "Tailscale is $backend."; fi
       elapsed=$((now - since))
-      was_open=no
-      if [[ -e $marker ]]; then was_open=yes; fi
-      if [[ $backend == NeedsLogin || $backend == NeedsMachineAuth || ($kind == down && $elapsed -ge $grace) ]]; then
-        touch "$marker"
-        [[ $was_open == yes ]] || echo "Public TCP 22 opens: Tailscale is $backend."
+
+      open=no
+      if [[ -e $marker ]]; then open=yes; fi
+      if [[ $backend == NeedsLogin || $backend == NeedsMachineAuth ]] ||
+        [[ $kind == down && $elapsed -ge $grace ]]; then
+        [[ $open == yes ]] || echo "Public TCP 22 opens: Tailscale is $backend."
+        open=yes
       elif [[ $kind == up && $elapsed -ge $grace ]]; then
-        rm -f "$marker"
-        [[ $was_open == no ]] || echo "Public TCP 22 closes: Tailscale has been Running for 30 minutes."
+        [[ $open == no ]] || echo "Public TCP 22 closes: Tailscale has been Running for 30 minutes."
+        open=no
       fi
 
+      failed=0
+      if [[ $open == yes ]]; then touch "$marker" || failed=1; else rm -f "$marker" || failed=1; fi
       tables=(${lib.escapeShellArgs iptablesCommands})
       for iptables in "''${tables[@]}"; do
-        if [[ -e $marker ]]; then
-          "$iptables" -w -C ${sshRule} 2>/dev/null || "$iptables" -w -I ${sshRule}
+        if [[ $open == yes ]]; then
+          "$iptables" -w -C ${sshRule} 2>/dev/null || "$iptables" -w -I ${sshRule} || failed=1
         else
           while "$iptables" -w -D ${sshRule} 2>/dev/null; do :; done
         fi
       done
+      if ! { printf '%s %s\n' "$kind" "$since" >"$record.new" && mv "$record.new" "$record"; }; then
+        echo "Recording the state in $record failed." >&2
+        failed=1
+      fi
+      exit "$failed"
     '';
   };
 in
@@ -535,10 +547,11 @@ in
     # DECISION, Omer's to change: stage 2 of SSH over the tailnet
     # (docs/gastrodili-web.md, Tailscale), with public TCP 22 closed while
     # Tailscale works. The node joins by an interactive login after the
-    # install, so no auth key exists, and every feature stays off. In Tailscale's default netfilter
-    # mode its own chain accepts all traffic from the tailscale interface ahead
-    # of the NixOS firewall, so the tailnet policy alone filters that traffic;
-    # openFirewall and a firewall rule for the interface would change nothing.
+    # install, so no auth key exists, and every feature stays off. In
+    # Tailscale's default netfilter mode its own chain accepts all traffic
+    # from the tailscale interface ahead of the NixOS firewall, so the tailnet
+    # policy alone filters that traffic; openFirewall and a firewall rule for
+    # the interface would change nothing.
     services.tailscale = {
       enable = true;
       disableUpstreamLogging = true;
@@ -574,7 +587,7 @@ in
       serviceConfig = {
         Type = "oneshot";
         ExecStart = lib.getExe sshFallback;
-        RuntimeDirectory = "public-ssh-fallback";
+        RuntimeDirectory = fallbackName;
         RuntimeDirectoryMode = "0700";
         # The firewall reads the marker between runs.
         RuntimeDirectoryPreserve = true;

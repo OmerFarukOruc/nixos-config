@@ -96,6 +96,16 @@ def backend_state(expected):
 
 
 start_all()
+
+with subtest("public TCP 22 is closed after boot until the fallback's first run"):
+    server.wait_for_unit("firewall.service")
+    server.succeed(
+        "test $(systemctl show -P ExecMainStartTimestampMonotonic public-ssh-fallback.service) = 0"
+        f" && test ! -e {fallback}/open"
+        " && ! iptables -S nixos-fw | grep -qF -- '--dport 22 '"
+        " && ! ip6tables -S nixos-fw | grep -qF -- '--dport 22 '"
+    )
+
 server.wait_for_unit("caddy.service")
 server.wait_for_unit("gastrodili-reload.path")
 server.wait_for_unit("sshd.service")
@@ -699,6 +709,15 @@ def fallback_runs():
     assert server.succeed("systemctl show -P Result public-ssh-fallback.service").strip() == "success"
 
 
+def boot_time():
+    return int(server.succeed("echo $(( $(date +%s) - $(cut -d. -f1 /proc/uptime) ))"))
+
+
+def recorded():
+    kind, since = server.succeed(f"cat {fallback}/state").split()
+    return kind, int(since)
+
+
 def fallback_started():
     return server.succeed("systemctl show -P ExecMainStartTimestampMonotonic public-ssh-fallback.service").strip()
 
@@ -715,7 +734,7 @@ with subtest("public TCP 22 stays open while Tailscale has been running for less
     backend_is("Running")
     fallback_runs()
     public_ssh(open=True)
-    record("up", 1790)
+    record("up", 1740)
     fallback_runs()
     public_ssh(open=True)
 
@@ -733,7 +752,7 @@ with subtest("a state other than Running and the two login states opens public T
     backend_is("Starting")
     fallback_runs()
     public_ssh(open=False)
-    record("down", 1790)
+    record("down", 1740)
     fallback_runs()
     public_ssh(open=False)
     record("down", 1800)
@@ -769,11 +788,14 @@ for case, script, action in [
     ("the output is not JSON", "echo not-json", None),
     ("the JSON has no BackendState", "echo '{}'", None),
 ]:
-    with subtest(f"Tailscale counts as not usable when {case}, so public TCP 22 opens after 30 minutes"):
+    with subtest(f"Tailscale counts as not usable when {case}: public TCP 22 stays closed before 30 minutes and opens at 30"):
         close_public_ssh()
         tailscale_reports(script)
         if action:
             server.succeed(action)
+        record("down", 1740)
+        fallback_runs()
+        public_ssh(open=False)
         record("down", 1800)
         fallback_runs()
         public_ssh(open=True)
@@ -784,9 +806,39 @@ with subtest("a missing record counts from the boot"):
     server.succeed(f"rm {fallback}/state")
     tailscale_reports("exit 127")
     fallback_runs()
-    kind, since = server.succeed(f"cat {fallback}/state").split()
-    boot = int(server.succeed("echo $(( $(date +%s) - $(cut -d. -f1 /proc/uptime) ))"))
-    assert kind == "down" and abs(int(since) - boot) <= 2, (kind, since, boot)
+    kind, since = recorded()
+    assert kind == "down" and abs(since - boot_time()) <= 2, (kind, since)
+
+for content in ["", "down", "down junk", "down 0900", "sideways 1000", "down 99999999999999999999"]:
+    with subtest(f"a record holding {content!r} counts as missing, and the unit succeeds"):
+        close_public_ssh()
+        tailscale_reports("exit 127")
+        server.succeed(f"printf '%s\\n' {shlex.quote(content)} > {fallback}/state")
+        fallback_runs()
+        kind, since = recorded()
+        assert kind == "down" and abs(since - boot_time()) <= 2, (kind, since)
+
+with subtest("a record whose time lies ahead of the clock counts as begun now"):
+    close_public_ssh()
+    tailscale_reports("exit 127")
+    record("down", -3600)
+    fallback_runs()
+    kind, since = recorded()
+    now = int(server.succeed("date +%s"))
+    assert kind == "down" and now - 5 <= since <= now, (kind, since, now)
+    public_ssh(open=False)
+    record("down", 1800)
+    fallback_runs()
+    public_ssh(open=True)
+
+with subtest("a due opening happens even when the record cannot be written, and the run reports the failure"):
+    close_public_ssh()
+    tailscale_reports("exit 127")
+    record("down", 1800)
+    server.succeed(f"mkdir {fallback}/state.new")
+    server.fail("systemctl start public-ssh-fallback.service")
+    server.succeed(f"rmdir {fallback}/state.new")
+    public_ssh(open=True)
 
 with subtest("root holds public TCP 22 open by hand while the timer is stopped, and the next run closes it"):
     close_public_ssh()
@@ -794,6 +846,29 @@ with subtest("root holds public TCP 22 open by hand while the timer is stopped, 
     public_ssh(open=True)
     server.succeed("systemctl start public-ssh-fallback.timer public-ssh-fallback.service")
     server.succeed("systemctl is-active public-ssh-fallback.timer")
+    public_ssh(open=False)
+
+# A switch starts every active target again (switch-to-configuration-ng,
+# main.rs), timers.target among them, which starts a stopped timer.
+with subtest("a switch's start of timers.target brings the stopped timer back, whose next run, 5 minutes after a failed one, closes a hand-opened port"):
+    close_public_ssh()
+    server.succeed("systemctl stop public-ssh-fallback.timer")
+    server.succeed(f"mkdir {fallback}/state.new")
+    server.fail("systemctl start public-ssh-fallback.service")
+    server.succeed(f"rmdir {fallback}/state.new")
+    failed = fallback_started()
+    server.succeed(f"touch {fallback}/open && systemctl reload firewall.service")
+    public_ssh(open=True)
+    server.succeed("systemctl start timers.target")
+    server.succeed("systemctl is-active public-ssh-fallback.timer")
+    server.wait_until_succeeds(
+        f"[ $(systemctl show -P ExecMainStartTimestampMonotonic public-ssh-fallback.service) != {failed} ]"
+        " && systemctl show -P ActiveState public-ssh-fallback.service | grep -qx inactive",
+        timeout=360,
+    )
+    delay = (int(fallback_started()) - int(failed)) / 1e6
+    assert 295 <= delay <= 310, delay
+    assert server.succeed("systemctl show -P Result public-ssh-fallback.service").strip() == "success"
     public_ssh(open=False)
 
 with subtest("the real tailscale, logged out, opens public TCP 22 again"):

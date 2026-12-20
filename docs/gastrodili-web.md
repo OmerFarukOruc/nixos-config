@@ -320,7 +320,10 @@ fallback](#the-ssh-fallback)). The ordinary OpenSSH server, with this host's
 install on 2026-12-20, kept public TCP 22 open, and the plan was to close it
 after about two weeks; Omer decided on 2026-12-20 to close it at once. The
 deploy tool's host settings, in the gastrodili repository, name the node's
-tailnet name, with its host key pinned for that name.
+tailnet name, with its host key pinned for that name. A server that comes
+from stage 1 needs root and the deploy user proven over the tailnet before
+this stage reaches `main`, because the nightly upgrade installs `main` by
+itself.
 
 - **No key.** `services.tailscale` has no `authKeyFile`, so nothing runs
   `tailscale up` at boot and no auth key exists anywhere; a person enrols
@@ -350,8 +353,8 @@ tailnet name, with its host key pinned for that name.
   design, and it is why SSH over the tailnet works while TCP 22 is closed in
   the NixOS firewall. `services.tailscale.openFirewall` and a rule for the
   interface (`networking.firewall.interfaces.tailscale0`) would change
-  nothing in this mode, so neither is set. A policy file without an access section allows
-  everything, so the policy comes before the login.
+  nothing in this mode, so neither is set. A policy file without an access
+  section allows everything, so the policy comes before the login.
 - **Memory.** tailscaled's `OOMScoreAdjust` is -900, as sshd's.
 - **State.** `/var/lib/tailscale/tailscaled.state` holds the node's keys and
   survives switches and reboots; a reinstall erases it ([Before a
@@ -397,8 +400,14 @@ sshd settings of [Access](#access-upgrades-and-logs), which is accepted.
   boot, at the first run past 30 minutes. A record on disk would keep an
   open port open across a reboot, but would bring a time from before the
   boot into the next one; in `/run` the rule starts afresh at each boot.
-  The times come from the system clock, so a correction of a wrong clock by
-  systemd-timesyncd shifts the 30 minutes once by that much.
+  A record the unit did not write, such as one that is empty, holds an
+  unknown kind, or a time that is not a number or starts with 0, counts as
+  missing. The times come from the system clock. A time ahead of the clock,
+  as after the clock was set back, counts as now, so no wait is longer than
+  30 minutes; a clock set forward shortens the wait once by that much. Each
+  run sets the port first and writes the record after, so a failed write
+  cannot hold back a due opening; the run then fails, and `systemctl
+  --failed` lists it (VM test).
 - **Firewall reloads.** A reload or restart of the firewall, which a switch
   can do, rebuilds `nixos-fw` and drops inserted rules. The firewall's
   `extraCommands` add the accept for TCP 22 whenever the marker exists, so
@@ -435,10 +444,17 @@ sshd settings of [Access](#access-upgrades-and-logs), which is accepted.
   systemctl reload firewall
   ```
 
-  The port stays open until the next boot, or until `systemctl start
-  public-ssh-fallback.timer public-ssh-fallback.service`, whose run closes
-  it again when Tailscale has been `Running` for 30 minutes (VM test). An SSH connection that is already open survives the close,
-  because the firewall accepts the packets of established connections.
+  The port stays open until `systemctl start public-ssh-fallback.timer
+  public-ssh-fallback.service`, whose run closes it again when Tailscale
+  has been `Running` for 30 minutes, or until the next switch or boot,
+  whichever comes first. A switch, the nightly upgrade's included, starts
+  every active target again (switch-to-configuration-ng in nixpkgs), and
+  `timers.target` then starts the stopped timer, whose next run, within 5
+  minutes, closes the port the same way; a boot empties `/run`. The VM test shows the switch's part by starting `timers.target`
+  by hand. So hold the port open by hand only outside the night's 04:00 to
+  04:30 upgrade, or stop `nixos-upgrade.timer` too while you need it. An
+  SSH connection that is already open survives the close, because the
+  firewall accepts the packets of established connections.
 
 ## Decisions
 
@@ -627,9 +643,12 @@ Once, after the first boot, with root's SSH over the public address. The SSH
 fallback opens it a minute after boot, because a new node waits for its
 login in `NeedsLogin`, and keeps it open through device approval
 (`NeedsMachineAuth`) and for 30 minutes of `Running` after the login
-([The SSH fallback](#the-ssh-fallback)). Finish steps 3 to 7 in those 30
-minutes, or open the port by hand first: step 7 is the proof that SSH over
-the tailnet works.
+([The SSH fallback](#the-ssh-fallback)). The 30 minutes start at the first
+`Running` after the login, approval and signing of steps 3 to 5, so finish
+steps 6 and 7 in them, or open the port by hand first: step 7 is the proof
+that SSH over the tailnet works. Whether a node that waits for a Tailnet
+Lock signature reports `Running` was not checked; if it does, its 30
+minutes run from the login, so sign it at once.
 
 1. In Tailscale's admin console, before the policy edit:
    - Read the live policy file under Access controls. It must have an
@@ -689,8 +708,9 @@ the tailnet works.
 6. On the Machines page, the machine shows `tag:gastrodili-web` and key
    expiry disabled. A machine that joined untagged and was tagged in the
    console keeps expiry on: run the command of step 3 again with
-   `--force-reauth`, over the public address, opened by hand once the 30
-   minutes have passed, because the tailnet connection can drop; or choose
+   `--force-reauth` over the public address, because the tailnet
+   connection can drop; once the 30 minutes have passed, open that port by
+   hand before you run it ([The SSH fallback](#the-ssh-fallback)). Or choose
    Disable key expiry.
 7. From a PC,
    `ssh -o IdentitiesOnly=yes -i <Omer's key file> root@<tailnet name of the server>`
@@ -774,18 +794,25 @@ For the SSH fallback, the VM's tailscaled never logs in, so the test node
 gives the unit a `tailscale` that runs a stand-in script while the test has
 put one at `/run/tailscale-stand-in`, and the real command otherwise. The
 test ages the unit's record by rewriting its time, so the production 30
-minutes and 5-minute timer run unchanged. It checks, from the client VM over IPv4 and
+minutes and 5-minute timer run unchanged. It checks no TCP 22 rule after
+boot before the unit's first run, and, from the client VM over IPv4 and
 IPv6, with TCP 80 answering each time: public TCP 22 open at the timer's
-first run while the real tailscaled is `NeedsLogin`; open after 1,790
+first run while the real tailscaled is `NeedsLogin`; open after 1,740
 seconds of `Running` and closed after 1,800; a closed port closed and an
 open one open after a reload and a restart of the firewall, without a run of
-the unit; `Starting` keeping the port closed for 1,790 seconds and
-opening it at 1,800; `NeedsLogin` and `NeedsMachineAuth` from the stand-in
-opening it at once; a stopped tailscaled and a `tailscale` command that
-exits 127, hangs, prints no JSON or JSON without `BackendState` each
-counting as not usable, with the unit succeeding; a missing record counting
-from the boot; the hand steps of [The SSH fallback](#the-ssh-fallback) and
-their undo; and the real logged-out tailscaled opening the port again.
+the unit; `Starting` keeping the port closed for 1,740 seconds and opening
+it at 1,800; `NeedsLogin` and `NeedsMachineAuth` from the stand-in opening
+it at once; a stopped tailscaled and a `tailscale` command that exits 127,
+hangs, prints no JSON or JSON without `BackendState` each counting as not
+usable, closed at 1,740 seconds and open at 1,800, with the unit
+succeeding; a missing record, and a record that is empty, lacks its time,
+holds text, a leading 0, an unknown kind or a 20-digit time, each counting
+from the boot; a time an hour ahead of the clock counting as now; a due
+opening despite a record that cannot be written, with the run failing; the
+hand steps of [The SSH fallback](#the-ssh-fallback) and their undo;
+`timers.target` starting the stopped timer again, which runs the unit 5
+minutes after a failed run and closes a port held open by hand; and the
+real logged-out tailscaled opening the port again.
 
 `ci/gate.sh` runs both before a push, and the `deploy-vm` job of the
 `validate` workflow runs both on GitHub, for a commit that changes a path in
@@ -840,8 +867,9 @@ the confinement refuses.
   login, `iptables -S INPUT` on the server shows the order.
 - The SSH fallback across a real reboot, and its first run on a server that
   has been up for longer than the timer's 1 minute, as at the switch that
-  adds it: systemd starts a timer whose `OnBootSec=` has passed at once
-  (systemd.timer(5)). The VM test removes the record instead of rebooting.
+  adds it: systemd starts a new timer whose `OnBootSec=` has passed at once
+  (systemd.timer(5)). The VM test removes the record instead of rebooting,
+  and starts `timers.target` by hand in place of a whole switch.
 - Whether 1200 MB holds a real night's evaluation, and which process the
   out-of-memory killer takes. The VM test checks the settings; a NixOS test
   VM panics on out-of-memory instead of killing.
