@@ -50,11 +50,14 @@ belong to the child.
 
 `sops -d`, `sops --decrypt` and `sops decrypt` print the decrypted file, also when `admin-key.sh run` or `run-shared`
 starts sops. Such a call passes when its output does not reach the transcript: `--output` or `--in-place`, a
-redirection of its output (or of a group around it) to a file or `/dev/null`, or a pipe straight into a program that
-only counts or hashes (COUNTERS). Like the Infisical listing, any other pipe stage, a `$(...)` that captures the output
-without such a pipe, and a script that `bash -c` or `ssh` runs without a redirection to a file, are refused. A call
-with `--extract` passes, although it prints the one value it names. `exec-env`, `exec-file`, editing, encryption,
-`updatekeys` and the other subcommands pass, and so do `-h`, `--help`, `-v` and `--version`.
+redirection of its output (or of a group around it) to a file, `/dev/null` or a file under `/dev/shm`, or a pipe
+straight into a program that only counts or hashes (COUNTERS, with only their plain options). Only the flags sops
+honours count: in the `-d` form those before the file name, in the `decrypt` form those after the subcommand, and
+`--in-place=false` is no in-place write. Like the Infisical listing, any other pipe stage, a `$(...)` that captures the
+output without such a pipe, and a script that `bash -c` or `ssh` runs without a redirection to a file (also one whose
+own pipe hashes, which the check cannot see), are refused. A call with `--extract` passes, although it prints the one
+value it names. `exec-env`, `exec-file`, editing, encryption, `updatekeys` and the other subcommands pass, and so do
+`-h`, `--help`, `-v` and `--version`.
 """
 import os
 import re
@@ -361,16 +364,30 @@ SOPS_FLAGS_WITH_VALUE = {
     "--encryption-context", "--set", "--shamir-secret-sharing-threshold", "--indent", "--output", "--filename-override",
     "--decryption-order", "--keyservice",
 }
-SOPS_HELP = {"-h", "--help", "-v", "--version"}
-SOPS_DECRYPT_FLAGS = {"-d", "--decrypt"}
-SOPS_IN_PLACE = {"-i", "--in-place"}
+# The boolean flags the check reads, by the name it keeps for each; `--in-place=false` sets one to false.
+SOPS_SWITCHES = {"-d": "decrypt", "--decrypt": "decrypt", "-i": "in-place", "--in-place": "in-place", "-h": "help",
+                 "--help": "help", "-v": "help", "--version": "help"}
 # sops 3.13 subcommands; `decrypt` is the one the check reads.
 SOPS_SUBCOMMANDS = {
     "completion", "exec-env", "exec-file", "publish", "keyservice", "filestatus", "groups", "updatekeys", "decrypt",
     "encrypt", "rotate", "edit", "set", "unset", "help", "h",
 }
 SOPS_STARTERS = {"admin-key.sh": {"run", "run-shared"}}
-COUNTERS = {"wc", "sha256sum", "sha1sum", "sha224sum", "sha384sum", "sha512sum", "md5sum", "b2sum", "b3sum", "cksum", "sum"}
+# Go's strconv.ParseBool, which sops's flag library uses for `--flag=value`.
+TRUE_WORDS = {"1", "t", "T", "TRUE", "true", "True"}
+FALSE_WORDS = {"0", "f", "F", "FALSE", "false", "False"}
+# The programs that only count or hash their input, each with the plain options it may take (short letters, which may
+# be bundled, and long options); `-` names stdin. Any other word, such as `wc --files0-from=-` or `sha256sum -c`,
+# which read the input as file names and print them, refuses.
+COUNTERS = {
+    "wc": ("cmlwL", {"--bytes", "--chars", "--lines", "--words", "--max-line-length"}),
+    **{name: ("btz", {"--binary", "--text", "--zero", "--tag"})
+       for name in ("sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum", "md5sum", "b2sum")},
+    "b3sum": ("", {"--no-names", "--raw"}),
+    "cksum": ("z", {"--raw", "--base64", "--untagged", "--tag", "--zero"}),
+    "sum": ("rs", {"--sysv"}),
+}
+FILE_DEVICES = ("/dev/shm/",)
 SOPS_REASON = (
     "`sops` decryption prints the decrypted values, and the transcript keeps them. Write the file to a 0600 file: "
     "`(umask 077; sops -d --output <file> <secret>)`, or run the program that needs the values under `sops exec-env "
@@ -390,46 +407,104 @@ def _sops_words(command):
     return None
 
 
-def _sops_decryption(args):
-    """For a `sops` call that decrypts, the flags it sets and the value of `--output` (None without one); None for
-    any other call. Flags count before `--` wherever they stand, and the first other word is the subcommand or the
-    file."""
-    flags, output, verb, k = set(), None, None, 0
-    while k < len(args) and args[k] != "--":
-        arg = args[k]
+def _read_sops_flags(words, state):
+    """Read the flags of words into state (switches by name, `extract`, `output`) up to `--`, or up to the first other
+    word when state["stop"] is set; return the other words and the index after the last word read."""
+    others, k = [], 0
+    while k < len(words) and words[k] != "--":
+        word = words[k]
         k += 1
-        if not arg.startswith("-") or arg == "-":
-            verb = arg if verb is None else verb
+        if not word.startswith("-") or word == "-":
+            others.append(word)
+            if state["stop"]:
+                return others, k
             continue
-        name, equals, value = arg.partition("=")
-        flags.add(name)
+        name, equals, value = word.partition("=")
+        if name in SOPS_SWITCHES:
+            state[SOPS_SWITCHES[name]] = value in TRUE_WORDS if equals else True
+            continue
         if name in SOPS_FLAGS_WITH_VALUE and not equals:
-            value = args[k] if k < len(args) else ""
+            value = words[k] if k < len(words) else ""
             k += 1
-        if name == "--output":
-            output = value
-    if SOPS_HELP & flags or (verb in SOPS_SUBCOMMANDS and verb != "decrypt"):
-        return None
-    if verb != "decrypt" and not SOPS_DECRYPT_FLAGS & flags:
-        return None
-    return flags, output
+        if name == "--extract":
+            state["extract"] = True
+        elif name == "--output":
+            state["output"] = value
+    return others, k
 
 
-def _sops_output_kept(call, command, flags, output):
-    """Whether the output of a decrypting sops command stays out of the transcript."""
-    if "--extract" in flags or SOPS_IN_PLACE & flags:
+def _sops_decryption(args):
+    """For a `sops` call that decrypts, the flags that sops honours: in the `-d` form those before the file name (sops
+    3.13 ignores the rest), in the `decrypt` form those after the subcommand wherever they stand (it ignores those
+    before it). None for any other call."""
+    state = {"decrypt": False, "in-place": False, "help": False, "extract": False, "output": None, "stop": True}
+    others, end = _read_sops_flags(args, state)
+    verb = others[0] if others else None
+    if state["help"] or (verb in SOPS_SUBCOMMANDS and verb != "decrypt"):
+        return None
+    if verb == "decrypt":
+        state = {"in-place": False, "help": False, "extract": False, "output": None, "stop": False}
+        _read_sops_flags(args[end:], state)
+        if state["help"]:
+            return None
+    elif not state["decrypt"]:
+        return None
+    return state
+
+
+def _sops_terminal(call, target, duplicate=False):
+    """Whether a redirection or `--output` target is the terminal: a descriptor that `>&` duplicates, `>(...)`, or a
+    device or process file other than `/dev/null` and files under `/dev/shm`. A target that no path can hold, such as
+    one with a NUL byte, is not followed."""
+    if duplicate or target.startswith(">("):
         return True
-    if output:
-        return not _terminal(call, output)
+    try:
+        for name in call.expand(target):
+            path = "/" + os.path.normpath(os.path.join(call.cwd, os.path.expanduser(name))).lstrip("/")
+            if path.startswith(DEVICES) and path != NULL_DEVICE and not path.startswith(FILE_DEVICES):
+                return True
+    except (ValueError, UnicodeError):
+        return False
+    return False
+
+
+def _duplicated(command, target):
+    """Whether the command's `>&` operator names the descriptor target, so its output goes where that one goes."""
+    tokens, words = command._tokens, command._words
+    return target.isdigit() and any(
+        words[k] is None and isinstance(token, str) and token.lstrip("0123456789") == ">&" and words[k + 1] == target
+        for k, token in enumerate(tokens[:-1]))
+
+
+def _counts_or_hashes(stage):
+    """Whether the pipe stage only counts or hashes its input: a program of COUNTERS with only its plain options."""
+    if stage.program not in COUNTERS:
+        return False
+    letters, long_options = COUNTERS[stage.program]
+    for arg in stage.args_full:
+        if arg == "-" or arg in long_options:
+            continue
+        if not (arg.startswith("-") and not arg.startswith("--") and len(arg) > 1 and set(arg[1:]) <= set(letters)):
+            return False
+    return True
+
+
+def _sops_output_kept(call, command, flags):
+    """Whether the output of a decrypting sops command stays out of the transcript."""
+    if flags["extract"] or flags["in-place"]:
+        return True
+    if flags["output"]:
+        return not _sops_terminal(call, flags["output"])
     if command.stdout_redirects:
-        return not _terminal(call, command.stdout_redirects[-1])
+        target = command.stdout_redirects[-1]
+        return not _sops_terminal(call, target, _duplicated(command, target))
     if command.runner is not command:
         targets = command.runner.sink[0]
-        return bool(targets) and not _terminal(call, targets[-1])
+        return bool(targets) and not _sops_terminal(call, targets[-1], targets[-1].isdigit())
     targets, stage = command.sink
     if targets:
-        return not _terminal(call, targets[-1])
-    return stage is not None and stage.program in COUNTERS
+        return not _sops_terminal(call, targets[-1], targets[-1].isdigit())
+    return stage is not None and _counts_or_hashes(stage)
 
 
 def _sops_reason(call):
@@ -437,12 +512,12 @@ def _sops_reason(call):
         if call.time_left() <= 0:
             return None
         args = _sops_words(command)
-        if args is None or any("\0" in arg for arg in args):
+        if args is None:
             continue
         if command.runner is not command and _sops_words(command.runner) is not None:
             continue  # the same command read again for its runner
         decryption = _sops_decryption(args)
-        if decryption is not None and not _sops_output_kept(call, command, *decryption):
+        if decryption is not None and not _sops_output_kept(call, command, decryption):
             return SOPS_REASON
     return None
 
