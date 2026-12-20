@@ -15,7 +15,7 @@
 ## What it is
 
 gastrodili-web is the server of the gastrodili website, a rented VPS with
-1 vCPU, 2 GB of RAM and a 25 GB disk that does not exist yet. Caddy serves
+1 vCPU, 2 GB of RAM and a 25 GB disk, installed on 2026-12-20. Caddy serves
 the site's releases, and the deploy tool of the gastrodili repository
 (`scripts/deploy/`, run from Omer's PCs) uploads them over SSH. Its files
 are `machines/gastrodili-web/configuration.nix`, `machines/gastrodili-web/facts.nix`
@@ -364,25 +364,50 @@ Each is marked DECISION, Omer's to change, in the code:
 ## Facts
 
 `machines/gastrodili-web/facts.nix` holds what only the rented server
-decides, each value marked `FACT`. Read them in the provider's rescue system
-or its first boot, and replace each placeholder before the install:
+decides, each value marked `FACT`, read on the server's first boot from the
+provider's Debian 13 image on 2026-12-20. A new or reinstalled server needs
+them read again before the install:
 
-| Fact | Placeholder | How to read it |
+| Fact | Value | How to read it |
 | --- | --- | --- |
-| Disk | `/dev/disk/by-id/FACT-disk` | `ls -l /dev/disk/by-id`, `lsblk` |
-| Boot mode | GPT with a BIOS boot partition and an ESP; GRUB installs both stages | `[ -d /sys/firmware/efi ] && echo UEFI \|\| echo BIOS` |
+| Disk | `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0`, 25 GB | `ls -l /dev/disk/by-id`, `lsblk` |
+| Boot mode | BIOS; the layout is GPT with a BIOS boot partition and an ESP, and GRUB installs both stages | `[ -d /sys/firmware/efi ] && echo UEFI \|\| echo BIOS` |
 | CPU architecture | `x86_64-linux` | `uname -m` |
 | Hypervisor | KVM guest (`profiles/qemu-guest.nix`) | `systemd-detect-virt`, `lsblk -o NAME,TRAN` |
-| Network | DHCP through systemd-networkd | the provider's panel; `ip -br addr`, `ip route` |
+| Network | one static IPv4 address, no DHCP and no global IPv6 address | `ip -br addr`, `ip route`, `/etc/netplan/50-cloud-init.yaml` |
 | NixOS release of the first install | `27.05` (`system.stateVersion`) | `nixos-version` of the installer that nixos-anywhere boots |
 | Host key | made at the first boot | [After the first boot](#after-the-first-boot) |
 
 The layout boots under either firmware, so the boot mode only needs a check;
-a UEFI-only server can drop the 1 MiB BIOS partition. A static address cannot
-go in this public repository. If the provider gives no DHCP, one way is a
-`.network` file that nixos-anywhere's `--extra-files` puts in
-`/etc/systemd/network/`, which NixOS leaves alone because it writes only its
-own files there; that path has not run.
+a UEFI-only server can drop the 1 MiB BIOS partition. The disk's by-id name
+holds the hypervisor's drive slot, not a serial number.
+
+The provider answers no DHCP request (`dhcpcd -T -4` on the Debian image got
+no lease), and a static address cannot go in this public repository. So the
+address lives only on the server, in
+`/etc/systemd/network/10-gastrodili-web.network`, which nixos-anywhere's
+`--extra-files` put there at the install:
+
+```ini
+[Match]
+MACAddress=<the interface's MAC address>
+
+[Network]
+Address=<address>/<prefix length>
+Gateway=<gateway>
+DNS=<first resolver>
+DNS=<second resolver>
+```
+
+NixOS writes only its own files into that folder, each a link into the
+store, and leaves this one alone, and the file sorts before
+`99-ethernet-default-dhcp.network`, so systemd-networkd uses it for the
+interface. It matches by MAC address because the interface is `eth0` on the
+provider's image and `ens18` on NixOS. systemd-resolved takes the resolvers
+from it. No generation holds the file: a rollback keeps it, a reinstall must
+bring it again, and deleting it takes the server off the network until the
+provider's console or a reinstall. The gastrodili repository's
+`docs/runbooks/secrets.md` names the record that holds the four values.
 
 ## How the repository's tools treat it
 
@@ -406,26 +431,44 @@ without the repository's module does not pass as one:
 
 ## Install
 
-Commit and push `facts.nix` with the real values first: the nightly upgrade
-builds `main`, and with `FACT-disk` there its GRUB install fails every
-night. A disk's by-id name is its serial number; it is not secret-class, but it
-is public once pushed. Then:
+The first install ran on 2026-12-20 with nixos-anywhere 1.14.0 from the
+provider's Debian 13 image, without a rescue system. `main` must hold the
+server's real `facts.nix` before its first night, because the nightly
+upgrade builds `main` and installs GRUB on the disk named there. For a
+reinstall:
 
 1. Run the tests ([Tests](#tests)).
-2. Boot the VPS into the provider's rescue system with root SSH, and check
-   that Omer's key logs in:
+2. Start from the provider's Debian image, or its rescue system, with root
+   SSH. The provider's order form did not put the chosen SSH key on the
+   server: the first login used the root password its panel shows, to add
+   Omer's key to `/root/.ssh/authorized_keys`. Check that the key logs in:
    `ssh -o IdentitiesOnly=yes -i <Omer's key file> root@<vps-address> true`.
-3. From a PC, run
-   `nix run github:nix-community/nixos-anywhere/<release> -- --flake .#gastrodili-web --target-host root@<vps-address> -i <Omer's key file> --ssh-option IdentitiesOnly=yes`.
-   It boots a NixOS installer with kexec, partitions the disk with disko, which
-   erases it, installs the system and reboots. `-i` selects the key and
-   `--ssh-option` passes one ssh option (nixos-anywhere's reference).
+   Read the facts above again.
+3. Make a folder that holds only
+   `etc/systemd/network/10-gastrodili-web.network` with the values of
+   [Facts](#facts), outside every repository.
+4. From a PC, run
+   `nix run github:nix-community/nixos-anywhere/<release> -- --flake .#gastrodili-web --target-host root@<vps-address> --ssh-option IdentityFile=<Omer's public key file> --ssh-option IdentitiesOnly=yes --extra-files <that folder>`.
+   It boots a NixOS installer with kexec, which keeps the running system's
+   addresses and routes, partitions the disk with disko, which erases it,
+   installs the system, copies the folder's files to `/` as root's, and
+   reboots. `--ssh-option` passes one ssh option (nixos-anywhere's
+   reference); the public key file as `IdentityFile` selects that key from
+   the ssh agent. nixos-anywhere's `-i` copies the private key file and
+   cannot ask for its passphrase, so it fails with a key that has one.
+5. sshd counts connections that close before a login against their address
+   (`PerSourcePenalties`), so a loop of `ssh-keyscan` while the server
+   reboots gets `Connection closed by remote host` for a minute or two
+   after the server is up. `ping` shows when it is back.
 
 ## After the first boot
 
-1. On the provider's console, `ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key`,
-   then pin the key on each PC that deploys as the gastrodili runbook says
-   (When the VPS exists, step 3).
+1. Pin the host key on each PC that deploys as the gastrodili runbook says
+   (When the VPS exists, step 3). No user has a password, so the provider's
+   console cannot show the fingerprint
+   (`ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key`) to compare: the key
+   is trusted on its first use, read with `ssh-keyscan` right after the
+   install.
 2. As root, logged in with
    `ssh -o IdentitiesOnly=yes -i <Omer's key file> root@<vps-address>`:
    `systemctl --failed` prints nothing, or before the first deploy
@@ -545,7 +588,7 @@ Once, after the first boot, with root's SSH over the public address.
    `ssh -o IdentitiesOnly=yes -i <Omer's key file> root@<tailnet name of the server>`
    logs in. ssh meets the same host key under a new name and asks to trust
    it: accept only when the fingerprint it shows is the one step 1 of
-   [After the first boot](#after-the-first-boot) read on the console.
+   [After the first boot](#after-the-first-boot) pinned.
 
 Three states, from the narrowest:
 
@@ -617,7 +660,7 @@ the connection at the ninth, TCP 22 still open on the public
 interface with no firewall rule for the tailscale interface or UDP 41641,
 the upgrade's memory limits, the out-of-memory scores of sshd, tailscaled
 and Caddy, and the Nix daemon's idle priority and `min-free` and
-`max-free`. `gastrodili-web-system` builds the system with the placeholder
+`max-free`. `gastrodili-web-system` builds the system with the server's
 facts.
 
 `ci/gate.sh` runs both before a push, and the `deploy-vm` job of the

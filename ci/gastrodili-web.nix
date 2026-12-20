@@ -10,7 +10,7 @@ let
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
 in
 {
-  # The system with the placeholder facts, so a change that no longer builds
+  # The system with the server's facts, so a change that no longer builds
   # shows before the install.
   gastrodili-web-system = host.config.system.build.toplevel;
 

@@ -1,10 +1,9 @@
-# What only the rented server decides. Every value marked FACT is a placeholder
-# until the server exists; docs/gastrodili-web.md, Facts, says how to read each
-# one. The device below names no disk, so an install with it stops at
-# partitioning.
+# What only the rented server decides, each value marked FACT and read on the
+# server's first boot (2026-12-20); docs/gastrodili-web.md, Facts, says how to
+# read each one.
 { modulesPath, ... }:
 {
-  # FACT: the provider's hypervisor. The plan is a KVM guest with virtio disks.
+  # FACT: the provider's hypervisor, KVM, with one SCSI disk.
   imports = [ (modulesPath + "/profiles/qemu-guest.nix") ];
 
   # FACT: the CPU architecture.
@@ -14,11 +13,12 @@
   system.stateVersion = "27.05";
 
   # A BIOS boot partition and an ESP, so GRUB boots under either firmware
-  # (FACT: the boot mode, which this layout leaves open).
+  # (FACT: the server boots with BIOS).
   disko.devices.disk.main = {
     type = "disk";
-    # FACT: the disk, from lsblk in the provider's rescue system.
-    device = "/dev/disk/by-id/FACT-disk";
+    # FACT: the disk. The name holds the hypervisor's drive slot, no serial
+    # number.
+    device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0";
     content = {
       type = "gpt";
       partitions = {
@@ -60,8 +60,12 @@
     configurationLimit = 10;
   };
 
-  # FACT: the network. DHCP on every Ethernet interface; a static address
-  # cannot live in this public repository.
+  # FACT: the network. The provider answers no DHCP request and gives one
+  # static IPv4 address, which cannot live in this public repository. The
+  # install puts it on the server as
+  # /etc/systemd/network/10-gastrodili-web.network, which matches the
+  # interface before the DHCP unit below does (docs/gastrodili-web.md,
+  # Install).
   networking.useNetworkd = true;
   networking.useDHCP = true;
 }
