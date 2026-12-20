@@ -275,7 +275,14 @@ stay readable.
   values to revisit: after the first real nights, read the memory peak that
   systemd logs when the run ends (`journalctl -u nixos-upgrade | grep 'memory
   peak'`), and raise them if a night failed with `oom-kill` or the peak
-  comes near 1200 MB, keeping room for Caddy and sshd. Builds and downloads
+  comes near 1200 MB, keeping room for Caddy and sshd. That peak counts the
+  page cache of the run's own reads and writes, which the kernel gives back
+  under `MemoryHigh=`, so a peak at 1100 MB alone does not show that the
+  ceiling is too low. The first run on the server (2026-12-20) installed a
+  new system in 42 seconds with a peak of 1102 MiB and no swap, and an
+  evaluation of the same system alone, sampled from `memory.stat`, held
+  698 MiB of memory that cannot be given back (`anon`), about 450 MiB
+  under the ceiling. Builds and downloads
   run in the Nix daemon, outside that limit, at idle CPU and I/O priority
   (`nix.daemonCPUSchedPolicy`, `nix.daemonIOSchedClass`), so Caddy and sshd
   come first. When a build leaves less than 2 GiB free, Nix collects garbage
