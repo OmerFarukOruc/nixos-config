@@ -50,7 +50,8 @@ belong to the child.
 
 `sops -d`, `sops --decrypt` and `sops decrypt` print the decrypted file, also when `admin-key.sh run` or `run-shared`
 starts sops. Such a call passes when its output does not reach the transcript: `--output` or `--in-place`, a
-redirection of its output (or of a group around it) to a file, `/dev/null` or a file under `/dev/shm`, or a pipe
+redirection of its output (or of a group around it) to a file, `/dev/null` or a file under `/dev/shm` (`>&` names a
+file only with a literal operand that is no descriptor number, move or close), or a pipe
 straight into a program that only counts or hashes (COUNTERS, with only their plain options). Only the flags sops
 honours count: in the `-d` form those before the file name, in the `decrypt` form those after the subcommand, and
 `--in-place=false` is no in-place write. Like the Infisical listing, any other pipe stage, a `$(...)` that captures the
@@ -61,6 +62,8 @@ value it names. `exec-env`, `exec-file`, editing, encryption, `updatekeys` and t
 """
 import os
 import re
+
+from bash_segments import stdout_targets
 
 GROUP = "sm"
 SUBCOMMANDS = {"agent-proxy", "delete", "folders", "generate-example-env", "get", "set"}
@@ -269,10 +272,13 @@ def _terminal(call, target):
     other than `/dev/null` after it is made absolute and the variables the call assigns are expanded."""
     if target.isdigit() or target.startswith(">("):
         return True
-    for name in call.expand(target):
-        path = "/" + os.path.normpath(os.path.join(call.cwd, os.path.expanduser(name))).lstrip("/")
-        if path.startswith(DEVICES) and path != NULL_DEVICE:
-            return True
+    try:
+        for name in call.expand(target):
+            path = "/" + os.path.normpath(os.path.join(call.cwd, os.path.expanduser(name))).lstrip("/")
+            if path.startswith(DEVICES) and path != NULL_DEVICE:
+                return True
+    except ValueError:  # a NUL byte or a lone surrogate, which no path holds
+        return False
     return False
 
 
@@ -388,6 +394,7 @@ COUNTERS = {
     "sum": ("rs", {"--sysv"}),
 }
 FILE_DEVICES = ("/dev/shm/",)
+DESCRIPTOR_OPERAND = re.compile(r"\d*-?")
 SOPS_REASON = (
     "`sops` decryption prints the decrypted values, and the transcript keeps them. Write the file to a 0600 file: "
     "`(umask 077; sops -d --output <file> <secret>)`, or run the program that needs the values under `sops exec-env "
@@ -452,11 +459,11 @@ def _sops_decryption(args):
     return state
 
 
-def _sops_terminal(call, target, duplicate=False):
-    """Whether a redirection or `--output` target is the terminal: a descriptor that `>&` duplicates, `>(...)`, or a
-    device or process file other than `/dev/null` and files under `/dev/shm`. A target that no path can hold, such as
-    one with a NUL byte, is not followed."""
-    if duplicate or target.startswith(">("):
+def _sops_terminal(call, target):
+    """Whether a file target of a redirection or `--output` is the terminal: `>(...)`, or a device or process file other
+    than `/dev/null` and files under `/dev/shm`. A target that no path can hold, such as one with a NUL byte, is not
+    followed."""
+    if target.startswith(">("):
         return True
     try:
         for name in call.expand(target):
@@ -468,12 +475,42 @@ def _sops_terminal(call, target, duplicate=False):
     return False
 
 
-def _duplicated(command, target):
-    """Whether the command's `>&` operator names the descriptor target, so its output goes where that one goes."""
-    tokens, words = command._tokens, command._words
-    return target.isdigit() and any(
-        words[k] is None and isinstance(token, str) and token.lstrip("0123456789") == ">&" and words[k + 1] == target
-        for k, token in enumerate(tokens[:-1]))
+def _stdout_redirections(command):
+    """(operator, target) of each redirection of the command's own standard output, in the order written, with the
+    operator's descriptor number left off: the redirections that `stdout_targets` reads."""
+    tokens, words, out = command._tokens, command._words, []
+    for k, token in enumerate(tokens):
+        if words[k] is None and len(stdout_targets(tokens[:k + 1], words[:k + 1])) > len(out):
+            target = words[k + 1] if k + 1 < len(words) else None
+            out.append((token.lstrip("0123456789"), target or ""))
+    return out
+
+
+def _sink_redirection(call, command):
+    """The last redirection of standard output that decides where the command's output goes: its own, or else that of
+    the innermost group around it, as `Command.sink` reads them; None when a pipe takes the output first or nothing
+    redirects it."""
+    own = _stdout_redirections(command)
+    if own:
+        return own[-1]
+    if command.next_stage is not None:
+        return None
+    for closer in call._group_closers(command.span):
+        around = _stdout_redirections(closer)
+        if around:
+            return around[-1]
+        if closer.next_stage is not None:
+            return None
+    return None
+
+
+def _redirect_terminal(call, operator, target):
+    """Whether the redirection sends standard output to the terminal. `>&` duplicates a descriptor unless its operand is
+    a literal word that is no descriptor number, move (`2-`) or close (`-`), and only then names a file; `>`, `>>`,
+    `>|` and `&>` always name a file, also one named by digits."""
+    if operator == ">&" and (not target or "$" in target or "`" in target or DESCRIPTOR_OPERAND.fullmatch(target)):
+        return True
+    return _sops_terminal(call, target)
 
 
 def _counts_or_hashes(stage):
@@ -495,15 +532,14 @@ def _sops_output_kept(call, command, flags):
         return True
     if flags["output"]:
         return not _sops_terminal(call, flags["output"])
-    if command.stdout_redirects:
-        target = command.stdout_redirects[-1]
-        return not _sops_terminal(call, target, _duplicated(command, target))
     if command.runner is not command:
-        targets = command.runner.sink[0]
-        return bool(targets) and not _sops_terminal(call, targets[-1], targets[-1].isdigit())
-    targets, stage = command.sink
-    if targets:
-        return not _sops_terminal(call, targets[-1], targets[-1].isdigit())
+        own = _stdout_redirections(command)
+        redirection = own[-1] if own else _sink_redirection(call, command.runner)
+        return redirection is not None and not _redirect_terminal(call, *redirection)
+    redirection = _sink_redirection(call, command)
+    if redirection is not None:
+        return not _redirect_terminal(call, *redirection)
+    stage = command.sink[1]
     return stage is not None and _counts_or_hashes(stage)
 
 

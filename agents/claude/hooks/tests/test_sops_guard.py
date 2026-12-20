@@ -65,6 +65,10 @@ class Refused(unittest.TestCase):
                             "sops -d s.yaml | sha256sum -c", "sops -d s.yaml | sha256sum --check",
                             "sops -d s.yaml | md5sum -c -", "sops -d s.yaml | cksum -c", "sops -d s.yaml | wc out.txt")
 
+    def test_descriptor_duplication(self):
+        self.assert_refused('fd=2; sops -d s.yaml >&"$fd"', "sops -d s.yaml >&2-", "sops -d s.yaml >&$OUT",
+                            "sops -d s.yaml 1>&2", "{ sops -d s.yaml; } >&2-", "bash -c 'sops -d s.yaml' >&1")
+
     def test_in_a_script(self):
         self.assert_refused("bash -c 'sops -d s.yaml'", "ssh host sops -d s.yaml")
 
@@ -86,7 +90,9 @@ class Allowed(unittest.TestCase):
                             "sops -d s.yaml > 123", "sops -d s.yaml 1> 42", "sops -d s.yaml > /dev/shm/out.yaml",
                             "sops -d --output /dev/shm/out.yaml s.yaml", "sops decrypt s.yaml --output out.yaml",
                             "sops decrypt s.yaml -i", "sops -d --in-place=true s.yaml", "sops -d -i=1 s.yaml",
-                            "sops decrypt --output out.yaml -- s.yaml")
+                            "sops decrypt --output out.yaml -- s.yaml", "{ sops -d s.yaml; } > 123",
+                            "bash -c 'sops -d s.yaml' > 123", "sops -d s.yaml >& out.yaml", "sops -d s.yaml &> 7",
+                            "{ sops -d s.yaml; } >& out.yaml")
 
     def test_to_dev_null(self):
         self.assert_allowed("sops -d s.yaml > /dev/null", "sops -d --output /dev/null s.yaml",
@@ -152,7 +158,9 @@ class EndToEnd(unittest.TestCase):
                     '{"tool_input": {"command": "sops -d f > ~a\\u0000b"}, "cwd": "/"}',
                     '{"tool_input": {"command": "sops -d f > ~\\ud800"}, "cwd": "/"}',
                     '{"tool_input": {"command": "sops -d --output ~a\\u0000b f"}, "cwd": "/"}',
-                    '{"tool_input": {"command": "{ sops -d f; } > ~a\\u0000b"}, "cwd": "/"}'):
+                    '{"tool_input": {"command": "{ sops -d f; } > ~a\\u0000b"}, "cwd": "/"}',
+                    '{"tool_input": {"command": "secretspec get X > ~a\\u0000b"}, "cwd": "/"}',
+                    '{"tool_input": {"command": "cd ~a\\u0000b && sops -d f"}, "cwd": "/"}'):
             with self.subTest(raw=raw):
                 code, answer, stderr = hook_run.run_guard(None, None, raw=raw)
                 self.assertEqual(code, 0, stderr)
