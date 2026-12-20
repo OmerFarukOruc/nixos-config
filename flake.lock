@@ -341,11 +341,11 @@
         "systems": "systems_2"
       },
       "locked": {
-        "lastModified": 1797765218,
-        "narHash": "sha256-8PgsEoiLdIy7XZ0ET8WMVpYt9OR8FIYdNXTB9omg9kY=",
+        "lastModified": 1797790933,
+        "narHash": "sha256-APT/62DucWOV9uI6ecGZBXvlTiyKD+ER4ZHL1rB0f4o=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "413e23fe4d8be2d4316dfb80a2049beefc77c26a",
+        "rev": "23c36d87971017ea37070c1401d21636a1cdbd90",
         "type": "github"
       },
       "original": {
@@ -528,11 +528,11 @@
     },
     "nodepkgs": {
       "locked": {
-        "lastModified": 1797751765,
-        "narHash": "sha256-Bg8qmLvw00A6dMzt44dwdG/0Nr1nVMW2+Om4p7WqGJs=",
+        "lastModified": 1797780678,
+        "narHash": "sha256-ilgXlVujvQRMIzCNL6M54JtLjRXFuRvx4aXzuQQcv1s=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "27748b90c0047314fd8dd831b553d6c313ac44ea",
+        "rev": "de52ceba598cb0d952d4f712aa23b8b0f3dff8b2",
         "type": "github"
       },
       "original": {
@@ -810,11 +810,11 @@
     "skills-flyer-carousel": {
       "flake": false,
       "locked": {
-        "lastModified": 1797284399,
-        "narHash": "sha256-KOAMP2clyWmdxsqKOQvuchuHpmmXfoNrSBbPY8KlACE=",
+        "lastModified": 1797776754,
+        "narHash": "sha256-1K5MNz0TbUShFIGu6uIP5RKLyySetYpdlBDNEATKBT8=",
         "owner": "KyaniteHQ",
         "repo": "flyer-carousel",
-        "rev": "f3b31c2fc1f4e02402acfceb3bbbe455c1beb661",
+        "rev": "70f948232a0051539238674c51a4767e4fee99a1",
         "type": "github"
       },
       "original": {
