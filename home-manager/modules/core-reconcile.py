@@ -338,21 +338,21 @@ def displace(path, runtime, binary, target, name, allowed):
         raise RuntimeError("Cannot verify replacement Core") from exc
 
 
-def patiently(wait, step, *args):
-    """Runs step, again every two seconds for up to wait while it is Busy.
+def patiently(deadline, step, *args):
+    """Runs step, again every two seconds until deadline while it is Busy.
 
     During activation the switch is already under way and agents keep
     working, so an exec, a transfer or a terminal start that began after
     the check before the switch gets time to end.
     """
-    deadline = time.monotonic() + wait
     while True:
         try:
             return step(*args)
         except Busy:
-            if time.monotonic() >= deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 raise
-            time.sleep(2)
+            time.sleep(min(2, remaining))
 
 
 def reconcile(folder, binary, target, check, wait=0):
@@ -360,13 +360,14 @@ def reconcile(folder, binary, target, check, wait=0):
     path = folder.parent / "herdr-core" / (name + ".sock")
     if path.is_symlink() or not path.is_socket():
         raise Deferred("missing standard endpoint")
-    before = patiently(wait, restart_owner, path, folder, binary, target,
-                       name, check)
+    before = patiently(time.monotonic() + wait, restart_owner, path, folder,
+                       binary, target, name, check)
     if before is None or check:
         return
     env = {k: v for k, v in os.environ.items() if not k.startswith("HC_")}
     env["HC_SESSION"] = name
     env["XDG_RUNTIME_DIR"] = str(folder.parent)
+    displaced_by = time.monotonic() + wait
     try:
         for attempt in range(1, ATTEMPTS + 1):
             subprocess.run(
@@ -398,9 +399,10 @@ def reconcile(folder, binary, target, check, wait=0):
             if attempt == ATTEMPTS:
                 raise RuntimeError("Cannot verify replacement Core")
             # The client that started the other Core is often still busy
-            # with it.
-            patiently(wait, displace, path, folder.parent, binary, target,
-                      name, before)
+            # with it. All displacements share one wait, so activation stays
+            # well inside its unit's timeout.
+            patiently(displaced_by, displace, path, folder.parent, binary,
+                      target, name, before)
     except (OSError, ValueError, KeyError, TypeError, IndexError,
             Deferred, Refused, subprocess.SubprocessError) as exc:
         raise RuntimeError("Cannot verify replacement Core") from exc

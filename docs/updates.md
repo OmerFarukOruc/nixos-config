@@ -397,9 +397,10 @@ working or blocked, and in either direction, since a failed install rolls back
 to the older build after the Core was replaced: its holders keep the programs,
 and agents that run all day would otherwise hold every update. The replacement
 still waits for every exec, transfer and terminal start. The check before the
-switch defers at once; during activation, `checkCoreUpgrade` and
-`reconcileCore` give such work up to a minute to end before the activation
-fails and rolls back. A Core without that method waits while an agent works or
+switch defers at once; during activation, `checkCoreUpgrade` gives such work
+up to a minute to end, `reconcileCore` a minute before the restart and a
+minute more for a Core that a client of the previous generation started
+meanwhile, before the activation fails and rolls back. A Core without that method waits while an agent works or
 is blocked and, unless it is older than the new Core, while any program lives.
 An unresolved managed session blocks activation.
 The system switch puts the new `hc` on PATH before Home Manager runs, and that
