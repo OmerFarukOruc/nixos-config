@@ -30,7 +30,7 @@ sock=$work/run/herdr-core/default.sock
 # herdr-core, and replaces the Core only when the new owner's executable is the
 # packaged client it was given. Two copies of Python stand in for both builds.
 mapfile -t py < <(python3 -c 'import os, sys
-print(os.path.realpath(sys.executable))
+print(os.path.realpath("/proc/self/exe"))
 print(sys.base_prefix)
 print(os.pathsep.join(p for p in sys.path if p))')
 cp "${py[0]}" "$work/old/herdr-core"

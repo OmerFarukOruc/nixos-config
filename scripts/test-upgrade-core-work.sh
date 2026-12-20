@@ -30,7 +30,7 @@ mkfifo "$work/fifo-program" "$work/fifo-idle" "$work/fifo-busy" "$work/fifo-agen
 
 # The probe accepts a socket only when its owner's executable is named herdr-core.
 mapfile -t py < <(python3 -c 'import os, sys
-print(os.path.realpath(sys.executable))
+print(os.path.realpath("/proc/self/exe"))
 print(sys.base_prefix)
 print(os.pathsep.join(p for p in sys.path if p))')
 cp "${py[0]}" "$work/herdr-core"
