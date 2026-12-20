@@ -215,7 +215,8 @@ stay readable.
   (`~/.ssh/id_ed25519` there, comment `omer@devbox-deploy` here), so agents
   on devbox can deploy the site over the tailnet. That key is the deploy
   user's only: whoever holds devbox decides what the site serves and is
-  not root here.
+  not root here. Checked on the server on 2026-12-20: from devbox the key
+  logs in as the deploy user, and root refuses it.
 - **Firewall.** TCP 80 and 443, UDP 443 and IPv4 ping, plus the ICMPv6
   and DHCPv6 rules NixOS adds, and TCP 22 only while the SSH fallback holds
   it open ([The SSH fallback](#the-ssh-fallback)). DECISION, Omer's to
