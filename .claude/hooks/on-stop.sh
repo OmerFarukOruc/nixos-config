@@ -163,7 +163,8 @@ checkout_of() {
 # Prints "file<TAB>path" for each Edit, Write, MultiEdit and NotebookEdit and "dir<TAB>path" for each folder a Bash
 # command enters. Bash commands are read with regular expressions, not a shell parser: a cd counts only as the
 # first command of the text, git -C only where a command starts (at the start or after &&, ||, ;, &, |, ( or a
-# newline), quotes and backslashes are undone, and only a leading ~, $HOME or ${HOME} is expanded. A relative
+# newline), an unquoted # at the start of a word starts a comment, quotes and backslashes are undone, and only a
+# leading ~, $HOME or ${HOME} is expanded. The word after cd -- is the folder whatever it starts with. A relative
 # git -C path is joined to the cd before it in the same text. Paths that hold a tab or a newline are not supported.
 # shellcheck disable=SC2016 # jq reads $home and the other $ names
 scan_program='
@@ -180,17 +181,19 @@ def word_value:
     then $v | sub("^\\$(HOME|\\{HOME\\})"; $home)
     else $v end;
 def bash_dirs:
-  [scan("(&&|\\|\\||[;&|()\\n])|((?:[^\\s\u0027\"\\\\;&|()]|\\\\.|\u0027[^\u0027]*\u0027|\"(?:[^\"\\\\]|\\\\.)*\")+)")]
+  [scan("(&&|\\|\\||[;&|()\\n])|(#[^\\n]*)|((?:[^\\s\u0027\"\\\\;&|()]|\\\\.|\u0027[^\u0027]*\u0027|\"(?:[^\"\\\\]|\\\\.)*\")+)")]
   | reduce .[] as $t ({start: true, first: true, seen: false, mode: null, base: "", git: null, out: []};
       if $t[0] != null then
         .start = true | .mode = null | (if .seen then .first = false else . end)
+      elif $t[1] != null then .
       else
-        ($t[1] | word_value) as $v
+        ($t[2] | word_value) as $v
         | if .start then
             .start = false | .seen = true | .git = null
             | .mode = (if $v == "cd" and .first then "cd" elif $v == "git" then "git" else null end)
-          elif .mode == "cd" then
-            if $v | startswith("-") then . else .out += [$v] | .base = $v | .mode = null end
+          elif .mode == "cd" and $v == "--" then .mode = "cd-operand"
+          elif .mode == "cd" and ($v | startswith("-")) then .
+          elif .mode == "cd" or .mode == "cd-operand" then .out += [$v] | .base = $v | .mode = null
           elif .mode == "git-C" then
             (if $v | startswith("/") then $v
              elif .git != null then .git + "/" + $v
@@ -215,12 +218,32 @@ fromjson? | select(.type == "assistant") | .message.content[]? | select(.type? =
   else empty end
 '
 
+# Runs a command under what is left of the budget. Returns 124 at once, or the command's 124 or 137, and sets
+# out_of_time, when the budget is used up.
+out_of_time=false
+budget() {
+  local remaining=$((deadline - SECONDS)) status=0
+  if ((remaining <= 0)); then
+    out_of_time=true
+    return 124
+  fi
+  timeout -k 5 "$remaining" "$@" || status=$?
+  if ((status == 124 || status == 137)); then out_of_time=true; fi
+  return "$status"
+}
+
+out_of_time_notice() {
+  release "the ${deadline_seconds} s limit ran out while reading the transcript. No pass recorded."
+}
+
 # Checkouts named by the hook input's cwd or by the inputs of this session's own tool calls; never by tool output.
 # Malformed transcript lines are skipped, because the last one can be half-written.
-if ! { grep -F tool_use -- "$transcript" || [[ $? == 1 ]]; } >"$scratch/tool-lines" 2>"$scratch/scan-errors"; then
+if ! { budget grep -F tool_use -- "$transcript" || [[ $? == 1 ]]; } >"$scratch/tool-lines" 2>"$scratch/scan-errors"; then
+  if $out_of_time; then out_of_time_notice; fi
   release "could not read the transcript $transcript; letting Claude stop. No pass recorded."
 fi
-if ! jq -rR --arg home "$home" "$scan_program" "$scratch/tool-lines" >"$scratch/tool-paths" 2>"$scratch/scan-errors"; then
+if ! budget jq -rR --arg home "$home" "$scan_program" "$scratch/tool-lines" >"$scratch/tool-paths" 2>"$scratch/scan-errors"; then
+  if $out_of_time; then out_of_time_notice; fi
   release "could not scan the transcript $transcript; letting Claude stop. No pass recorded."
 fi
 
@@ -228,9 +251,7 @@ declare -A checkouts=() named_files=() seen=()
 cwd=$(realpath -m -- "$cwd")
 if top=$(checkout_of "$cwd"); then checkouts[$top]=1; fi
 while IFS=$'\t' read -r kind path; do
-  if ((SECONDS >= deadline)); then
-    release "the ${deadline_seconds} s limit ran out while reading the transcript. No pass recorded."
-  fi
+  if ((SECONDS >= deadline)); then out_of_time_notice; fi
   key=$kind$'\t'$path
   [[ ($kind == file || $kind == dir) && -n $path && -z ${seen[$key]:-} ]] || continue
   seen[$key]=1
@@ -243,7 +264,8 @@ done <"$scratch/tool-paths"
 
 # Sets files (relative to the checkout) and fingerprint for checkout $1; $2 is true for a shared main checkout, where
 # only the named files count. Each listing runs in the foreground into a file, so a failed one is never read as
-# an empty list. On failure it returns 1 with the reason in why, which each step sets before it runs.
+# an empty list, and under the budget. On failure it returns 1 with the reason in why, which each step sets before
+# it runs, and with out_of_time set when the budget ran out.
 inspect_checkout() {
   local top=$1 shared=$2 file base head sum status
   local input=$scratch/fingerprint
@@ -256,7 +278,7 @@ inspect_checkout() {
       [[ -n $file && -z ${listed[$file]:-} && -f $top/$file ]] || continue
       listed[$file]=1
       status=0
-      git -C "$top" check-ignore -q -- "$file" || status=$?
+      budget git -C "$top" check-ignore -q -- "$file" || status=$?
       if ((status == 0)); then continue; fi
       if ((status != 1)); then
         why="git check-ignore failed on $file"
@@ -265,31 +287,31 @@ inspect_checkout() {
       files+=("$file")
       printf '%s\0' "$file" >>"$input" || return 1
       why="could not read $file"
-      sha256sum <"$top/$file" >>"$input" || return 1
+      budget sha256sum <"$top/$file" >>"$input" || return 1
     done <<<"${named_files[$top]:-}"
   else
     why="it has no merge base with $default_ref"
-    git -C "$top" merge-base HEAD "$default_ref" >"$scratch/base" 2>/dev/null || return 1
+    budget git -C "$top" merge-base HEAD "$default_ref" >"$scratch/base" 2>/dev/null || return 1
     why="git rev-parse HEAD failed"
-    git -C "$top" rev-parse HEAD >"$scratch/head" || return 1
+    budget git -C "$top" rev-parse HEAD >"$scratch/head" || return 1
     read -r base <"$scratch/base" && read -r head <"$scratch/head" || return 1
     # The fingerprint comes before the list of changed files, so a file that appears in between changes the
     # fingerprint taken after the checks, and no pass is recorded.
     printf '%s %s\n' "$base" "$head" >>"$input" || return 1
     why="git diff failed"
-    git -C "$top" diff --no-ext-diff --no-textconv --binary HEAD >>"$input" || return 1
+    budget git -C "$top" diff --no-ext-diff --no-textconv --binary HEAD >>"$input" || return 1
     why="git ls-files failed"
-    git -C "$top" ls-files --others --exclude-standard -z >"$scratch/untracked" || return 1
+    budget git -C "$top" ls-files --others --exclude-standard -z >"$scratch/untracked" || return 1
     mapfile -d '' -t untracked <"$scratch/untracked" || return 1
     for file in "${untracked[@]}"; do
       printf '%s\0' "$file" >>"$input" || return 1
       if [[ -f $top/$file ]]; then
         why="could not read $file"
-        sha256sum <"$top/$file" >>"$input" || return 1
+        budget sha256sum <"$top/$file" >>"$input" || return 1
       fi
     done
     why="git diff --name-only failed"
-    git -C "$top" diff --no-ext-diff --name-only --diff-filter=d -z "$base" >"$scratch/tracked" || return 1
+    budget git -C "$top" diff --no-ext-diff --name-only --diff-filter=d -z "$base" >"$scratch/tracked" || return 1
     mapfile -d '' -t files <"$scratch/tracked" || return 1
     files+=("${untracked[@]}")
   fi
@@ -343,7 +365,11 @@ write_record() {
   local temporary
   temporary=$(mktemp -- "$state_dir/.record.XXXXXX")
   printf '%s\n' "$2" >"$temporary"
-  mv -f -- "$temporary" "$1"
+  # -T: a folder at the record's path fails the rename instead of taking the file in.
+  if ! mv -fT -- "$temporary" "$1"; then
+    rm -f -- "$temporary"
+    release "internal error: could not write the state record $1; letting Claude stop. No pass recorded."
+  fi
 }
 
 session_record=$(record_path blocks-in-row)
@@ -368,8 +394,13 @@ for top in "${!checkouts[@]}"; do
   shared=false
   if [[ $shared_main_checkout == true && $git_dir == "$repo_common" ]]; then shared=true; fi
   why='could not list its changed files'
+  out_of_time=false
   if ! inspect_checkout "$top" "$shared"; then
-    notices+=("$name was not checked: $why. No pass recorded.")
+    if $out_of_time; then
+      notices+=("the ${deadline_seconds} s limit ran out while listing the changes in $name. No pass recorded.")
+    else
+      notices+=("$name was not checked: $why. No pass recorded.")
+    fi
     continue
   fi
   if $shared && ((${#files[@]} == 0)); then continue; fi
@@ -421,8 +452,11 @@ for top in "${!checkouts[@]}"; do
     new_state[$top]=$pass_fp$'\n'$before
   elif ((${#unstarted[@]} + ${#unfinished[@]} == 0)); then
     why='could not list its changed files'
-    if ! inspect_checkout "$top" "$shared"; then
+    out_of_time=false
+    if ! inspect_checkout "$top" "$shared" && ! $out_of_time; then
       notices+=("$name was not checked: $why. No pass recorded.")
+    elif $out_of_time || ((SECONDS >= deadline)); then
+      notices+=("the ${deadline_seconds} s limit ran out before $name was fingerprinted again. No pass recorded.")
     elif [[ $fingerprint != "$before" ]]; then
       notices+=("$name changed while it was checked. No pass recorded.")
     else
