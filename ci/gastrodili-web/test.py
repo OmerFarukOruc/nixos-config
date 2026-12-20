@@ -60,6 +60,41 @@ def stage_host(release):
     )
 
 
+fallback = "/run/public-ssh-fallback"
+stand_in = "/run/tailscale-stand-in"
+
+
+def server_address(family):
+    return server.succeed(f"ip -{family} -br addr show dev eth1 scope global").split()[2].split("/")[0]
+
+
+# 0 when the connection opens, 1 when it is refused, 124 when the firewall
+# drops it and the timeout ends it.
+def connect(port, family="4"):
+    status, _ = client.execute(f"timeout 5 bash -c '</dev/tcp/{server_address(family)}/{port}'")
+    return status
+
+
+def public_ssh(open):
+    expected = 0 if open else 124
+    for family, iptables in [("4", "iptables"), ("6", "ip6tables")]:
+        rules = server.succeed(f"{iptables} -S nixos-fw")
+        assert rules.count("--dport 22 -j nixos-fw-accept") == (1 if open else 0), rules
+        status = connect(22, family)
+        assert status == expected, f"IPv{family} TCP 22: {status}, expected {expected}"
+        assert connect(80, family) == 0, f"IPv{family} TCP 80"
+
+
+def backend_state(expected):
+    state = None
+    for _ in range(30):
+        state = json.loads(server.succeed("tailscale status --json"))["BackendState"]
+        if state == expected:
+            break
+        server.sleep(2)
+    return state
+
+
 start_all()
 server.wait_for_unit("caddy.service")
 server.wait_for_unit("gastrodili-reload.path")
@@ -374,12 +409,16 @@ with subtest("root's restore of the log folder follows no link the deploy user p
     assert owners(f"{root}/logs/access.log") == "caddy gastrodili-deploy 640"
     assert "second" in stage()
 
-with subtest("the firewall lets in TCP 22, 80 and 443 and IPv4 ping and drops other ports"):
-    def connect(port):
-        status, _ = client.execute(f"timeout 5 bash -c '</dev/tcp/gastrodili-web/{port}'")
-        return status
+with subtest("public TCP 22 opens at the fallback timer's first run while Tailscale needs a login"):
+    timers = server.succeed("systemctl show -P TimersMonotonic public-ssh-fallback.timer")
+    assert "OnBootUSec=1min" in timers and "OnUnitActiveUSec=5min" in timers, timers
+    server.wait_until_succeeds(f"test -e {fallback}/open", timeout=180)
+    state = backend_state("NeedsLogin")
+    assert state == "NeedsLogin", state
+    public_ssh(open=True)
 
-    assert connect(22) == 0 and connect(80) == 0
+with subtest("the firewall lets in TCP 80 and 443 and IPv4 ping and drops other ports"):
+    assert connect(80) == 0
     # Caddy listens on 443 only while a site uses HTTPS, which none does now,
     # and nothing listens on 8080. A port the firewall lets in refuses the
     # connection at once; one it drops leaves it to the timeout.
@@ -569,16 +608,6 @@ with subtest("Caddy takes a release's certificates only from Let's Encrypt's pro
     letsencrypt = [{"module": "acme", "ca": "https://acme-v02.api.letsencrypt.org/directory"}]
     assert issuers and all(issuer == letsencrypt for issuer in issuers), policies
 
-def backend_state(expected):
-    state = None
-    for _ in range(30):
-        state = json.loads(server.succeed("tailscale status --json"))["BackendState"]
-        if state == expected:
-            break
-        server.sleep(2)
-    return state
-
-
 def tailscaled_set_started():
     return server.succeed("systemctl show -P ExecMainStartTimestampMonotonic tailscaled-set.service").strip()
 
@@ -641,11 +670,138 @@ for flag, off in [
     with subtest(f"tailscaled-set turns the feature off again with {flag}"):
         assert off, f"{flag}: {prefs}"
 
-with subtest("TCP 22 stays open on the public interface beside Tailscale"):
-    rules = server.succeed("iptables -S nixos-fw")
-    assert "-A nixos-fw -p tcp -m tcp --dport 22 -j nixos-fw-accept" in rules, rules
-    assert "tailscale0" not in rules and "41641" not in rules, rules
-    assert connect(22) == 0
+with subtest("the NixOS firewall has no rule for the tailscale interface or UDP 41641"):
+    for iptables in ["iptables", "ip6tables"]:
+        rules = server.succeed(f"{iptables} -S nixos-fw")
+        assert "tailscale0" not in rules and "41641" not in rules, rules
+
+
+# The fallback reads Tailscale's state through a stand-in script while one
+# exists (ci/gastrodili-web.nix), and its record, the kind of state and the
+# time it began, is aged by rewriting it, so the production thresholds run.
+def tailscale_reports(script):
+    if script is None:
+        server.succeed(f"rm -f {stand_in}")
+    else:
+        server.succeed(f"printf '%s\\n' {shlex.quote(script)} > {stand_in}")
+
+
+def backend_is(state):
+    tailscale_reports(f"echo '{json.dumps({'BackendState': state})}'")
+
+
+def record(kind, age):
+    server.succeed(f"echo {kind} $(( $(date +%s) - {age} )) > {fallback}/state")
+
+
+def fallback_runs():
+    server.succeed("systemctl start public-ssh-fallback.service")
+    assert server.succeed("systemctl show -P Result public-ssh-fallback.service").strip() == "success"
+
+
+def fallback_started():
+    return server.succeed("systemctl show -P ExecMainStartTimestampMonotonic public-ssh-fallback.service").strip()
+
+
+def close_public_ssh():
+    backend_is("Running")
+    record("up", 1800)
+    fallback_runs()
+    server.fail(f"test -e {fallback}/open || iptables -S nixos-fw | grep -qF -- '--dport 22 '")
+
+
+with subtest("public TCP 22 stays open while Tailscale has been running for less than 30 minutes"):
+    server.succeed("systemctl stop public-ssh-fallback.timer")
+    backend_is("Running")
+    fallback_runs()
+    public_ssh(open=True)
+    record("up", 1790)
+    fallback_runs()
+    public_ssh(open=True)
+
+with subtest("public TCP 22 closes after 30 minutes of Running, for IPv4 and IPv6, while TCP 80 answers"):
+    record("up", 1800)
+    fallback_runs()
+    public_ssh(open=False)
+
+with subtest("a closed public TCP 22 stays closed across a firewall reload and restart"):
+    for action in ["reload", "restart"]:
+        server.succeed(f"systemctl {action} firewall.service")
+        public_ssh(open=False)
+
+with subtest("a state other than Running and the two login states opens public TCP 22 after 30 minutes"):
+    backend_is("Starting")
+    fallback_runs()
+    public_ssh(open=False)
+    record("down", 1790)
+    fallback_runs()
+    public_ssh(open=False)
+    record("down", 1800)
+    fallback_runs()
+    public_ssh(open=True)
+
+with subtest("the firewall itself keeps an open public TCP 22 across its reload and restart"):
+    started = fallback_started()
+    for action in ["reload", "restart"]:
+        server.succeed(f"systemctl {action} firewall.service")
+        public_ssh(open=True)
+    assert fallback_started() == started
+
+with subtest("public TCP 22 closes again after 30 minutes of Running"):
+    backend_is("Running")
+    fallback_runs()
+    public_ssh(open=True)
+    record("up", 1800)
+    fallback_runs()
+    public_ssh(open=False)
+
+for state in ["NeedsLogin", "NeedsMachineAuth"]:
+    with subtest(f"{state} opens public TCP 22 at once"):
+        close_public_ssh()
+        backend_is(state)
+        fallback_runs()
+        public_ssh(open=True)
+
+for case, script, action in [
+    ("tailscaled is stopped", None, "systemctl stop tailscaled.service"),
+    ("the tailscale command cannot run", "exit 127", None),
+    ("the tailscale command hangs", "exec sleep 600", None),
+    ("the output is not JSON", "echo not-json", None),
+    ("the JSON has no BackendState", "echo '{}'", None),
+]:
+    with subtest(f"Tailscale counts as not usable when {case}, so public TCP 22 opens after 30 minutes"):
+        close_public_ssh()
+        tailscale_reports(script)
+        if action:
+            server.succeed(action)
+        record("down", 1800)
+        fallback_runs()
+        public_ssh(open=True)
+server.succeed("systemctl start tailscaled.service")
+
+with subtest("a missing record counts from the boot"):
+    close_public_ssh()
+    server.succeed(f"rm {fallback}/state")
+    tailscale_reports("exit 127")
+    fallback_runs()
+    kind, since = server.succeed(f"cat {fallback}/state").split()
+    boot = int(server.succeed("echo $(( $(date +%s) - $(cut -d. -f1 /proc/uptime) ))"))
+    assert kind == "down" and abs(int(since) - boot) <= 2, (kind, since, boot)
+
+with subtest("root holds public TCP 22 open by hand while the timer is stopped, and the next run closes it"):
+    close_public_ssh()
+    server.succeed(f"touch {fallback}/open && systemctl reload firewall.service")
+    public_ssh(open=True)
+    server.succeed("systemctl start public-ssh-fallback.timer public-ssh-fallback.service")
+    server.succeed("systemctl is-active public-ssh-fallback.timer")
+    public_ssh(open=False)
+
+with subtest("the real tailscale, logged out, opens public TCP 22 again"):
+    tailscale_reports(None)
+    state = backend_state("NeedsLogin")
+    assert state == "NeedsLogin", state
+    fallback_runs()
+    public_ssh(open=True)
 
 with subtest("the nightly upgrade runs under a memory ceiling"):
     for key, value in [("MemoryHigh", 1100 * 2**20), ("MemoryMax", 1200 * 2**20)]:

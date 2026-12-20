@@ -174,6 +174,8 @@ stay readable.
 
 - **SSH.** OpenSSH on port 22 with the settings every host shares
   (`nixosModules/ssh.nix`: public keys only, no password or keyboard login).
+  It answers over the tailnet, and on the public address only while the SSH
+  fallback holds TCP 22 open ([The SSH fallback](#the-ssh-fallback)).
   `AllowUsers` lists root and `gastrodili-deploy`. Before a login, sshd
   gives a connection 20 seconds (`LoginGraceTime`), three tries
   (`MaxAuthTries`) and one address four connections at a time
@@ -208,10 +210,12 @@ stay readable.
   changes nothing while the key stays on Omer's PCs. Before the deploy key goes
   to CI or another person, give the deploy user a key of its own, in
   `configuration.nix`: `deployKeys = [ "ssh-ed25519 <new public key> gastrodili-deploy" ];`.
-- **Firewall.** TCP 22, 80 and 443, UDP 443 and IPv4 ping, plus the ICMPv6
-  and DHCPv6 rules NixOS adds. DECISION, Omer's to change: UDP 443 stays open
-  for HTTP/3, which Caddy offers by default; dropping it leaves TCP 443 only.
-  DECISION, Omer's to change: `allowPing = true`, so IPv4 ping gets an
+- **Firewall.** TCP 80 and 443, UDP 443 and IPv4 ping, plus the ICMPv6
+  and DHCPv6 rules NixOS adds, and TCP 22 only while the SSH fallback holds
+  it open ([The SSH fallback](#the-ssh-fallback)). DECISION, Omer's to
+  change: UDP 443 stays open for HTTP/3, which Caddy offers by default;
+  dropping it leaves TCP 443 only. DECISION, Omer's to change:
+  `allowPing = true`, so IPv4 ping gets an
   answer, which makes a first diagnosis and the provider's monitoring easier
   and shows little an attacker could not find otherwise; `false` drops it.
   NixOS answers IPv6 ping either way, because its firewall accepts ICMPv6 as
@@ -308,9 +312,15 @@ stay readable.
 ## Tailscale
 
 DECISION, Omer's to change: the server joins Omer's tailnet as a node tagged
-`tag:gastrodili-web`, so admin SSH can use the tailnet. This is stage 1,
-built: public TCP 22 stays open, and the ordinary OpenSSH server, with this
-host's `sshd_config`, is the only SSH server on either path.
+`tag:gastrodili-web`, and admin SSH and the deploy tool reach it over the
+tailnet. This is stage 2, built: public TCP 22 is closed while Tailscale
+works and opens by itself while it does not ([The SSH
+fallback](#the-ssh-fallback)). The ordinary OpenSSH server, with this host's
+`sshd_config`, is the only SSH server on either path. Stage 1, from the
+install on 2026-12-20, kept public TCP 22 open, and the plan was to close it
+after about two weeks; Omer decided on 2026-12-20 to close it at once. The
+deploy tool's host settings, in the gastrodili repository, name the node's
+tailnet name, with its host key pinned for that name.
 
 - **No key.** `services.tailscale` has no `authKeyFile`, so nothing runs
   `tailscale up` at boot and no auth key exists anywhere; a person enrols
@@ -337,9 +347,10 @@ host's `sshd_config`, is the only SSH server on either path.
   traffic from `tailscale0` and Tailscale's UDP port 41641. So the NixOS
   firewall does not filter tailnet traffic; the tailnet policy, which each
   node enforces for its incoming connections, does. That is the chosen
-  design. `services.tailscale.openFirewall` and a rule for the interface
-  (`networking.firewall.interfaces.tailscale0`) would change nothing in this
-  mode, so neither is set. A policy file without an access section allows
+  design, and it is why SSH over the tailnet works while TCP 22 is closed in
+  the NixOS firewall. `services.tailscale.openFirewall` and a rule for the
+  interface (`networking.firewall.interfaces.tailscale0`) would change
+  nothing in this mode, so neither is set. A policy file without an access section allows
   everything, so the policy comes before the login.
 - **Memory.** tailscaled's `OOMScoreAdjust` is -900, as sshd's.
 - **State.** `/var/lib/tailscale/tailscaled.state` holds the node's keys and
@@ -348,15 +359,86 @@ host's `sshd_config`, is the only SSH server on either path.
 
 Readers never pass through Tailscale: they reach Caddy on the public address.
 
-**Stage 2, planned and not built.** After about two weeks of running with
-stage 1, one kernel reboot among them, public TCP 22 closes: 22 leaves
-`allowedTCPPorts`, the deploy tool moves to the node's tailnet name with its
-host key pinned for that name, and a root oneshot with a timer every 5
-minutes adds an accept for TCP 22 to `nixos-fw`, for IPv4 and IPv6, while
-`tailscale status --json` has not shown `BackendState` `Running` for 30
-minutes, and removes it after 30 minutes of `Running`. Its worst case is
-stage 1, key-only public SSH. Without it a failed tailscaled, a policy edit or
-a removed node would leave only the provider's rescue system.
+### The SSH fallback
+
+No user has a password, so the provider's console cannot log in. With public
+TCP 22 closed and Tailscale down, only the provider's rescue system or a
+reinstall would get back in. So `public-ssh-fallback.service`, a root
+oneshot that `public-ssh-fallback.timer` starts 1 minute after boot and 5
+minutes after each run, opens public TCP 22 while Tailscale is not usable,
+for IPv4 and IPv6. Its worst case is stage 1: key-only public SSH with the
+sshd settings of [Access](#access-upgrades-and-logs), which is accepted.
+
+- **The rule.** DECISION, Omer's to change. The unit reads `BackendState`
+  from `tailscale status --json --peers=false`, which it stops after 20
+  seconds. `Running` counts as usable. Everything else counts as not
+  usable: `Starting`, `Stopped`, `NoState`, a stopped tailscaled, and a
+  command that fails, hangs or prints no JSON with a `BackendState` (VM
+  test).
+  - `NeedsLogin` and `NeedsMachineAuth` open the port at once. A fresh
+    install, a logged-out node and a node removed in the admin console wait
+    in `NeedsLogin`, a node waiting for device approval in
+    `NeedsMachineAuth`, and in both a person needs public SSH to finish the
+    login.
+  - Any other state that is not usable opens it once it has lasted 30
+    minutes.
+  - 30 minutes of `Running` close it again.
+
+  In between the port keeps its state, so a short drop neither opens nor
+  closes it. The 30 minutes and the 5-minute timer are those the hardening
+  research of 2026-12-19 proposed (gastrodili repository,
+  `docs/research/2026-12-19-hardening.md`, C2).
+- **Its record.** `/run/public-ssh-fallback/state` holds `up` or `down`
+  and the time, in seconds since 1970, since which Tailscale has been in a
+  state of that kind; `/run/public-ssh-fallback/open` exists while the
+  port is open. A boot empties `/run`, so the port is closed after a boot
+  until the first run, and a missing record counts from the boot. With a
+  tailscaled that never comes up, the port opens about 31 minutes after the
+  boot, at the first run past 30 minutes. A record on disk would keep an
+  open port open across a reboot, but would bring a time from before the
+  boot into the next one; in `/run` the rule starts afresh at each boot.
+  The times come from the system clock, so a correction of a wrong clock by
+  systemd-timesyncd shifts the 30 minutes once by that much.
+- **Firewall reloads.** A reload or restart of the firewall, which a switch
+  can do, rebuilds `nixos-fw` and drops inserted rules. The firewall's
+  `extraCommands` add the accept for TCP 22 whenever the marker exists, so
+  the reload itself keeps an open port open and a closed one closed (VM
+  test). Between reloads the unit inserts or deletes the same rule itself.
+  A module assertion keeps the firewall's backend at `iptables`, the only
+  one that runs `extraCommands`.
+- **Confinement.** The unit runs as root with `CAP_NET_ADMIN` alone, Unix
+  and netlink sockets, and a read-only file system except its folder in
+  `/run`.
+- **What it cannot see.** A tailnet policy edit that drops the grant, or a
+  tag change that takes the node out of it, leaves `BackendState` at
+  `Running`, so the port stays closed while SSH over the tailnet is
+  blocked. The way back is the admin console: edit the policy back under
+  Access controls. During an outage of Tailscale's coordination server,
+  connections inside the tailnet mostly keep working, and `Online`, not
+  `BackendState`, shows the lost connection ([Join the
+  tailnet](#join-the-tailnet), the three states); that the node stays
+  `Running` then is not verified.
+- **Read its state.** As root over the tailnet: `systemctl list-timers
+  public-ssh-fallback.timer`; `journalctl -u public-ssh-fallback`, which
+  logs each change of kind as `Tailscale is <state>.` and each change of
+  the port as `Public TCP 22 opens: Tailscale is <state>.` or `Public TCP
+  22 closes: Tailscale has been Running for 30 minutes.`; `cat
+  /run/public-ssh-fallback/state`, whose time `date -d @<time>` reads;
+  `ls /run/public-ssh-fallback/open`; and `iptables -S nixos-fw | grep --
+  '--dport 22'` and the same with `ip6tables`.
+- **Open it by hand.** Before work that may cut the tailnet connection, as
+  root over the tailnet:
+
+  ```sh
+  systemctl stop public-ssh-fallback.timer
+  touch /run/public-ssh-fallback/open
+  systemctl reload firewall
+  ```
+
+  The port stays open until the next boot, or until `systemctl start
+  public-ssh-fallback.timer public-ssh-fallback.service`, whose run closes
+  it again when Tailscale has been `Running` for 30 minutes (VM test). An SSH connection that is already open survives the close,
+  because the firewall accepts the packets of established connections.
 
 ## Decisions
 
@@ -365,11 +447,12 @@ Each is marked DECISION, Omer's to change, in the code:
 - **Kept:** the automatic reboot for a new kernel ([Reboots](#access-upgrades-and-logs)),
   UDP 443 for HTTP/3 and the deploy key shared with root, and the journal's
   one-month retention.
-- **Changed:** IPv4 ping is answered, where it was dropped, and root takes
+- **Changed:** IPv4 ping is answered, where it was dropped, root takes
   only Omer's shared key, so the co-admin's key, and devbox's, no longer log
-  in here.
-- **New:** Tailscale, stage 1 ([Tailscale](#tailscale)), and the certificate
-  authority pinned to Let's Encrypt ([Certificates](#access-upgrades-and-logs)).
+  in here, and public TCP 22 is closed while Tailscale works.
+- **New:** Tailscale, stage 2 with the SSH fallback and its rule
+  ([Tailscale](#tailscale)), and the certificate authority pinned to Let's
+  Encrypt ([Certificates](#access-upgrades-and-logs)).
 
 ## Facts
 
@@ -469,10 +552,13 @@ reinstall:
    the ssh agent. nixos-anywhere's `-i` copies the private key file and
    uses the copy; with a key that has a passphrase the run of 2026-12-20
    stopped with `incorrect passphrase supplied to decrypt private key`.
-5. sshd counts connections that close before a login against their address
-   (`PerSourcePenalties`), so a loop of `ssh-keyscan` while the server
-   reboots gets `Connection closed by remote host` for a minute or two
-   after the server is up. `ping` shows when it is back.
+5. After the reboot, public TCP 22 is closed until the SSH fallback's first
+   run, a minute after boot, opens it because the new node waits for its
+   login ([The SSH fallback](#the-ssh-fallback)); until then a connection
+   times out. sshd counts connections that close before a login against
+   their address (`PerSourcePenalties`), so a loop of `ssh-keyscan` while
+   the server reboots gets `Connection closed by remote host` for a minute
+   or two after the port opens. `ping` shows when the server is back.
 
 ## After the first boot
 
@@ -488,9 +574,10 @@ reinstall:
    only `gastrodili-count-views.service`; `systemctl is-active caddy
    gastrodili-reload.path nixos-upgrade.timer`; `stat -c '%U %G %a %n'
    /srv/gastrodili /srv/gastrodili/*` matches [The server contract](#the-server-contract);
-   `iptables -S nixos-fw` accepts only TCP 22, 80, 443, UDP 443 and ICMP
-   echo requests, and `ip6tables -S nixos-fw` TCP 22, 80, 443, UDP 443,
-   ICMPv6 and DHCPv6;
+   `iptables -S nixos-fw` accepts only TCP 80, 443, UDP 443 and ICMP echo
+   requests, and `ip6tables -S nixos-fw` TCP 80, 443, UDP 443, ICMPv6 and
+   DHCPv6, each with TCP 22 too while the node waits for its login;
+   `systemctl list-timers public-ssh-fallback.timer` shows the next run;
    `sshd -T | grep -iE '^(permitrootlogin|passwordauthentication|allowusers|logingracetime|maxauthtries|persourcemaxstartups|hostkey) '`;
    `cat /etc/ssh/authorized_keys.d/root` holds only `omer-all-devices`;
    `systemctl is-active tailscaled` and `systemctl show -P Result
@@ -498,9 +585,11 @@ reinstall:
    `timedatectl show -p NTPSynchronized` prints `yes`; `journalctl --disk-usage`;
    `systemctl list-timers gastrodili-count-views.timer` shows the next run at
    00:15 Istanbul time.
-3. The gastrodili runbook's `set-password stage`, the first `deploy`, and
+3. Join the tailnet, below, before the first deploy: the deploy tool reaches
+   the server by its tailnet name.
+4. The gastrodili runbook's `set-password stage`, the first `deploy`, and
    `journalctl -u caddy` for the certificate orders of the stage host.
-4. Before the first night, run one upgrade by hand as root,
+5. Before the first night, run one upgrade by hand as root,
    `systemctl start nixos-upgrade`, which does what a night does, then
    `journalctl -u nixos-upgrade | grep 'memory peak'`. A peak near 1200 MB,
    or a run that failed with `oom-kill`, means the ceiling must rise
@@ -514,7 +603,7 @@ reinstall:
    configured reboot window, skipping.` and leaves the switch to the next
    night. So start it outside 03:00 to 07:00, or cancel a reboot it
    scheduled with `shutdown -c`.
-5. After the first nights, the runbook's checks of the page counts (When the
+6. After the first nights, the runbook's checks of the page counts (When the
    VPS exists, step 6, where a Caddy restart restores `access.log` through
    `gastrodili-logs.service`), `journalctl -u caddy | grep -cE
    'remote_ip|remote_port|client_ip|"(headers|tls|remote|remote_addr|user_agent|ip)":'`
@@ -524,10 +613,9 @@ reinstall:
    `journalctl -u nixos-upgrade | grep 'memory peak'` shows how close each
    night came to the 1200 MB ceiling ([Memory and disk during an
    upgrade](#access-upgrades-and-logs)).
-6. Join the tailnet, below.
 
 Later changes reach the server at night, or at once from a PC with
-`NIX_SSHOPTS='-o IdentitiesOnly=yes -i <key file>' nixos-rebuild switch --flake .#gastrodili-web --target-host root@<vps-address>`,
+`NIX_SSHOPTS='-o IdentitiesOnly=yes -i <key file>' nixos-rebuild switch --flake .#gastrodili-web --target-host root@<tailnet name of the server>`,
 where `<key file>` is the path of Omer's shared private key; `NIX_SSHOPTS`
 holds the options nixos-rebuild passes to ssh (its manual). `deploy.sh`
 does not serve this host: it needs a machine record
@@ -535,7 +623,13 @@ and the installer of [Updater](workstations.md#updater).
 
 ### Join the tailnet
 
-Once, after the first boot, with root's SSH over the public address.
+Once, after the first boot, with root's SSH over the public address. The SSH
+fallback opens it a minute after boot, because a new node waits for its
+login in `NeedsLogin`, and keeps it open through device approval
+(`NeedsMachineAuth`) and for 30 minutes of `Running` after the login
+([The SSH fallback](#the-ssh-fallback)). Finish steps 3 to 7 in those 30
+minutes, or open the port by hand first: step 7 is the proof that SSH over
+the tailnet works.
 
 1. In Tailscale's admin console, before the policy edit:
    - Read the live policy file under Access controls. It must have an
@@ -595,8 +689,9 @@ Once, after the first boot, with root's SSH over the public address.
 6. On the Machines page, the machine shows `tag:gastrodili-web` and key
    expiry disabled. A machine that joined untagged and was tagged in the
    console keeps expiry on: run the command of step 3 again with
-   `--force-reauth`, over the public address because the tailnet
-   connection can drop, or choose Disable key expiry.
+   `--force-reauth`, over the public address, opened by hand once the 30
+   minutes have passed, because the tailnet connection can drop; or choose
+   Disable key expiry.
 7. From a PC,
    `ssh -o IdentitiesOnly=yes -i <Omer's key file> root@<tailnet name of the server>`
    logs in. ssh meets the same host key under a new name and asks to trust
@@ -650,7 +745,7 @@ the adapted global options (`admin`, `persist_config`, the log's filter and
 excludes), the reload unit's writable paths, a handshake that survives a
 deleted `reload-failed` and fails at once on a FIFO, root's tmpfiles run
 leaving `/etc` alone when `logs` or `access.log` is a link, the firewall
-(TCP 22, 80 and 443 and IPv4 ping in, other ports dropped), the gate of the
+(TCP 80 and 443 and IPv4 ping in, other ports dropped), the gate of the
 nightly upgrade against a local repository and a file in place of GitHub's
 list of runs, its recovery from a stale lock, a folder that is no
 repository, a failed `update-ref` and an unreachable repository, its
@@ -669,12 +764,28 @@ its own log,
 feature off again after `tailscale set` turned it on (logged out,
 tailscaled keeps no settings across its own restart, so the test runs the
 unit against the running daemon), sshd taking eight refused keys and ending
-the connection at the ninth, TCP 22 still open on the public
-interface with no firewall rule for the tailscale interface or UDP 41641,
-the upgrade's memory limits, the out-of-memory scores of sshd, tailscaled
-and Caddy, and the Nix daemon's idle priority and `min-free` and
-`max-free`. `gastrodili-web-system` builds the system with the server's
-facts.
+the connection at the ninth, no firewall rule for the tailscale interface or
+UDP 41641, the SSH fallback (below), the upgrade's memory limits, the
+out-of-memory scores of sshd, tailscaled and Caddy, and the Nix daemon's
+idle priority and `min-free` and `max-free`. `gastrodili-web-system`
+builds the system with the server's facts.
+
+For the SSH fallback, the VM's tailscaled never logs in, so the test node
+gives the unit a `tailscale` that runs a stand-in script while the test has
+put one at `/run/tailscale-stand-in`, and the real command otherwise. The
+test ages the unit's record by rewriting its time, so the production 30
+minutes and 5-minute timer run unchanged. It checks, from the client VM over IPv4 and
+IPv6, with TCP 80 answering each time: public TCP 22 open at the timer's
+first run while the real tailscaled is `NeedsLogin`; open after 1,790
+seconds of `Running` and closed after 1,800; a closed port closed and an
+open one open after a reload and a restart of the firewall, without a run of
+the unit; `Starting` keeping the port closed for 1,790 seconds and
+opening it at 1,800; `NeedsLogin` and `NeedsMachineAuth` from the stand-in
+opening it at once; a stopped tailscaled and a `tailscale` command that
+exits 127, hangs, prints no JSON or JSON without `BackendState` each
+counting as not usable, with the unit succeeding; a missing record counting
+from the boot; the hand steps of [The SSH fallback](#the-ssh-fallback) and
+their undo; and the real logged-out tailscaled opening the port again.
 
 `ci/gate.sh` runs both before a push, and the `deploy-vm` job of the
 `validate` workflow runs both on GitHub, for a commit that changes a path in
@@ -723,8 +834,14 @@ the confinement refuses.
   root, and logs in by key as the deploy user.
 - Tailscale's login, the tagged node, the tailnet policy and SSH over the
   tailnet, and the order of tailscaled's chain and the NixOS firewall in
-  `INPUT`. The VM has no internet, so its tailscaled stays logged out; after
-  the login, `iptables -S INPUT` on the server shows the order.
+  `INPUT`, on which SSH over the tailnet with public TCP 22 closed depends.
+  The VM has no internet, so its tailscaled stays logged out, and the SSH
+  fallback reads `Running` and the other states from a stand-in; after the
+  login, `iptables -S INPUT` on the server shows the order.
+- The SSH fallback across a real reboot, and its first run on a server that
+  has been up for longer than the timer's 1 minute, as at the switch that
+  adds it: systemd starts a timer whose `OnBootSec=` has passed at once
+  (systemd.timer(5)). The VM test removes the record instead of rebooting.
 - Whether 1200 MB holds a real night's evaluation, and which process the
   out-of-memory killer takes. The VM test checks the settings; a NixOS test
   VM panics on out-of-memory instead of killing.

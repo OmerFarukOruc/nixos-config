@@ -137,6 +137,70 @@ let
       echo "Installing main at ''${main:0:12}."
     '';
   };
+
+  # Public TCP 22 is open only while the SSH fallback's marker exists: the
+  # firewall's extraCommands add its rule at every start and reload, and the
+  # fallback adds or deletes it between them. The fallback's record, the kind
+  # of state and the time it began, lives in /run, so after a boot the time
+  # counts from the boot.
+  fallbackState = "/run/public-ssh-fallback";
+  sshRule = "nixos-fw -p tcp --dport 22 -j nixos-fw-accept";
+  iptablesCommands = [ "iptables" ] ++ lib.optional config.networking.enableIPv6 "ip6tables";
+
+  sshFallback = pkgs.writeShellApplication {
+    name = "public-ssh-fallback";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.jq
+      config.networking.firewall.package
+    ];
+    text = ''
+      record=${fallbackState}/state
+      marker=${fallbackState}/open
+      grace=1800
+      backend=$(
+        timeout --kill-after=5 20 "''${TAILSCALE:?}" status --json --peers=false 2>/dev/null |
+          jq -r '.BackendState | strings'
+      ) || backend=
+      [[ $backend =~ ^[A-Za-z]+$ ]] || backend="not answering"
+      kind=down
+      if [[ $backend == Running ]]; then kind=up; fi
+
+      now=$(date +%s)
+      last="" since=""
+      if [[ -f $record ]]; then read -r last since <"$record" || true; fi
+      if [[ ! $since =~ ^[0-9]+$ ]]; then
+        last=$kind
+        since=$((now - $(cut -d. -f1 /proc/uptime)))
+      fi
+      if [[ $last != "$kind" ]]; then
+        since=$now
+        echo "Tailscale is $backend."
+      fi
+      printf '%s %s\n' "$kind" "$since" >"$record.new"
+      mv "$record.new" "$record"
+
+      elapsed=$((now - since))
+      was_open=no
+      if [[ -e $marker ]]; then was_open=yes; fi
+      if [[ $backend == NeedsLogin || $backend == NeedsMachineAuth || ($kind == down && $elapsed -ge $grace) ]]; then
+        touch "$marker"
+        [[ $was_open == yes ]] || echo "Public TCP 22 opens: Tailscale is $backend."
+      elif [[ $kind == up && $elapsed -ge $grace ]]; then
+        rm -f "$marker"
+        [[ $was_open == no ]] || echo "Public TCP 22 closes: Tailscale has been Running for 30 minutes."
+      fi
+
+      tables=(${lib.escapeShellArgs iptablesCommands})
+      for iptables in "''${tables[@]}"; do
+        if [[ -e $marker ]]; then
+          "$iptables" -w -C ${sshRule} 2>/dev/null || "$iptables" -w -I ${sshRule}
+        else
+          while "$iptables" -w -D ${sshRule} 2>/dev/null; do :; done
+        fi
+      done
+    '';
+  };
 in
 {
   imports = [ ./ssh.nix ];
@@ -450,16 +514,28 @@ in
     systemd.services.sshd.serviceConfig.OOMScoreAdjust = -900;
 
     # DECISION, Omer's to change: IPv4 ping gets an answer (docs/gastrodili-web.md).
+    # TCP 22 is open to the public only while the SSH fallback below holds it
+    # open; Caddy opens 80 and 443.
     networking.firewall = {
       enable = true;
       allowPing = true;
-      allowedTCPPorts = [ 22 ];
+      extraCommands = ''
+        if [ -e ${fallbackState}/open ]; then
+          ip46tables -A ${sshRule}
+        fi
+      '';
     };
+    assertions = [
+      {
+        assertion = config.networking.firewall.backend == "iptables";
+        message = "gastrodili-web: the SSH fallback opens TCP 22 through the iptables firewall's extraCommands, which no other firewall backend runs.";
+      }
+    ];
 
-    # DECISION, Omer's to change: stage 1 of SSH over the tailnet
-    # (docs/gastrodili-web.md, Tailscale), with public TCP 22 still open. The
-    # node joins by an interactive login after the install, so no auth key
-    # exists, and every feature stays off. In Tailscale's default netfilter
+    # DECISION, Omer's to change: stage 2 of SSH over the tailnet
+    # (docs/gastrodili-web.md, Tailscale), with public TCP 22 closed while
+    # Tailscale works. The node joins by an interactive login after the
+    # install, so no auth key exists, and every feature stays off. In Tailscale's default netfilter
     # mode its own chain accepts all traffic from the tailscale interface ahead
     # of the NixOS firewall, so the tailnet policy alone filters that traffic;
     # openFirewall and a firewall rule for the interface would change nothing.
@@ -477,6 +553,66 @@ in
       ];
     };
     systemd.services.tailscaled.serviceConfig.OOMScoreAdjust = -900;
+
+    # The way back in when Tailscale fails, since no user has a password for
+    # the provider's console. DECISION, Omer's to change: public TCP 22 opens
+    # at once while the node waits for a login or an approval, and after 30
+    # minutes of any other state than Running, a failed or hanging tailscale
+    # command included; it closes after 30 minutes of Running
+    # (docs/gastrodili-web.md, Tailscale). A tailnet policy that drops the
+    # grant leaves Tailscale Running, which this cannot see.
+    systemd.services.public-ssh-fallback = {
+      description = "Open public SSH while Tailscale is not usable";
+      after = [
+        "firewall.service"
+        "tailscaled.service"
+      ];
+      environment.TAILSCALE = lib.getExe config.services.tailscale.package;
+      # A person may start it several times within seconds, and systemd's
+      # default limit of 5 starts in 10 seconds would refuse the next.
+      startLimitIntervalSec = 0;
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = lib.getExe sshFallback;
+        RuntimeDirectory = "public-ssh-fallback";
+        RuntimeDirectoryMode = "0700";
+        # The firewall reads the marker between runs.
+        RuntimeDirectoryPreserve = true;
+        TimeoutStartSec = "1min";
+        CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
+        RestrictAddressFamilies = [
+          "AF_UNIX"
+          "AF_NETLINK"
+        ];
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        NoNewPrivileges = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" ];
+        UMask = "0077";
+      };
+    };
+    systemd.timers.public-ssh-fallback = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "1min";
+        OnUnitActiveSec = "5min";
+        AccuracySec = "1s";
+      };
+    };
 
     boot.kernel.sysctl = {
       "kernel.kptr_restrict" = 2;

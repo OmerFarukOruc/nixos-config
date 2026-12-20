@@ -17,7 +17,12 @@ in
   gastrodili-web = pkgs.testers.runNixOSTest {
     name = "gastrodili-web";
     nodes.server =
-      { lib, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       {
         imports = [ ../machines/gastrodili-web/configuration.nix ];
         system.stateVersion = "27.05";
@@ -30,6 +35,19 @@ in
         };
         environment.systemPackages = [ pkgs.gitMinimal ];
         oruc.gastrodiliWeb.deployKeys = lib.mkForce [ keys.snakeOilPublicKey ];
+        # The VM's tailscaled never logs in, so the SSH fallback reads
+        # Tailscale's state from a stand-in script while the test has put one
+        # at /run/tailscale-stand-in, and from tailscale otherwise.
+        systemd.services.public-ssh-fallback.environment.TAILSCALE = lib.mkForce (
+          toString (
+            pkgs.writeShellScript "tailscale" ''
+              if [ -e /run/tailscale-stand-in ]; then
+                exec ${pkgs.bash}/bin/bash /run/tailscale-stand-in "$@"
+              fi
+              exec ${lib.getExe config.services.tailscale.package} "$@"
+            ''
+          )
+        );
       };
     nodes.client = {
       environment.systemPackages = [ pkgs.curl ];
