@@ -47,6 +47,14 @@ belong to the child.
 - `run` passes except around `env` or `printenv` with no variable name; an `env` option's operand, `--help` and
   `--version` are not names. `delete` passes except with `--all`.
 - `-h`, `--help`, `-V` and `--version` pass.
+
+`sops -d`, `sops --decrypt` and `sops decrypt` print the decrypted file, also when `admin-key.sh run` or `run-shared`
+starts sops. Such a call passes when its output does not reach the transcript: `--output` or `--in-place`, a
+redirection of its output (or of a group around it) to a file or `/dev/null`, or a pipe straight into a program that
+only counts or hashes (COUNTERS). Like the Infisical listing, any other pipe stage, a `$(...)` that captures the output
+without such a pipe, and a script that `bash -c` or `ssh` runs without a redirection to a file, are refused. A call
+with `--extract` passes, although it prints the one value it names. `exec-env`, `exec-file`, editing, encryption,
+`updatekeys` and the other subcommands pass, and so do `-h`, `--help`, `-v` and `--version`.
 """
 import os
 import re
@@ -344,4 +352,99 @@ def _secretspec_reason(call):
     return None
 
 
-CHECKS = (_infisical_reason, _secretspec_reason)
+SOPS_FLAGS_WITH_VALUE = {
+    "--kms", "-k", "--aws-profile", "--gcp-kms", "--hckms", "--azure-kv", "--hc-vault-transit", "--pgp", "-p", "--age",
+    "-a", "--extract", "--input-type", "--output-type", "--add-gcp-kms", "--rm-gcp-kms", "--add-hckms", "--rm-hckms",
+    "--add-azure-kv", "--rm-azure-kv", "--add-kms", "--rm-kms", "--add-hc-vault-transit", "--rm-hc-vault-transit",
+    "--add-age", "--rm-age", "--add-pgp", "--rm-pgp", "--unencrypted-suffix", "--encrypted-suffix",
+    "--unencrypted-regex", "--encrypted-regex", "--unencrypted-comment-regex", "--encrypted-comment-regex", "--config",
+    "--encryption-context", "--set", "--shamir-secret-sharing-threshold", "--indent", "--output", "--filename-override",
+    "--decryption-order", "--keyservice",
+}
+SOPS_HELP = {"-h", "--help", "-v", "--version"}
+SOPS_DECRYPT_FLAGS = {"-d", "--decrypt"}
+SOPS_IN_PLACE = {"-i", "--in-place"}
+# sops 3.13 subcommands; `decrypt` is the one the check reads.
+SOPS_SUBCOMMANDS = {
+    "completion", "exec-env", "exec-file", "publish", "keyservice", "filestatus", "groups", "updatekeys", "decrypt",
+    "encrypt", "rotate", "edit", "set", "unset", "help", "h",
+}
+SOPS_STARTERS = {"admin-key.sh": {"run", "run-shared"}}
+COUNTERS = {"wc", "sha256sum", "sha1sum", "sha224sum", "sha384sum", "sha512sum", "md5sum", "b2sum", "b3sum", "cksum", "sum"}
+SOPS_REASON = (
+    "`sops` decryption prints the decrypted values, and the transcript keeps them. Write the file to a 0600 file: "
+    "`(umask 077; sops -d --output <file> <secret>)`, or run the program that needs the values under `sops exec-env "
+    "<secret> '<program>'` or `sops exec-file <secret> '<program> {}'`. To check that a file decrypts or compare two "
+    "versions, pipe the output into a hash: `sops -d <secret> | sha256sum`."
+)
+
+
+def _sops_words(command):
+    """The words after `sops` in command, run directly or by a starter such as `admin-key.sh run`, or None."""
+    if command.program == "sops":
+        return command.args_full
+    args = command.args_full
+    if args[:1] and args[0] in SOPS_STARTERS.get(command.program, ()) and args[1:2] \
+            and args[1].rsplit("/", 1)[-1] == "sops":
+        return args[2:]
+    return None
+
+
+def _sops_decryption(args):
+    """For a `sops` call that decrypts, the flags it sets and the value of `--output` (None without one); None for
+    any other call. Flags count before `--` wherever they stand, and the first other word is the subcommand or the
+    file."""
+    flags, output, verb, k = set(), None, None, 0
+    while k < len(args) and args[k] != "--":
+        arg = args[k]
+        k += 1
+        if not arg.startswith("-") or arg == "-":
+            verb = arg if verb is None else verb
+            continue
+        name, equals, value = arg.partition("=")
+        flags.add(name)
+        if name in SOPS_FLAGS_WITH_VALUE and not equals:
+            value = args[k] if k < len(args) else ""
+            k += 1
+        if name == "--output":
+            output = value
+    if SOPS_HELP & flags or (verb in SOPS_SUBCOMMANDS and verb != "decrypt"):
+        return None
+    if verb != "decrypt" and not SOPS_DECRYPT_FLAGS & flags:
+        return None
+    return flags, output
+
+
+def _sops_output_kept(call, command, flags, output):
+    """Whether the output of a decrypting sops command stays out of the transcript."""
+    if "--extract" in flags or SOPS_IN_PLACE & flags:
+        return True
+    if output:
+        return not _terminal(call, output)
+    if command.stdout_redirects:
+        return not _terminal(call, command.stdout_redirects[-1])
+    if command.runner is not command:
+        targets = command.runner.sink[0]
+        return bool(targets) and not _terminal(call, targets[-1])
+    targets, stage = command.sink
+    if targets:
+        return not _terminal(call, targets[-1])
+    return stage is not None and stage.program in COUNTERS
+
+
+def _sops_reason(call):
+    for command in call.commands:
+        if call.time_left() <= 0:
+            return None
+        args = _sops_words(command)
+        if args is None or any("\0" in arg for arg in args):
+            continue
+        if command.runner is not command and _sops_words(command.runner) is not None:
+            continue  # the same command read again for its runner
+        decryption = _sops_decryption(args)
+        if decryption is not None and not _sops_output_kept(call, command, *decryption):
+            return SOPS_REASON
+    return None
+
+
+CHECKS = (_infisical_reason, _secretspec_reason, _sops_reason)
