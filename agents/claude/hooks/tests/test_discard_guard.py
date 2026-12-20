@@ -68,6 +68,18 @@ class Refused(unittest.TestCase):
         self.assert_refused(f"git -C {MAIN}/sub restore :/", "/")
         self.assert_refused(f"git -C {MAIN}/sub/deeper restore ../..", "/")
 
+    def test_cancelled_dry_run_or_staged(self):
+        for command in ("git clean -fdn --no-dry-run", "git clean -n -f --no-dry-run", "git clean --dry-run -f --no-dry",
+                        "git restore --staged --no-staged .", "git restore -S --no-staged .",
+                        "git restore -S -W --no-worktree --no-staged ."):
+            self.assert_refused(command)
+
+    def test_text_that_names_a_directory_setting(self):
+        for command in ("git restore . # pushd", "git stash push -m pushd", "echo pushd && git restore .",
+                        "echo GIT_DIR=x && git stash", "git commit -m 'GIT_WORK_TREE=x' -- a.txt && git restore .",
+                        "git log --grep=pushd && git clean -fd"):
+            self.assert_refused(command)
+
     def test_compound_commands(self):
         self.assert_refused(f"cd {MAIN} && git restore .", "/")
         self.assert_refused(f"cd {MAIN}/sub && git restore ..", "/")
@@ -120,9 +132,29 @@ class Allowed(unittest.TestCase):
             self.assert_allowed(command)
 
     def test_unknown_directory(self):
-        for command in ("GIT_DIR=/nowhere git restore .", "git --work-tree=/elsewhere restore .",
-                        f"env -C {MAIN} git restore .", "cd \"$UNSET_VARIABLE_X\" && git restore ."):
-            self.assert_allowed(command, "/")
+        """A command whose folder the guard cannot follow passes, even run from the shared checkout."""
+        git_dir = os.path.join(MAIN, ".git", "worktrees", "worktree")
+        for command in (f"GIT_DIR={git_dir} git restore .", f"GIT_WORK_TREE={WORKTREE} git stash",
+                        f"env GIT_DIR={git_dir} git stash", f"export GIT_DIR={git_dir}; git restore .",
+                        f"git --work-tree={WORKTREE} restore .", f"git --git-dir={git_dir} stash",
+                        f"env -C {WORKTREE} git restore .", f"direnv exec {WORKTREE} git restore .",
+                        f"pushd {WORKTREE} && git restore .", f"pushd {WORKTREE}; git stash; popd"):
+            self.assert_allowed(command, MAIN)
+
+    def test_help_and_interactive(self):
+        for command in ("git clean -h", "git clean --help", "git clean -i", "git clean -fdi", "git stash -h",
+                        "git restore -h", "git checkout -h", "git reset -h"):
+            self.assert_allowed(command)
+
+    def test_narrow_or_empty_pathspecs(self):
+        for command in ("git restore -- '?'", "git restore '??'", "git restore -- ''", "git restore ''",
+                        "git checkout -- ''", "git clean -f ''"):
+            self.assert_allowed(command)
+
+    def test_dry_run_and_staged_in_argument_order(self):
+        for command in ("git clean -f --no-dry-run -n", "git clean --no-dry-run --dry-run -fd",
+                        "git restore --no-staged --staged .", "git restore -W --no-worktree -S ."):
+            self.assert_allowed(command)
 
     def test_malformed_input_does_not_raise(self):
         for command in ("git restore '", "git -C", "git -C", "git restore --source", "git stash push -m",
@@ -151,6 +183,16 @@ class EndToEnd(unittest.TestCase):
             with self.subTest(command=command):
                 code, answer, stderr = hook_run.run_guard(command, cwd)
                 self.assertEqual((code, answer), (0, None), stderr)
+
+    def test_inputs_no_filesystem_call_takes(self):
+        """A NUL byte or a lone surrogate, which no path can hold, gets an answer and no failed check."""
+        for command, cwd in (("git restore -- \ud800", MAIN), ("git checkout \udc80 -- .", MAIN),
+                             ("git -C /bad\u0000dir reset --hard", "/"), ("cd /x\u0000y && git checkout -b x", "/"),
+                             ("git restore a\u0000b", MAIN), ("git -C \ud800 stash", "/")):
+            with self.subTest(command=command):
+                code, answer, stderr = hook_run.run_guard(command, cwd)
+                self.assertEqual(code, 0, stderr)
+                self.assertNotIn("systemMessage", answer or {}, stderr)
 
     def test_malformed(self):
         for raw in ('{"tool_input": {"command": "git restore \'"}, "cwd": "/"}', "not json", "{}",

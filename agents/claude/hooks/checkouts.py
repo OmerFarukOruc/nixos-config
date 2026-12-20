@@ -12,8 +12,8 @@ def git(directory, *args, deadline=math.inf):
         return None
     try:
         p = subprocess.run(["git", "-C", directory, *args], capture_output=True, text=True, timeout=timeout, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None  # ValueError: a NUL byte or a lone surrogate, which no path holds
     return p.stdout.strip() if p.returncode == 0 else None
 
 

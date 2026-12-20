@@ -26,11 +26,14 @@ read a label that comes from a file inside a value (`-F 'labels[]=@file'`), from
 
 Sessions share a main checkout's files too, so there a call that throws away uncommitted work across the whole checkout
 is refused: a `git reset --hard` with any target, and a `git restore` (unless it only unstages with `--staged`), `git
-checkout` of paths, `git clean` (unless a dry run) or `git stash` (`push` or `save`) whose pathspec reaches the
-checkout's root from where it runs: none for `clean` at the root and for `stash` anywhere, `.` at the root, `..` from a
-direct subfolder, `:/`, a glob such as `*`, or exclusions only. A pathspec of named files or of a subfolder passes,
-and so do `git restore` and `git checkout` without one (git changes nothing), read-only and restoring stash
-subcommands (`list`, `show`, `pop`, `apply`, `drop`, `branch`) and `--pathspec-from-file`.
+checkout` of paths, `git clean` (unless a dry run or `-i`, which asks first) or `git stash` (`push` or `save`) whose
+pathspec reaches the checkout's root from where it runs: none for `clean` at the root and for `stash` anywhere, `.` at
+the root, `..` from a direct subfolder, `:/`, a glob such as `*`, or exclusions only. Options count in argument order,
+so `--no-dry-run` after `-n` cancels the dry run. A pathspec of named files, of a subfolder, of `?` or an empty one
+(which git refuses) passes, and so do `git restore` and `git checkout` without one (git changes nothing), `-h`,
+`--help`, the other stash subcommands (`list`, `show`, `pop`, `apply`, `drop`, `branch` and the rest) and
+`--pathspec-from-file`. The check passes a command whose folder it cannot follow: one with a GIT_DIR, GIT_WORK_TREE
+or GIT_COMMON_DIR setting, a `--git-dir` or `--work-tree` option, an `env -C` or `direnv exec`, or a `pushd`.
 
 Every check but the commit pathspec check fails open: a command that does not parse, a directory git cannot read, or a
 file that cannot be read lets the call through. A commit without a pathspec whose repository git cannot read is refused,
@@ -42,6 +45,7 @@ import os
 import re
 import shutil
 
+from bash_call import DECLARERS
 from checkouts import git as git_output
 from checkouts import is_shared_checkout
 
@@ -658,14 +662,22 @@ LONG_OPTIONS = {
               "--recurse-submodules", "--no-recurse-submodules", "--pathspec-from-file", "--pathspec-file-nul",
               "--refresh", "--no-refresh"),
 }
-KEEPING_STASH_VERBS = {"list", "show", "pop", "apply", "drop", "branch", "clear", "create", "store"}
+# The short letter of each long option whose `--no-` form the check reads in argument order.
+NEGATABLE = {"--dry-run": "n", "--staged": "S", "--worktree": "W", "--force": "f", "--interactive": "i",
+             "--patch": "p"}
+# `git checkout` options that switch branches or detach HEAD; git takes no paths with them.
+CHECKOUT_SWITCHES = {"b", "B", "--orphan", "--detach"}
+HELP = {"h", "--help"}
+GIT_LOCATION = re.compile(r"GIT_(?:DIR|WORK_TREE|COMMON_DIR)=")
+DIRECTORY_STACK = {"pushd", "popd"}
 SHORT_PATHSPEC_MAGIC = re.compile(r":([/!^]*):?")
 LONG_PATHSPEC_MAGIC = re.compile(r":\(([^)]*)\)")
 
 
 def _discard_words(verb, args):
-    """The options of the words args after the git subcommand verb, as long names (an unambiguous prefix read as the
-    option) and short letters, and its other words: those before `--`, and those after it."""
+    """The options of the words args after the git subcommand verb that are in effect, as long names (an unambiguous
+    prefix read as the option) and short letters, and its other words: those before `--`, and those after it. A
+    `--no-<option>` cancels an earlier `--<option>` or its short letter, and a later one sets it again."""
     long_values, short_values = {"restore": RESTORE_VALUES, "checkout": CHECKOUT_VALUES, "clean": CLEAN_VALUES,
                                  "stash": STASH_VALUES}.get(verb, ((), ""))
     known = LONG_OPTIONS.get(verb, ())
@@ -677,10 +689,17 @@ def _discard_words(verb, args):
             return options, before, args[k:]
         if word.startswith("--"):
             name, equals, _ = word.partition("=")
+            negated = name.startswith("--no-") and name not in known
+            if negated:
+                name = "--" + name[len("--no-"):]
             matches = [option for option in known if option.startswith(name)]
             name = name if name in known or len(matches) != 1 else matches[0]
-            options.add(name)
-            k += bool(name in long_values and not equals)
+            if negated:
+                options.discard(name)
+                options.discard(NEGATABLE.get(name))
+            else:
+                options.add(name)
+                k += bool(name in long_values and not equals)
         elif word.startswith("-") and len(word) > 1:
             letters, _, takes_next = _short_bundle(word, short_values)
             options.update(letters)
@@ -708,9 +727,12 @@ def _resolves_to_root(spec, directory, top):
             return True
         base = top if top_magic else directory
     parts = os.path.normpath(os.path.join(base, rest)).split(os.sep)
-    while len(parts) > 1 and parts[-1] and set(parts[-1]) <= {"*", "?"}:
+    while len(parts) > 1 and "*" in parts[-1] and set(parts[-1]) <= {"*", "?"}:
         parts.pop()
-    return os.path.realpath(os.sep.join(parts) or os.sep) == os.path.realpath(top)
+    try:
+        return os.path.realpath(os.sep.join(parts) or os.sep) == os.path.realpath(top)
+    except (ValueError, UnicodeError):
+        return False
 
 
 def _excludes(spec):
@@ -719,37 +741,35 @@ def _excludes(spec):
 
 def _pathspecs_cover_root(specs, directory, deadline):
     """Whether the pathspecs, given in directory, reach the checkout's root: one names it, or every one is an
-    exclusion. False when git cannot name the checkout's top folder."""
-    top = git_output(directory, "rev-parse", "--show-toplevel", deadline=deadline)
-    if not top:
+    exclusion. False when git cannot name the checkout's top folder, and for an empty pathspec, which git refuses."""
+    top = "" in specs or git_output(directory, "rev-parse", "--show-toplevel", deadline=deadline)
+    if not top or top is True:
         return False
     if all(_excludes(spec) for spec in specs):
         return True
     return any(not _excludes(spec) and _resolves_to_root(spec, directory, top) for spec in specs)
 
 
-def _discarded_pathspecs(git, directory, deadline):
+def _discarded_pathspecs(git):
     """The pathspecs whose uncommitted work the git command throws away, [] for one that discards everything whatever
-    its pathspec (`git reset --hard`, `git stash` without one), and None for one that discards nothing or names its
-    paths in a file."""
+    its pathspec (`git reset --hard`, `git stash` without one), and None for one that discards nothing, prints its
+    help, asks before each removal (`git clean -i`) or names its paths in a file."""
     verb, args = (git.args[0], git.args[1:]) if git.args else ("", [])
     if verb not in LONG_OPTIONS:
         return None
     if verb == "stash" and args and not args[0].startswith("-"):
-        if args[0] in KEEPING_STASH_VERBS:
-            return None
         if args[0] == "save":
             return []
         if args[0] != "push":
             return None
         args = args[1:]
     options, before, after = _discard_words(verb, args)
-    if "--pathspec-from-file" in options:
+    if options & ({"--pathspec-from-file"} | HELP):
         return None
     if verb == "reset":
         return [] if "--hard" in options else None
     if verb == "clean":
-        if options & {"--dry-run", "n"}:
+        if options & {"--dry-run", "n", "--interactive", "i"}:
             return None
         return before + (after or []) or ["."]
     if verb == "stash":
@@ -758,14 +778,30 @@ def _discarded_pathspecs(git, directory, deadline):
         if options & {"--staged", "S"} and not options & {"--worktree", "W"}:
             return None
         return before + (after or []) or None
-    if options & MOVING or options & {"--orphan", "--detach"}:
+    if options & CHECKOUT_SWITCHES:
         return None
     if after is not None:
         return after or None
-    if before and git_output(directory, "rev-parse", "--verify", "--quiet", f"{before[0]}^{{commit}}",
-                             deadline=deadline) is not None:
-        before = before[1:]
+    # A first word that names a revision is no pathspec, and no revision name reaches the root, so it reads as a path.
     return before or None
+
+
+def _location_unknown(command, call):
+    """Whether the folder the git command works in may differ from the one bash_call resolves: a `--git-dir` or
+    `--work-tree` option, a GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR assignment before the command or as a command of
+    the call (`export` and its kin included), a wrapper that moves it (`env -C`, `direnv exec <dir>`), or a `pushd`
+    or `popd` the call runs. Only parsed commands count, so a comment or a message that names one does not."""
+    if any(name in ("--git-dir", "--work-tree") for name, _ in command.git.options):
+        return True
+    lead = command.full[:len(command.full) - len(command.invocation)]
+    if any(GIT_LOCATION.match(word) for word in lead) or _directory_unknown(command, ""):
+        return True
+    for other in call.commands:
+        if other.program in DIRECTORY_STACK:
+            return True
+        if (other.program in DECLARERS or not other.program) and any(GIT_LOCATION.match(w) for w in other.full):
+            return True
+    return False
 
 
 def _discard_reason(call):
@@ -774,12 +810,9 @@ def _discard_reason(call):
         for command in commands:
             directory = command.git_directory if command.git else None
             if directory is None or not command.git.args or call.time_left() <= 0 \
-                    or any("\0" in word for word in (directory, *command.git.args)):
+                    or _location_unknown(command, call):
                 continue
-            if any(name in ("--git-dir", "--work-tree") for name, _ in command.git.options) \
-                    or _directory_unknown(command, call.command):
-                continue
-            specs = _discarded_pathspecs(command.git, directory, call.deadline)
+            specs = _discarded_pathspecs(command.git)
             if specs is None:
                 continue
             if (not specs or _pathspecs_cover_root(specs, directory, call.deadline)) \
