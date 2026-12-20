@@ -1,0 +1,163 @@
+"""Tests of the whole-tree discard check in git_checks: what it refuses in a shared main checkout and what it leaves."""
+import math
+import os
+import unittest
+
+import git_checks
+from bash_call import parse
+
+from . import hook_run
+
+MARK = "throws away uncommitted work across the whole checkout"
+
+
+def setUpModule():
+    global ROOT, MAIN, WORKTREE
+    ROOT = hook_run.scratch_root()
+    MAIN, WORKTREE = hook_run.make_repository(ROOT)
+
+
+def tearDownModule():
+    hook_run.remove(ROOT)
+
+
+def reason(command, cwd):
+    return git_checks._discard_reason(parse(command, {"cwd": cwd}, math.inf))
+
+
+class Refused(unittest.TestCase):
+    def assert_refused(self, command, cwd=None):
+        with self.subTest(command=command, cwd=cwd):
+            self.assertIn(MARK, reason(command, cwd or MAIN) or "")
+
+    def test_restore(self):
+        for command in ("git restore .", "git restore -- .", "git restore :/", "git restore ':(top)'",
+                        "git restore -W -S .", "git restore --worktree --staged -- .", "git restore --source HEAD~0 .",
+                        "git restore a.txt .", "git restore '*'", "git restore ':!a.txt'", "git restore ./"):
+            self.assert_refused(command)
+
+    def test_checkout(self):
+        for command in ("git checkout .", "git checkout -- .", "git checkout HEAD -- .", "git checkout HEAD .",
+                        "git checkout main -- :/", "git checkout --theirs -- ."):
+            self.assert_refused(command)
+
+    def test_reset_hard_any_target(self):
+        for command in ("git reset --hard", "git reset --hard HEAD", "git reset --hard origin/main", "git reset -q --hard"):
+            self.assert_refused(command)
+
+    def test_clean(self):
+        for command in ("git clean -fd", "git clean -fdx .", "git clean -f -- :/", "git clean --force -d",
+                        "git clean -f -e keep.txt"):
+            self.assert_refused(command)
+
+    def test_stash(self):
+        for command in ("git stash", "git stash push", "git stash save", "git stash save 'a message'", "git stash -u",
+                        "git stash push -m msg", "git stash push -- .", "git stash push -k", "git stash -- :/"):
+            self.assert_refused(command)
+
+    def test_from_a_subfolder_the_root_still_counts(self):
+        sub = os.path.join(MAIN, "sub")
+        for command in ("git restore :/", "git restore ..", "git checkout -- ../", "git stash", "git reset --hard",
+                        "git clean -fd :/"):
+            self.assert_refused(command, sub)
+
+    def test_git_dash_c(self):
+        self.assert_refused(f"git -C {MAIN} restore .", "/")
+        self.assert_refused(f"git -C {MAIN}/sub restore :/", "/")
+        self.assert_refused(f"git -C {MAIN}/sub/deeper restore ../..", "/")
+
+    def test_compound_commands(self):
+        self.assert_refused(f"cd {MAIN} && git restore .", "/")
+        self.assert_refused(f"cd {MAIN}/sub && git restore ..", "/")
+        self.assert_refused(f"cd '{MAIN}' && git status --short && git stash", "/")
+        self.assert_refused(f"echo start; cd {MAIN} && git clean -fd", "/")
+        self.assert_refused(f"bash -c 'cd {MAIN} && git checkout -- .'", "/")
+
+
+class Allowed(unittest.TestCase):
+    def assert_allowed(self, command, cwd=None):
+        with self.subTest(command=command, cwd=cwd):
+            self.assertIsNone(reason(command, cwd or MAIN))
+
+    def test_named_files_and_subfolders(self):
+        for command in ("git restore a.txt", "git restore -- sub", "git restore sub/b.txt sub/deeper",
+                        "git restore :/sub", "git checkout -- a.txt", "git checkout a.txt", "git checkout HEAD -- sub",
+                        "git clean -fd sub", "git clean -f -- sub/deeper", "git stash push -- a.txt",
+                        "git stash push -m msg sub", "git stash -- sub/b.txt", "git restore 'sub/*'"):
+            self.assert_allowed(command)
+
+    def test_subfolder_pathspec_from_inside(self):
+        sub = os.path.join(MAIN, "sub")
+        self.assert_allowed(f"git -C {sub} restore .", "/")
+        self.assert_allowed(f"cd {sub} && git restore .", "/")
+        self.assert_allowed("git restore .", sub)
+        self.assert_allowed("git clean -fd", sub)
+        self.assert_allowed("git checkout -- .", sub)
+
+    def test_dry_runs_and_unstaging(self):
+        for command in ("git clean -n", "git clean -nd", "git clean -fdn", "git clean --dry-run -fd",
+                        "git restore --staged .", "git restore -S :/", "git restore", "git checkout",
+                        "git checkout --", "git restore --pathspec-from-file=list.txt"):
+            self.assert_allowed(command)
+
+    def test_stash_subcommands_that_keep_the_tree(self):
+        for command in ("git stash list", "git stash show -p", "git stash show stash@{0}", "git stash pop",
+                        "git stash apply", "git stash drop", "git stash branch topic"):
+            self.assert_allowed(command)
+
+    def test_task_worktree(self):
+        for command in ("git restore .", "git checkout -- .", "git reset --hard", "git clean -fdx", "git stash",
+                        "git stash save msg"):
+            self.assert_allowed(command, WORKTREE)
+        self.assert_allowed(f"git -C {WORKTREE} restore :/", "/")
+        self.assert_allowed(f"cd {WORKTREE} && git stash", MAIN)
+
+    def test_other_commands_and_text(self):
+        for command in ("git status", "git diff -- .", "echo git restore .", "git commit -m 'git restore .' -- a.txt",
+                        "git log --oneline", "git add -- a.txt", "git checkout -b topic", "git switch main"):
+            self.assert_allowed(command)
+
+    def test_unknown_directory(self):
+        for command in ("GIT_DIR=/nowhere git restore .", "git --work-tree=/elsewhere restore .",
+                        f"env -C {MAIN} git restore .", "cd \"$UNSET_VARIABLE_X\" && git restore ."):
+            self.assert_allowed(command, "/")
+
+    def test_malformed_input_does_not_raise(self):
+        for command in ("git restore '", "git -C", "git -C", "git restore --source", "git stash push -m",
+                        "git clean -e", ")))", "", "$(", "git restore ':(top'", "git checkout -- :", "git restore :",
+                        "git restore $'\\x00'", "git stash push --pathspec-from-file", "cd && git restore .",
+                        "git -C '' restore .", "git restore ''", "git checkout '' --", "git restore a\0b",
+                        "git checkout x\0 -- .", f"git -C {MAIN}\0 restore .", "git -C /nonexistent restore ."):
+            with self.subTest(command=command):
+                reason(command, MAIN)
+
+
+class EndToEnd(unittest.TestCase):
+    """bash-guard.py with hook JSON on stdin, as Claude Code runs it."""
+
+    def test_refused(self):
+        for command, cwd in (("git restore .", MAIN), (f"cd {MAIN} && git stash", "/"), (f"git -C {MAIN} clean -fd", "/")):
+            with self.subTest(command=command):
+                code, answer, _ = hook_run.run_guard(command, cwd)
+                self.assertEqual(code, 0)
+                self.assertEqual(answer["hookSpecificOutput"]["permissionDecision"], "deny")
+                self.assertIn(MARK, hook_run.deny_reason(answer))
+
+    def test_allowed(self):
+        for command, cwd in (("git restore a.txt", MAIN), ("git clean -n", MAIN), ("git restore .", WORKTREE),
+                             ("git stash list", MAIN)):
+            with self.subTest(command=command):
+                code, answer, stderr = hook_run.run_guard(command, cwd)
+                self.assertEqual((code, answer), (0, None), stderr)
+
+    def test_malformed(self):
+        for raw in ('{"tool_input": {"command": "git restore \'"}, "cwd": "/"}', "not json", "{}",
+                    '{"tool_input": {"command": 5}}', '{"tool_input": {"command": "git -C"}, "cwd": 3}',
+                    '{"tool_input": {"command": "git restore a\\u0000b"}, "cwd": "/"}'):
+            with self.subTest(raw=raw):
+                code, answer, stderr = hook_run.run_guard(None, None, raw=raw)
+                self.assertEqual((code, answer), (0, None), stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

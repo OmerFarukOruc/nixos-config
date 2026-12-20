@@ -24,6 +24,14 @@ branch moved since the last fetch, so a lease push to a branch the command names
 read a label that comes from a file inside a value (`-F 'labels[]=@file'`), from `$(cat file)`, or from a pipe into
 `xargs`; it does read an `--input` file.
 
+Sessions share a main checkout's files too, so there a call that throws away uncommitted work across the whole checkout
+is refused: a `git reset --hard` with any target, and a `git restore` (unless it only unstages with `--staged`), `git
+checkout` of paths, `git clean` (unless a dry run) or `git stash` (`push` or `save`) whose pathspec reaches the
+checkout's root from where it runs: none for `clean` at the root and for `stash` anywhere, `.` at the root, `..` from a
+direct subfolder, `:/`, a glob such as `*`, or exclusions only. A pathspec of named files or of a subfolder passes,
+and so do `git restore` and `git checkout` without one (git changes nothing), read-only and restoring stash
+subcommands (`list`, `show`, `pop`, `apply`, `drop`, `branch`) and `--pathspec-from-file`.
+
 Every check but the commit pathspec check fails open: a command that does not parse, a directory git cannot read, or a
 file that cannot be read lets the call through. A commit without a pathspec whose repository git cannot read is refused,
 because the hook cannot tell whether it concludes a merge, cherry-pick or revert. The placeholder check also searches
@@ -620,6 +628,166 @@ def _main_checkout_reason(call):
     return None
 
 
+DISCARD_REASON = (
+    "This is the repository's main checkout, which other sessions share, and this call throws away uncommitted work "
+    "across the whole checkout, theirs included. Discard only the paths you changed, by name: `git restore -- "
+    "<path>...`, `git clean -f -- <path>...` (`git clean -n` lists what it would remove), `git stash push -- "
+    "<path>...`. Work that needs a clean tree belongs in your own worktree: `wt switch --create <type>/<slug> "
+    "--no-cd`. Omer can still run it himself with the `!` prefix."
+)
+# The options of each discarding command that take the next word as their value, long and short, and its long options,
+# which git also takes as an unambiguous prefix.
+RESTORE_VALUES = ({"--source", "--pathspec-from-file", "--conflict"}, "s")
+CHECKOUT_VALUES = ({"--pathspec-from-file", "--conflict"}, "bB")
+CLEAN_VALUES = ({"--exclude"}, "e")
+STASH_VALUES = ({"--message", "--pathspec-from-file"}, "m")
+LONG_OPTIONS = {
+    "restore": ("--source", "--patch", "--worktree", "--staged", "--quiet", "--progress", "--no-progress", "--ours",
+                "--theirs", "--merge", "--conflict", "--ignore-unmerged", "--ignore-skip-worktree-bits",
+                "--recurse-submodules", "--no-recurse-submodules", "--overlay", "--no-overlay",
+                "--pathspec-from-file", "--pathspec-file-nul"),
+    "checkout": ("--quiet", "--progress", "--no-progress", "--force", "--ours", "--theirs", "--track", "--no-track",
+                 "--guess", "--no-guess", "--detach", "--orphan", "--merge", "--conflict", "--patch",
+                 "--ignore-other-worktrees", "--overwrite-ignore", "--no-overwrite-ignore", "--recurse-submodules",
+                 "--no-recurse-submodules", "--overlay", "--no-overlay", "--pathspec-from-file", "--pathspec-file-nul",
+                 "--ignore-skip-worktree-bits"),
+    "clean": ("--dry-run", "--force", "--interactive", "--quiet", "--exclude"),
+    "stash": ("--patch", "--staged", "--keep-index", "--no-keep-index", "--include-untracked", "--only-untracked",
+              "--all", "--quiet", "--message", "--pathspec-from-file", "--pathspec-file-nul"),
+    "reset": ("--hard", "--soft", "--mixed", "--merge", "--keep", "--quiet", "--no-quiet", "--patch",
+              "--recurse-submodules", "--no-recurse-submodules", "--pathspec-from-file", "--pathspec-file-nul",
+              "--refresh", "--no-refresh"),
+}
+KEEPING_STASH_VERBS = {"list", "show", "pop", "apply", "drop", "branch", "clear", "create", "store"}
+SHORT_PATHSPEC_MAGIC = re.compile(r":([/!^]*):?")
+LONG_PATHSPEC_MAGIC = re.compile(r":\(([^)]*)\)")
+
+
+def _discard_words(verb, args):
+    """The options of the words args after the git subcommand verb, as long names (an unambiguous prefix read as the
+    option) and short letters, and its other words: those before `--`, and those after it."""
+    long_values, short_values = {"restore": RESTORE_VALUES, "checkout": CHECKOUT_VALUES, "clean": CLEAN_VALUES,
+                                 "stash": STASH_VALUES}.get(verb, ((), ""))
+    known = LONG_OPTIONS.get(verb, ())
+    options, before, k = set(), [], 0
+    while k < len(args):
+        word = args[k]
+        k += 1
+        if word == "--":
+            return options, before, args[k:]
+        if word.startswith("--"):
+            name, equals, _ = word.partition("=")
+            matches = [option for option in known if option.startswith(name)]
+            name = name if name in known or len(matches) != 1 else matches[0]
+            options.add(name)
+            k += bool(name in long_values and not equals)
+        elif word.startswith("-") and len(word) > 1:
+            letters, _, takes_next = _short_bundle(word, short_values)
+            options.update(letters)
+            k += takes_next
+        else:
+            before.append(word)
+    return options, before, None
+
+
+def _resolves_to_root(spec, directory, top):
+    """Whether the pathspec spec, given in directory, covers the checkout whose top folder is top: it names top
+    itself after `.`, `..`, `:/` and trailing glob parts such as `*` are read. An exclusion (`:!x`) counts as
+    covering it; the caller reads it together with the other pathspecs."""
+    base, rest = directory, spec
+    if spec.startswith(":"):
+        long = LONG_PATHSPEC_MAGIC.match(spec)
+        if long:
+            words = {word.strip().split("=", 1)[0] for word in long.group(1).split(",")}
+            top_magic, exclude, rest = "top" in words, "exclude" in words, spec[long.end():]
+        else:
+            short = SHORT_PATHSPEC_MAGIC.match(spec)
+            marks = short.group(1)
+            top_magic, exclude, rest = "/" in marks, "!" in marks or "^" in marks, spec[short.end():]
+        if exclude:
+            return True
+        base = top if top_magic else directory
+    parts = os.path.normpath(os.path.join(base, rest)).split(os.sep)
+    while len(parts) > 1 and parts[-1] and set(parts[-1]) <= {"*", "?"}:
+        parts.pop()
+    return os.path.realpath(os.sep.join(parts) or os.sep) == os.path.realpath(top)
+
+
+def _excludes(spec):
+    return bool(re.match(r":(?:[/]*[!^]|\([^)]*\bexclude\b)", spec))
+
+
+def _pathspecs_cover_root(specs, directory, deadline):
+    """Whether the pathspecs, given in directory, reach the checkout's root: one names it, or every one is an
+    exclusion. False when git cannot name the checkout's top folder."""
+    top = git_output(directory, "rev-parse", "--show-toplevel", deadline=deadline)
+    if not top:
+        return False
+    if all(_excludes(spec) for spec in specs):
+        return True
+    return any(not _excludes(spec) and _resolves_to_root(spec, directory, top) for spec in specs)
+
+
+def _discarded_pathspecs(git, directory, deadline):
+    """The pathspecs whose uncommitted work the git command throws away, [] for one that discards everything whatever
+    its pathspec (`git reset --hard`, `git stash` without one), and None for one that discards nothing or names its
+    paths in a file."""
+    verb, args = (git.args[0], git.args[1:]) if git.args else ("", [])
+    if verb not in LONG_OPTIONS:
+        return None
+    if verb == "stash" and args and not args[0].startswith("-"):
+        if args[0] in KEEPING_STASH_VERBS:
+            return None
+        if args[0] == "save":
+            return []
+        if args[0] != "push":
+            return None
+        args = args[1:]
+    options, before, after = _discard_words(verb, args)
+    if "--pathspec-from-file" in options:
+        return None
+    if verb == "reset":
+        return [] if "--hard" in options else None
+    if verb == "clean":
+        if options & {"--dry-run", "n"}:
+            return None
+        return before + (after or []) or ["."]
+    if verb == "stash":
+        return before + (after or [])
+    if verb == "restore":
+        if options & {"--staged", "S"} and not options & {"--worktree", "W"}:
+            return None
+        return before + (after or []) or None
+    if options & MOVING or options & {"--orphan", "--detach"}:
+        return None
+    if after is not None:
+        return after or None
+    if before and git_output(directory, "rev-parse", "--verify", "--quiet", f"{before[0]}^{{commit}}",
+                             deadline=deadline) is not None:
+        before = before[1:]
+    return before or None
+
+
+def _discard_reason(call):
+    """DISCARD_REASON when a git command of the call throws away uncommitted work across a shared main checkout."""
+    for commands in (call.top_level, call.commands):
+        for command in commands:
+            directory = command.git_directory if command.git else None
+            if directory is None or not command.git.args or call.time_left() <= 0 \
+                    or any("\0" in word for word in (directory, *command.git.args)):
+                continue
+            if any(name in ("--git-dir", "--work-tree") for name, _ in command.git.options) \
+                    or _directory_unknown(command, call.command):
+                continue
+            specs = _discarded_pathspecs(command.git, directory, call.deadline)
+            if specs is None:
+                continue
+            if (not specs or _pathspecs_cover_root(specs, directory, call.deadline)) \
+                    and is_shared_checkout(directory, call.deadline):
+                return DISCARD_REASON
+    return None
+
+
 def _worktree_path(args):
     """The path argument of the `git worktree add` words args, which start at the git subcommand, or None when args
     is another git command."""
@@ -701,4 +869,5 @@ def _placeholder_reason(call):
     return None
 
 
-CHECKS = (_placeholder_reason, _push_merge_reason, _index_call_reason, _main_checkout_reason, _worktree_reason)
+CHECKS = (_placeholder_reason, _push_merge_reason, _index_call_reason, _main_checkout_reason, _discard_reason,
+          _worktree_reason)
