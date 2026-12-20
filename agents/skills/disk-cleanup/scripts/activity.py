@@ -25,6 +25,12 @@ from holders import HOME, inside, tilde
 from rows import CommandError, run
 
 
+def forget() -> None:
+    """Drop what unfinished() and the session and document lookups cached, so the next look reads the disk again."""
+    for cached in (unfinished, doc_index, live_sessions, recent_codex_threads):
+        cached.cache_clear()
+
+
 @functools.cache
 def unfinished(path: str) -> str | None:
     """Why a /tmp folder holds work an agent may still need, or None.
@@ -267,13 +273,17 @@ def worktree_use(path: str) -> str | None:
 
     `wt remove` deletes a work tree, and a tool that still runs there writes
     its cache again, such as `.devenv/state/prek`. A folder that `git
-    worktree list` names, or that holds anything outside WORKTREE_CACHES and
-    the folders above them, stays.
+    worktree list` names, that holds anything outside WORKTREE_CACHES and
+    the folders above them, or that has a symlink in the path of a cache
+    (linked_part), stays.
     """
     if (names := registered_worktrees()) is None:
         return "`git worktree list` failed in a repo under the workspace"
     if path in names:
         return "`git worktree list` names it"
+    for rel in sorted(WORKTREE_CACHES):
+        if link := linked_part(path, rel):
+            return f"`{link}` is a symlink, so a removal in `{rel}` would reach another folder"
     above = {os.path.dirname(c) for c in WORKTREE_CACHES} - {""}
     above |= {os.path.dirname(a) for a in above} - {""}
     errors: list[OSError] = []
@@ -288,6 +298,17 @@ def worktree_use(path: str) -> str | None:
     if errors:
         return f"unreadable: {errors[0].strerror}"
     return None
+
+
+def linked_part(path: str, rel: str) -> str | None:
+    """The first part of the cache folder rel, below path, that is a symlink, or None.
+
+    `rm` follows a symlink in every part of a path but the last, so a linked `.vite` sends the removal of
+    `.vite/deps` into the folder it points to.
+    """
+    parts = rel.split("/")
+    return next(("/".join(parts[:i + 1]) for i in range(len(parts))
+                 if os.path.islink(os.path.join(path, *parts[:i + 1]))), None)
 
 
 @functools.cache

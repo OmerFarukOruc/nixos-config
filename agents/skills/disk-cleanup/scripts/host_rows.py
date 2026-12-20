@@ -70,15 +70,23 @@ def home_rows(homes: list[str]) -> tuple[list[Row], list[str]]:
 
 def brave_rows() -> list[Row]:
     base = f"{HOME}/.config/BraveSoftware"
+    rows, unset = [], False
     for prof in os.listdir(base) if os.path.isdir(base) else []:
         try:
             with open(f"{base}/{prof}/Local State") as f:
-                switch = json.load(f).get("optimization_guide", {}).get(
-                    "on_device_foundational_model_user_settings")
+                state = json.load(f)
         except (OSError, ValueError):
             continue
-        if switch is None and not os.path.isdir(f"{base}/{prof}/OptGuideOnDeviceModel"):
-            return [Row("Brave on-device model", "look",
-                        "not downloaded, but `optimization_guide.on_device_foundational_model_user_settings` "
-                        "is unset, so Brave can still fetch it")]
-    return []
+        guide = state.get("optimization_guide", {}) if isinstance(state, dict) else None
+        if not isinstance(guide, dict):
+            rows.append(Row(f"Brave profile `{prof}`", "look",
+                            f"`{prof}/Local State` holds no `optimization_guide` object, so whether Brave can "
+                            "fetch the model is not measured"))
+            continue
+        switch = guide.get("on_device_foundational_model_user_settings")
+        if switch is None and not unset and not os.path.isdir(f"{base}/{prof}/OptGuideOnDeviceModel"):
+            unset = True
+            rows.append(Row("Brave on-device model", "look",
+                            "not downloaded, but `optimization_guide.on_device_foundational_model_user_settings` "
+                            "is unset, so Brave can still fetch it"))
+    return rows

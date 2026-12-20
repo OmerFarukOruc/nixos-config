@@ -18,16 +18,22 @@ go on:
    symlink; outside ~, /tmp, and /var/tmp; the survey's own output folder or
    a folder that holds it; one of the survey's group
    directories, such as ~ or ~/.cache, itself; a leave path or a directory
-   that holds one; or a directory with a mount point at or under it.
+   that holds one; or a directory with a mount point at or under it. The
+   leave paths are read again from the tables before each path goes, so an
+   entry learn.py writes during a run applies to the next path.
 4. No symlink in ~/.local/bin resolves inside it, which covers the live
    sibling of a versions/ tree.
 5. It has not changed within its row's window. The tree is read again here,
-   since work may touch it after the survey. A /tmp folder bound for the
-   Trash also holds no unfinished work (activity.unfinished) and no running
-   agent named it in the last 24 h, read again here. A leftover worktree
+   since work may touch it after the survey. A path of an `rm`, `rmdir` or
+   Trash row in /tmp or /var/tmp, and the /tmp entry that holds it, also hold
+   no unfinished work (activity.unfinished) and no running agent or handoff
+   named them, read again here at the start of each such row, not before each
+   member: a standalone file or an empty folder a handoff names stays, and so
+   does a `node_modules` inside an unfinished folder. A leftover worktree
    folder (`worktree-rm`) is still one (activity.worktree_use), read again
    just before it goes; only its tool caches are removed, then each folder
-   left empty, so a file written since keeps the folder. A folder named
+   left empty, so a file written since keeps the folder, and a symlink in a
+   cache's path keeps it, since rm would follow the link. A folder named
    for a live session, or a file whose name holds the pid of a running
    process, stays (agent_rows.owner_alive), read again here.
 
@@ -101,12 +107,21 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
-from functools import cache
+from functools import cache, partial
 
-from activity import session_mentions, unfinished, worktree_use
+from activity import forget, linked_part, session_mentions, worktree_use
 from agent_rows import members_now, owner_alive
-from classify import bin_links, leave_paths, protected, recent, scanned_engine_root
+from classify import (
+    bin_links,
+    leave_paths,
+    protected,
+    recent,
+    scanned_engine_root,
+    tmp_entry,
+    tmp_work,
+)
 from config import (
     OUT_DIR,
     RECENT,
@@ -118,7 +133,7 @@ from config import (
 from docker import ANONYMOUS, created, dangling_volumes
 from filesystems import filesystem, fs_mounts, used
 from holders import HOME, Hit, inside, tilde, users
-from learn import atomic_write, missed, record, trashed, write_trashed
+from learn import atomic_write, load_tables, missed, record, trashed, write_trashed
 from measure import walk_tree
 from podman import STOPPED, stored
 from podman import dangling_volumes as podman_dangling_volumes
@@ -246,6 +261,8 @@ def worktree_rm(path: str) -> None:
     if why := worktree_use(path):
         raise OSError(why)
     for rel in WORKTREE_CACHES:
+        if link := linked_part(path, rel):
+            raise OSError(f"`{link}` is a symlink, seen again just before removal")
         if os.path.lexists(cache := os.path.join(path, rel)):
             rm_tree(cache)
     for top, _, _ in os.walk(path, topdown=False):
@@ -254,6 +271,7 @@ def worktree_rm(path: str) -> None:
 
 MOVERS = {"rm": rm_tree, "worktree-rm": worktree_rm, "tmp-trash": tmp_trash, "trash-purge": trash_purge}
 NO_READING = ("trash", "tmp-trash")
+TMP_CHECKED = ("rm", "rmdir", "tmp-trash")  # a path of these rows in a temp area holds no unfinished work or agent's name
 
 OBJECTS = {"docker-image": ("docker", "image"), "docker-untagged": ("docker", "image"),
            "docker-volume": ("docker", "volume"), "docker-container": ("docker", "container"),
@@ -300,7 +318,7 @@ def path_check(path: str, row: Row, held: list[Hit], leaves: set[str], links: li
                named: dict[str, str], current: set[str] | None = None) -> str | None:
     """The first check path fails, or None: 2 to 5, or an object's own checks.
 
-    named holds, for each path a running agent named, which agent. current holds the members that a group of
+    named holds, for each path or temp-area entry a running agent named, which agent. current holds the members that a group of
     agent_rows.py has now, and is None for any other row.
     """
     if row.how in OBJECTS:
@@ -315,7 +333,7 @@ def path_check(path: str, row: Row, held: list[Hit], leaves: set[str], links: li
         return f"4: `~/.local/bin` points into it ({tilde(live[0])})"
     if row.window and (reason := recent(walk_tree(path).changed, row.window)):
         return f"5: {reason}"
-    if row.how == "tmp-trash" and (why := unfinished(path) or named.get(path)):
+    if row.how in TMP_CHECKED and (why := tmp_work(path, named)):
         return f"5: {why}"
     if row.how == "worktree-rm" and (why := worktree_use(path)):
         return f"5: {why}"
@@ -532,15 +550,26 @@ def users_now(row: Row, going: list[str]) -> dict[str, list[Hit]]:
     return {} if row.how in OBJECTS else users(going)
 
 
+def current_leaves(rows: Iterable[Row]) -> set[str]:
+    """The leave paths with the tables read again: learn.py can write a leave entry while remove.py runs."""
+    return leave_paths(rows, *map(scanned_engine_root, ENGINE_ROOTS.values()), table=load_tables()["leave"])
+
+
 def process(row: Row | None, held: dict[str, list[Hit]], leaves: set[str], links: list[str],
-            really: bool) -> Outcome:
-    """Check a row's paths, and remove the ones that pass when really is set."""
+            really: bool, reread: Callable[[], set[str]] | None = None) -> Outcome:
+    """Check a row's paths, and remove the ones that pass when really is set.
+
+    reread gives the leave paths again, and each path that goes is checked against them just before it goes.
+    """
     if failed := row_check(row):
         return Outcome(f"check {failed}", kept=True)
     paths = row.targets()
     present = [p for p in paths if exists(row, p, inspected) is not False]
     fill_shared_caches(row)
-    named = session_mentions(present) if row.how == "tmp-trash" else {}
+    if row.how in TMP_CHECKED:
+        forget()  # read the documents, sessions and TASKS.md files as they are when this row starts
+    tmp = {p: e for p in present if row.how in TMP_CHECKED and (e := tmp_entry(p))}
+    named = session_mentions(sorted({*tmp, *tmp.values()})) if tmp else {}
     current = members_now(row.group or row.path)  # a fresh read for each row, which also drops the cached sessions
     with ThreadPoolExecutor(max_workers=8) as pool:
         checks = dict(zip(present, pool.map(lambda p: path_check(p, row, held.get(p, []), leaves, links, named, current),
@@ -556,6 +585,8 @@ def process(row: Row | None, held: dict[str, list[Hit]], leaves: set[str], links
             try:
                 if why := use_check(fresh.get(p, [])):
                     raise OSError(f"{why}, seen again just before removal")
+                if reread and row.how not in OBJECTS and (why := protected(p, reread())):
+                    raise OSError(f"protected: {why}, seen again just before removal")
                 if p in PREPARE:
                     PREPARE[p](p)
                 if mover := MOVERS.get(row.how):
@@ -643,7 +674,7 @@ def main() -> int:
         names = [p if p in rows or p in member_of else os.path.abspath(os.path.expanduser(p)) for p in args.paths]
     picked = {n: pick(n, rows, member_of) for n in names}
     picked = dict(sorted(picked.items(), key=lambda kv: kv[1] is not None and kv[1].how == "docker-builder"))
-    leaves, links = leave_paths(rows.values(), *map(scanned_engine_root, ENGINE_ROOTS.values())), bin_links()
+    links, fresh = bin_links(), partial(current_leaves, rows.values())
     held = users([p for r in picked.values() if r and r.how not in OBJECTS for p in r.targets() if os.path.lexists(p)])
 
     lines = ["| Path | Frees | Drop | Result |", "| --- | --- | --- | --- |"]
@@ -651,7 +682,7 @@ def main() -> int:
     for name, row in picked.items():
         inodes = row.inodes if row and row.members is None else 0
         fs = filesystem(name) if inodes else None
-        out = process(row, held, leaves, links, really=not args.dry_run)
+        out = process(row, held, fresh(), links, really=not args.dry_run, reread=fresh)
         kept |= out.kept
         label = row.label() if row else f"`{tilde(name)}`"
         frees = "-" if out.frees is None or row.how in NO_READING else bounded(out.frees, row.bound)

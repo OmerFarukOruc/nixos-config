@@ -52,12 +52,13 @@ THREADS, FILES_PER_TASK = 8, 256
 def scan() -> tuple[dict[str, int], list[str]]:
     """Every file and directory at or above the floor, in allocated bytes."""
     # du exits 1 after an unreadable directory and still prints every other size.
-    proc = subprocess.run(["du", "-x", "-a", "-B1", f"--threshold={FLOOR}", *SCAN],
+    proc = subprocess.run(["du", "-0", "-x", "-a", "-B1", f"--threshold={FLOOR}", *SCAN],
                           capture_output=True, text=True, check=False)
     sizes = {}
-    for line in proc.stdout.splitlines():
-        b, _, path = line.partition("\t")
-        sizes[path] = int(b)
+    for record in proc.stdout.split("\0"):  # -0 ends each record with NUL, since a file name can hold a newline
+        if record:
+            b, _, path = record.partition("\t")
+            sizes[path] = int(b)
     unreadable = re.findall(r"cannot (?:read directory|access) '([^']+)'", proc.stderr)
     return sizes, unreadable
 

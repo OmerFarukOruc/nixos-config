@@ -39,6 +39,25 @@ from measure import claude_own, lstat_tree, reclaim, walk_tree
 from rows import Row, day, size
 
 
+def tmp_entry(path: str) -> str | None:
+    """The entry of /tmp, /var/tmp, or another temp area outside ~ that holds path, or None.
+
+    An entry is the child of the area, so path itself when it sits directly in the area.
+    """
+    areas = [a for a in AREAS if not inside(a, HOME) and path != a and inside(path, a)]
+    if not areas:
+        return None
+    area = max(areas, key=len)
+    return os.path.join(area, os.path.relpath(path, area).split(os.sep)[0])
+
+
+def tmp_work(path: str, named: dict[str, str]) -> str | None:
+    """Why a path in a temp area stays: it or its entry holds unfinished work, or a running agent or handoff named it."""
+    if not (entry := tmp_entry(path)):
+        return None
+    return next(filter(None, (unfinished(p) or named.get(p) for p in dict.fromkeys((path, entry)))), None)
+
+
 def own_class(path: str, links: list[str]) -> Row | None:
     """The row for the class path matches, or None."""
     key = tilde(path)
@@ -56,7 +75,8 @@ def own_class(path: str, links: list[str]) -> Row | None:
     name, parent = os.path.basename(path), os.path.dirname(path)
     if (name in BUILD_OUTPUT and any(inside(parent, w) for w in BUILD_TREES)
             and "node_modules" not in parent.split("/")
-            and os.path.exists(f"{parent}/{BUILD_OUTPUT[name].marker}")):
+            and os.path.exists(f"{parent}/{BUILD_OUTPUT[name].marker}")
+            and not ((entry := tmp_entry(path)) and tmp_work(path, session_mentions([path, entry])))):
         _, reason, window = BUILD_OUTPUT[name]
         return Row(path, "delete", reason, window=window)
     if os.path.basename(parent) == "versions":
@@ -80,7 +100,10 @@ def own_class(path: str, links: list[str]) -> Row | None:
 
 def bin_links() -> list[str]:
     """Where each symlink in ~/.local/bin resolves."""
-    return [os.path.realpath(e.path) for e in os.scandir(f"{HOME}/.local/bin") if e.is_symlink()]
+    try:
+        return [os.path.realpath(e.path) for e in os.scandir(f"{HOME}/.local/bin") if e.is_symlink()]
+    except FileNotFoundError:  # a home without the folder has no command to protect
+        return []
 
 
 def owner(path: str, rows: dict[str, Row]) -> Row | None:
@@ -176,24 +199,26 @@ def junk_rows(rows: dict[str, Row], stale: list[tuple[str, float, int]], empties
     A group member inside a delete row or a leave path, or a protected one,
     drops out, and so does one inside a path in taken, which another group
     holds. A stale entry that holds a row stays out of the groups, so the
-    row's bytes count once. A /tmp folder stays when it holds unfinished work
-    or a running agent named it. An unlisted area entry, in /tmp, /var/tmp, or
-    ~/.cache, whose nested rows are all delete rows takes them in, so the
-    whole entry goes as one row.
+    row's bytes count once. A /tmp file or folder stays when it holds unfinished
+    work, or when a running agent or a handoff names it, and so does an empty
+    folder there that one names. An unlisted area entry,
+    in /tmp, /var/tmp, or ~/.cache, whose nested rows are all delete rows takes
+    them in, so the whole entry goes as one row.
     """
+    outside = {p for p, _, _ in stale if not inside(p, HOME) and not os.path.islink(p)}
+    empty_outside = {p for p in empties if not inside(p, HOME)}
+    named = session_mentions(sorted(outside | empty_outside | {e for p in empty_outside if (e := tmp_entry(p))}))
     members = {g: dict(ps) for g, ps in found.items()}
-    members["group:empty-dirs"] = dict.fromkeys(empties, 0)
+    members["group:empty-dirs"] = {p: 0 for p in empties if p not in empty_outside or not tmp_work(p, named)}
     for g in ("group:stale-cache", "group:stale-tmp", "group:stale-tmp-dirs"):
         members[g] = {}
     entries = {os.path.join(a, os.path.relpath(r, a).split(os.sep)[0])
                for r in rows for a in AREAS if inside(r, a) and r != a}
-    folders = {p for p, _, _ in stale if not inside(p, HOME) and os.path.isdir(p) and not os.path.islink(p)}
-    named = session_mentions(sorted(folders))
     for path, changed, alloc in stale:
         window, why = AREAS[os.path.dirname(path)]
         row = rows.get(path)
-        folder = path in folders
-        busy = folder and (unfinished(path) or named.get(path))
+        folder = path in outside and os.path.isdir(path)
+        busy = path in outside and (unfinished(path) or named.get(path))
         if row is None:
             if path not in entries and not busy:
                 group = ("group:stale-cache" if inside(path, HOME)
@@ -300,9 +325,9 @@ def trash_rows() -> list[Row]:
     return [Row("group:tmp-trash", "delete", reason, window=window, how=how, members=old)]
 
 
-def leave_paths(rows: Iterable[Row], *scanned_roots: str | None) -> set[str]:
-    """The LEAVE table's paths, every leave row that is a path, and each scanned Docker or Podman root."""
-    return ({os.path.expanduser(k) for k in LEAVE}
+def leave_paths(rows: Iterable[Row], *scanned_roots: str | None, table: Iterable[str] = LEAVE) -> set[str]:
+    """The leave table's paths (LEAVE, or table), every leave row that is a path, and each scanned Docker or Podman root."""
+    return ({os.path.expanduser(k) for k in table}
             | {r.path for r in rows if r.kind == "leave" and r.path.startswith("/")}
             | {r for r in scanned_roots if r})
 
@@ -333,7 +358,11 @@ def protected(path: str, leaves: set[str]) -> str | None:
 
 @functools.cache
 def trash_dev() -> int:
-    return os.stat(TRASH_DIR if os.path.isdir(TRASH_DIR) else os.path.dirname(TRASH_DIR)).st_dev
+    """The device of the Trash, or of the nearest folder above it when the Trash is not made yet."""
+    path = TRASH_DIR
+    while not os.path.isdir(path):
+        path = os.path.dirname(path)
+    return os.stat(path).st_dev
 
 
 def not_yours(path: str, how: str) -> str | None:
@@ -417,9 +446,10 @@ def date_tmp(tmp: list[Row], held: dict[str, list[Hit]]) -> None:
     if not tmp:
         return
     # stat exits 1 after a path removed since the scan and still prints the others.
-    out = subprocess.run(["stat", "-c", "%W %n", *[r.path for r in tmp]],
-                         capture_output=True, text=True, check=False).stdout
-    born = dict(line.split(" ", 1)[::-1] for line in out.splitlines())
+    # NUL ends each field, since a file name can hold a newline.
+    out = subprocess.run(["stat", "--printf", "%W\\0%n\\0", *[r.path for r in tmp]],
+                         capture_output=True, text=True, check=False).stdout.split("\0")
+    born = {path: when for when, path in zip(out[::2], out[1::2], strict=False)}
     for r in tmp:
         when = day(int(born[r.path])) if r.path in born else "on an unknown date"
         who = f"`{held[r.path][0].name}`" if held[r.path] else "no process"
