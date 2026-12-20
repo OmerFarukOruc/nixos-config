@@ -785,6 +785,19 @@ def reconcile_module():
     assert "Core updated" in shown, shown
     stop_replacement(s)
 
+    # A live program on a Core that lists the method, of the same version and another
+    # build, needs no drain: the guarded restart replaces the Core and the program lives on.
+    live = Session().launch()
+    live.need_method()
+    pid = live.program()
+    assert reconcile(live, OLD, True) == (None, ""), "a live program needs no drain"
+    refusal, shown = reconcile(live, OLD, False)
+    assert refusal is None and "Core updated, 1 programs preserved" in shown, (refusal, shown)
+    live.reap()
+    rows = Client(live).call("terminal.list")["terminals"]
+    assert [r["pid"] for r in rows] == [pid], rows
+    stop_replacement(live)
+
 
 def start_interloper(s, program=False, binary=None):
     """A client of another build starts its own Core in the gap, as the app does.

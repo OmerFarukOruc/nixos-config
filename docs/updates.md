@@ -391,8 +391,13 @@ the sockets under `$XDG_RUNTIME_DIR/herdr-core`. Resolve the selector from
 the unit's runtime environment. Leave custom or uncertain sockets alone.
 Home Manager checks the peer UID, executable, service and version on the
 running socket. Before writing settings it rejects a build change that
-would strand active work. Drain all live programs before a same-version
-replacement or downgrade. An unresolved managed session blocks activation.
+would strand active work. A Core that lists `server.restart_if_idle` is
+replaced while its local terminals live, idle or working: its holders keep the
+programs, and agents that run all day would otherwise hold every update. An
+exec or a transfer always waits. A downgrade with live programs waits until
+they end. A Core without that method waits while an agent works and, unless it
+is older than the new Core, while any program lives. An unresolved managed
+session blocks activation.
 A terminal of another machine, listed with an address such as `devbox/t1b`,
 belongs to that machine's Core: its process ID is that machine's, and a restart
 here only drops the line to it, which Core opens again while the program keeps
@@ -493,11 +498,14 @@ header gives the build and run commands.
 An equal version number can hide a different package build. The managed
 client checks the service cgroup and executable when connecting. If a
 different build of the same version owns the socket, activation replaces
-it only when the session is empty. Drain its work with the matching client
-from the previous generation, repeat activation and confirm the
-new server, holder and [terminal scopes](workstations.md#heavy-commands).
-A surviving holder from an older build can keep existing work alive but
-cannot accept a new terminal.
+it through the guarded restart and keeps its programs. A Core of that kind
+without the method is replaced only when the session is empty: drain its work
+with the matching client from the previous generation, repeat activation and
+confirm the new server, holder and
+[terminal scopes](workstations.md#heavy-commands). A surviving holder from an
+older build keeps its terminals alive but accepts no new one. The new Core
+starts a holder of its own build for new terminals, and the old holder exits
+after its last terminal ends.
 
 The Grok Build CLI (`pkgs/grok-build-cli.nix`) is llm-agents' `grok` package,
 wrapper included, with the binary of xAI's `unified` feed, which llm-agents

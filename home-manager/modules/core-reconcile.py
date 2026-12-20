@@ -241,11 +241,12 @@ def restart_owner(path, folder, binary, target, name, check, allowed=None):
                     request(conn, reader, "terminal.list")["terminals"]
                 )
                 before = programs(rows)
-                active = any(
+                agent_busy = any(
                     (r.get("status") or {}).get("state") in
                     ("working", "blocked")
                     for r in rows
-                ) or starting_execs(environment(pid), name) or (
+                )
+                work = starting_execs(environment(pid), name) or (
                     running_execs(pid) or connection_work(path)
                 )
             except (OSError, ValueError, KeyError, TypeError, IndexError,
@@ -253,14 +254,23 @@ def restart_owner(path, folder, binary, target, name, check, allowed=None):
                 raise RuntimeError(
                     f"{folder.name}: cannot verify managed session"
                 ) from exc
-            if allowed is not None and GUARDED not in (
-                    hello.get("methods") or []):
+            guarded = GUARDED in (hello.get("methods") or [])
+            if allowed is not None and not guarded:
                 # A scan cannot tell that no program starts before a restart
                 # that it cannot make conditional.
                 raise Deferred(
                     "replacement Core cannot restart only when idle"
                 )
-            if ((running_version >= target and before) or active or
+            # A restart cuts an exec or a transfer, so they always drain. A
+            # Core with the guarded method refuses, in one step, new work and
+            # a change to the terminals it was given, and its holders keep
+            # every program through the restart: a live or working agent of
+            # the same version or an older one needs no drain there. Agents
+            # run all day, so waiting for them would hold the update forever.
+            if ((running_version > target and before) or work or
+                    (not guarded and (
+                        (running_version >= target and before) or agent_busy
+                    )) or
                     (allowed is not None and before != allowed)):
                 raise RuntimeError(
                     f"{folder.name}: drain before changing Core builds"

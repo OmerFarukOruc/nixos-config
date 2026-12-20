@@ -396,9 +396,31 @@ run_case "a Core that lists the guarded method and answers -32601 is deferred" \
   "error: $unit: running Core cannot restart only when idle (Refused: Core refused the request: -32601 unknown_method)"
 sent_check "-32601 is not retried with the unconditional restart" server.restart no
 rm "$work/fakemode"
-run_case "a working local agent still needs a drain" \
-  check 0.1.22 "$remote,$(row t1 live '{"state":"working"}' "$program")" "" 1 \
-  "error: $unit: drain before changing Core builds"
+# A Core that lists the guarded method keeps every program through its
+# restart, so a live or working local agent waits for nothing unless the move
+# is a downgrade. Agents run all day; a drain would hold the update forever.
+local_working=$(row t1 live '{"state":"working"}' "$program")
+run_case "a working local agent leaves an upgrade of a Core with the guarded method nothing to drain" \
+  check 0.1.22 "$remote,$local_working" "" 0 ""
+run_case "the upgrade restarts that Core and keeps the working agent" \
+  restart 0.1.22 "$remote,$local_working" "$local_working,$(row devbox/t1b starting null null)" 0 \
+  "$unit: Core updated, 1 programs preserved"
+params_check "through the guarded method, with the working agent's program" server.restart_if_idle \
+  "{\"programs\": {\"t1\": $program}}"
+sent_check "and never with the unconditional restart, despite the working agent" server.restart no
+run_case "another build of the same version with a live local agent passes the check" \
+  check 0.1.23 "$remote,$local_idle" "" 0 ""
+run_case "and is replaced with that agent's program kept" \
+  restart 0.1.23 "$remote,$local_idle" "$local_idle,$(row devbox/t1b starting null null)" 0 \
+  "$unit: Core updated, 1 programs preserved"
+run_case "a downgrade with a live local program still needs a drain" \
+  check 0.1.24 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
+echo old >"$work/fakemode"
+run_case "another build of the same version without the guarded method still needs a drain" \
+  check 0.1.23 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
+run_case "a working local agent of a Core without the guarded method still needs a drain" \
+  check 0.1.22 "$remote,$local_working" "" 1 "error: $unit: drain before changing Core builds"
+rm "$work/fakemode"
 run_case "a local terminal that is not live is still unresolved" \
   check 0.1.22 "$remote,$(row t1 starting null "$program")" "" 1 \
   "error: $unit: cannot verify managed session (Deferred: unresolved program)"
