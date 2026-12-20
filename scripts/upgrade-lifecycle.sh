@@ -1218,7 +1218,10 @@ install() {
       exit 0
     fi
     touch /run/nixos-upgrade-activating
-    if ! busy=$("${REBOOT_WORK:?}") || [[ -n $busy || -e /run/nixos-upgrade-reboot || -e $state/maintenance ]]; then
+    # Core work holds no live switch: the switch leaves Core's programs and
+    # job scopes running, the Core check below guards a Core replacement,
+    # and agents that never stop would hold it for good.
+    if ! busy=$("${REBOOT_WORK:?}" live) || [[ -n $busy || -e /run/nixos-upgrade-reboot || -e $state/maintenance ]]; then
       echo "Activation postponed by the work probe or maintenance hold. $busy"
       record deferred
       exit 0

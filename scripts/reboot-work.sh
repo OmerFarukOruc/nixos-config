@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
+# usage: reboot-work [live]
+# Prints what a reboot would cut off, one line each; nothing when idle. With
+# live, for a switch without a reboot, it leaves out the Core activity probe
+# and the agent process list: a live switch leaves Core's terminals, their
+# programs and job scopes running, the new system's Core check guards a
+# replacement of Core itself, and agents that never stop must not hold the
+# switch forever.
 set -euo pipefail
+scope=${1:-reboot}
 
 # A user without a running manager runs no user units. systemctl -M would
 # start a manager for that user, which the activation or reboot after the
@@ -22,8 +30,10 @@ running_work() {
     echo "unchecked: every probe, because user $user does not exist"
     return
   fi
-  timeout 15 runuser -u "$user" -- env -i HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" \
-    "${CORE_WORK:?}" || echo "unchecked: Core activity probe failed"
+  if [[ $scope != live ]]; then
+    timeout 15 runuser -u "$user" -- env -i HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" \
+      "${CORE_WORK:?}" || echo "unchecked: Core activity probe failed"
+  fi
   if ! has_manager sl-factory; then
     :
   elif ! out=$(timeout 10 systemctl --user -M sl-factory@ list-units --type=scope --state=active,activating,deactivating --plain --no-legend 'factory-*.scope'); then
@@ -45,10 +55,19 @@ running_work() {
       echo "unchecked: user units for $account"
     fi
   done
-  if ! out=$(ps -u "$uid" -o pid=,comm= | awk '$2 ~ /^\.?((claude|codex|opencode)(-wrapped|2-wrap)?|opencode-wrappe?)$/'); then
+  if [[ $scope == live ]]; then
+    :
+  elif ! out=$(ps -u "$uid" -o pid=,comm= | awk '$2 ~ /^\.?((claude|codex|opencode)(-wrapped|2-wrap)?|opencode-wrappe?)$/'); then
     echo "unchecked: agent process list"
     return
+  else
+    agent_commands "$out"
   fi
+  shutdown_locks
+}
+
+agent_commands() {
+  local pid comm shells
   while read -r pid comm; do
     [[ -n $pid ]] || continue
     if shells=$(pgrep -c -P "$pid" -x 'bash|zsh|sh|fish'); then
@@ -58,7 +77,11 @@ running_work() {
       continue
     fi
     ((shells == 0)) || echo "$comm pid $pid runs $shells shell commands"
-  done <<<"$out"
+  done <<<"$1"
+}
+
+shutdown_locks() {
+  local out
   if out=$(timeout 10 busctl --json=short call org.freedesktop.login1 /org/freedesktop/login1 \
     org.freedesktop.login1.Manager ListInhibitors 2>/dev/null); then
     jq -r '.data[0][] | select((.[0] | split(":") | index("shutdown")) and (.[3] | startswith("block")))

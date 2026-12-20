@@ -123,8 +123,13 @@ export REBOOT_WORK=$work/probe REBOOT_NOTICE=$work/notice CORE_WORK=$work/no-wor
 printf '#!/usr/bin/env bash\nexit 0\n' >no-work
 printf '#!/usr/bin/env bash\necho 1000\n' >id
 ln -s no-work ps
-ln -s no-work runuser
-chmod +x no-work id
+cat >runuser <<'SH'
+#!/usr/bin/env bash
+while [[ $1 != -- ]]; do shift; done
+shift
+exec "$@"
+SH
+chmod +x no-work id runuser
 cp "$OLDPWD/reboot-work.sh" probe
 cat >busctl <<'SH'
 #!/usr/bin/env bash
@@ -168,6 +173,26 @@ test ! -e postponed-nights
 mv intended/hidden intended/kernel
 touch busy
 test "$(bash probe)" = "shutdown inhibited"
+test "$(bash probe live)" = "shutdown inhibited"
+unlink busy
+# A working agent and its shell command defer a reboot but no live switch.
+mkdir agent-fakes
+printf '#!/usr/bin/env bash\necho "Core agent is working"\n' >agent-fakes/core-busy
+printf '#!/usr/bin/env bash\necho "4242 claude"\n' >agent-fakes/ps
+printf '#!/usr/bin/env bash\necho 2\n' >agent-fakes/pgrep
+chmod +x agent-fakes/*
+agent_probe() {
+  PATH=$work/agent-fakes:$PATH CORE_WORK=$work/agent-fakes/core-busy bash probe "$@"
+}
+test "$(agent_probe)" = "$(printf 'Core agent is working\nclaude pid 4242 runs 2 shell commands')"
+out=$(agent_probe live)
+test -z "$out"
+# The checks live keeps still report, and fail closed.
+touch unchecked
+[[ $(agent_probe live) == "unchecked: shutdown locks"* ]]
+unlink unchecked
+touch busy
+test "$(agent_probe live)" = "shutdown inhibited"
 bash reboot
 bash reboot
 test "$(wc -l <postponed-nights)" = 1
@@ -367,7 +392,7 @@ sed -e "s|^state=.*|state=$work/upgrade|" -e "s|^profile=.*|profile=$work/profil
   -e "s|/proc/uptime|$work/uptime|" -e "s|/run/booted-system|$work/run2/booted-system|g" \
   -e "s|/run/current-system|$work/run2/current-system|g" -e "s|/boot/|$work/boot/|g" \
   -e "s|/sys/firmware/efi/efivars|$work/efivars|" -e "s|/sys/bus/pci/devices|$work/pci|" \
-  -e "s|/etc/systemd/system/nvidia|$work/etc/nvidia|g" \
+  -e "s|/etc/systemd/system/nvidia|$work/etc/nvidia|g" -e "s|/run/nixos-upgrade-|$work/run/nixos-upgrade-|g" \
   -e "s|^\. \"\\$.DEPLOY_LIB:?.\"|. $work/lifecycle-target|" -e '/^case \$1 in/,$d' \
   -e 's|^  \[\[ $target == /nix/store/\* \]\]$|  [[ $target == /* ]]|' \
   "$OLDPWD/upgrade-lifecycle.sh" >lifecycle
@@ -2194,6 +2219,54 @@ SH
 }
 fresh
 run_case "a live install defers while the new system's Core check refuses" core_refusal_defers
+# On a host that reboots, a live install asks the work probe only about work
+# a switch would cut off: a working agent holds a reboot, not the switch.
+live_probe_scope() {
+  cat >fakes/nix <<SH
+#!/usr/bin/env bash
+if [[ \$1 == build ]]; then ln -sfnT "$WORK/sys/b" "$WORK/upgrade/built"; fi
+echo "$WORK/sys/b"
+SH
+  mkdir -p sys/b/bin
+  printf '#!/usr/bin/env bash\n' >sys/b/bin/switch-to-configuration
+  printf '#!/usr/bin/env bash\n[[ $1 == live ]] || echo "Core agent is working"\ncat %q 2>/dev/null || true\n' "$WORK/live-work" >fakes/work
+  chmod +x fakes/nix fakes/work sys/b/bin/switch-to-configuration
+  rm upgrade/pending
+  ln -sfnT "$WORK/sys/b" profiles/system
+  check_candidate() { :; }
+  baseline() { :; }
+  boot_matches() { return 0; }
+  pin() {
+    echo "pin $1" >>"$WORK/log"
+    exit 9
+  }
+  core_check 'exit 0'
+  local out status
+  echo "active factory scopes" >live-work
+  set +e
+  out=$(
+    set -e
+    HOST=h REBOOTS=true REBOOT_WORK=$WORK/fakes/work revision=r PATH=$WORK/fakes:$PATH install 2>&1
+  )
+  status=$?
+  set -e
+  test "$status" = 0
+  grep -qx deferred upgrade/phase
+  [[ $out == *"work probe or maintenance hold. active factory scopes"* ]]
+  rm live-work
+  set +e
+  (
+    set -e
+    HOST=h REBOOTS=true REBOOT_WORK=$WORK/fakes/work revision=r PATH=$WORK/fakes:$PATH install
+  ) >/dev/null 2>&1
+  status=$?
+  set -e
+  test "$status" = 9
+  grep -qx 'pin previous' log
+  rm -r sys/b/etc
+}
+fresh
+run_case "a live install on a host that reboots ignores working agents but not other work" live_probe_scope
 deploy_core_refusal() {
   local remote out status=0
   remote=$(awk '/declare -f check_candidate check_esp_space/ { found = 1; next } found && /<<.REMOTE.$/ { on = 1; next } on && /^REMOTE$/ { exit } on { print }' "$deploy_script")

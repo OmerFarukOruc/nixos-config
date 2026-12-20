@@ -528,8 +528,14 @@ default again ([Updater](workstations.md#updater)). A later run whose `main`
 builds the running, accepted system changes nothing (phase `unchanged`).
 Another build takes the usual test activation and health checks before
 committing boot entries. Before test activation the installer locks out new managed starts and checks
-for work. Busy or incomplete checks defer activation before a transaction
-begins. Every live activation, on any host, also first runs the new system's
+for the work a switch would cut off: active factory scopes, user jobs,
+services in transition and shutdown inhibitors. Core activity (working
+agents, their shell commands and job scopes) does not count, since a live
+switch leaves those programs running; the Core check below guards a
+replacement of Core itself. A switch that restarts a service such a program
+uses, such as rootless Docker or `vibe-proxy`, can still break the command
+that uses it. Busy or incomplete checks defer activation before a
+transaction begins. Every live activation, on any host, also first runs the new system's
 own Core check, the one its Home Manager activation runs before it writes
 anything, as each user that has Core, and defers while one refuses. Only a running generation matching the boot default enters the
 installed ledger. An unchanged commit can still require a reboot. Check
