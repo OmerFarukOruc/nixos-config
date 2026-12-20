@@ -124,7 +124,7 @@ cat >bin/sha256sum <<SUM
 [[ ! -e "$tmp/hash-broken" ]] || exit 1
 exec "$sha256sum" "\$@"
 SUM
-for stub in build test-install-report test-upgrade-policy test-update-fixer; do
+for stub in build test-install-report test-upgrade-policy test-workload test-update-fixer; do
   cat >"scripts/$stub.sh" <<STUB
 #!/usr/bin/env bash
 echo "$stub \$*" | sed 's/ \$//' >>"\$TEST_DIR/gate-calls"
@@ -137,7 +137,7 @@ ci/gate.sh --working-copy || {
 # In a working copy nothing shows what changed, so the gate runs every test;
 # the updater's --no-private-scan run leaves out the deploy-script and
 # gastrodili-web VM tests.
-printf '%s\n' 'build .#checks.x86_64-linux.deploy-script' test-install-report test-upgrade-policy test-update-fixer \
+printf '%s\n' 'build .#checks.x86_64-linux.deploy-script' test-install-report test-upgrade-policy test-workload test-update-fixer \
   'build .#checks.x86_64-linux.secrets-fixture' 'build .#checks.x86_64-linux.host-identity' \
   'build .#checks.x86_64-linux.gastrodili-web .#checks.x86_64-linux.gastrodili-web-system' |
   cmp - gate-calls

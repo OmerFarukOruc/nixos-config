@@ -35,6 +35,7 @@ home-manager/modules/core-reconcile.py
 scripts/lib/deploy-target.sh
 scripts/lib/running-revision.sh
 scripts/lib/secrets-input.sh
+scripts/lib/ssh.sh
 scripts/deliver-secrets.sh
 scripts/install-host.sh
 scripts/secrets-readable.sh
