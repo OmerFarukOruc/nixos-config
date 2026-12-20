@@ -181,17 +181,18 @@ start_old() {
   exit 1
 }
 
-# start_race ROWS [old]: the next replacement start finds a Core of another build
+# start_race ROWS [MODE]: the next replacement start finds a Core of another build
 # serving ROWS on the socket, in a unit of its own, as a client of the previous
-# generation would leave it. It lists the guarded method, unless "old" says it
-# is from before the method. Its requests are logged under $work/interloper.
+# generation would leave it. It lists the guarded method, unless MODE "old" says it
+# is from before the method; MODE "busy" makes it answer busy. Its requests are
+# logged under $work/interloper.
 start_race() {
   local iunit
   iunit=hc-serve-$(printf %08x $((RANDOM * 32768 + RANDOM)))
   rm -rf -- "${work:?}/interloper"
   mkdir -p "$work/run/$iunit" "$work/interloper"
   : >"$work/run/$iunit/environment"
-  [[ ${2:-} == old ]] && echo old >"$work/interloper/fakemode"
+  [[ -n ${2:-} ]] && echo "$2" >"$work/interloper/fakemode"
   jq -nc --arg runtime "${XDG_RUNTIME_DIR:-/run/user/$UID}" '{runtime: $runtime, argv: $ARGS.positional}' --args -- "${run[@]}" --quiet --collect --unit="$iunit" -p RuntimeMaxSec=90 \
     -E "PYTHONHOME=$PYTHONHOME" -E "PYTHONPATH=$PYTHONPATH" -E "XDG_STATE_HOME=$work/state" \
     "$work/old/herdr-core" "$work/core.py" "$sock" 0.1.22 "[$1]" "$work/interloper/stop" >"$work/new/race"
@@ -385,6 +386,13 @@ run_case "a Core without the guarded method that took the socket is not restarte
   restart 0.1.22 "$remote,$local_idle" "" 1 \
   "error: Cannot verify replacement Core (Deferred: replacement Core cannot restart only when idle)"
 sent_check "and is never sent the unconditional restart" server.restart no "$work/interloper/sent"
+# The client that started the other Core is often still working with it.
+start_race "$remote,$local_idle" busy
+(sleep 3 && rm "$work/interloper/fakemode") &
+wait=30 run_case "an activation waits for a busy Core that took the socket, then restarts it and wins" \
+  restart 0.1.22 "$remote,$local_idle" "$local_idle" 0 "$unit: Core updated, 1 programs preserved"
+wait $!
+sent_check "through the guarded method" server.restart_if_idle yes "$work/interloper/sent"
 echo busy >"$work/fakemode"
 run_case "a Core that lists the guarded method and answers busy is deferred" \
   restart 0.1.22 "$remote,$local_idle" "$local_idle" 1 \
