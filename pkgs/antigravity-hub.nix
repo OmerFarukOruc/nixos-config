@@ -5,11 +5,11 @@
 }:
 let
   pname = "antigravity-hub";
-  version = "2.41.3";
-  buildId = "4519145484713984";
+  version = "2.42.0";
+  buildId = "6194469217894400";
   src = fetchurl {
     url = "https://storage.googleapis.com/antigravity-public/antigravity-hub/${version}-${buildId}/linux-x64/Antigravity.AppImage";
-    hash = "sha512-38GLdlzd5dfM+2HuGbHpFHYbLh9q0M6FimVbtp44EZrjatvB5F7cbRh9w8BrP8KyTGNJqNcCv+L/P9PGZl6pNg==";
+    hash = "sha512-hzno2AjbcQ/SJzzoSiOoduB3/3UGoH/Bx/OhSweHr/EhsYTo4X5ezN40iUu1keGZHTFRNZmkz34cF3AMFrDaRg==";
   };
   contents = appimageTools.extract { inherit pname version src; };
 in
@@ -18,11 +18,10 @@ appimageTools.wrapAppImage {
   src = contents;
   executableName = "antigravity";
   extraInstallCommands = ''
-    install -Dm644 ${contents}/antigravity.desktop -t $out/share/applications
-    substituteInPlace $out/share/applications/antigravity.desktop \
-      --replace-fail 'Exec=AppRun --no-sandbox %U' 'Exec=antigravity %U' \
-      --replace-fail 'StartupWMClass=Antigravity' 'StartupWMClass=antigravity'
-    install -Dm644 ${contents}/usr/share/icons/hicolor/512x512/apps/antigravity.png \
+    install -Dm644 ${contents}/antigravity-app.desktop -t $out/share/applications
+    substituteInPlace $out/share/applications/antigravity-app.desktop \
+      --replace-fail 'Exec=AppRun --no-sandbox %U' 'Exec=antigravity %U'
+    install -Dm644 ${contents}/usr/share/icons/hicolor/512x512/apps/antigravity-app.png \
       -t $out/share/icons/hicolor/512x512/apps
   '';
   passthru.releaseFeed = "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-x64-linux.yml";
