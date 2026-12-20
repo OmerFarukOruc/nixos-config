@@ -623,6 +623,27 @@ def unconditional_transfer():
     assert s.ctl.call("terminal.list")["terminals"][0]["pid"] == pid
 
 
+def round_trip():
+    """A rollback restarts back to the first build while that build's holder drains."""
+    s = Session().launch()
+    s.need_method()
+    pid = s.program()
+    assert s.ctl.call(METHOD, programs={"t1": pid}) == {"stopped": True}
+    s.reap()
+    s.hc = OLD
+    s.launch()
+    s.ctl.call("terminal.run", argv=["/bin/sh", "-c", "exec sleep 60"])
+    assert s.ctl.call("server.restart") == {"stopped": True}
+    s.reap()
+    s.hc = CORE
+    s.launch()
+    s.ctl.call("terminal.run", argv=["/bin/sh", "-c", "exec sleep 60"])
+    rows = s.ctl.call("terminal.list")["terminals"]
+    assert [r["state"] for r in rows] == ["live"] * 3 and rows[0]["pid"] == pid, rows
+    for row in rows:
+        os.kill(row["pid"], 0)
+
+
 class Reconciler:
     """The real reconcile() loaded from RECONCILE, with only the cgroup read faked."""
 
@@ -1215,6 +1236,8 @@ if RECONCILE and OLD and MANAGED:
         ("j7 client loop plus a program injected: refused, never restarted", lambda: stress(True)),
         ("j8 program starts in the interloper after its scan: refused", interloper_gains_program),
     ]
+if OLD:
+    CASES.append(("l rollback: back to the first build, its draining holder kept, new terminals start", round_trip))
 if RECONCILE and OLD:
     CASES.append(("j9 program starts in the first Core after its scan: refused", first_core_gains_program))
     CASES.append(("j10 injection accounting settles lost replies by their marker", injection_accounting))

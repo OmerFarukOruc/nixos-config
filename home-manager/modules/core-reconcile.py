@@ -64,7 +64,11 @@ def programs(rows):
                 not row["pid"]):
             raise Deferred("unresolved program")
         proc = Path("/proc") / str(row["pid"])
-        start = (proc / "stat").read_bytes().rsplit(b")", 1)[1].split()[19]
+        try:
+            stat = (proc / "stat").read_bytes()
+        except (FileNotFoundError, ProcessLookupError) as exc:
+            raise Deferred("unresolved program") from exc
+        start = stat.rsplit(b")", 1)[1].split()[19]
         result[row["address"]] = (row["pid"], start)
     return result
 
@@ -275,11 +279,13 @@ def restart_owner(path, folder, binary, target, name, check, allowed=None):
             # agents need no drain. Agents run all day, so waiting for them
             # would hold the update forever. That holds for a downgrade too,
             # which is how a failed install rolls back after the restart.
+            # Only work ends on its own, so only work is worth a wait.
+            drain = Busy if work else RuntimeError
             if (work or (allowed is not None and before != allowed) or (
                     not guarded and (
                         (running_version >= target and before) or agent_busy
                     ))):
-                raise Busy(
+                raise drain(
                     f"{folder.name}: drain before changing Core builds"
                 )
             restart_core(conn, reader, folder.name, hello, check, before)
@@ -321,8 +327,9 @@ def displace(path, runtime, binary, target, name, allowed):
         folder = runtime / unit.removesuffix(".service")
         if selector(folder) != name:
             raise Deferred("another session")
-        return restart_owner(path, folder, binary, target, name, False,
-                             allowed) is not None
+        # When the new build took the socket meanwhile this restarts
+        # nothing, and the next attempt verifies it.
+        restart_owner(path, folder, binary, target, name, False, allowed)
     except (OSError, ValueError, KeyError, TypeError, IndexError,
             Deferred, LeftAlone) as exc:
         raise RuntimeError("Cannot verify replacement Core") from exc
@@ -378,9 +385,9 @@ def reconcile(folder, binary, target, check, wait=0):
                             if row["address"] in before
                         ])
                     break
-            if attempt == ATTEMPTS or not displace(
-                    path, folder.parent, binary, target, name, before):
+            if attempt == ATTEMPTS:
                 raise RuntimeError("Cannot verify replacement Core")
+            displace(path, folder.parent, binary, target, name, before)
     except (OSError, ValueError, KeyError, TypeError, IndexError,
             Deferred, Refused, subprocess.SubprocessError) as exc:
         raise RuntimeError("Cannot verify replacement Core") from exc

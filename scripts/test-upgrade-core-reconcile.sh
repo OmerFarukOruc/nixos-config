@@ -397,8 +397,8 @@ run_case "a Core that lists the guarded method and answers -32601 is deferred" \
 sent_check "-32601 is not retried with the unconditional restart" server.restart no
 rm "$work/fakemode"
 # A Core that lists the guarded method keeps every program through its
-# restart, so a live or working local agent waits for nothing unless the move
-# is a downgrade. Agents run all day; a drain would hold the update forever.
+# restart, so a live or working local agent waits for nothing, in either
+# direction. Agents run all day; a drain would hold the update forever.
 local_working=$(row t1 live '{"state":"working"}' "$program")
 run_case "a working local agent leaves an upgrade of a Core with the guarded method nothing to drain" \
   check 0.1.22 "$remote,$local_working" "" 0 ""
