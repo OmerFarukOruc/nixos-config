@@ -2,7 +2,8 @@
 # usage: ci/agents-checks.sh HEAD PATH...
 # Lints and parses each agents/ PATH as HEAD holds it, so uncommitted edits in the checkout do not count. When a PATH,
 # deleted ones included, is under agents/claude/mods or agents/skills, which a mod can link to, it runs
-# `claude plugin validate` on each mod HEAD holds, and `claude plugin test` on each that has a tests folder.
+# `claude plugin validate` on each mod HEAD holds, and `claude plugin test` on each that has a tests folder. It always
+# runs the Claude Code hook tests in agents/claude/hooks/tests as HEAD holds them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -29,9 +30,22 @@ for path in "$@"; do
   esac
 done
 
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+
+if git cat-file -e "$head:agents/claude/hooks/tests" 2>/dev/null; then
+  mkdir "$scratch/hooks"
+  git archive "$head" agents/claude/hooks | tar -x -C "$scratch/hooks"
+  if (cd "$scratch/hooks/agents/claude/hooks" && PYTHONDONTWRITEBYTECODE=1 python3 -I -m unittest discover -s tests -t .) \
+    >"$scratch/hooks.log" 2>&1; then
+    echo "agents-checks: hook tests passed$(sed -n 's/^Ran \([0-9][0-9]*\) tests\{0,1\} in .*/ (\1 tests)/p' "$scratch/hooks.log")"
+  else
+    tail -n 60 "$scratch/hooks.log" >&2
+    fail "hook tests failed in agents/claude/hooks/tests"
+  fi
+fi
+
 if $mods; then
-  scratch=$(mktemp -d)
-  trap 'rm -rf -- "$scratch"' EXIT
   mkdir "$scratch/copy"
   git archive "$head" agents | tar -x -C "$scratch/copy"
   for dir in "$scratch"/copy/agents/claude/mods/*/; do
