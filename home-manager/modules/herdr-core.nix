@@ -42,10 +42,13 @@ in
   config = {
     oruc.coreCheck = pkgs.writeShellScript "core-check" ''
       ${settings} ${settingsPath} --check || exit
-      exec ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version} --check
+      exec ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version} --check "$@"
     '';
+    # The check before the switch defers at once. Once the switch runs, an
+    # exec, a transfer or a terminal start that an agent began since then
+    # gets a minute to end before the activation fails and rolls back.
     home.activation.checkCoreUpgrade = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
-      run ${config.oruc.coreCheck}
+      run ${config.oruc.coreCheck} --wait 60
     '';
     # The system switch has already put the new hc on PATH, and it refuses the
     # running Core of another build until reconcileCore replaces it, so both
@@ -68,7 +71,7 @@ in
         ]
         [ "coreSettings" ]
         ''
-          run ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version}
+          run ${reconcile} ${agents.herdr-core}/bin/hc ${agents.herdr-core.version} --wait 60
         '';
     systemd.user.services.herdr-core = {
       Unit.Description = "Initialize the default Herdr Core session";

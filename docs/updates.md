@@ -393,19 +393,23 @@ Home Manager checks the peer UID, executable, service and version on the
 running socket. Before writing settings it rejects a build change that
 would strand active work. A Core that lists `server.restart_if_idle` is
 replaced while its local terminals live, whether their agents are idle,
-working or blocked: its holders keep the programs, and agents that run all day
-would otherwise hold every update. The replacement still waits for every exec,
-transfer and terminal start. A downgrade with live programs waits until they
-end. A Core without that method waits while an agent works or is blocked and,
-unless it is older than the new Core, while any program lives. An unresolved
-managed session blocks activation.
+working or blocked, and in either direction, since a failed install rolls back
+to the older build after the Core was replaced: its holders keep the programs,
+and agents that run all day would otherwise hold every update. The replacement
+still waits for every exec, transfer and terminal start. The check before the
+switch defers at once; during activation, `checkCoreUpgrade` and
+`reconcileCore` give such work up to a minute to end before the activation
+fails and rolls back. A Core without that method waits while an agent works or
+is blocked and, unless it is older than the new Core, while any program lives.
+An unresolved managed session blocks activation.
 The system switch puts the new `hc` on PATH before Home Manager runs, and that
 client refuses the old Core with exit status 5 until it is replaced, so Home
 Manager replaces it right after `writeBoundary`, before slower steps such as
 `agentsPull`. A client connection open across the restart, such as an
 `hc wait` or an output stream, ends; the programs keep running. A local patch
-that changes how Core talks to its holders keeps the version number, so drain
-the sessions by hand before such a change lands.
+that changes how Core talks to its holders, or a release that changes the
+holder protocol, needs the sessions drained by hand before it lands and before
+a rollback from it.
 A terminal of another machine, listed with an address such as `devbox/t1b`,
 belongs to that machine's Core: its process ID is that machine's, and a restart
 here only drops the line to it, which Core opens again while the program keeps
@@ -497,7 +501,8 @@ inspect, such as one whose socket is missing, or any session while the user
 manager is unavailable, because the step after the switch might reach it. That
 step skips such a session. Custom endpoints are left alone. It asks an
 eligible server to restart, then reconnects with the packaged client and
-checks the version, executable and every live program's PID and start time.
+checks the version, executable and the PID and start time of every program
+the restart was given.
 Review skips in the Home Manager journal. After work ends, repeat activation
 and verify the running executable. Leave the holders running. Avoid using
 `hc server restart` for discovery because it starts stopped sessions.

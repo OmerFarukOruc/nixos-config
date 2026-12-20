@@ -141,7 +141,7 @@ cat >"$work/driver.py" <<'DRIVER'
 import ast, sys
 from pathlib import Path
 
-script, step, path, binary, target, mode = sys.argv[1:]
+script, step, path, binary, target, mode, *wait = sys.argv[1:]
 tree = ast.parse(Path(script).read_text(), script)
 kept = (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.ClassDef, ast.Assign)
 tree.body = [node for node in tree.body if isinstance(node, kept)]
@@ -150,7 +150,7 @@ exec(compile(tree, script, "exec"), names)
 # A task name can contain a closing parenthesis and incomplete UTF-8.
 Path("/proc/self/comm").write_bytes(b"scan)\xff")
 try:
-    names[step](Path(path), Path(binary), names["version"](target), mode == "check")
+    names[step](Path(path), Path(binary), names["version"](target), mode == "check", *map(float, wait))
 except Exception as exc:
     cause = f" ({type(exc.__cause__).__name__}: {exc.__cause__})" if exc.__cause__ else ""
     print(f"error: {exc}{cause}")
@@ -255,7 +255,7 @@ run_case() {
   echo 0.1.23 >"$work/new/version"
   echo "[$5]" >"$work/new/rows"
   out=$(cd "$work/new" && timeout 60 python3 "$work/driver.py" "$script" reconcile "$work/run/$unit" \
-    "$work/new/herdr-core" 0.1.23 "$2") || status=$?
+    "$work/new/herdr-core" 0.1.23 "$2" ${wait:+"$wait"}) || status=$?
   stop_cores
   verdict "$1" "$6" "$7"
 }
@@ -420,16 +420,18 @@ run_case "and with a working local agent" \
 run_case "and is replaced with that agent's program kept" \
   restart 0.1.23 "$remote,$local_idle" "$local_idle,$(row devbox/t1b starting null null)" 0 \
   "$unit: Core updated, 1 programs preserved"
-run_case "a downgrade with a live local program still needs a drain" \
-  check 0.1.24 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
-run_case "and its activation step restarts nothing" \
-  restart 0.1.24 "$remote,$local_idle" "$local_idle" 1 "error: $unit: drain before changing Core builds"
-sent_check "no restart reaches the Core of a refused downgrade" server.restart_if_idle no
+run_case "a downgrade with a live local program, as a rollback makes, passes the check" \
+  check 0.1.24 "$remote,$local_idle" "" 0 ""
+run_case "and keeps that program" \
+  restart 0.1.24 "$remote,$local_idle" "$local_idle" 0 "$unit: Core updated, 1 programs preserved"
+params_check "through the guarded method" server.restart_if_idle "{\"programs\": {\"t1\": $program}}"
 echo old >"$work/fakemode"
 run_case "another build of the same version without the guarded method still needs a drain" \
   check 0.1.23 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
 run_case "a working local agent of a Core without the guarded method still needs a drain" \
   check 0.1.22 "$remote,$local_working" "" 1 "error: $unit: drain before changing Core builds"
+run_case "a downgrade of a Core without the guarded method with a live program still needs a drain" \
+  check 0.1.24 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
 rm "$work/fakemode"
 run_case "a local terminal that is not live is still unresolved" \
   check 0.1.22 "$remote,$(row t1 starting null "$program")" "" 1 \
@@ -493,6 +495,18 @@ run_case "an hc exec through this Core needs a drain" \
   check 0.1.22 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
 run_case "an hc exec through another build of the same version needs a drain" \
   check 0.1.23 "$remote,$local_idle" "" 1 "error: $unit: drain before changing Core builds"
+started=$SECONDS
+wait=1 run_case "an activation that waits gives up once its wait is over" \
+  restart 0.1.22 "$remote,$local_idle" "$local_idle" 1 "error: $unit: drain before changing Core builds"
+sent_check "and restarts nothing" server.restart_if_idle no
+if ((SECONDS - started < 1)); then
+  echo "not ok - the activation did not wait"
+  failures=$((failures + 1))
+fi
+(sleep 3 && : >"$work/stop-clients") &
+wait=30 run_case "an activation waits for an hc exec that ends, then restarts the Core" \
+  restart 0.1.22 "$remote,$local_idle" "$local_idle" 0 "$unit: Core updated, 1 programs preserved"
+wait $!
 stop_client
 start_client put HC_SESSION=default XDG_RUNTIME_DIR="$work/run"
 run_case "an hc put through this Core needs a drain" \

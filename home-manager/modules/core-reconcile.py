@@ -18,6 +18,10 @@ class LeftAlone(Exception):
     pass
 
 
+class Busy(RuntimeError):
+    """Work, or a terminal that is starting, holds the Core for now."""
+
+
 class Refused(Exception):
     def __init__(self, code, kind):
         super().__init__(f"Core refused the request: {code} {kind}")
@@ -150,7 +154,7 @@ def restart_core(conn, reader, name, hello, check, seen):
             raise RuntimeError("unexpected restart response")
     except Refused as exc:
         if guarded and exc.kind == "busy":
-            raise RuntimeError(
+            raise Busy(
                 f"{name}: drain before changing Core builds"
             ) from exc
         if guarded and exc.code == -32601:
@@ -251,7 +255,10 @@ def restart_owner(path, folder, binary, target, name, check, allowed=None):
                 )
             except (OSError, ValueError, KeyError, TypeError, IndexError,
                     AttributeError, Deferred, Refused) as exc:
-                raise RuntimeError(
+                starting = isinstance(exc, Deferred) and (
+                    exc.args == ("unresolved program",)
+                )
+                raise (Busy if starting else RuntimeError)(
                     f"{folder.name}: cannot verify managed session"
                 ) from exc
             guarded = GUARDED in (hello.get("methods") or [])
@@ -264,19 +271,31 @@ def restart_owner(path, folder, binary, target, name, check, allowed=None):
             # A restart cuts an exec or a transfer, so they always drain. A
             # Core with the guarded method refuses, in one step, new work and
             # a change to the terminals it was given, and its holders keep
-            # every program through the restart: a live or working agent of
-            # the same version or an older one needs no drain there. Agents
-            # run all day, so waiting for them would hold the update forever.
-            if ((running_version > target and before) or work or
-                    (not guarded and (
+            # every program through the restart, so its live and working
+            # agents need no drain. Agents run all day, so waiting for them
+            # would hold the update forever. That holds for a downgrade too,
+            # which is how a failed install rolls back after the restart.
+            if (work or (allowed is not None and before != allowed) or (
+                    not guarded and (
                         (running_version >= target and before) or agent_busy
-                    )) or
-                    (allowed is not None and before != allowed)):
-                raise RuntimeError(
+                    ))):
+                raise Busy(
                     f"{folder.name}: drain before changing Core builds"
                 )
             restart_core(conn, reader, folder.name, hello, check, before)
             return before
+
+
+def connect(conn, path):
+    """Connects once the Core that another client is starting listens."""
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            return conn.connect(str(path))
+        except (FileNotFoundError, ConnectionRefusedError):
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.1)
 
 
 # A client of the previous generation can start its own Core in the moment
@@ -309,12 +328,23 @@ def displace(path, runtime, binary, target, name, allowed):
         raise RuntimeError("Cannot verify replacement Core") from exc
 
 
-def reconcile(folder, binary, target, check):
+def reconcile(folder, binary, target, check, wait=0):
     name = selector(folder)
     path = folder.parent / "herdr-core" / (name + ".sock")
     if path.is_symlink() or not path.is_socket():
         raise Deferred("missing standard endpoint")
-    before = restart_owner(path, folder, binary, target, name, check)
+    # During activation the switch is already under way and agents keep
+    # working, so an exec, a transfer or a terminal start that began after
+    # the check before the switch gets time to end.
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            before = restart_owner(path, folder, binary, target, name, check)
+            break
+        except Busy:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(2)
     if before is None or check:
         return
     env = {k: v for k, v in os.environ.items() if not k.startswith("HC_")}
@@ -328,7 +358,7 @@ def reconcile(folder, binary, target, check):
             )
             with socket.socket(socket.AF_UNIX) as updated:
                 updated.settimeout(30)
-                updated.connect(str(path))
+                connect(updated, path)
                 new_pid, uid = peer(updated)
                 exe = Path(f"/proc/{new_pid}/exe").resolve(strict=True)
                 ours = uid == os.getuid() and exe == binary.resolve()
@@ -352,7 +382,7 @@ def reconcile(folder, binary, target, check):
                     path, folder.parent, binary, target, name, before):
                 raise RuntimeError("Cannot verify replacement Core")
     except (OSError, ValueError, KeyError, TypeError, IndexError,
-            Deferred, subprocess.SubprocessError) as exc:
+            Deferred, Refused, subprocess.SubprocessError) as exc:
         raise RuntimeError("Cannot verify replacement Core") from exc
     if any(after.get(k) != v for k, v in before.items()):
         raise RuntimeError("Core program identity changed")
@@ -369,7 +399,7 @@ def sessions(runtime):
         return []
 
 
-def run(runtime, binary, target, check):
+def run(runtime, binary, target, check, wait=0):
     try:
         servers = sessions(runtime)
         manager = bool(servers) and (runtime / "systemd/private").is_socket()
@@ -389,7 +419,7 @@ def run(runtime, binary, target, check):
         return
     for folder in servers:
         try:
-            reconcile(folder, binary, target, check)
+            reconcile(folder, binary, target, check, wait)
         except LeftAlone as exc:
             print(f"{folder.name}: skipped, {exc}", file=sys.stderr)
         except (Deferred, OSError, ValueError, KeyError, TypeError,
@@ -404,9 +434,14 @@ def run(runtime, binary, target, check):
 
 
 def main():
+    # core-reconcile HC VERSION [--check] [--wait SECONDS]
+    options = sys.argv[3:]
+    wait = 0
+    if "--wait" in options:
+        wait = int(options[options.index("--wait") + 1])
     try:
         run(Path(f"/run/user/{os.getuid()}"), Path(sys.argv[1]),
-            version(sys.argv[2]), sys.argv[3:] == ["--check"])
+            version(sys.argv[2]), "--check" in options, wait)
     except (RuntimeError, Deferred) as exc:
         cause = exc.__cause__
         sys.exit(f"{exc}: {cause}" if cause else str(exc))
