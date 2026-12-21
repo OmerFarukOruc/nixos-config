@@ -18,6 +18,7 @@ let
       gnused
       openssh
     ];
+    runtimeEnv.ISSUE_LIB = "${../scripts/lib/github-issue.sh}";
     text = builtins.readFile ../scripts/gastrodili-uptime.sh;
   };
   monitorHost = lib.last (lib.splitString "@" cfg.staleCheck.monitorLogin);
