@@ -9,12 +9,12 @@
   makeWrapper,
 }:
 let
-  version = "0.5.17";
+  version = "0.5.18";
   src = fetchFromGitHub {
     owner = "ovis-sh";
     repo = "ovis";
     tag = "v${version}";
-    hash = "sha256-0ofeOQOLARMArEfmHm5Y0dN5XxnHbWe827evcmJg/MQ=";
+    hash = "sha256-oXLZvHIk4IqwaRjmbs3OsYNruWPE/s2fELLxVyKUW5M=";
   };
   deps = stdenvNoCC.mkDerivation {
     pname = "ovis-deps";
@@ -29,12 +29,12 @@ let
     dontFixup = true;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-GEXb+u2svW8IU6ZXSvvQK7WfHCJehHGokFdWIlH5r2g=";
+    outputHash = "sha256-sGZqxN1/7Fp8duZaA4rWU3+9whEUtCujuIK3DeixbBs=";
   };
   ptyHost = rustPlatform.buildRustPackage {
     pname = "ovis-pty-sidecar";
     inherit version src;
-    cargoHash = "sha256-vin5SGninwkDlpWIK4Cc5oO4cZ7DjTXDovUpu0fWwlE=";
+    cargoHash = "sha256-Uu/yzWMKOiIAaYf9ab2HqIwEWLHdTDLh1Wkzg8euu3w=";
     sourceRoot = "${src.name}/crates/pty-sidecar";
     meta.mainProgram = "ovis-pty-sidecar";
   };
