@@ -25,6 +25,12 @@ let
     source = config.lib.file.mkOutOfStoreSymlink "${cfg.checkout}/agents/${path}";
     force = true;
   };
+  # A link in home for each file of a folder in agents/; agent-roles.nix turns the Codex and Grok ones into copies.
+  roleLinks =
+    home: folder:
+    lib.mapAttrs' (name: _: lib.nameValuePair "${home}/${name}" (live "${folder}/${name}")) (
+      builtins.readDir (../../agents + "/${folder}")
+    );
   infisicalIds = osConfig.sops.secrets.agents-infisical-ids.path;
   pull = pkgs.writeShellApplication {
     name = "agents-pull";
@@ -99,9 +105,9 @@ in
     }
     {
       home.file =
-        lib.mapAttrs' (name: _: lib.nameValuePair ".codex/agents/${name}" (live "codex/agents/${name}")) (
-          builtins.readDir ../../agents/codex/agents
-        )
+        roleLinks ".codex/agents" "codex/agents"
+        // roleLinks ".grok/agents" "grok/agents"
+        // roleLinks ".gemini/config/agents" "antigravity/agents"
         // {
           ".claude/CLAUDE.md" = pinned "CLAUDE.md";
           ".claude/rules" = live "claude/rules";

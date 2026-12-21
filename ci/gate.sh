@@ -5,8 +5,8 @@
 # always, and ci/agents-checks.sh on the agents/ paths they touch. Without a merge base with origin/main the pushed
 # range is unknown and the gate refuses, except with --working-copy, for a copy without commits such as the one
 # scripts/check.sh makes: it checks the staged tree of the copy and treats every path as changed. Unless every path
-# they touch is under agents/, named by no .nix file, and neither inside a skill folder nor a Codex agent file that only one of the two revisions holds (home-manager/modules/agent-skills lists agents/skills and
-# home-manager/modules/agents.nix lists agents/codex/agents at evaluation), it then runs ci/checks.sh. Before that it
+# they touch is under agents/, named by no .nix file, and neither inside a skill folder nor a Codex, Grok or Antigravity role file that only one of the two revisions holds (home-manager/modules/agent-skills lists agents/skills and
+# home-manager/modules/agents.nix lists agents/codex/agents, agents/grok/agents and agents/antigravity/agents at evaluation), it then runs ci/checks.sh. Before that it
 # runs the deploy-script, host-identity, secrets-fixture and gastrodili-web VM tests and the script tests whose paths
 # changed, or all of them when no merge base exists, and scripts/test-workload.sh always; --no-private-scan skips
 # deploy-script, host-identity, gastrodili-web, the lifecycle script tests and test-workload.sh, not secrets-fixture.
@@ -52,7 +52,7 @@ if [[ -n $base ]]; then
     if [[ $path == agents/skills/*/* ]]; then
       listed=${path#agents/skills/}
       listed=agents/skills/${listed%%/*}
-    elif [[ $path == agents/codex/agents/* ]]; then
+    elif [[ $path == agents/codex/agents/* || $path == agents/grok/agents/* || $path == agents/antigravity/agents/* ]]; then
       listed=$path
     fi
     if [[ -n $listed ]]; then
