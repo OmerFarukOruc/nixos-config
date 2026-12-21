@@ -219,10 +219,11 @@ def tmp_trash(path: str) -> None:
             break
         os.close(fd)
         n += 1
-    with os.fdopen(fd, "w") as f:
-        f.write(f"[Trash Info]\nPath={urllib.parse.quote(path)}\nDeletionDate={time.strftime('%Y-%m-%dT%H:%M:%S')}\n")
     target = f"{TRASH_DIR}/files/{name}"
     try:
+        with os.fdopen(fd, "w") as f:
+            f.write(f"[Trash Info]\nPath={urllib.parse.quote(os.fsencode(path))}\n"
+                    f"DeletionDate={time.strftime('%Y-%m-%dT%H:%M:%S')}\n")
         write_trashed(trashed() | {name: path})
         copied = move_to_trash(path, target)
     except OSError:

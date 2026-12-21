@@ -6,11 +6,13 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 import unittest
 from unittest import mock
 
+import activity
 import classify
 import measure
 import remove
@@ -38,8 +40,37 @@ class NonUtf8Names(FixtureCase):
         self.assertEqual(os.fsencode(self.bad), os.path.join(os.fsencode(self.folder), BAD))
         self.assertEqual(unreadable, [])
 
-    def test_du_size_of_a_folder_that_holds_the_name(self) -> None:
-        self.assertGreaterEqual(self.no_raise(measure.du_size, self.folder), 8192)
+    def test_du_size_of_the_name(self) -> None:
+        bad_dir = os.fsdecode(os.fsencode(self.folder) + b"-" + BAD)
+        os.makedirs(bad_dir)
+        with open(f"{bad_dir}/data", "wb") as f:
+            f.write(b"x" * 8192)
+        self.assertGreaterEqual(self.no_raise(measure.du_size, bad_dir), 8192)
+
+    def test_trash_move_of_the_name(self) -> None:
+        """A stale /tmp folder goes to the Trash; its .trashinfo holds the name's bytes percent-encoded."""
+        area = self.area()
+        bad_dir = os.fsdecode(os.path.join(os.fsencode(area), BAD))
+        self.make(f"{bad_dir}/data")
+        trash = f"{self.home}/.local/share/Trash"
+        row = Row("group:stale-tmp-dirs", "delete", "stale", how="tmp-trash", members={bad_dir: 8192})
+        self.addCleanup(shutil.rmtree, f"{os.environ['XDG_STATE_HOME']}/disk-cleanup", True)
+        with mock.patch.object(remove, "TRASH_DIR", trash):
+            out = self.no_raise(remove.process, row, {}, set(), [], True)
+        self.assertFalse(os.path.lexists(bad_dir), out.result)
+        self.assertEqual(os.listdir(f"{trash}/files"), [os.fsdecode(BAD)])
+        with open(f"{trash}/info/{os.fsdecode(BAD)}.trashinfo") as f:
+            self.assertIn("Path=" + area.replace(" ", "%20") + "/name-%FF\n", f.read())
+
+    def test_worktree_list_of_the_name(self) -> None:
+        repo = f"{self.home}/Desktop/workspace/repo"
+        os.makedirs(repo)
+        bad_tree = os.path.join(os.fsencode(self.home), b"Desktop/workspace/worktrees", BAD)
+        for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q",
+                                     "--allow-empty", "-m", "x"], ["worktree", "add", "-q", "--detach", bad_tree]):
+            subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True)
+        trees = self.no_raise(activity.registered_worktrees)
+        self.assertIn(os.fsdecode(bad_tree), trees)
 
     def test_tmp_row_dates_the_name(self) -> None:
         row = Row(self.bad, "delete", "", members=None)
