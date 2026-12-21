@@ -30,6 +30,8 @@ GROUP_DIRS = {HOME, *TMP_DIRS} | {
               "Desktop", "Desktop/workspace", "Documents")
 }
 RECENT = 24 * 3600
+# How old remove.py lets the documents and sessions it checks a temp path against grow during one row (activity.Watch).
+WATCH_EVERY = 5
 STALE = 30 * 86400
 BUILD_TREES = (f"{HOME}/Desktop", "/tmp", "/var/tmp")
 

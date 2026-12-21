@@ -27,8 +27,9 @@ go on:
    since work may touch it after the survey. A path of an `rm`, `rmdir` or
    Trash row in /tmp or /var/tmp, and the /tmp entry that holds it, also hold
    no unfinished work (activity.unfinished) and no running agent or handoff
-   named them, read again here at the start of each such row, not before each
-   member: a standalone file or an empty folder a handoff names stays, and so
+   named them, read again here at the start of each such row and checked
+   again just before each member goes, against documents and sessions listed
+   at most 5 seconds before (activity.Watch): a standalone file or an empty folder a handoff names stays, and so
    does a `node_modules` inside an unfinished folder. A leftover worktree
    folder (`worktree-rm`) is still one (activity.worktree_use), read again
    just before it goes; only its tool caches are removed, then each folder
@@ -111,7 +112,7 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from functools import cache, partial
 
-from activity import forget, linked_part, session_mentions, worktree_use
+from activity import Watch, forget, linked_part, session_mentions, worktree_use
 from agent_rows import members_now, owner_alive
 from classify import (
     bin_links,
@@ -559,7 +560,8 @@ def process(row: Row | None, held: dict[str, list[Hit]], leaves: set[str], links
             really: bool, reread: Callable[[], set[str]] | None = None) -> Outcome:
     """Check a row's paths, and remove the ones that pass when really is set.
 
-    reread gives the leave paths again, and each path that goes is checked against them just before it goes.
+    reread gives the leave paths again, and each path that goes is checked against them just before it goes. A temp
+    path is checked again just before it goes against what the row's Watch saw at most WATCH_EVERY seconds before.
     """
     if failed := row_check(row):
         return Outcome(f"check {failed}", kept=True)
@@ -569,7 +571,8 @@ def process(row: Row | None, held: dict[str, list[Hit]], leaves: set[str], links
     if row.how in TMP_CHECKED:
         forget()  # read the documents, sessions and TASKS.md files as they are when this row starts
     tmp = {p: e for p in present if row.how in TMP_CHECKED and (e := tmp_entry(p))}
-    named = session_mentions(sorted({*tmp, *tmp.values()})) if tmp else {}
+    watch = Watch(sorted({*tmp, *tmp.values()})) if tmp else None
+    named = watch.named if watch else {}
     current = members_now(row.group or row.path)  # a fresh read for each row, which also drops the cached sessions
     with ThreadPoolExecutor(max_workers=8) as pool:
         checks = dict(zip(present, pool.map(lambda p: path_check(p, row, held.get(p, []), leaves, links, named, current),
@@ -587,6 +590,8 @@ def process(row: Row | None, held: dict[str, list[Hit]], leaves: set[str], links
                     raise OSError(f"{why}, seen again just before removal")
                 if reread and row.how not in OBJECTS and (why := protected(p, reread())):
                     raise OSError(f"protected: {why}, seen again just before removal")
+                if watch and p in tmp and (why := tmp_work(p, watch.look())):
+                    raise OSError(f"{why}, seen again just before removal")
                 if p in PREPARE:
                     PREPARE[p](p)
                 if mover := MOVERS.get(row.how):

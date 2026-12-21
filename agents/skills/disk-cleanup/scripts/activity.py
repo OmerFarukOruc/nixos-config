@@ -18,6 +18,7 @@ from config import (
     PLAN_NAME,
     RECENT,
     UNFINISHED_DEPTH,
+    WATCH_EVERY,
     WORKSPACE,
     WORKTREE_CACHES,
 )
@@ -209,10 +210,14 @@ def doc_files() -> list[str]:
     """The documents that pass work on: every file in HANDOFFS, the Markdown in AGENT_RUNS and in
     each config home's plans folder, and the open documents in AGENTS_TMP (agent_docs). Only
     regular files count, and outside HANDOFFS only those up to DOC_MAX."""
+    return [f for f in doc_globs() if readable_doc(f, inside(f, HANDOFFS))] + agent_docs()
+
+
+def doc_globs() -> list[str]:
     files = glob.glob(f"{HANDOFFS}/**", recursive=True, include_hidden=True)
     files += glob.glob(f"{AGENT_RUNS}/**/*.md", recursive=True, include_hidden=True)
     files += glob.glob(f"{HOME}/.claude*/plans/*.md", include_hidden=True)
-    return [f for f in sorted(files) if readable_doc(f, inside(f, HANDOFFS))] + agent_docs()
+    return sorted(files)
 
 
 def readable_doc(path: str, any_size: bool = False) -> bool:
@@ -227,6 +232,18 @@ def agent_docs() -> list[str]:
     """The TASKS.md files with an open item in AGENTS_TMP, and the plans, briefs, and handoffs there
     whose entry is still open: it has an open TASKS.md, a running agent owns it, or a file in it
     changed within RECENT. A file directly in AGENTS_TMP is an entry of its own."""
+    out = []
+    for entry, found in agent_tmp_docs().items():
+        tasks = [f for f in found if os.path.basename(f) == "TASKS.md" and open_items(f) != 0]
+        rest = [f for f in found if os.path.basename(f) != "TASKS.md"]
+        if rest and (tasks or owner_reason(os.path.basename(entry)) or changed_within(entry, RECENT)):
+            out += rest
+        out += tasks
+    return out
+
+
+def agent_tmp_docs() -> dict[str, list[str]]:
+    """Each entry of AGENTS_TMP that holds a plan, brief, handoff or TASKS.md, with those files."""
     docs: dict[str, list[str]] = {}
     for top, dirs, files in os.walk(AGENTS_TMP):
         depth = os.path.relpath(top, AGENTS_TMP).count(os.sep) + (top != AGENTS_TMP)
@@ -234,14 +251,7 @@ def agent_docs() -> list[str]:
         for f in files:
             if PLAN_NAME.fullmatch(f) and readable_doc(path := os.path.join(top, f)):
                 docs.setdefault(path if top == AGENTS_TMP else entry_of(top), []).append(path)
-    out = []
-    for entry, found in docs.items():
-        tasks = [f for f in found if os.path.basename(f) == "TASKS.md" and open_items(f) != 0]
-        rest = [f for f in found if os.path.basename(f) != "TASKS.md"]
-        if rest and (tasks or owner_reason(os.path.basename(entry)) or changed_within(entry, RECENT)):
-            out += rest
-        out += tasks
-    return out
+    return docs
 
 
 def entry_of(path: str) -> str:
@@ -330,11 +340,13 @@ def _git(top: str, *args: str) -> str | None:
         return None
 
 
-def session_mentions(words: list[str]) -> dict[str, str]:
+def session_mentions(words: list[str], read: dict[str, int] | None = None) -> dict[str, str]:
     """For each word a running agent wrote in the last RECENT seconds, which agent.
 
     The agent that runs this script is left out: it names every row when it
-    reads the survey, and would keep each of them.
+    reads the survey, and would keep each of them. read, when given, holds how
+    far each transcript was read: only what was written after that is read,
+    and read moves to the end of its last whole line.
     """
     found: dict[str, str] = {}
     paths = {w for w in words if w.startswith("/")}
@@ -349,15 +361,73 @@ def session_mentions(words: list[str]) -> dict[str, str]:
         try:
             if os.stat(transcript).st_mtime < since:
                 continue
-            with open(transcript, errors="replace") as f:
-                for line in f:
+            with open(transcript, "rb") as f:
+                end = f.seek(read.get(transcript, 0) if read is not None else 0)
+                for raw in f:
+                    if raw.endswith(b"\n") and read is not None:
+                        read[transcript] = end = end + len(raw)
+                    line = raw.decode(errors="replace")
                     hits = [w for w in path_names(line) & paths if w not in found] if paths else []
                     hits += [w for w in others if w not in found and w in line]
-                    if hits and json.loads(line).get("timestamp", "") >= cutoff:
+                    if hits and line_time(line) >= cutoff:
                         found |= dict.fromkeys(hits, f"{label} named it")
-        except (OSError, ValueError):
+        except OSError:
             continue
     return found
+
+
+def line_time(line: str) -> str:
+    """The timestamp of a transcript line, or "" for a line that is no JSON object yet, such as one still being written."""
+    try:
+        return json.loads(line).get("timestamp", "")
+    except (ValueError, AttributeError):
+        return ""
+
+
+class Watch:
+    """The lookups that keep a temp path, kept at most WATCH_EVERY seconds old while one row removes its members.
+
+    A group row can take minutes, and building doc_index() again for each
+    member takes seconds, so look() lists the documents and sessions again
+    only once WATCH_EVERY has passed. It drops every lookup when a document or
+    session came, went or changed, and the TASKS.md readings each time, and it
+    adds what the running sessions wrote since its last look.
+    """
+
+    def __init__(self, words: list[str]) -> None:
+        self.words, self.read = words, {}
+        self.stamps = doc_stamps(), session_stamps()
+        self.named = session_mentions(words, self.read)
+        self.at = time.monotonic()
+
+    def look(self) -> dict[str, str]:
+        """session_mentions() for the words, brought up to date when WATCH_EVERY has passed."""
+        if time.monotonic() - self.at >= WATCH_EVERY:
+            if (stamps := (doc_stamps(), session_stamps())) != self.stamps:
+                forget()
+                self.stamps = stamps
+            else:
+                unfinished.cache_clear()
+            self.named |= session_mentions(self.words, self.read)
+            self.at = time.monotonic()
+        return self.named
+
+
+def doc_stamps() -> dict[str, tuple[int, int]]:
+    """Each file doc_index() reads or can come to read, with its modification time and size."""
+    stamps = {}
+    for f in [*doc_globs(), *(p for found in agent_tmp_docs().values() for p in found)]:
+        try:
+            st = os.stat(f)
+        except OSError:
+            continue
+        stamps[f] = (st.st_mtime_ns, st.st_size)
+    return stamps
+
+
+def session_stamps() -> tuple[set[str], set[str]]:
+    """The files that live_sessions() and recent_codex_threads() find sessions by."""
+    return set(glob.glob(f"{HOME}/.claude*/sessions/*.json")), {f for _, f in recent_codex_threads.__wrapped__()}
 
 
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
