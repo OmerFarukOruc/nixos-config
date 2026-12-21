@@ -35,6 +35,7 @@ in
         };
         environment.systemPackages = [ pkgs.gitMinimal ];
         oruc.gastrodiliWeb.deployKeys = lib.mkForce [ keys.snakeOilPublicKey ];
+        oruc.gastrodiliWeb.monitorKeys = lib.mkForce [ keys.snakeOilPublicKey ];
         # The VM's tailscaled never logs in, so the SSH fallback reads
         # Tailscale's state from a stand-in script while the test has put one
         # at /run/tailscale-stand-in, and from tailscale otherwise.

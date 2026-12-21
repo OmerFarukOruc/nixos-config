@@ -17,6 +17,7 @@
 - [Threadsift](#threadsift)
 - [Android phone](#android-phone)
 - [gastrodili uptime check](#gastrodili-uptime-check)
+- [gastrodili host health check](#gastrodili-host-health-check)
 - [Streamed desktop](#streamed-desktop)
 - [Memory and logs](#memory-and-logs)
 - [Boot test in a VM](#boot-test-in-a-vm)
@@ -1479,6 +1480,108 @@ nixos-desktop sets `oruc.gastrodiliUptime.staleCheck.enable`.
   so the stale check stays quiet, and the suspension outlasts reboots and
   deploys.
 
+## gastrodili host health check
+
+`nixosModules/gastrodili-health.nix` checks the server gastrodili-web
+([gastrodili-web.md](gastrodili-web.md)) from this box once an hour, at ten
+past, for what the [uptime check](#gastrodili-uptime-check) cannot see from
+outside: a failed unit, a full disk and a nightly upgrade that stopped
+installing. This box sets `oruc.gastrodiliHealth.enable`.
+
+- `gastrodili-health.timer` runs `scripts/gastrodili-health.sh` as the
+  system user `gastrodili-health`. It logs in with `ssh` as
+  `gastrodili-monitor@gastrodili-web` (`serverLogin`), over the tailnet by
+  the server's MagicDNS name, with batch mode, a 10-second connect timeout,
+  a one-minute limit, only its own key and only the server's host key in
+  `serverHostKey`. That user's forced command prints the server's health
+  report whatever the client asks: the names of failed units, the used
+  percentage of `/` and `/boot`, the time of the last successful nightly
+  upgrade and the server's clock ([Health
+  report](gastrodili-web.md#access-upgrades-and-logs)).
+- A run fails when a unit has failed, `/` is `rootLimit` (85) or `/boot`
+  `bootLimit` (85) percent full or more, the last successful upgrade is more than
+  `upgradeHours` (72) hours old by the server's own clock, or the report
+  cannot be read: a missing first or last line, a line or value outside the
+  format, or the report program's own failure. Before the server's first
+  successful night the report gives the time its running system was
+  installed instead, and the issue says so.
+- When ssh cannot connect or log in, or takes more than a minute, the run
+  tries once more 30 s later. When that fails too, it asks whether this box
+  is the one cut off: if this box's Tailscale is not `Running`
+  (`tailscale status --json --peers=false`) or none of `controlUrls` (the
+  uptime check's control addresses) answers, the run logs `result: monitor
+  offline` and changes nothing, neither the count nor the issue nor the
+  state file. Otherwise it counts as unreachable, and the second unreachable
+  run in a row is a failure, because the server reboots itself at night for
+  a new kernel. Any run that reaches the server ends the count.
+- The first failing run opens the issue "Server needs attention" in
+  `OmerFarukOruc/gastrodili`, the repository of the uptime check, assigned to
+  its owner and posted by the same GitHub App, whose ID and key systemd passes
+  as credentials. It names the time and each failed condition with its value:
+  the unit names, the percentage, the hours since the upgrade, why the
+  report could not be read, or the last ssh failure (`no connection`,
+  `timeout`, `login refused` or `host key mismatch`). It holds no address,
+  tailnet name, key or line of the report. A later failing run comments only
+  when the set of failed conditions changes: another unit, another disk, the
+  upgrade, an unreadable report or an unreachable server; a percentage or the
+  hours moving does not count. The first passing run comments with the time
+  and closes it. `scripts/lib/github-issue.sh` holds the token and issue code
+  that this check and the uptime check share.
+- `/var/lib/gastrodili-health/state` keeps the open issue (`issue`), the
+  failed conditions it last reported (`conditions`), the count of unreachable
+  runs (`unreachable`), `last_run` and `last_result` (`passing`,
+  `failing` or `unreachable`), so a restart or a reboot neither repeats nor
+  loses the issue. A run that finds the file new or lost takes an open issue
+  with that title as its own, as the uptime check does.
+- The key is `/var/lib/gastrodili-health/id_ed25519`, made on this box with
+  `ssh-keygen -t ed25519 -N ''` on 2026-12-21 and never in the repository.
+  Its public half is `monitorKeys` in `machines/gastrodili-web/configuration.nix`.
+  The folder is 0700, and systemd gives it and everything in it to
+  `gastrodili-health` at each start (`StateDirectory=`), so the key made as
+  root before the user existed became the user's. A run without the key fails
+  with a message that says how to make one and makes none itself, because the
+  server would not know a new one. To rotate it, as root here: `ssh-keygen -t
+  ed25519 -N '' -C gastrodili-health@devbox -f
+  /var/lib/gastrodili-health/id_ed25519` over the old one, put the new public
+  key in `monitorKeys` and switch the server before the next run; the run in
+  between fails with `login refused`.
+- The pinned host key is the server's `/etc/ssh/ssh_host_ed25519_key.pub`. A
+  reinstall makes a new one; set it as the default of `serverHostKey` and
+  deploy this box, or every run fails with `host key mismatch`.
+- Each run logs what it saw and `result: <result>`:
+  `ssh root@devbox journalctl -u gastrodili-health -o cat -n 30`; the state:
+  `ssh root@devbox cat /var/lib/gastrodili-health/state`; the next run:
+  `ssh root@devbox systemctl list-timers gastrodili-health.timer`.
+
+What to do for each failure, as root on the server over the tailnet:
+
+- **Failed units.** `systemctl --failed` and `journalctl -u <unit> -n 50`.
+  Fix the cause, then `systemctl reset-failed <unit>` or a successful start
+  of the unit clears it. Before the first deploy of the site
+  `gastrodili-count-views.service` fails every night
+  ([The daily page-count job](gastrodili-web.md#the-server-contract)).
+- **A full disk.** `df -h / /boot`. On `/`, the Nix store is the usual
+  cause: `nix-collect-garbage --delete-older-than 14d` does what the weekly
+  collection does; `journalctl --disk-usage` shows the journal, which holds
+  at most 512 MB. `/boot` holds GRUB's entries, at most 10.
+- **An old upgrade.** `journalctl -u nixos-upgrade -n 50` shows the last
+  night: `Waiting for successful validation of <commit>` means `main`'s tip
+  has not passed `validate`, which the `validate` runs of nixos-config show;
+  `Fetching main failed` a network or GitHub fault; a failed build or
+  switch also lists `nixos-upgrade.service` as failed
+  ([Upgrades](gastrodili-web.md#access-upgrades-and-logs)).
+- **An unreadable report.** `runuser -l gastrodili-monitor` prints the
+  report as the check reads it, because the user's login shell is the
+  report. A server and a check from different commits can disagree on the
+  format; the next switch of the one behind ends that.
+- **Unreachable.** `login refused` means the server does not hold the key in
+  `monitorKeys`, as before the server's switch that adds it; `host key
+  mismatch` a new host key, as after a reinstall; `no connection` and
+  `timeout` a server that is down, cut off the tailnet or still rebooting.
+  The uptime check shows whether readers still reach the site, and
+  [The SSH fallback](gastrodili-web.md#the-ssh-fallback) how to get in when
+  Tailscale fails.
+
 ## Streamed desktop
 
 `features.streamedDesktop` of the record turns on
@@ -1735,6 +1838,14 @@ off to a desktop's daemon stops as `inactive` and leaves both lists empty
 - **The streamed desktop.** H.264 from xrdp (`overlays/xrdp.nix`), the `tr`
   layout, the reconnect to the same session, and the desktop that starts only
   at the first login show at the next RDP login.
+- **The gastrodili host health check's unit.** `scripts/test-gastrodili-health.sh`,
+  which `ci/gate.sh` and the `validate` workflow run, drives the script
+  against stand-ins for ssh, GitHub, Tailscale and the control addresses, and
+  the gastrodili-web VM test covers the server's side. The unit's sandbox, the
+  hand-off of the root-made key to `gastrodili-health`, `tailscale status`
+  as that user and the login over the real tailnet show at its first run
+  after a deploy: `journalctl -u gastrodili-health -o cat -n 30` ends with
+  `result: passing`.
 - **The hourly install.** `nixos-upgrade.service` switches with no rollback
   timer, session check or SSH check, so a unit that fails after its switch
   stays failed.

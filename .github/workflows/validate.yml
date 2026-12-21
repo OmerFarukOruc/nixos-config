@@ -144,6 +144,7 @@ jobs:
           bash scripts/test-install-report.sh
           bash scripts/test-upgrade-policy.sh
           bash scripts/test-update-fixer.sh
+          bash scripts/test-gastrodili-health.sh
 
   deploy-vm:
     needs: plan

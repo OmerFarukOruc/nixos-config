@@ -109,6 +109,10 @@ if changed machines/devbox/update-fixer.sh machines/devbox/update-fixer-briefs/ 
   bash scripts/test-update-fixer.sh
 fi
 
+if changed scripts/gastrodili-health.sh scripts/lib/github-issue.sh scripts/test-gastrodili-health.sh; then
+  bash scripts/test-gastrodili-health.sh
+fi
+
 # A nixpkgs move can change how a system activates or boots, so a lock change
 # runs the fixture system's refusal test too, also in the update workflow's
 # move job, which runs this gate with --no-private-scan before anything is

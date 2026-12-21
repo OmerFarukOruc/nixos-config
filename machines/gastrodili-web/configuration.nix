@@ -8,6 +8,9 @@ let
   # devbox logs in as the deploy user, never as root, so agents there can
   # deploy the site. It is not the devbox key of the servers' list.
   devboxDeployKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJBFdXJz4cbCb1zbXHoSBicUeyodRfaKKKY1ztKIHu3m omer@devbox-deploy";
+  # The hourly health check on devbox; its private half is
+  # /var/lib/gastrodili-health/id_ed25519 there.
+  healthCheckKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK6Bz/XYwkShiTkzIw4ZDZtibfOZ2GDk81SX7gmX/HL9 gastrodili-health@devbox";
   # DECISION, Omer's to change: root takes only Omer's shared key of the
   # servers' list, not devbox's key nor the co-admin's.
   rootKeys = builtins.filter (lib.hasSuffix " omer-all-devices") (
@@ -29,6 +32,7 @@ in
       sharedKey
       devboxDeployKey
     ];
+    monitorKeys = [ healthCheckKey ];
   };
 
   # DECISION, Omer's to change: the journal, which holds Caddy's own log,

@@ -176,7 +176,8 @@ stay readable.
   (`nixosModules/ssh.nix`: public keys only, no password or keyboard login).
   It answers over the tailnet, and on the public address only while the SSH
   fallback holds TCP 22 open ([The SSH fallback](#the-ssh-fallback)).
-  `AllowUsers` lists root and `gastrodili-deploy`. Before a login, sshd
+  `AllowUsers` lists root, `gastrodili-deploy` and `gastrodili-monitor`
+  ([Health report](#access-upgrades-and-logs)). Before a login, sshd
   gives a connection 20 seconds (`LoginGraceTime`), three tries
   (`MaxAuthTries`) and one address four connections at a time
   (`PerSourceMaxStartups`). A key that the client offers and sshd refuses
@@ -217,6 +218,51 @@ stay readable.
   user's only: whoever holds devbox decides what the site serves and is
   not root here. Checked on the server on 2026-12-20: from devbox the key
   logs in as the deploy user, and root refuses it.
+- **Health report.** `gastrodili-monitor`, a system user with its own
+  group, lets devbox's hourly health check read three facts and nothing
+  else ([gastrodili host health check](devbox.md#gastrodili-host-health-check)).
+  It logs in only with the keys in `oruc.gastrodiliWeb.monitorKeys`: the
+  check's own key, made on devbox in `/var/lib/gastrodili-health` and
+  commented `gastrodili-health@devbox` here, not the deploy key and not a
+  root key. Each key is written with `restrict`, which turns off a
+  terminal, forwarding of every kind and `~/.ssh/rc`, and with
+  `from="100.64.0.0/10,fd7a:115c:a1e0::/48"`, Tailscale's address ranges,
+  so it works over the tailnet only, also while the SSH fallback holds
+  public TCP 22 open (sshd(8), AUTHORIZED_KEYS FILE FORMAT). Its `Match
+  User` block reads keys only from `/etc/ssh/authorized_keys.d`, refuses a
+  terminal and every forwarding (`DisableForwarding` and the deploy user's
+  settings) and forces one command, `ForceCommand` with the report program
+  `gastrodili-health-report` (sshd_config(5)). Its login shell is the same
+  program, because sshd runs a forced command through the user's shell with
+  `-c`: the program ignores its arguments, so whatever the client asks to
+  run, and a console or `runuser` login, prints the report and nothing
+  else. It has no password, no sudo (sudo is off on this host), no group
+  beyond its own and owns no file, and the report writes nothing. The
+  report is version 1, one fact per line, with no address, user data or log
+  line:
+
+  ```text
+  gastrodili-health 1
+  time <the server's clock, Unix seconds>
+  failed <unit>          (one line per failed unit, or "failed none")
+  disk / <used percent>
+  disk /boot <used percent>
+  upgrade nightly <Unix seconds of the last successful night>
+  end
+  ```
+
+  The units are `systemctl list-units --state=failed`, which any user may
+  read, and the percentages `df --output=pcent`, which works on `/boot`
+  although its folder is 0700, because `statfs` needs no access to the
+  folder itself (both checked as `nobody` on the server on 2026-12-21).
+  The last successful night is `/var/lib/gastrodili-upgrade/installed`
+  ([Upgrades](#access-upgrades-and-logs)). Until a night has written it,
+  the line reads `upgrade switch <time>` with the time of the system
+  profile link, which every switch or boot entry sets, a manual one too:
+  the link moved on the night of 2026-12-21, which installed the system it
+  already ran. A fact the program cannot read, such as a failing `df` or
+  `systemctl`, ends it with an error before `end`, and the check reports
+  the report as unreadable.
 - **Firewall.** TCP 80 and 443, UDP 443 and IPv4 ping, plus the ICMPv6
   and DHCPv6 rules NixOS adds, and TCP 22 only while the SSH fallback holds
   it open ([The SSH fallback](#the-ssh-fallback)). DECISION, Omer's to
@@ -256,7 +302,12 @@ stay readable.
   `scripts/upgrade-condition.sh` applies on the other hosts. Only then does it
   move the local branch `validated` to the commit, which the run builds as
   `git+file:///var/lib/gastrodili-upgrade/repo.git?ref=validated#gastrodili-web`
-  and switches to. Only the tip counts: a night whose tip has not passed
+  and switches to. A run whose build and switch, or boot entry and
+  scheduled reboot, succeeded writes its time in Unix seconds to
+  `/var/lib/gastrodili-upgrade/installed` (`ExecStartPost=`, which systemd
+  runs only after a successful `ExecStart=`, systemd.service(5)); a skipped
+  or failed night leaves it. The health report reads that file, and a
+  failed write fails the unit. Only the tip counts: a night whose tip has not passed
   `validate` yet, for example after a push at 03:50, installs nothing, and the
   next try is the next night, where the other hosts try again within the
   hour. A skipped night leaves the unit inactive, not failed, so
@@ -784,8 +835,15 @@ repository, a failed `update-ref` and an unreachable repository, its
 3-hour limit, the journal's retention, that the deploy user has no sudo, no
 `su`, no write to the Caddyfile, `reload-done` or `reload-failed`, no admin
 socket and no `systemctl` reload, its SSH login without a terminal and
-without a password, and sshd's effective settings for root and the deploy
-user. It also checks that root takes only the key with the comment
+without a password, and sshd's effective settings for root, the deploy user
+and the monitor user. The monitor user, from an address in Tailscale's
+range that the test adds to both machines, gets the report whatever command
+it asks for, with `upgrade switch` before and `upgrade nightly` after the
+stamp program of the upgrade's `ExecStartPost=` ran, a failed unit listed,
+no file written, no terminal, no remote forward, and a refusal from an
+address outside that range; its key line starts with `restrict` and `from=`, its login
+shell and `runuser -l` give the report, and sshd forces the report and turns
+off every forwarding for it. It also checks that root takes only the key with the comment
 `omer-all-devices`, sshd's limits before a login and its only host key, the
 kernel settings, that a release's site blocks adapt to Let's Encrypt's
 production directory as the only issuer, tailscaled active and logged out
@@ -868,6 +926,10 @@ the confinement refuses.
   deletes both fields, not a line that holds them.
 - A git call of the nightly upgrade that stalls on the network. Its 5-minute
   limit was shown outside the VM test, against a server that never answers.
+- The health check's login over the real tailnet, from devbox's tailnet
+  address with the key made there, and a stamp written by a real night. The
+  VM test uses the test key from an address it adds in Tailscale's range,
+  and runs the stamp program by hand after nights that fail at their build.
 - A root login by key. Root's only key is Omer's shared key, whose private
   half the VM lacks; the test checks root's key file and sshd's settings for
   root, and logs in by key as the deploy user.

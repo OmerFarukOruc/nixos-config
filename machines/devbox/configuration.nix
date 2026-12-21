@@ -22,6 +22,7 @@ in
     ../../nixosModules/agents.nix
     ../../nixosModules/install-reports.nix
     ../../nixosModules/envfs.nix
+    ../../nixosModules/gastrodili-health.nix
     ../../nixosModules/gastrodili-uptime.nix
     ../../nixosModules/rootless-containers.nix
     ../../nixosModules/tailnet-web.nix
@@ -32,6 +33,7 @@ in
   services.qemuGuest.enable = true;
 
   oruc.gastrodiliUptime.probe.enable = true;
+  oruc.gastrodiliHealth.enable = true;
 
   services.smartd.enable = false;
 

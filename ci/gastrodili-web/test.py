@@ -548,6 +548,57 @@ with subtest("the deploy user logs in with its key and gets no terminal"):
     )
     assert "Permission denied (publickey)" in refusal, refusal
 
+with subtest("the monitor user prints only the health report, and only from a tailnet address"):
+    # Its key carries from= with Tailscale's address ranges, so both machines
+    # get an address from 100.64.0.0/10 on the test network, and one outside
+    # it for the refusal: sshd's PerSourcePenalties count per address, so the
+    # refusal leaves the client's own address unpenalized for the tests below.
+    for host, end in [(server, 1), (client, 2)]:
+        host.succeed(f"ip addr add 100.100.0.{end}/24 dev eth1 && ip addr add 10.20.0.{end}/24 dev eth1")
+    monitor = "ssh -i /tmp/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o BatchMode=yes"
+    tailnet = "gastrodili-monitor@100.100.0.1"
+
+    def report(options=""):
+        lines = client.succeed(f"{monitor} {options} -b 100.100.0.2 {tailnet} 'touch /tmp/monitor-wrote; id'").splitlines()
+        assert lines[0] == "gastrodili-health 1" and lines[-1] == "end", lines
+        facts = {}
+        for line in lines[1:-1]:
+            key, _, value = line.partition(" ")
+            facts.setdefault(key, []).append(value)
+        return facts
+
+    # A test VM mounts no /boot, so df reads the folder's file system there.
+    server.succeed("mkdir -p /boot")
+    facts = report()
+    assert set(facts) == {"time", "failed", "disk", "upgrade"}, facts
+    assert [d.split()[0] for d in facts["disk"]] == ["/", "/boot"], facts
+    assert all(d.split()[1].isdigit() for d in facts["disk"]), facts
+    # No night has succeeded yet, so the system profile's time stands in.
+    assert facts["upgrade"][0].split()[0] == "switch", facts
+    server.fail("test -e /tmp/monitor-wrote")
+    server.fail("test -e /var/lib/gastrodili-upgrade/installed")
+    stamp = server.succeed("systemctl show -P ExecStartPost nixos-upgrade.service").split("path=")[1].split()[0]
+    assert "gastrodili-upgrade-stamp" in stamp, stamp
+    server.succeed(stamp)
+    assert report()["upgrade"][0].split()[0] == "nightly"
+    refusal = client.fail(f"{monitor} -tt -b 100.100.0.2 {tailnet} true 2>&1")
+    assert "PTY allocation request failed" in refusal, refusal
+    server.execute("systemd-run --unit=health-report-test false")
+    server.wait_until_succeeds("systemctl is-failed health-report-test.service")
+    assert "health-report-test.service" in report()["failed"], report()
+    server.succeed("systemctl reset-failed health-report-test.service")
+    refusal = client.fail(f"{monitor} -o ExitOnForwardFailure=yes -R 9999:127.0.0.1:80 -b 100.100.0.2 {tailnet} true 2>&1")
+    assert "remote port forwarding failed" in refusal, refusal
+    refusal = client.fail(f"{monitor} -b 10.20.0.2 gastrodili-monitor@10.20.0.1 true 2>&1")
+    assert "Permission denied (publickey)" in refusal, refusal
+    keys = server.succeed("cat /etc/ssh/authorized_keys.d/gastrodili-monitor")
+    assert keys.startswith('restrict,from="100.64.0.0/10,fd7a:115c:a1e0::/48" '), keys
+    shell = server.succeed("getent passwd gastrodili-monitor").strip().split(":")[6]
+    assert shell.endswith("/bin/gastrodili-health-report"), shell
+    assert server.succeed("runuser -l gastrodili-monitor").startswith("gastrodili-health 1\n")
+    for host, end in [(server, 1), (client, 2)]:
+        host.succeed(f"ip addr del 100.100.0.{end}/24 dev eth1 && ip addr del 10.20.0.{end}/24 dev eth1")
+
 with subtest("sshd takes keys only and confines the deploy user's session"):
     def sshd(user):
         settings = {}
@@ -556,7 +607,7 @@ with subtest("sshd takes keys only and confines the deploy user's session"):
             settings.setdefault(key.lower(), []).append(value)
         return settings
 
-    for user in ["root", "gastrodili-deploy"]:
+    for user in ["root", "gastrodili-deploy", "gastrodili-monitor"]:
         settings = sshd(user)
         for key, value in [
             ("permitrootlogin", "prohibit-password"),
@@ -566,10 +617,15 @@ with subtest("sshd takes keys only and confines the deploy user's session"):
             ("authorizedkeysfile", "/etc/ssh/authorized_keys.d/%u"),
         ]:
             assert settings[key] == [value], f"{user} {key}: {settings[key]}"
-        assert sorted(" ".join(settings["allowusers"]).split()) == ["gastrodili-deploy", "root"], settings["allowusers"]
-    settings = sshd("gastrodili-deploy")
-    for key in ["permittty", "allowtcpforwarding", "allowstreamlocalforwarding", "allowagentforwarding", "x11forwarding", "permittunnel", "permituserrc"]:
-        assert settings[key] == ["no"], f"{key}: {settings[key]}"
+        assert sorted(" ".join(settings["allowusers"]).split()) == ["gastrodili-deploy", "gastrodili-monitor", "root"], settings["allowusers"]
+    for user in ["gastrodili-deploy", "gastrodili-monitor"]:
+        settings = sshd(user)
+        for key in ["permittty", "allowtcpforwarding", "allowstreamlocalforwarding", "allowagentforwarding", "x11forwarding", "permittunnel", "permituserrc"]:
+            assert settings[key] == ["no"], f"{user} {key}: {settings[key]}"
+    settings = sshd("gastrodili-monitor")
+    assert settings["disableforwarding"] == ["yes"], settings["disableforwarding"]
+    assert settings["forcecommand"][0].endswith("/bin/gastrodili-health-report"), settings["forcecommand"]
+    assert sshd("gastrodili-deploy").get("forcecommand", ["none"]) == ["none"]
 
 with subtest("root takes only Omer's shared key"):
     comments = server.succeed("awk '{ print $NF }' /etc/ssh/authorized_keys.d/root").split()

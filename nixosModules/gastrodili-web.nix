@@ -13,6 +13,7 @@ let
   cfg = config.oruc.gastrodiliWeb;
   root = cfg.siteRoot;
   deployUser = "gastrodili-deploy";
+  monitorUser = "gastrodili-monitor";
   caddy = config.services.caddy;
   # The file the Caddy module of nixpkgs links its configFile to.
   caddyfile = "/etc/caddy/caddy_config";
@@ -138,6 +139,50 @@ let
     '';
   };
 
+  # A night records its time only after its build and switch, or its boot entry
+  # and reboot, succeeded; ExecStartPost runs only after a successful
+  # ExecStart (systemd.service(5)).
+  upgradeStamp = pkgs.writeShellScript "gastrodili-upgrade-stamp" ''
+    set -eu
+    ${pkgs.coreutils}/bin/date +%s >${upgradeState}/installed.new
+    ${pkgs.coreutils}/bin/mv -f ${upgradeState}/installed.new ${upgradeState}/installed
+  '';
+
+  # The health report that devbox reads hourly as the monitor user, version 1,
+  # one fact per line: no address, user data or log line. The last successful
+  # night comes from upgradeStamp; before the first one, the time of the
+  # system profile, which every switch or boot entry sets, stands in.
+  healthReport = pkgs.writeShellApplication {
+    name = "gastrodili-health-report";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.gawk
+      config.systemd.package
+    ];
+    text = ''
+      failed=$(systemctl list-units --state=failed --plain --no-legend --full --no-pager | awk '{ print $1 }')
+      echo 'gastrodili-health 1'
+      echo "time $(date +%s)"
+      if [[ -z $failed ]]; then
+        echo 'failed none'
+      else
+        while read -r unit; do echo "failed $unit"; done <<<"$failed"
+      fi
+      for mount in / /boot; do
+        used=$(df --output=pcent -- "$mount" | tail -n 1 | tr -dc 0-9)
+        echo "disk $mount $used"
+      done
+      installed=
+      if [[ -f ${upgradeState}/installed ]]; then read -r installed <${upgradeState}/installed || true; fi
+      if [[ $installed =~ ^[1-9][0-9]{0,11}$ ]]; then
+        echo "upgrade nightly $installed"
+      else
+        echo "upgrade switch $(stat -c %Y /nix/var/nix/profiles/system)"
+      fi
+      echo end
+    '';
+  };
+
   # Public TCP 22 is open only while the SSH fallback's marker exists: the
   # firewall's extraCommands add its rule at every start and reload, and the
   # fallback adds or deletes it between them. The fallback's record, the kind
@@ -232,6 +277,13 @@ in
       description = "Public SSH keys that log in as ${deployUser}. Whoever holds one controls everything Caddy serves (Trust boundary in the contract).";
     };
 
+    monitorKeys = lib.mkOption {
+      type = lib.types.listOf lib.types.singleLineStr;
+      default = [ ];
+      example = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... gastrodili-health@devbox" ];
+      description = "Public SSH keys that log in as ${monitorUser}, whose only command prints the health report. Each works only from a tailnet address.";
+    };
+
     pageCountMonths = lib.mkOption {
       type = lib.types.ints.positive;
       default = 25;
@@ -259,6 +311,22 @@ in
         caddy.package
       ];
     };
+    # Its login shell is the report itself, so it has no shell to run another
+    # command in; sshd runs the shell with -c and the forced command, which
+    # the report ignores. restrict turns off a terminal, forwarding and
+    # ~/.ssh/rc, and from= takes Tailscale's address ranges only
+    # (sshd(8), AUTHORIZED_KEYS FILE FORMAT).
+    users.groups.${monitorUser} = { };
+    users.users.${monitorUser} = {
+      isSystemUser = true;
+      group = monitorUser;
+      description = "gastrodili health report for devbox";
+      shell = lib.getExe healthReport;
+      openssh.authorizedKeys.keys = map (
+        key: ''restrict,from="100.64.0.0/10,fd7a:115c:a1e0::/48" ${key}''
+      ) cfg.monitorKeys;
+    };
+
     # Caddy reads auth/*, mode 640, through the deploy user's group.
     users.users.${caddy.user}.extraGroups = [ deployUser ];
 
@@ -492,7 +560,10 @@ in
       enable = true;
       ports = [ 22 ];
       settings = {
-        AllowUsers = [ deployUser ];
+        AllowUsers = [
+          deployUser
+          monitorUser
+        ];
         # A refused key counts against MaxAuthTries only after the six of
         # PubkeyAuthOptions max-pk-ok, so sshd ends a connection at the ninth
         # refused key (VM test). Logins pin one key with IdentitiesOnly
@@ -511,6 +582,17 @@ in
         Match User ${deployUser}
           AuthorizedKeysFile /etc/ssh/authorized_keys.d/%u
           PermitTTY no
+          AllowTcpForwarding no
+          AllowStreamLocalForwarding no
+          AllowAgentForwarding no
+          X11Forwarding no
+          PermitTunnel no
+          PermitUserRC no
+        Match User ${monitorUser}
+          AuthorizedKeysFile /etc/ssh/authorized_keys.d/%u
+          ForceCommand ${lib.getExe healthReport}
+          PermitTTY no
+          DisableForwarding yes
           AllowTcpForwarding no
           AllowStreamLocalForwarding no
           AllowAgentForwarding no
@@ -665,6 +747,7 @@ in
       serviceConfig = {
         StateDirectory = "gastrodili-upgrade";
         ExecCondition = lib.getExe validatedMain;
+        ExecStartPost = upgradeStamp;
         # A oneshot has no start timeout, and the timer cannot start a run
         # while one is still going, so a stalled run would block every night.
         TimeoutStartSec = "3h";
