@@ -778,11 +778,11 @@
     "skills-demolab": {
       "flake": false,
       "locked": {
-        "lastModified": 1796748411,
-        "narHash": "sha256-hRMokgnK0Rc4tOd6svUKFUVsEtyTN2vALrquFUvkj2A=",
+        "lastModified": 1797843103,
+        "narHash": "sha256-YMnrsrv11vDTfFt4iJMU1oNl4guOjMq2QzAlSBjRdoo=",
         "owner": "google-gemini",
         "repo": "demolab",
-        "rev": "482f4ef68d6faf4daca4443aca7a63d073f8f21d",
+        "rev": "5fea8df7114d443f147665f2c9917889361c1444",
         "type": "github"
       },
       "original": {
