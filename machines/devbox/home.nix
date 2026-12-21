@@ -8,7 +8,9 @@
   ...
 }:
 let
-  openchamberWeb = pkgs.callPackage ../../pkgs/openchamber-web.nix { };
+  openchamberWeb = pkgs.callPackage ../../pkgs/openchamber-web.nix {
+    inherit (inputs.nodepkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}) nodejs_26;
+  };
   openchamberPort = 3000;
   openchamberHarnessEnv = "%t/infisical-agent/openchamber.env";
   vibeProxy = pkgs.callPackage ../../pkgs/vibe-proxy.nix { };
