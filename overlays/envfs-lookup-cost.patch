@@ -1,0 +1,133 @@
+--- a/src/fs.rs
++++ b/src/fs.rs
+@@ -7,7 +7,7 @@ use fuser::{
+ use libc::{FILE, endmntent, getmntent, setmntent};
+ use log::{debug, warn};
+ use nix::errno::Errno;
+-use nix::fcntl::{AtFlags, OFlag, openat};
++use nix::fcntl::{AtFlags, OFlag, OpenHow, ResolveFlag, openat, openat2};
+ use nix::mount::mount;
+ use nix::sys::stat::fstatat;
+ use nix::unistd::{self, Pid};
+@@ -35,6 +35,11 @@ use crate::setrlimit::{Rlimit, setrlimit};
+ 
+ const TTL: Duration = Duration::from_secs(1);
+ 
++/// The fallback paths are fixed while the daemon runs, so the kernel may keep their entries.
++const FALLBACK_TTL: Duration = Duration::from_secs(3600);
++
++const STORE_DIR: &str = "/nix/store";
++
+ const ENVFS_MAGIC: u32 = 0xc7653a76;
+ const ENVFS_NAME: &str = "envfs";
+ const ENVFS_NAME_C: &CStr = unsafe { CStr::from_bytes_with_nul_unchecked(b"envfs\0") };
+@@ -66,7 +71,8 @@ struct InodeCounter {
+ pub struct Inode {
+     pub name: PathBuf,
+     pub path: PathBuf,
+-    pub pid: Pid,
++    /// The process the path was resolved for, or `None` when it is the same for every process.
++    pub pid: Option<Pid>,
+     pub nlookup: RwLock<u64>,
+ }
+ 
+@@ -372,6 +378,31 @@ where
+     Some(resolved)
+ }
+ 
++/// Report whether `path` is certainly absent from the Nix store, with one system call.
++///
++/// `safe_resolve_path()` needs several system calls per path component, which adds up
++/// when `PATH` holds many store directories that lack the executable.
++///
++/// The kernel walks the path here, but it cannot enter an envfs: it starts in the
++/// store and must not cross a mount point or follow a symlink. A path that is not
++/// certainly absent goes through `safe_resolve_path()`.
++fn missing_in_store(store: &OwnedFd, path: &Path) -> bool {
++    let Ok(relative) = path.strip_prefix(STORE_DIR) else {
++        return false;
++    };
++    let how = OpenHow::new()
++        .flags(OFlag::O_PATH | OFlag::O_CLOEXEC)
++        .resolve(
++            ResolveFlag::RESOLVE_BENEATH
++                | ResolveFlag::RESOLVE_NO_XDEV
++                | ResolveFlag::RESOLVE_NO_SYMLINKS,
++        );
++    matches!(
++        openat2(store, relative, how),
++        Err(Errno::ENOENT | Errno::ENOTDIR)
++    )
++}
++
+ fn _which<P1, P2>(path: &Path, exe_name: P1, mountpoints: &[P2]) -> Option<PathBuf>
+ where
+     P1: AsRef<Path>,
+@@ -392,7 +423,19 @@ where
+     P1: AsRef<Path>,
+     P2: AsRef<Path>,
+ {
+-    let exe = env::split_paths(&path_env).find_map(|dir| _which(&dir, &exe_name, mountpoints));
++    let store = nix::fcntl::open(
++        STORE_DIR,
++        OFlag::O_PATH | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC,
++        nix::sys::stat::Mode::empty(),
++    )
++    .ok();
++    let exe = env::split_paths(&path_env)
++        .filter(|dir| {
++            !store
++                .as_ref()
++                .is_some_and(|store| missing_in_store(store, &dir.join(&exe_name)))
++        })
++        .find_map(|dir| _which(&dir, &exe_name, mountpoints));
+ 
+     exe.or_else(|| {
+         fallback_paths
+@@ -657,9 +700,23 @@ impl Filesystem for EnvFs {
+             return;
+         }
+ 
+-        let pid = Pid::from_raw(req.pid() as i32);
++        // A name in the fallback paths resolves to the same file for every process, so the
++        // kernel can cache it. The kernel handles concurrent lookups of one name one at a
++        // time, so searching each caller's PATH for `env` makes script starts queue up.
++        let fallback = self
++            .fallback_paths
++            .iter()
++            .find_map(|dir| _which(dir, name, &self.mountpoints));
++        let (target, pid, ttl) = match fallback {
++            Some(path) => (Some(path), None, FALLBACK_TTL),
++            None => {
++                let pid = Pid::from_raw(req.pid() as i32);
++                let path = resolve_target(pid, name, &[], &self.mountpoints);
++                (path, Some(pid), Duration::ZERO)
++            }
++        };
+ 
+-        match resolve_target(pid, name, self.fallback_paths.as_slice(), &self.mountpoints) {
++        match target {
+             Some(path) => {
+                 let (next_number, generation) = self.next_inode_number();
+ 
+@@ -673,7 +730,7 @@ impl Filesystem for EnvFs {
+                 });
+                 assert!(self.inodes.insert(next_number, inode).is_none());
+ 
+-                reply.entry(&Duration::from_secs(0), &attr, Generation(generation));
++                reply.entry(&ttl, &attr, Generation(generation));
+             }
+             None => {
+                 reply.error(FuseErrno::ENOENT);
+@@ -759,9 +816,9 @@ impl Filesystem for EnvFs {
+     fn readlink(&self, req: &Request, ino: INodeNo, reply: ReplyData) {
+         let inode = tryfuse!(self.inode(ino), reply);
+         let pid = Pid::from_raw(req.pid() as i32);
+-        if inode.pid != pid {
++        if inode.pid.is_some_and(|owner| owner != pid) {
+             // unlikely
+-            match resolve_target(pid, &inode.name, &self.fallback_paths, &self.mountpoints) {
++            match resolve_target(pid, &inode.name, &[], &self.mountpoints) {
+                 Some(target) => {
+                     reply.data(target.as_os_str().as_bytes());
+                     return;

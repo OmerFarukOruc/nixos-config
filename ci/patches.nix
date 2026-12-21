@@ -8,6 +8,7 @@ let
     graphics = nixosConfigurations.nixos-rog.config.hardware.nvidia.package.open;
     inherit (rog.kdePackages) ksystemstats;
     inherit (rog)
+      envfs
       ghostty
       iptvnator
       mangohud
