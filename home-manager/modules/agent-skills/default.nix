@@ -147,8 +147,7 @@ let
     cat > $out/SKILL.md <<'MANUAL'
     ---
     name: herdr
-    description: Control Herdr Core terminals when the user explicitly asks for Herdr or asks to inspect or control a terminal through it.
-    disable-model-invocation: true
+    description: Control Herdr Core terminals with hc. Use to start, brief, wait for and stop agents and long-running programs in persistent terminals, on this machine or another, and when asked to inspect or control a terminal.
     ---
 
     Use `claude-tools agent start NAME --cwd DIR` for managed personal agents.
