@@ -88,11 +88,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797487853,
-        "narHash": "sha256-VIwO+hqaTPucB9gInsZNw3VCpLr+irPc+nq6IVZhpAc=",
+        "lastModified": 1797831594,
+        "narHash": "sha256-g3pRPnE1Tp53eoaaEpDQSryDX2CSKh25rW2f+Hz+l78=",
         "owner": "nix-community",
         "repo": "disko",
-        "rev": "a4a30114d91417e1cb2e211418eb8a952cbfd760",
+        "rev": "3e14a26897708a94c42a5ffdf1a5b5b20a46138f",
         "type": "github"
       },
       "original": {
@@ -528,11 +528,11 @@
     },
     "nodepkgs": {
       "locked": {
-        "lastModified": 1797809579,
-        "narHash": "sha256-EuwULNDYE2247h7pxz+Y/OJamL1e20TrwM4b8r6Ysd8=",
+        "lastModified": 1797813810,
+        "narHash": "sha256-ZgjDftNSZlx2/oUY7JCPDpgp18ZLrCKpFh+SXXBgZ3g=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "34bccf30bea446ce0b30e532cb852c163cb7d50c",
+        "rev": "728ba4f035f245004ae6c049e87f1add03fb1d1e",
         "type": "github"
       },
       "original": {
@@ -762,11 +762,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1797571669,
-        "narHash": "sha256-HLWYzxJ8Xxky75nNUQRND3UPIOAPHjZVT0k+oaPqpYQ=",
+        "lastModified": 1797831693,
+        "narHash": "sha256-kkgvH9RIQ14kcQq4dnZXhZvHnRTG7+EWbXN1dys/1cc=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "2797c4f322fdd0a11a7f3b1087599fa84442f084",
+        "rev": "0f34f50bb6353d0f880ab84d94e88ef4691e6536",
         "type": "github"
       },
       "original": {
