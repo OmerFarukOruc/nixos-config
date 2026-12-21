@@ -3,6 +3,7 @@
 import datetime
 import json
 import os
+import time
 import unittest
 from collections.abc import Callable
 from unittest import mock
@@ -75,10 +76,37 @@ class NamedBetweenMembers(FixtureCase):
         out = self.remove_group(first, second, lambda: self.make(f"{second}/TASKS.md", "- [ ] finish the port\n"))
         self.assert_second_kept(first, second, out, "its TASKS.md gained an open item")
 
+    def test_issue467_a_stale_brief_whose_folder_changes_during_the_row_keeps_a_later_member(self) -> None:
+        """A brief in /tmp/agents counts once its folder changed within a day, though the brief itself did not change."""
+        first, second = self.files()
+        entry = f"{self.fx}/agents-tmp/e1"
+        old = time.time() - 2 * 86400
+        for f in (self.make(f"{entry}/brief.md", f"Read {second} next\n"), self.make(f"{entry}/out.txt")):
+            os.utime(f, (old, old))
+        out = self.remove_group(first, second, lambda: self.make(f"{entry}/out.txt"))
+        self.assert_second_kept(first, second, out, "the folder of a brief that names it changed")
+
     def test_issue467_both_members_go_when_nothing_names_them(self) -> None:
         first, second = self.files()
         out = self.remove_group(first, second, lambda: self.handoff_naming(f"{self.area_dir}/unrelated.txt"))
         self.assertEqual((os.path.lexists(first), os.path.lexists(second), out.kept), (False, False, False), out.result)
+
+
+class WatchInterval(FixtureCase):
+    def test_issue467_watch_lists_the_documents_again_only_after_watch_every(self) -> None:
+        listed = []
+
+        def stamps() -> dict:
+            listed.append(1)
+            return {}
+
+        with mock.patch.object(activity, "doc_stamps", stamps):
+            watch = activity.Watch(["/tmp/x"])
+            watch.look()
+            self.assertEqual(len(listed), 1, "look() listed the documents again within WATCH_EVERY")
+            watch.at -= activity.WATCH_EVERY
+            watch.look()
+        self.assertEqual(len(listed), 2, "look() did not list the documents again after WATCH_EVERY")
 
 
 if __name__ == "__main__":

@@ -232,18 +232,6 @@ def agent_docs() -> list[str]:
     """The TASKS.md files with an open item in AGENTS_TMP, and the plans, briefs, and handoffs there
     whose entry is still open: it has an open TASKS.md, a running agent owns it, or a file in it
     changed within RECENT. A file directly in AGENTS_TMP is an entry of its own."""
-    out = []
-    for entry, found in agent_tmp_docs().items():
-        tasks = [f for f in found if os.path.basename(f) == "TASKS.md" and open_items(f) != 0]
-        rest = [f for f in found if os.path.basename(f) != "TASKS.md"]
-        if rest and (tasks or owner_reason(os.path.basename(entry)) or changed_within(entry, RECENT)):
-            out += rest
-        out += tasks
-    return out
-
-
-def agent_tmp_docs() -> dict[str, list[str]]:
-    """Each entry of AGENTS_TMP that holds a plan, brief, handoff or TASKS.md, with those files."""
     docs: dict[str, list[str]] = {}
     for top, dirs, files in os.walk(AGENTS_TMP):
         depth = os.path.relpath(top, AGENTS_TMP).count(os.sep) + (top != AGENTS_TMP)
@@ -251,7 +239,14 @@ def agent_tmp_docs() -> dict[str, list[str]]:
         for f in files:
             if PLAN_NAME.fullmatch(f) and readable_doc(path := os.path.join(top, f)):
                 docs.setdefault(path if top == AGENTS_TMP else entry_of(top), []).append(path)
-    return docs
+    out = []
+    for entry, found in docs.items():
+        tasks = [f for f in found if os.path.basename(f) == "TASKS.md" and open_items(f) != 0]
+        rest = [f for f in found if os.path.basename(f) != "TASKS.md"]
+        if rest and (tasks or owner_reason(os.path.basename(entry)) or changed_within(entry, RECENT)):
+            out += rest
+        out += tasks
+    return out
 
 
 def entry_of(path: str) -> str:
@@ -377,7 +372,7 @@ def session_mentions(words: list[str], read: dict[str, int] | None = None) -> di
 
 
 def line_time(line: str) -> str:
-    """The timestamp of a transcript line, or "" for a line that is no JSON object yet, such as one still being written."""
+    """The timestamp of a transcript line, or "" for a line that is no JSON object, such as one still being written."""
     try:
         return json.loads(line).get("timestamp", "")
     except (ValueError, AttributeError):
@@ -414,9 +409,13 @@ class Watch:
 
 
 def doc_stamps() -> dict[str, tuple[int, int]]:
-    """Each file doc_index() reads or can come to read, with its modification time and size."""
+    """Each file doc_index() reads, with its modification time and size.
+
+    The handoffs folder counts whole, and the documents in AGENTS_TMP as agent_docs() picks them, since a
+    brief there starts to count when its folder changes or its TASKS.md gains an open item.
+    """
     stamps = {}
-    for f in [*doc_globs(), *(p for found in agent_tmp_docs().values() for p in found)]:
+    for f in [*doc_globs(), *agent_docs()]:
         try:
             st = os.stat(f)
         except OSError:
