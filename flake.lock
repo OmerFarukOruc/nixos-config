@@ -341,11 +341,11 @@
         "systems": "systems_2"
       },
       "locked": {
-        "lastModified": 1797827212,
-        "narHash": "sha256-kH3yOaAsoMD9OuveGpuv0q1bkbr73Rfu18eJtKN04ws=",
+        "lastModified": 1797878705,
+        "narHash": "sha256-c02fNTlrJp7T/xHG1r+ZLrlHVb33an8bf7fpAgGUTk0=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "0514d242fe44cc40c30fc344e2084b05e8ec04fc",
+        "rev": "24dcea6f035be5079c0f5925a1fcb9bd150310a1",
         "type": "github"
       },
       "original": {
@@ -762,11 +762,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1797831693,
-        "narHash": "sha256-kkgvH9RIQ14kcQq4dnZXhZvHnRTG7+EWbXN1dys/1cc=",
+        "lastModified": 1797866063,
+        "narHash": "sha256-kZh874Ad+0m5WanqMnB0mgF0kiCORj1iirC61ElpdoE=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "0f34f50bb6353d0f880ab84d94e88ef4691e6536",
+        "rev": "033b13e3c335cb399dba9008b508e00cf72e8731",
         "type": "github"
       },
       "original": {
@@ -955,11 +955,11 @@
     "skills-oh-my-opencode-slim": {
       "flake": false,
       "locked": {
-        "lastModified": 1797669304,
-        "narHash": "sha256-B26Uf3flVC1OKvLSB3y1/6Bp1dib70T/rJ3HjNBSOGA=",
+        "lastModified": 1797870276,
+        "narHash": "sha256-+UiWPVw9hSdIxyRkAe2arNxbXd99sC6C6FusyGA803Y=",
         "owner": "alvinunreal",
         "repo": "oh-my-opencode-slim",
-        "rev": "e1980a25ad38c4fb6d824a17e3f83a4642eb92a7",
+        "rev": "6876d1926ae82b2c7d1e92d934dce5e616f5e395",
         "type": "github"
       },
       "original": {
