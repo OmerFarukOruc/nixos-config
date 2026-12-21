@@ -1,6 +1,6 @@
 {
   "name": "enhance",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Runs /enhance-prompt in a claude -p copy that reads the text of the conversation, and puts the enhanced prompt in the prompt box",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -8,7 +8,7 @@
       "type": "string",
       "title": "Writer model",
       "description": "The model the copy that writes the prompt runs on",
-      "default": "claude-sonnet-5-5"
+      "default": "claude-sonnet-5-6"
     },
     "writer_effort": {
       "type": "string",

@@ -2,7 +2,7 @@
 name: comment-sicko
 description: Audits comments in files or a diff and returns an evidence-backed verdict per comment. Read-only.
 tools: Read, Bash, Glob, Grep, REPL
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: high
 ---
 <!-- Adapted from cursor/plugins pstack/agents/comment-sicko.md at bf0c7cd80abdbf7fe47b634978a7d1b4071f71a7. Copyright (c) 2026 Lauren Tan. MIT License: https://github.com/cursor/plugins/blob/bf0c7cd80abdbf7fe47b634978a7d1b4071f71a7/pstack/LICENSE -->

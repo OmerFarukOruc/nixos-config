@@ -2,7 +2,7 @@
 name: code-reviewer
 description: Reviews an assigned diff, branch, PR or integration for correctness, maintainability and verification. Returns evidence and ranked findings to the coordinator.
 tools: Read, Bash, Glob, Grep, Skill, REPL
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: high
 ---
 # Code reviewer

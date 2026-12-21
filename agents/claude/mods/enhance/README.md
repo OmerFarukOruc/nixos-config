@@ -151,7 +151,7 @@ Three rows in `/config`:
 
 | Setting | Default | What it sets |
 | --- | --- | --- |
-| Writer model | `claude-sonnet-5-5` | The model the copy runs on |
+| Writer model | `claude-sonnet-5-6` | The model the copy runs on |
 | Writer effort | `high` | The copy's effort: `low`, `medium`, `high`, `xhigh` or `max` |
 | Turn time limit (seconds) | 300 | How long one turn of the copy may take |
 
