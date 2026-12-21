@@ -1536,14 +1536,19 @@ installing. This box sets `oruc.gastrodiliHealth.enable`.
 - The key is `/var/lib/gastrodili-health/id_ed25519`, made on this box with
   `ssh-keygen -t ed25519 -N ''` on 2026-12-21 and never in the repository.
   Its public half is `monitorKeys` in `machines/gastrodili-web/configuration.nix`.
-  The folder is 0700, and systemd gives it and everything in it to
-  `gastrodili-health` at each start (`StateDirectory=`), so the key made as
-  root before the user existed became the user's. A run without the key fails
-  with a message that says how to make one and makes none itself, because the
-  server would not know a new one. To rotate it, as root here: `ssh-keygen -t
-  ed25519 -N '' -C gastrodili-health@devbox -f
-  /var/lib/gastrodili-health/id_ed25519` over the old one, put the new public
-  key in `monitorKeys` and switch the server before the next run; the run in
+  The folder is 0700. At a start that finds the folder not owned by
+  `gastrodili-health`, systemd gives it and everything in it to that user
+  (`StateDirectory=`), so the key made as root before the user existed
+  became the user's at the first start; once the folder is the user's, a file
+  root adds there stays root's. A run without the key, or with a key it cannot
+  read, fails with a message that says how to make one and makes none itself,
+  because the server would not know a new one. To rotate it, as root here:
+  `ssh-keygen -t ed25519 -N '' -C gastrodili-health@devbox -f
+  /var/lib/gastrodili-health/id_ed25519` over the old one, then `chown
+  gastrodili-health:gastrodili-health /var/lib/gastrodili-health/id_ed25519
+  /var/lib/gastrodili-health/id_ed25519.pub` and `chmod 600
+  /var/lib/gastrodili-health/id_ed25519`, put the new public key in
+  `monitorKeys` and switch the server before the next run; the run in
   between fails with `login refused`.
 - The pinned host key is the server's `/etc/ssh/ssh_host_ed25519_key.pub`. A
   reinstall makes a new one; set it as the default of `serverHostKey` and
@@ -1557,9 +1562,13 @@ What to do for each failure, as root on the server over the tailnet:
 
 - **Failed units.** `systemctl --failed` and `journalctl -u <unit> -n 50`.
   Fix the cause, then `systemctl reset-failed <unit>` or a successful start
-  of the unit clears it. Before the first deploy of the site
-  `gastrodili-count-views.service` fails every night
-  ([The daily page-count job](gastrodili-web.md#the-server-contract)).
+  of the unit clears it. Until the site's first deploy there is no release,
+  so `gastrodili-count-views.service` fails at 00:15 every night
+  ([The daily page-count job](gastrodili-web.md#the-server-contract)), and
+  the check reports it: the issue opens with `Failed units:
+  gastrodili-count-views.service` and stays open until the first deploy,
+  because `systemctl reset-failed` clears it only until the next night.
+  The first passing run after the deploy closes it.
 - **A full disk.** `df -h / /boot`. On `/`, the Nix store is the usual
   cause: `nix-collect-garbage --delete-older-than 14d` does what the weekly
   collection does; `journalctl --disk-usage` shows the journal, which holds

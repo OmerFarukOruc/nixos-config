@@ -302,12 +302,16 @@ stay readable.
   `scripts/upgrade-condition.sh` applies on the other hosts. Only then does it
   move the local branch `validated` to the commit, which the run builds as
   `git+file:///var/lib/gastrodili-upgrade/repo.git?ref=validated#gastrodili-web`
-  and switches to. A run whose build and switch, or boot entry and
-  scheduled reboot, succeeded writes its time in Unix seconds to
+  and switches to. A run whose `ExecStart=` succeeded writes its time in
+  Unix seconds to
   `/var/lib/gastrodili-upgrade/installed` (`ExecStartPost=`, which systemd
   runs only after a successful `ExecStart=`, systemd.service(5)); a skipped
   or failed night leaves it. The health report reads that file, and a
-  failed write fails the unit. Only the tip counts: a night whose tip has not passed
+  failed write fails the unit. That is a run that switched, or one that
+  installed a new kernel as the next boot entry and either scheduled the
+  reboot or, outside 03:00 to 07:00, skipped it with `Outside of configured
+  reboot window, skipping.`, so the time can stand for a system that is
+  installed but not yet running. Only the tip counts: a night whose tip has not passed
   `validate` yet, for example after a push at 03:50, installs nothing, and the
   next try is the next night, where the other hosts try again within the
   hour. A skipped night leaves the unit inactive, not failed, so

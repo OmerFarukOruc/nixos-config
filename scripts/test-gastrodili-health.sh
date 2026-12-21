@@ -29,6 +29,7 @@ case ${step:-ok} in
   ok) cat "$WORK/report" ;;
   down) echo 'ssh: connect to host server.tail0000.ts.net port 22: Connection timed out' >&2; exit 255 ;;
   refused) echo 'gastrodili-monitor@server.tail0000.ts.net: Permission denied (publickey).' >&2; exit 255 ;;
+  address) echo 'ssh: connect to host 100.101.102.103 port 22: Connection refused' >&2; exit 255 ;;
 esac
 EOF
 cat >"$work/bin/gh" <<'EOF'
@@ -197,6 +198,13 @@ done
 run down ok
 result passing 'reached at the second try'
 grep -qx 7 "$work/sleeps" || fail "the second try did not wait RETRY_WAIT"
+run address address
+result unreachable "an ssh error that names an address"
+grep -q 'could not reach the server: no connection' "$work/log" || fail 'the log does not name the failure kind'
+if grep -qE '100\.101\.102\.103|tail0000' "$work/log"; then fail "ssh's own error text reached the log"; fi
+server ''
+run
+result passing 'a pass after an ssh error that names an address'
 run down down
 result unreachable 'unreachable once'
 actions '' 'unreachable once'

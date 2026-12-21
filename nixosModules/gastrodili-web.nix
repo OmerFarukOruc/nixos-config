@@ -139,9 +139,10 @@ let
     '';
   };
 
-  # A night records its time only after its build and switch, or its boot entry
-  # and reboot, succeeded; ExecStartPost runs only after a successful
-  # ExecStart (systemd.service(5)).
+  # A night records its time only after its ExecStart succeeded: a switch, or a
+  # new kernel's boot entry with the reboot scheduled or, outside the reboot
+  # window, skipped. ExecStartPost runs only after a successful ExecStart
+  # (systemd.service(5)).
   upgradeStamp = pkgs.writeShellScript "gastrodili-upgrade-stamp" ''
     set -eu
     ${pkgs.coreutils}/bin/date +%s >${upgradeState}/installed.new

@@ -39,7 +39,8 @@ report() {
 }
 
 # reach: sets text to the report and returns 0 once the server answered, or
-# sets kind to the failure and returns 1 when it could not be reached.
+# sets kind to the failure and returns 1 when it could not be reached. ssh's
+# own messages can name the host or its address, so only kind is logged.
 reach() {
   local code=0
   text=$(report) || code=$?
@@ -48,9 +49,6 @@ reach() {
       text="exit $code"
     fi
     return 0
-  fi
-  if [[ -s $err ]]; then
-    echo "ssh: $(head -c 500 "$err")"
   fi
   if ((code == 124)); then
     kind='timeout'
