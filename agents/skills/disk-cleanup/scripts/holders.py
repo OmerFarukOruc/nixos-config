@@ -58,7 +58,7 @@ def tilde(path: str) -> str:
 def _text(path: str) -> str:
     try:
         with open(path, "rb") as f:
-            return f.read().decode(errors="replace")
+            return os.fsdecode(f.read())
     except OSError:
         return ""
 

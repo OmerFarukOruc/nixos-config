@@ -14,6 +14,7 @@ from unittest import mock
 
 import activity
 import classify
+import holders
 import measure
 import remove
 from config import SURVEY_FORMAT
@@ -61,6 +62,19 @@ class NonUtf8Names(FixtureCase):
         self.assertEqual(os.listdir(f"{trash}/files"), [os.fsdecode(BAD)])
         with open(f"{trash}/info/{os.fsdecode(BAD)}.trashinfo") as f:
             self.assertIn("Path=" + area.replace(" ", "%20") + "/name-%FF\n", f.read())
+
+    def test_in_use_check_of_the_name(self) -> None:
+        """A process that names the path in its command line uses it."""
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", self.bad])
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        for _ in range(50):
+            with open(f"/proc/{proc.pid}/cmdline", "rb") as f:
+                if BAD in f.read():
+                    break
+            time.sleep(0.05)
+        hits = self.no_raise(holders.users, [self.bad])
+        self.assertIn(str(proc.pid), [h.pid for h in hits.get(self.bad, [])], hits)
 
     def test_worktree_list_of_the_name(self) -> None:
         repo = f"{self.home}/Desktop/workspace/repo"
