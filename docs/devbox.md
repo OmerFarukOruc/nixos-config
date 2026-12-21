@@ -591,7 +591,7 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `origin/main`, opens the Core space `fixer` in the default session
   without focus when it is missing, and starts the agent
   `update-fix-<issue>-<hash>` there with `claude-tools agent start`, on
-  Sonnet 5.5 (`claude-sonnet-5-5`) at `high` effort, with a brief made of
+  Sonnet 5.6 (`claude-sonnet-5-6`) at `high` effort, with a brief made of
   `<kind>.md` and `land.md` from `machines/devbox/update-fixer-briefs/`.
   The agent reads the issue from `issue.md` in the run's folder, the post
   that holds the warning, because anyone can comment on the public issue.
@@ -614,7 +614,7 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   each warning gets one run: one logical repair with up to 3 attempts. An issue with a run that ended without a push or
   a `nothing to fix` result in the last 24 hours gets no new run, because
   each new upstream revision of the held input makes a new warning. While
-  `claude-tools usage --order` names no account with room for Sonnet 5.5, a
+  `claude-tools usage --order` names no account with room for Sonnet 5.6, a
   run starts on the Anthropic API key when `update-fixer.env` (below) holds
   `ANTHROPIC_API_KEY`: it writes `api-settings.json` in the run's folder,
   whose `apiKeyHelper` reads the key from that file, passes it to

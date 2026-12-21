@@ -43,7 +43,7 @@ fixes the patch of a `patch` issue, or the Nix code that reads the input of
 an `eval` issue, and lands the fix
 ([Agent runtime](devbox.md#agent-runtime)). When the run opens a new
 `patch` or `eval` issue, `ci/triage.sh` first runs a read-only Claude Code
-session on Opus 5.5, with at most $2 and 8 minutes, on the warning, a copy of
+session on Opus 5.6, with at most $2 and 8 minutes, on the warning, a copy of
 the pushed commit and the input's old and new upstream source, and the issue
 gets its verdict as a `## Triage` section, a hint the fixing agent checks
 before it acts on it. A later warning on the same issue gets no triage, and a

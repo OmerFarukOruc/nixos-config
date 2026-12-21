@@ -11,7 +11,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit
 
 kind=$1 input=$2 commit=${3:?usage: ci/triage.sh patch|eval INPUT COMMIT <WARNING 3<KEY}
-model='claude-opus-5-5'
+model='claude-opus-5-6'
 budget_usd=2
 claude_s=480
 verdicts=(rewrite-patch delete-patch adapt-nix wrong-input needs-owner)
