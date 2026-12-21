@@ -60,6 +60,24 @@ def stage_host(release):
     )
 
 
+# A login that hangs ends its subtest instead of holding the test until the
+# driver's one-hour limit. sshd drops a login after 20 s (logingracetime), so
+# both limits leave room for a slow runner. timeout runs ssh in the background,
+# where the kernel stops a process that changes its terminal, as ssh -tt does to
+# the driver's shell even with -n, so /dev/null takes the terminal's place.
+ssh = "</dev/null timeout -k 10 120 ssh -o ConnectTimeout=60 -o StrictHostKeyChecking=no -o BatchMode=yes"
+
+
+# ssh exits 255 when sshd refuses the request and when the connection times
+# out, so the reason sshd gives has to be in the output too.
+def ssh_refused(arguments, reason):
+    command = f"{ssh} {arguments}"
+    with client.nested(f"must be refused: {command}"):
+        status, output = client.execute(f"{command} 2>&1")
+        assert status == 255 and reason in output, f"{command}: exit {status}, expected 255 with {reason!r}: {output}"
+    return output
+
+
 fallback = "/run/public-ssh-fallback"
 stand_in = "/run/tailscale-stand-in"
 
@@ -538,15 +556,15 @@ with subtest("the deploy user gains no root and changes Caddy only through the r
 
 with subtest("the deploy user logs in with its key and gets no terminal"):
     client.succeed(f"install -m 600 {private_key} /tmp/key")
-    ssh = "ssh -i /tmp/key -o StrictHostKeyChecking=no -o BatchMode=yes"
-    client.succeed(f"{ssh} gastrodili-deploy@gastrodili-web 'command -v rsync caddy find sed sha256sum' | wc -l | grep -qx 5")
-    client.fail(f"{ssh} -tt gastrodili-deploy@gastrodili-web tty | grep -q /dev/pts")
-    client.fail(f"{ssh} root@gastrodili-web true")
-    refusal = client.fail(
-        "ssh -o StrictHostKeyChecking=no -o BatchMode=yes -o PubkeyAuthentication=no"
-        " -o PreferredAuthentications=password,keyboard-interactive gastrodili-deploy@gastrodili-web true 2>&1"
+    client.succeed(f"{ssh} -i /tmp/key gastrodili-deploy@gastrodili-web 'command -v rsync caddy find sed sha256sum' | wc -l | grep -qx 5")
+    output = ssh_refused("-i /tmp/key -tt gastrodili-deploy@gastrodili-web tty", "PTY allocation request failed")
+    assert "/dev/pts" not in output, output
+    ssh_refused("-i /tmp/key root@gastrodili-web true", "Permission denied (publickey)")
+    ssh_refused(
+        "-o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive"
+        " gastrodili-deploy@gastrodili-web true",
+        "Permission denied (publickey)",
     )
-    assert "Permission denied (publickey)" in refusal, refusal
 
 with subtest("the monitor user prints only the health report, and only from a tailnet address"):
     # Its key carries from= with Tailscale's address ranges, so both machines
@@ -555,11 +573,11 @@ with subtest("the monitor user prints only the health report, and only from a ta
     # refusal leaves the client's own address unpenalized for the tests below.
     for host, end in [(server, 1), (client, 2)]:
         host.succeed(f"ip addr add 100.100.0.{end}/24 dev eth1 && ip addr add 10.20.0.{end}/24 dev eth1")
-    monitor = "ssh -i /tmp/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o BatchMode=yes"
+    monitor_key = "-i /tmp/key -o IdentitiesOnly=yes"
     tailnet = "gastrodili-monitor@100.100.0.1"
 
     def report(options=""):
-        lines = client.succeed(f"{monitor} {options} -b 100.100.0.2 {tailnet} 'touch /tmp/monitor-wrote; id'").splitlines()
+        lines = client.succeed(f"{ssh} {monitor_key} {options} -b 100.100.0.2 {tailnet} 'touch /tmp/monitor-wrote; id'").splitlines()
         assert lines[0] == "gastrodili-health 1" and lines[-1] == "end", lines
         facts = {}
         for line in lines[1:-1]:
@@ -581,16 +599,16 @@ with subtest("the monitor user prints only the health report, and only from a ta
     assert "gastrodili-upgrade-stamp" in stamp, stamp
     server.succeed(stamp)
     assert report()["upgrade"][0].split()[0] == "nightly"
-    refusal = client.fail(f"{monitor} -tt -b 100.100.0.2 {tailnet} true 2>&1")
-    assert "PTY allocation request failed" in refusal, refusal
+    ssh_refused(f"{monitor_key} -tt -b 100.100.0.2 {tailnet} true", "PTY allocation request failed")
     server.execute("systemd-run --unit=health-report-test false")
     server.wait_until_succeeds("systemctl is-failed health-report-test.service")
     assert "health-report-test.service" in report()["failed"], report()
     server.succeed("systemctl reset-failed health-report-test.service")
-    refusal = client.fail(f"{monitor} -o ExitOnForwardFailure=yes -R 9999:127.0.0.1:80 -b 100.100.0.2 {tailnet} true 2>&1")
-    assert "remote port forwarding failed" in refusal, refusal
-    refusal = client.fail(f"{monitor} -b 10.20.0.2 gastrodili-monitor@10.20.0.1 true 2>&1")
-    assert "Permission denied (publickey)" in refusal, refusal
+    ssh_refused(
+        f"{monitor_key} -o ExitOnForwardFailure=yes -R 9999:127.0.0.1:80 -b 100.100.0.2 {tailnet} true",
+        "remote port forwarding failed",
+    )
+    ssh_refused(f"{monitor_key} -b 10.20.0.2 gastrodili-monitor@10.20.0.1 true", "Permission denied (publickey)")
     keys = server.succeed("cat /etc/ssh/authorized_keys.d/gastrodili-monitor")
     assert keys.startswith('restrict,from="100.64.0.0/10,fd7a:115c:a1e0::/48" '), keys
     shell = server.succeed("getent passwd gastrodili-monitor").strip().split(":")[6]
@@ -642,12 +660,13 @@ with subtest("sshd limits a connection before login and has only an ed25519 host
 with subtest("sshd takes eight refused keys before the right one and ends the connection at the ninth"):
     # OpenSSH counts a refused key query against MaxAuthTries only after the
     # six of PubkeyAuthOptions max-pk-ok, so 3 ends the connection at the ninth.
-    ssh_only = "ssh -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o BatchMode=yes"
-    client.succeed("for k in 1 2 3 4 5 6 7 8 9; do ssh-keygen -q -t ed25519 -N '' -f /tmp/wrong-$k; done")
-    eight = " ".join(f"-i /tmp/wrong-{k}" for k in range(1, 9))
-    client.succeed(f"{ssh_only} {eight} -i /tmp/key gastrodili-deploy@gastrodili-web true")
-    refusal = client.fail(f"{ssh_only} {eight} -i /tmp/wrong-9 -i /tmp/key gastrodili-deploy@gastrodili-web true 2>&1")
-    assert "Too many authentication failures" in refusal, refusal
+    client.succeed("for k in 1 2 3 4 5 6 7 8 9; do ssh-keygen -q -t ed25519 -N '' -f /tmp/wrong-$k; done", timeout=120)
+    eight = "-o IdentitiesOnly=yes " + " ".join(f"-i /tmp/wrong-{k}" for k in range(1, 9))
+    client.succeed(f"{ssh} {eight} -i /tmp/key gastrodili-deploy@gastrodili-web true")
+    ssh_refused(
+        f"{eight} -i /tmp/wrong-9 -i /tmp/key gastrodili-deploy@gastrodili-web true",
+        "Too many authentication failures",
+    )
 
 with subtest("the kernel hides its pointers, takes and sends no redirects and reboots after a panic"):
     for key, value in [
