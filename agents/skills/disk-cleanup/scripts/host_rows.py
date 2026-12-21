@@ -55,7 +55,7 @@ def home_rows(homes: list[str]) -> tuple[list[Row], list[str]]:
         try:
             user = pwd.getpwuid(os.stat(home).st_uid).pw_name
             proc = subprocess.run(["sudo", "-n", "-u", user, "du", "-sxB1", home],
-                                  capture_output=True, text=True, timeout=600, check=False)
+                                  capture_output=True, text=True, errors="backslashreplace", timeout=600, check=False)
         except (OSError, KeyError, subprocess.SubprocessError):
             locked.append(home)
             continue

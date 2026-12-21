@@ -128,7 +128,7 @@ def main() -> int:
     ordered = lists["delete"] + lists["look"] + lists["leave"]
     os.makedirs(OUT_DIR, exist_ok=True)
     full = os.path.join(OUT_DIR, "survey.md")
-    with open(full, "w") as f:
+    with open(full, "w", errors="backslashreplace") as f:  # a path that is not UTF-8 shows its bytes escaped
         f.write("\n".join(full_table(ordered)) + "\n")
     with open(os.path.join(OUT_DIR, "survey.json"), "w") as f:
         json.dump({"format": SURVEY_FORMAT, "generated": generated, "docker_host": dock.host, "docker_root": dock.root,
@@ -143,4 +143,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace")  # a path that is not UTF-8 shows its bytes escaped
     sys.exit(main())

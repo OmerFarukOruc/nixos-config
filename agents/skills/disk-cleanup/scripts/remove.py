@@ -157,7 +157,7 @@ COMMANDS = {
 
 
 def _run(cmd: list[str]) -> None:
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    proc = subprocess.run(cmd, capture_output=True, text=True, errors="backslashreplace", check=False)
     if proc.returncode:
         raise OSError((proc.stderr.strip().splitlines() or [f"`{cmd[0]}` failed"])[-1])
 
@@ -703,4 +703,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace")  # a path that is not UTF-8 shows its bytes escaped
     sys.exit(main())

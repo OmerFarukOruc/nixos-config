@@ -447,8 +447,8 @@ def date_tmp(tmp: list[Row], held: dict[str, list[Hit]]) -> None:
         return
     # stat exits 1 after a path removed since the scan and still prints the others.
     # NUL ends each field, since a file name can hold a newline.
-    out = subprocess.run(["stat", "--printf", "%W\\0%n\\0", *[r.path for r in tmp]],
-                         capture_output=True, text=True, check=False).stdout.split("\0")
+    out = [os.fsdecode(field) for field in subprocess.run(
+        ["stat", "--printf", "%W\\0%n\\0", *[r.path for r in tmp]], capture_output=True, check=False).stdout.split(b"\0")]
     born = {path: when for when, path in zip(out[::2], out[1::2], strict=False)}
     for r in tmp:
         when = day(int(born[r.path])) if r.path in born else "on an unknown date"
