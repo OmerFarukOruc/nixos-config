@@ -19,7 +19,7 @@ Only fill choices Omer left open, after any ask-first step. Filter the live cata
 
 | Request | Selection | Single turn |
 | --- | --- | --- |
-| Gemini | Use Antigravity. Check `agy models` for the latest generation of the selected line. For example, prefer Neon for a long design while it remains the leading line. Keep an effort suffix when present, as in `gemini-4-neon-high`. Keep Argon retired even if listed. Reserve Hydrogen for simple lookups. | `agy --model "$model" --output-format json -p "$brief"` |
+| Gemini | Use Antigravity. Check `agy models` for the latest generation of the selected line. Default to Neon High (`gemini-4-neon-high`), including for critical reviews. Helium XHigh (`gemini-helium-xhigh`) is also available for reviews. Honor explicit choices. Keep Argon retired even if listed. Reserve Hydrogen for simple lookups. | `agy --model "$model" --output-format json -p "$brief"` |
 | Claude Opus or Sonnet | For an ordinary opinion use an available Antigravity variant such as `claude-opus-5-5-high` or `claude-sonnet-5-5-medium`. Use Claude Code for a Claude Code request, its profiles or its tools. | Use the Antigravity command above or the Claude Code command below. |
 | Claude Code or Fable | Check the Claude model configuration reference in the operational notes. Check `claude --help` for the latest-model alias of the selected tier, for example `fable`. For a named tier such as `opus` honor that tier. Use an exact version when requested. | `claude --model "$model" --output-format json -p "$brief"` |
 | Grok | Check the Grok entries in `grok models`. For example, when both are available prefer `grok-4.7` over `grok-4.6`. For a requested effort check `--reasoning-effort` against the chosen model. | `grok --model "$model" -p "$brief"` |
@@ -30,6 +30,14 @@ For Antigravity, check the catalog and the selected group's remaining windows wi
 Oracle requires Omer's explicit approval under `asking-omer.md`.
 
 **Kimi provider note.** Use this route only when `pi auth check --provider opencode-go` reports ready. Verify the provider’s current model ID before the first call. Use `pi --provider opencode-go --model "$model" -p "$brief"` and include the relevant artifacts inline.
+
+## Claude Code accounts
+
+Before a headless Claude Code run, refresh usage with `claude-tools usage --max-age 300 --quiet`. Read `claude-tools usage --order --model "$model"` privately. It ranks eligible accounts from cache. Honor an explicit account choice.
+
+For each candidate, resolve `claude-tools accounts dir "$account"`. On success, set `CLAUDE_CONFIG_DIR` to that directory for the child process only, or unset it there for an empty result. A failed lookup skips that candidate. A noninteractive shell may lack the interactive account picker.
+
+On a quota or login refusal, retry the same model and effort on the next eligible account before changing providers, reporting a reset or asking for login. For a read-only review start fresh with the same brief and revision. Check for partial effects before retrying any action. Keep account names and paths private. Never enable paid fallback.
 
 ## Send the brief
 

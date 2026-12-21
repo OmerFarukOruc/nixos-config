@@ -4,6 +4,8 @@ Notes from live sessions, not vendor documentation. Read alongside the live docs
 
 ## Claude Code
 
+- A login or quota refusal applies to one account. Before switching models or providers, follow **Claude Code accounts** in the `model-consult` skill. Refresh usage first because `claude-tools usage --order --model "$model"` only reads the cache. Try each eligible profile for the requested model unless Omer specified an account.
+
 - Claude Code 2.1.272 through 2.1.317 reject a `--json-schema` document declaring `https://json-schema.org/draft/2020-12/schema` before starting a model request: 2.1.317 exits 1 with `Error: --json-schema is not a valid JSON Schema: no schema with key or ref "https://json-schema.org/draft/2020-12/schema"` on stderr. Use a Draft 7 schema instead.
 - Check stderr for launch failures and the result event on stdout for failures during a run. Preserve the exit code and report a recognized error category without printing raw provider output. An invalid schema prints `Error: --json-schema is not a valid JSON Schema` on stderr; other failures need the result event.
 - The official [model configuration reference](https://code.claude.com/docs/en/model-config) lists the pinned model IDs and the effort levels each model supports. Read it instead of inferring from the examples in `claude --help`.
@@ -53,6 +55,8 @@ grok --model "$model" -p "<findings>" --resume "$SID" --output-format json --cwd
 - Semgrep writes settings, logs, and its version cache under `$HOME`. In a read-only-home sandbox, set `SEMGREP_SETTINGS_FILE`, `SEMGREP_LOG_FILE`, and `SEMGREP_VERSION_CACHE_PATH` to writable paths before `semgrep scan`.
 
 ## Antigravity CLI (agy)
+
+- Default to Neon High (`gemini-4-neon-high`). Helium XHigh (`gemini-helium-xhigh`) is also an option for reviews. Keep Neon at High even for critical reviews unless Omer requests another effort.
 
 - **Catalog.** Before each print run, check `timeout 20 agy models` and match the exact first column. The timeout bounds discovery only. If the CLI asks for sign-in, stop and have Omer run `agy` interactively. Keep login URLs and codes private. A timeout alone leaves availability unknown. Check stderr and connectivity before diagnosing a login failure.
 - **Quota.** Run `agy usage --json` and inspect the envelope. On 1.5.29, `status` was `SUCCESS` and `response` held tab-separated rows by model group, weekly and five-hour window. Check both windows for the selected group. The `usage` object describes tokens for this command. A refusal by another CLI says nothing about this account.
