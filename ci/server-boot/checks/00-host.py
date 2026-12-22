@@ -1,4 +1,6 @@
 
+import json as host_json
+import shlex as host_shlex
 import socket
 
 for unit in ["sshd", "tailscaled", "systemd-networkd"]:
@@ -60,8 +62,17 @@ for linked in ["shared", "reference", "hooks", "infisical.md"]:
     machine.succeed(f"readlink -f /home/sl-factory/.claude/{linked} | grep -E '^/nix/store/'")
 for rule_file in ["core.md", "testing-discipline.md", "flaky-load.md", "engineering.md", "reviews.md"]:
     machine.succeed(f"runuser -u sl-factory -- test -f /home/sl-factory/.claude/shared/{rule_file} -a -s /home/sl-factory/.claude/shared/{rule_file}")
-machine.succeed("runuser -u sl-factory -- grep -F /home/sl-factory/.claude/hooks/bash-env.sh /home/sl-factory/.claude/settings.json")
-machine.succeed("runuser -u sl-factory -- test -s /home/sl-factory/.claude/hooks/bash-env.sh")
+factory_settings = host_json.loads(machine.succeed("runuser -u sl-factory -- cat /home/sl-factory/.claude/settings.json"))
+assert "CLAUDE_ENV_FILE" not in factory_settings["env"], "the factory settings point every session at one CLAUDE_ENV_FILE"
+[env_hook] = [
+    hook["command"]
+    for group in factory_settings["hooks"]["SessionStart"]
+    for hook in group["hooks"]
+    if "CLAUDE_ENV_FILE" in hook["command"]
+]
+machine.succeed(f"runuser -l sl-factory -c {host_shlex.quote('export CLAUDE_ENV_FILE=$HOME/env-probe; ' + env_hook)}")
+machine.succeed("runuser -u sl-factory -- grep -Fx 'unset -f grep' /home/sl-factory/env-probe")
+machine.succeed("runuser -u sl-factory -- rm /home/sl-factory/env-probe")
 machine.succeed("""echo '{"tool_name":"Bash","tool_input":{"command":"true"},"cwd":"/tmp"}' | runuser -l sl-factory -c /home/sl-factory/.claude/hooks/bash-guard.py""")
 machine.succeed("test $(stat -c %U:%a /home/sl-factory/.config) = sl-factory:700")
 machine.succeed("test $(stat -c %U:%a /home/sl-factory/.config/claude-tokens) = sl-factory:700")

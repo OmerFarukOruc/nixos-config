@@ -42,7 +42,6 @@ let
       env = omer.claudeSettings.env // {
         # Unattended workers cannot answer the per-profile Code Mode prompt.
         CLAUDE_CODE_EXPERIMENTAL_CODE_MODE = "0";
-        CLAUDE_ENV_FILE = "${home}/.claude/hooks/bash-env.sh";
         CLAUDE_CODE_PLUGIN_DIRS = "${../../agents/claude/mods}";
       };
     }

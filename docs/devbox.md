@@ -1002,9 +1002,8 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
   desktop session. An evaluation assertion fails when no hook of omer runs one of
   those names any more, so a rename cannot slip a desktop hook through. `theme`
   is set, so a new account folder starts without the theme question.
-  `CLAUDE_ENV_FILE` points at the user's own `hooks` link and
-  `CLAUDE_CODE_PLUGIN_DIRS` at a store copy of `agents/claude/mods`, because the
-  user cannot read omer's home. `skills` is `oruc.agents.claudeSkills`
+  `CLAUDE_CODE_PLUGIN_DIRS` points at a store copy of `agents/claude/mods`,
+  because the user cannot read omer's home. `skills` is `oruc.agents.claudeSkills`
   (`home-manager/modules/agent-skills/`), every skill omer's `~/.claude/skills`
   links, as store paths. The links point to read-only store paths, and tmpfiles
   puts a link back at the next boot or switch when a run replaces it. The

@@ -160,10 +160,20 @@ in
                 ];
               }
             ];
-            env = {
-              CLAUDE_ENV_FILE = "${config.home.homeDirectory}/.claude/hooks/bash-env.sh";
-              CLAUDE_CODE_PLUGIN_DIRS = "${cfg.checkout}/agents/claude/mods";
-            };
+            # Claude Code gives each session its own CLAUDE_ENV_FILE and sources it
+            # before each Bash command.
+            hooks.SessionStart = [
+              {
+                hooks = [
+                  {
+                    type = "command";
+                    command = ''[ -z "$CLAUDE_ENV_FILE" ] || cat "$HOME/.claude/hooks/bash-env.sh" >> "$CLAUDE_ENV_FILE"'';
+                    timeout = 5;
+                  }
+                ];
+              }
+            ];
+            env.CLAUDE_CODE_PLUGIN_DIRS = "${cfg.checkout}/agents/claude/mods";
           }
         ];
       };
@@ -186,9 +196,10 @@ in
               jqOperation = ''
                 if ($dynamic | type) != "object" or ($static | type) != "object" then error("expected JSON objects")
                 else
-                  ($dynamic.hooks.SessionStart // [] | map(
+                  [$static.hooks.SessionStart[]?.hooks[]?.command] as $declared
+                  | ($dynamic.hooks.SessionStart // [] | map(
                     select(type == "object") | select(.hooks | type == "array")
-                    | .hooks |= map(select(type == "object") | select((.command // "" | test("^/nix/store/[a-z0-9]{32}-claude-tools-[^/]+/bin/claude-tools core-session claude$")) | not))
+                    | .hooks |= map(select(type == "object") | select(.command as $c | any($declared[]; . == $c) | not) | select((.command // "" | test("^/nix/store/[a-z0-9]{32}-claude-tools-[^/]+/bin/claude-tools core-session claude$|/\\.claude/hooks/bash-env\\.sh")) | not))
                     | select(.hooks | length > 0)
                   )) as $other
                   | $static | .hooks.SessionStart = ($other + (.hooks.SessionStart // []))
