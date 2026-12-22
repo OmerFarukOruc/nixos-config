@@ -889,6 +889,8 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `/harness/openchamber` as `openchamber.env` and `/harness/update-fixer`
   as `update-fixer.env` (`harnessEnvFile` in `services.nix`), checking for
   changes every 5 minutes (the agent's default).
+  The unit runs nixpkgs' `infisical` instead of `pkgs/infisical.nix`, so a new
+  CLI release does not restart it.
   An empty folder gives an empty file. The config names these files relative
   to the unit's `WorkingDirectory`, which is that folder. The unit counts as
   started only once `openrouter-guardrail.env` holds a record

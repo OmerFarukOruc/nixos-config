@@ -354,11 +354,7 @@ release, with no waiting period, and prints the new version. It
 prints nothing when the app is current or when the package names no release
 source.
 
-Every app in `pkgs/` with an upstream release names its release source, except
-pipewire-module-xrdp, which builds upstream's `v0.1` tag and moves only by hand,
-and vibe-proxy, which moves only by hand after a read of upstream's changes,
-because it handles the prompts and the API key of the `vibe-proxy` provider in
-devbox's OpenCode.
+Every app in `pkgs/` with an upstream release names its release source.
 The others are this repository's own code or follow a flake input or another
 package: claude-tools, the Claude accounts widget, the Mac Tahoe plasmoids, the
 glass Plasma style, stay-green, the cursor theme (from bibata-cursors) and the
@@ -554,7 +550,7 @@ repository's package record names SpaceXAI as the vendor.
 | --- | --- |
 | Grok Bot, Grok Build desktop, Amp desktop, Brave Origin | an APT index in `passthru.aptIndex`; `passthru.aptPackage` names the package when it differs from the file name, as `cursor` does for the Grok Build desktop app. For Brave Origin, `passthru.aptKeyring` names `pkgs/brave-origin/archive-keyring.gpg`, so `update-app.sh` reads the index only through the suite's `InRelease`, signed by that keyring, and refuses a version below the current one |
 | Antigravity, OpenChamber | its electron-builder feed (`latest-x64-linux.yml`, `latest-linux.yml`) in `passthru.releaseFeed`; for Antigravity, `update-app.sh` also moves the build ID in its URL |
-| Ovis, KVitals, linctl, Vibe Proxy, pipewire-module-xrdp | the newest GitHub release tagged v and digits, in `passthru.githubRepo`; `update-app.sh` sets the source hash. For a package that names a dependency hash, it then builds once with a placeholder in each one to learn them: `vendorHash` for linctl, `cargoHash` for Vibe Proxy, and for the Ovis the `outputHash` of its Bun dependencies and the `cargoHash` of its Rust program `ovis-pty-sidecar`, the PTY host that runs each terminal the web UI opens. `passthru.depsBun` holds the bun version that produced the Ovis's hash, so `update-app.sh` learns the hash again when nixpkgs' bun differs |
+| Ovis, KVitals, linctl, the Infisical CLI, Vibe Proxy, pipewire-module-xrdp | the newest GitHub release tagged v and digits, in `passthru.githubRepo`; `update-app.sh` sets the source hash. For a package that names a dependency hash, it then builds once with a placeholder in each one to learn them: `vendorHash` for linctl and the Infisical CLI, `cargoHash` for Vibe Proxy, and for the Ovis the `outputHash` of its Bun dependencies and the `cargoHash` of its Rust program `ovis-pty-sidecar`, the PTY host that runs each terminal the web UI opens. `passthru.depsBun` holds the bun version that produced the Ovis's hash, so `update-app.sh` learns the hash again when nixpkgs' bun differs |
 | Proton-CachyOS, Proton Wineland | the newest GitHub release in `passthru.githubRepo` whose tag is `passthru.releaseTagPrefix` and a dated Proton version (`cachyos-11.0-20261015-slr`, `wineland-11.0-20261103`); other tags of those repositories, such as `wineland-bleeding-edge-*` or `cachyos-wineland-*`, are skipped. `update-app.sh` takes the hash from the `.sha512sum` file beside the `x86_64_v3` tarball. GE-Proton comes from nixpkgs as `proton-ge-bin` |
 | Claude Code, Grok Build CLI | the `latest` file of the vendor's release bucket in `passthru.releasePointer`, and for Claude Code the `linux-x64` checksum in that version's `manifest.json`, for the Grok Build CLI the `.sha256` file beside the binary; `update-app.sh` follows `latest` down as well as up, because Anthropic withdraws a bad release by moving `latest` back |
 | Linear's local coding worker | the signed envelope of Linear's `prod` channel in `passthru.releaseChannel`, the file `install.sh` reads; `update-app.sh` checks its signature with `pkgs/linear-coding-worker/release-key.pem`, the key `install.sh` pins, and sets the version, the build ID and the `linux-x64` sha256 from it. It follows the channel down as well as up |

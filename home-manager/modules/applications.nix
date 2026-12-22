@@ -118,12 +118,12 @@ in
     with pkgs;
     [
       # keep-sorted start
+      (callPackage ../../pkgs/infisical.nix { })
       cloudflared
       curl
       fd
       file
       gitleaks
-      infisical
       jq
       mcp-nixos
       nerd-fonts.caskaydia-cove
