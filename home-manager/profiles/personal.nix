@@ -131,7 +131,9 @@ in
       (pkgs.callPackage ../../pkgs/grok-bot.nix { })
       (pkgs.callPackage ../../pkgs/grok-build.nix { })
       (pkgs.callPackage ../../pkgs/openchamber.nix { })
-      (pkgs.callPackage ../../pkgs/oracle.nix { })
+      (pkgs.callPackage ../../pkgs/oracle.nix {
+        inherit (inputs.nodepkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}) nodejs_26;
+      })
       (pkgs.callPackage ../../pkgs/stay-green.nix { src = inputs.stay-green; })
     ]
     ++ [

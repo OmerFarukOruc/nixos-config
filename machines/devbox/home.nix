@@ -8,9 +8,10 @@
   ...
 }:
 let
-  openchamberWeb = pkgs.callPackage ../../pkgs/openchamber-web.nix {
+  nodeRuntime = {
     inherit (inputs.nodepkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}) nodejs_26;
   };
+  openchamberWeb = pkgs.callPackage ../../pkgs/openchamber-web.nix nodeRuntime;
   openchamberPort = 3000;
   openchamberHarnessEnv = "%t/infisical-agent/openchamber.env";
   vibeProxy = pkgs.callPackage ../../pkgs/vibe-proxy.nix { };
@@ -177,11 +178,11 @@ in
     ampOrbDispatch
     pkgs.aws-signing-helper
     pkgs.awscli2
-    (pkgs.callPackage ../../pkgs/cf.nix { })
+    (pkgs.callPackage ../../pkgs/cf.nix nodeRuntime)
     pkgs.defuddle
     pkgs.devenv
     pkgs.glow
-    (pkgs.callPackage ../../pkgs/impeccable.nix { })
+    (pkgs.callPackage ../../pkgs/impeccable.nix nodeRuntime)
     pkgs.openssl
     stayGreen
     pkgs.wrangler
