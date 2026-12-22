@@ -370,6 +370,18 @@ when llm-agents lags. Codex (`pkgs/codex.nix`) is llm-agents' package behind a
 `codex` script that adds `--no-daemon` inside Core. Latitude retains its
 own wrapper until its switch.
 
+The Stripe CLI is the one app here that Nix does not pin. Stripe recommends its
+install script over a package because only a script install updates itself
+(https://docs.stripe.com/stripe-cli/install), so `home-manager/modules/stripe.nix`
+runs that script at a switch when `~/.stripe/bin/stripe` is missing, and the CLI
+then moves within its major version by itself. A rollback of the host does not
+roll it back. For another version, delete `~/.stripe/bin/stripe` and switch
+again. The same step installs Stripe's plugin in Codex with
+`stripe agent setup --client codex`. Claude Code installs its copy from
+`enabledPlugins` in `agents/claude/settings.json`. Each plugin
+needs its own Stripe sign-in on each host, and that sign-in expires after 14
+days (https://docs.stripe.com/mcp).
+
 Brave Origin (`pkgs/brave-origin.nix`) is nixpkgs' package, wrapper included,
 with the `.deb` of Brave's APT repository, so a browser release, mostly
 Chromium security fixes, reaches the hosts within hours instead of days and

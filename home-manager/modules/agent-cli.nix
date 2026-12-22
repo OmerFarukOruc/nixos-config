@@ -9,6 +9,7 @@
   imports = [
     ./devenv-roots-sweep.nix
     ./heavy.nix
+    ./stripe.nix
     ./worktree-sweep.nix
   ];
 
