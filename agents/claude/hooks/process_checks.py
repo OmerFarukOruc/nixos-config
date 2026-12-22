@@ -23,7 +23,7 @@ The script run check reads what the call names. When the call runs an interprete
 - the text of a here-string that an interpreter reads, or that a piped command carries,
 - every file that a word of the call names, and every `<` target of an interpreter, from commands other than git, gh,
   wc, and the like; formatters and linters such as prettier, ruff, and shellcheck, and grep, rg, and ls, count only
-  when their output may reach another command (a pipe that does not end in head, tail, tr, wc, sort, uniq, or cut
+  when their output may reach another command, read inside a `bash -c` script as at the top (a pipe that does not end in head, tail, tr, wc, sort, uniq, or cut
   printing to the terminal, a file other than /dev/null, a `$(...)`), a `sed -i` whose script is only substitutions and
   a `sed -n` whose script only prints lines by number never count unless their output flows on, and cp and mv always
   count; so a corpus that `cat` or a loop's `< file` passes on counts too; a word may hold a variable that a
@@ -75,7 +75,8 @@ import re
 import socket
 import subprocess
 
-from bash_call import commands_of
+from bash_call import commands_of, parse
+from bash_segments import Operator
 
 # Bytes read from each file (guess; the incident corpora were up to 7.5 MB) and from all files of one call.
 FILE_CAP = 20 << 20
@@ -111,6 +112,9 @@ COPIERS = {"cp", "mv", "ln", "tee", "install"}
 # nothing to another command. `sort -o` and the output operand of `uniq` write a file, so they are left out.
 TEXT_FILTERS = {"head", "tail", "tr", "wc", "sort", "uniq", "cut"}
 SORT_OUTPUT = re.compile(r"-[A-Za-z]*o|--output")
+# Constructs that can hand on the output of a command inside a `bash -c` script although its own pipe ends at the
+# terminal. The last branch is a function definition; a `()` before a quote or a `|` is text, as in a search pattern.
+HIDDEN_FLOWS = re.compile(r"\b(?:exec|eval|function|coproc)\b|\$\(|`|[<>]\(|<<|\(\s*\)(?:\s|\\\n)*[^\s'\"|\\]")
 EXECUTION = [re.compile(p) for p in (
     (r"\b(?:subprocess\.|Popen\(|os\.(?:system\(|popen\(|exec|spawn)|pty\.spawn|child_process"  # Python, Node
      r"|(?:system|exec)\s*\(|eval\b|xargs\b)"),  # Perl, shells
@@ -135,8 +139,8 @@ PROBE_REASON = (
     "This runs commands from a script or corpus that holds pkill/killall/kill, and a PATH stub does not stop the real "
     "binary (`env -i`, absolute paths). Run it as `sandbox-run [--rw DIR] [--ro PATH] -- <command>`, with --ro PATH "
     "for each input outside the working folder, which the sandbox does not show. When a command only reads or edits a "
-    "file this message names, run it in a separate Bash call with no interpreter in it, or edit the file with the Edit "
-    "tool. A script may stop its own background job without the sandbox: save the PID once on an unindented line, "
+    "file this message names, run it in a separate Bash call with no interpreter and no `bash -c` around it, or edit "
+    "the file with the Edit tool. A script may stop its own background job without the sandbox: save the PID once on an unindented line, "
     "`cmd &` then `pid=$!` (or `cmd & pid=$!`), and stop it with `kill \"$pid\"` or `kill -s TERM \"$pid\"`.")
 # One sed substitution whose flags write or execute nothing, such as `s/a/b/g`, and the separator after it.
 PLAIN_SUBSTITUTION = re.compile(r"\s*s([^\s\\])(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[gIip0-9]*\s*(?:;|$)", re.DOTALL)
@@ -151,7 +155,8 @@ SCRIPT_RUNNERS = {"source", "."}
 PROCESS_MATCH_REASON = (
     "A `-f` pattern matches whole command lines, so it can match this shell's own command line and processes of "
     "other sessions, such as an MCP proxy; `pgrep -f` can list them and `pkill -f` can kill them. Every `-f` call "
-    "is refused. Find the PID with `ps -eo pid,args | grep ...`, check it with `ps -p <pid>`, then act on that PID.")
+    "is refused. Nothing ran, so this says nothing about whether the process runs: end a loop that waits on this call. "
+    "Find the PID with `ps -eo pid,args | grep ...`, check it with `ps -p <pid>`, then act on that PID.")
 PROCESS_MATCH_SCRIPT_REASON = (
     "A here-doc in this call holds `pgrep -f` or `pkill -f`, and the call runs a shell, `source`, or a "
     "script by its path. The Bash tool's shell holds the whole call, here-doc included, in its command "
@@ -527,10 +532,29 @@ def _is_text_filter(command):
     return True
 
 
+def _shell_script(command):
+    """The script of a `bash -c SCRIPT` with no other argument, or None."""
+    words = command.invocation
+    if command.program in NOEXEC_SHELLS and len(words) == 3 and words[1] in ("-c", "-lc"):
+        return words[2]
+    return None
+
+
+def _shows_its_flows(call):
+    """Whether the pipes of the call's one `bash -c` script say where its output goes: the call runs no other shell or
+    program that takes a command line, holds none of HIDDEN_FLOWS, and redirects only to /dev/null or standard error to standard output."""
+    if (HIDDEN_FLOWS.search(call.command) or sum(c.shell and c.runner is c for c in call.commands) != 1
+            or any(c.runner is not c and not c.runner.shell for c in call.commands)):
+        return False
+    return all(target == "/dev/null" or (token, target) == (">&", "1")
+               for c in call.commands for token, target in itertools.pairwise(c._tokens)
+               if isinstance(token, Operator) and ">" in token)
+
+
 def _output_flows(call, to_files):
-    """The plain words of each command the call itself runs, mapped to whether its output may reach another command:
-    it goes into a pipe that does not end in text filters and the terminal, or with to_files into a file, or a later
-    `done`, `fi`, `}`, or `)` that goes into one may close its group."""
+    """The plain words of each command that the call itself or its one `bash -c` script runs, mapped to whether its
+    output may reach another command: it goes into a pipe that does not end in text filters and the terminal, or with
+    to_files into a file, or a later `done`, `fi`, `}`, or `)` that goes into one may close its group."""
     entries = call.top_level
     onward, closed = [], False
     for command in reversed(entries):
@@ -550,8 +574,12 @@ def _output_flows(call, to_files):
 
     flows = {}
     for k, command in enumerate(entries):
-        words = tuple(command.words)
-        flows[words] = flows.get(words, False) or onward[k] and (not command.piped or reaches_a_command(k))
+        flowing = onward[k] and (not command.piped or reaches_a_command(k))
+        inner = {tuple(command.words): False}
+        if (script := _shell_script(command)) is not None and _shows_its_flows(call):
+            inner |= _output_flows(parse(script, {"cwd": call.cwd}, call.deadline), to_files)
+        for words, inner_flowing in inner.items():
+            flows[words] = flows.get(words, False) or flowing or inner_flowing
     return flows
 
 

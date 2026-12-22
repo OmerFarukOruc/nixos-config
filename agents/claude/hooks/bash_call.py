@@ -58,10 +58,15 @@ MESSAGE_CARRIERS = {"git", "gh", "sandbox-run"}
 CAPTURED_CAT = re.compile(r"(\$\(|`)[ \t]*cat[ \t]*$")
 ASSIGNED = re.compile(r"(?:^|[\s;&|(])[A-Za-z_]\w*\+?=[\"']?$")
 TOPLEVEL = "$(git rev-parse --show-toplevel)"
+# Words that move the shell to another directory, or that can hide such a move.
+MOVES = {"cd", "pushd", "popd", "chdir", "eval", "source"}
+# Words before a git command that choose its directory or its paths themselves.
+PLACERS = re.compile(r"(?:.*/)?(?:xargs|find)|-[CD].*|--(?:chdir|directory|working-directory).*", re.DOTALL)
 CREATORS = {"mkdir", "cp", "mv", "rsync", "install", "ln", "tar"}
 # Global options that take a value before the git subcommand. `--exec-path` takes its value only as `--exec-path=X`.
 GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"}
 AND_GAP = re.compile(r"(?:\s|\\\n)*&&(?:\s|\\\n)*")
+SEQUENCE_GAP = re.compile(r"(?:[ \t]|\\\n)*(?:&&|;(?!;)|\n)")
 PIPE_GAP = re.compile(r"(?:\s|\\\n)*\|(?:\s|\\\n)*")
 STAGE_GAP = re.compile(r"(?:[ \t\r]|\\\n)*\|(?![|&])(?:\s|\\\n|\()*")
 
@@ -515,6 +520,40 @@ class Call:
     @property
     def backgrounded(self):
         return any(command.backgrounded for command in self.top_level)
+
+    def certain_git_directory(self, command):
+        """The directory the git command certainly works in, for a check that permits something there, or None.
+
+        `git_directory` follows every `cd` as if the shell ran it, which is only good enough for a check that refuses
+        something. This one takes the hook's working directory when the call moves nowhere, and otherwise one plain
+        `cd PATH` of the call itself that must have worked when git runs: every command up to git is joined by `&&`,
+        or the `cd` comes first and PATH exists. No path may hold a variable or a substitution."""
+        if command.runner is not command and not command.runner.shell or any(
+                PLACERS.fullmatch(word) for word in command.words[:command._at]):
+            return None
+        paths = [value for option, value in command.git.options if option == "-C" and value]
+        moves = sum(c.word == "." or c.program != "git" and not MOVES.isdisjoint(c.words) for c in self.commands)
+        if moves:
+            lead = list(itertools.takewhile(lambda c: c.span != command.span, (c for c in self.top_level if not c.empty)))
+            cds = [c for c in lead if c.words[:1] == ["cd"]]
+            if moves > 1 or len(cds) != 1 or self.backgrounded or len(lead) == sum(not c.empty for c in self.top_level):
+                return None
+            target = cds[0].words[1:]
+            if len(target) != 1 or target[0].startswith("-"):
+                return None
+            try:
+                exists = os.path.isdir(os.path.join(self.cwd, os.path.expanduser(target[0])))
+            except ValueError:  # a NUL byte or a lone surrogate, which no path holds
+                return None
+            joined = all(c.connector_after == "&&" and c.words and c.words[0] not in OPENERS | CLOSERS for c in lead)
+            first = (exists and lead[0] is cds[0] and not self.command[:lead[0].span[0]].strip()
+                     and SEQUENCE_GAP.match(self.command, lead[0].span[1]))
+            if not (joined or first):
+                return None
+            paths += target
+        if any(c in path for path in paths for c in "$`{*?["):
+            return None
+        return command.git_directory
 
     @functools.cached_property
     def _starts(self):

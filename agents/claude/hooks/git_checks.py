@@ -4,9 +4,12 @@ stages everything (a dry run, `-n` or `--dry-run` without a later `--no-dry-run`
 `pr-land`, a HEAD move in a repository's main checkout, a `git worktree add` outside the worktrees folder, and a GitHub
 post that still holds a placeholder.
 
-Sessions share a checkout's index, so a commit without a pathspec can take files another session staged. A commit
-that git refuses to make partial, the one that concludes a merge, cherry-pick or revert, passes, and so does a dry run
-(`--dry-run`, `--short`, `--porcelain`, `--long`), unless a later `--no-<option>` cancels it. A commit with `-i` or
+Sessions share a main checkout's index, so a commit without a pathspec can take files another session staged. It passes
+where the command certainly works (Call.certain_git_directory) in a linked worktree or under /tmp or $TMPDIR, whose
+index belongs to one session. A `git add` that stages everything passes only under /tmp or $TMPDIR, because elsewhere it
+can also take a secret or a build result that nobody ignored. A commit that git refuses to make partial, the one that
+concludes a merge, cherry-pick or revert, passes, and so does a dry run (`--dry-run`, `--short`, `--porcelain`,
+`--long`), unless a later `--no-<option>` cancels it. A commit with `-i` or
 `--include` is refused, `--amend` included. In a repository's main checkout, a `git add -u` (`--update`) without a
 pathspec is refused, because it stages the tracked edits of every session working there, and so is a `git commit
 --amend` without a pathspec or with one that covers the whole tree, because it takes whatever the shared index holds;
@@ -47,7 +50,7 @@ import shutil
 
 from bash_call import DECLARERS
 from checkouts import git as git_output
-from checkouts import is_shared_checkout
+from checkouts import is_shared_checkout, private_checkout
 
 PLACEHOLDER = re.compile(
     r"\d+x{3,}\b|\bX{3,}\b|\bTBD\b|<\s*(?:fill|placeholder|todo|insert)[^>]*>",
@@ -118,7 +121,7 @@ AMEND_REASON = ("In a repository's main checkout, amend with your paths named: `
                 "<path>...`, or `git commit --amend --only` to change only the message. "
                 f"{SHARED_INDEX}")
 PATHSPEC_REASON = ("Commit only your paths, named after `--`: `git commit -m <msg> -- <path>...`, with no `-i` and no "
-                   f"pathspec that covers the whole tree. {SHARED_INDEX}")
+                   f"pathspec that covers the whole tree. {SHARED_INDEX} A linked worktree of your own needs no paths.")
 UNREADABLE_REASON = ("git could not read the repository this commit targets, so the hook cannot tell whether it "
                      "concludes a merge, cherry-pick or revert. Commit with `-- <path>...`, or check the `-C` path.")
 CHAINED_SEQUENCER_REASON = ("Run the commit that concludes a merge, cherry-pick or revert in its own call, because "
@@ -460,6 +463,15 @@ def _in_shared_checkout(git, directory, deadline, unknown):
     return not unknown and repository is not None and is_shared_checkout(repository, deadline)
 
 
+def _private_checkout(git, certain, deadline, unknown):
+    """The kind private_checkout gives for the checkout whose index the command changes, or None when the command names
+    another work tree or its directory is not certain."""
+    repository = _repository_directory(git, certain)
+    if unknown or repository is None or any(option == "--work-tree" for option, _ in git.options):
+        return None
+    return private_checkout(repository, deadline)
+
+
 def _concludes_sequencer(directory, deadline):
     """Whether the repository at directory has a merge, cherry-pick or revert waiting for its commit, or None when git
     cannot read it."""
@@ -475,14 +487,14 @@ def _repository_directory(git, directory):
     return os.path.join(directory, named[-1]) if named and directory else directory
 
 
-def _index_reason(git, directory, deadline, after_head_move, unknown):
+def _index_reason(git, directory, certain, deadline, after_head_move, unknown):
     verb = git.args[:1]
     if verb in (["add"], ["stage"]):
         words = _add_words(git.args[1:])
         if words.dry_run and not words.interactive:
             return None
         if _add_stages_all(words):
-            return STAGE_ALL_REASON
+            return None if _private_checkout(git, certain, deadline, unknown) == "scratch" else STAGE_ALL_REASON
         if _add_updates_all(words) and _in_shared_checkout(git, directory, deadline, unknown):
             return UPDATE_ALL_REASON
         return None
@@ -501,6 +513,8 @@ def _index_reason(git, directory, deadline, after_head_move, unknown):
     if "--pathspec-from-file" in options:
         return None
     if paths and not any(_whole_tree(p) for p in paths):
+        return None
+    if not paths and _private_checkout(git, certain, deadline, unknown):
         return None
     if paths is not None:
         return PATHSPEC_REASON
@@ -523,7 +537,8 @@ def _index_call_reason(call):
         seen.add(command.span)
         own = resolved.get(command.span, command)
         unknown = _directory_unknown(command, call.command)
-        if reason := _index_reason(command.git, own.git_directory, call.deadline, head_moved, unknown):
+        certain = call.certain_git_directory(own)
+        if reason := _index_reason(command.git, own.git_directory, certain, call.deadline, head_moved, unknown):
             return reason
         head_moved = head_moved or command.git.args[:1] and command.git.args[0] in HEAD_MOVING_VERBS
     return None

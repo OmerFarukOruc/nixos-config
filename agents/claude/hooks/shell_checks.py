@@ -1,5 +1,6 @@
 """Checks on shell expansion that goes wrong silently: a `sed -i` whose script starts with a line address taken from a
-shell expansion, and an `rm` whose path holds a glob in a name that sessions share.
+shell expansion, an `rm` whose path holds a glob in a name that sessions share, and a `gh` or `curl` URL that still holds
+shell quotes.
 
 `n=$(grep -n PATTERN FILE | cut -d: -f1) && sed -i "${n}s/old/new/" FILE` goes on when grep finds nothing, because the
 pipeline exits with cut's status, and with `n` empty the script has no address, so sed edits every line of the file.
@@ -16,8 +17,13 @@ used the same name, and /tmp/agents is shared the same way, because each session
 down stays inside one folder and passes. A path is normalised (`/tmp//x*` and `/tmp/./x*` count as `/tmp/x*`) and read
 after quote removal. Not checked: a path from a variable, a relative path after `cd /tmp`, and `find -delete`.
 
+Code Mode's `$` quotes each value it inserts, so "repos/o/r/pulls/${n}/files" inside double quotes reaches the shell as
+"repos/o/r/pulls/'450'/files", which keeps the single quotes, and GitHub answers 404 for each item of a loop. Only a word
+that starts as a URL or a `repos/` path is read, after quote removal, so `repos/o/r/pulls/'450'/files` passes.
+
 Every check fails open: a command that does not parse lets the call through.
 """
+import itertools
 import posixpath
 import re
 
@@ -202,6 +208,20 @@ def _scripts(args):
     return found, in_place
 
 
+# The options of gh, curl and wget whose value is text or a file rather than the URL.
+TEXT_OPTIONS = {
+    "gh": {"-b", "-F", "-f", "-H", "-n", "-q", "-t", "--body", "--field", "--header", "--jq", "--notes", "--raw-field",
+           "--template", "--title"},
+    "curl": {"-A", "-b", "-d", "-e", "-F", "-H", "--data", "--data-binary", "--data-raw", "--data-urlencode", "--form",
+             "--header", "--referer"},
+    "wget": {"--header", "--post-data", "--referer"},
+}
+QUOTED_URL = re.compile(r"(?:https?://|/?repos/)\S*(?:/'[\w.-]+'(?:[/?]|$)|[?&]\w+='\d+')")
+QUOTED_URL_REASON = (
+    "This URL still holds single quotes around a value, so the server gets them as part of the path. The Code Mode `$` "
+    "quotes each ${value} itself: leave out your own quotes around the word, as in $`gh api repos/o/r/pulls/${n}/files`, "
+    "or build the whole URL in a JavaScript variable and insert that. Write a quote the server does expect as %27."
+)
 GLOB = set("*?[")
 SHARED = ("/tmp/agents/", "/tmp/")
 RM_REASON = (
@@ -246,4 +266,13 @@ def _tmp_glob_rm_reason(call):
     return None
 
 
-CHECKS = (_sed_address_reason, _tmp_glob_rm_reason)
+def _quoted_url_reason(call):
+    for command in call.commands:
+        text_options = TEXT_OPTIONS.get(command.program)
+        if text_options is not None and any(QUOTED_URL.match(word) and before not in text_options
+                                            for before, word in itertools.pairwise(command.invocation)):
+            return QUOTED_URL_REASON
+    return None
+
+
+CHECKS = (_sed_address_reason, _tmp_glob_rm_reason, _quoted_url_reason)
