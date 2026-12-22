@@ -194,6 +194,10 @@
       url = "github:google-gemini/demolab";
       flake = false;
     };
+    skills-refero = {
+      url = "github:referodesign/refero_skill";
+      flake = false;
+    };
     skills-warpdotdev = {
       url = "github:warpdotdev/common-skills";
       flake = false;

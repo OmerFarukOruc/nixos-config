@@ -56,6 +56,15 @@ let
     ];
     text = builtins.readFile ./ty-server.sh;
   };
+  referoMcpHeaders = pkgs.writeShellApplication {
+    name = "refero-mcp-headers";
+    runtimeInputs = [
+      pkgs.coreutils
+      (pkgs.callPackage ../../pkgs/infisical.nix { })
+      pkgs.jq
+    ];
+    text = builtins.readFile ./refero-mcp-headers.sh;
+  };
   scheduledUnit = import ./scheduled-unit.nix { inherit config lib pkgs; };
   claude = config.programs.claude-code;
   claudeDisabledMcpServers = lib.attrNames (
@@ -138,6 +147,11 @@ in
         };
       programs.claude-code = {
         mutableSettings = true;
+        # Not in programs.mcp.servers: only Claude Code knows headersHelper.
+        mcpServers.refero = {
+          url = "https://api.refero.design/mcp";
+          headersHelper = "${lib.getExe referoMcpHeaders} ${infisicalIds}";
+        };
         lspServers.python = {
           command = lib.getExe tyServer;
           args = [ "server" ];

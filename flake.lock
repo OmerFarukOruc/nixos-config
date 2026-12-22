@@ -664,6 +664,7 @@
         "skills-mattpocock": "skills-mattpocock",
         "skills-modern-web-guidance": "skills-modern-web-guidance",
         "skills-oh-my-opencode-slim": "skills-oh-my-opencode-slim",
+        "skills-refero": "skills-refero",
         "skills-security-audit": "skills-security-audit",
         "skills-stop-slop": "skills-stop-slop",
         "skills-ub-mode": "skills-ub-mode",
@@ -965,6 +966,22 @@
       "original": {
         "owner": "alvinunreal",
         "repo": "oh-my-opencode-slim",
+        "type": "github"
+      }
+    },
+    "skills-refero": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795630884,
+        "narHash": "sha256-yDk4w8sWi4B/7pTBxBEgmurFXx+VFbXf93fSa6d5Lpc=",
+        "owner": "referodesign",
+        "repo": "refero_skill",
+        "rev": "89174b88275f271584e65c6ee121252de818e5a8",
+        "type": "github"
+      },
+      "original": {
+        "owner": "referodesign",
+        "repo": "refero_skill",
         "type": "github"
       }
     },

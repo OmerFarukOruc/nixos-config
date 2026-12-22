@@ -211,8 +211,10 @@ config (`home-manager/profiles/personal.nix`).
 
 Home Manager also adds `~/.claude/skills/claude-code-home-manager`, a plugin
 that lists the `nixos` MCP server from
-`home-manager/modules/applications.nix` and, on nixos-desktop and nixos-rog,
-the `a11y` and `axe` MCP servers from `home-manager/profiles/personal.nix`.
+`home-manager/modules/applications.nix`, on nixos-desktop, nixos-rog and
+devbox the `refero` MCP server from `home-manager/modules/agents.nix`, and, on
+nixos-desktop and nixos-rog, the `a11y` and `axe` MCP servers from
+`home-manager/profiles/personal.nix`.
 Claude Code names each one `plugin:hm:<name>`. Home Manager also puts a server
 with `enabled = false` or `disabled = true` into the plugin, so
 `home-manager/modules/agents.nix` adds `plugin:hm:<name>` to
@@ -225,9 +227,16 @@ Nix names up with `nix-search-tv` instead (`AGENTS.md`, Lookups). The `a11y`
 and `axe` servers run accessibility audits in nixpkgs' Chromium and start through
 `npx` at a pinned version: `a11y` is the npm package `a11y-mcp`, and `axe` is
 Deque's `axe-mcp-server`, which reads `AXE_API_KEY` from the folder `/axe-mcp`
-of the Infisical project `personal-secrets` through `infisical run`. The same
-server list is in `~/.config/mcp/mcp.json`, where an off server carries
-`"enabled": false`. The plugin also starts the `python` language server,
+of the Infisical project `personal-secrets` through `infisical run`. The
+`refero` server is Refero's remote server for design references
+(https://refero.design/mcp). At each connection Claude Code runs its
+`headersHelper`, `home-manager/modules/refero-mcp-headers.sh`, which reads
+`REFERO_API_KEY` from Infisical and prints the `Authorization` header. The PCs
+read the folder `/refero-mcp` of `personal-secrets`, and devbox reads the copy in
+`/harness/refero-mcp`, because its machine identity reads only `/harness/**`; a
+new key goes into both. `~/.config/mcp/mcp.json` lists the host's other servers
+of the plugin, where an off server carries `"enabled": false`, and leaves out
+`refero`, because other clients do not run a `headersHelper`. The plugin also starts the `python` language server,
 `ty server`, through the wrapper `ty-server` (`home-manager/modules/agents.nix`),
 by its store path. It starts no TypeScript server: nixpkgs' server checks with
 TypeScript 5 against projects on TypeScript 7, and Claude Code kept sending its

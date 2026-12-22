@@ -1,0 +1,19 @@
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -66,13 +66,9 @@
+ Research is mandatory. Use Refero MCP for live style, screen, and flow research when
+ available; otherwise research with bundled craft references and any user-provided references.
+ 
+-Typical MCP setup:
+-
+-```bash
+-claude mcp add --transport http refero https://api.refero.design/mcp
+-```
+-
+-Then run `/mcp` in Claude Code and sign in to Refero when prompted.
++Search your tools for `refero`. When none match, this agent has no Refero server: work from
++the bundled references and leave the setup alone, because nixos-config declares the server
++(`home-manager/modules/agents.nix`).
+ 
+ For full tool details, read [references/mcp-tools.md](references/mcp-tools.md).
+ 

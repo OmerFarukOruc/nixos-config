@@ -102,6 +102,10 @@ let
       src = inputs.skills-demolab;
       path = "skills/gemini-frontend-design";
     };
+    refero-design = {
+      src = inputs.skills-refero;
+      path = "skills/refero-design";
+    };
     merge-risk = {
       src = inputs.skills-warpdotdev;
       path = ".agents/skills/merge-risk";
