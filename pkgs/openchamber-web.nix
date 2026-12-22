@@ -6,7 +6,7 @@
 }:
 buildNpmPackage {
   pname = "openchamber-web";
-  version = "2.11.1";
+  version = "2.11.2";
 
   src = lib.fileset.toSource {
     root = ./openchamber-web;
@@ -17,7 +17,7 @@ buildNpmPackage {
   };
 
   nodejs = nodejs_26;
-  npmDepsHash = "sha256-h57zwBRWG//AuG6YbQeFoBfA4AjheXfRWqQLaSxBqFc=";
+  npmDepsHash = "sha256-of7DiyU7IWdNnNbC9Lg/vk0PDWoYAPrYozsDA/K71RI=";
   dontNpmBuild = true;
 
   nativeBuildInputs = [ makeWrapper ];
