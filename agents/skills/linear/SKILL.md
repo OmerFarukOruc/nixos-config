@@ -57,6 +57,8 @@ header and appends comment and attachment sections, so writing it straight back
 buries the description inside a copy of its own metadata. Use export for the
 attachment list and the comments overview. Read one body with `--json --fields`.
 
+`--fields` takes these names for an issue: `assignee`, `branch_name`, `id`, `identifier`, `priority`, `priority_label`, `project`, `project_id`, `state`, `state_id`, `state_type`, `team`, `team_id`, `title`, `updated_at` and `url`, and `description` only in `issue get`. An issue holds no comments field. Read them with `linctl issue comments <KEY-123> --json`, whose `comments` items hold `body`, `created_at`, `display_name`, `id`, `url`, `user_id` and `user_name`. For another command, run it once with `--json` and read the keys of its result.
+
 To read a project spec:
 
 1. `linctl project export <project_id> <dir>`

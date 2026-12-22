@@ -21,7 +21,7 @@ The `guard-main-edit` hook refuses Edit, Write, and NotebookEdit in Claude Code,
    wt switch --create fix/cart-total --base origin/main --no-cd --format=json
    ```
 
-   The JSON's `path` is your worktree. `--base @` starts from the checkout's current commit instead. When the repository has an `.envrc`, the pre-start hook runs `direnv allow` and loads the devenv shell, so the devenv git hooks exist before the first commit. When that load fails, `wt` exits non-zero and prints no JSON, but the worktree exists at its layout path; fix the error, then run `direnv exec <path> true`. A `wt switch pr:<n>` worktree skips that step, because the pull request's `.envrc` and `devenv.nix` would run before anyone read them: read them, then run `direnv allow <path>`.
+   The JSON's `path` is your worktree. `--base @` starts from the checkout's current commit instead. When the repository has an `.envrc`, the pre-start hook runs `direnv allow` on each tracked `.envrc`, in subfolders too, and loads the devenv shell, so the devenv git hooks exist before the first commit. When that load fails, `wt` exits non-zero and prints no JSON, but the worktree exists at its layout path; fix the error, then run `direnv exec <path> true`. A `wt switch pr:<n>` worktree skips that step, because the pull request's `.envrc` and `devenv.nix` would run before anyone read them: read them, then run `direnv allow <path>`.
 3. Work under that path. Each Bash call starts outside it, so begin a command with `cd <path> &&`, and run a repository tool as `cd <path> && direnv exec . <command>`.
 
 Done when `git -C <path> branch --show-current` prints the branch.
@@ -32,6 +32,8 @@ A review or a deploy of another revision uses a detached worktree, which has no 
 git worktree add --detach ~/Desktop/workspace/worktrees/<repo>/review-<sha7> <sha>
 git worktree remove ~/Desktop/workspace/worktrees/<repo>/review-<sha7>
 ```
+
+`git worktree add` runs no hook, so direnv blocks the new worktree. When every commit up to `<sha>` is our own, allow its files with `git -C <path> ls-files -z -- .envrc '*/.envrc' | (cd <path> && xargs -0 -r -n 1 direnv allow)`. For someone else's commits read each `.envrc` and `devenv.nix` first, as for a pull request worktree above.
 
 Name a detached worktree `<purpose>-<sha7>`, such as `review-<sha7>` or `deploy-<sha7>`, and remove it when the review or deploy ends.
 

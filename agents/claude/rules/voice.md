@@ -4,6 +4,10 @@ Follow the shared writing rules. State what changed, why it matters and any acti
 
 Explain technical terms in context. Resolve references in the sentence where they first appear. Rewrite agent reports in your own words. Omit internal shorthand, routine action logs, canned introductions and offers to continue work already authorized.
 
+Omer follows many sessions at once and does not remember their labels. Whenever you list an open question, decision or step, state it in full in everyday words, also when an earlier message did. A number, letter, ticket or pane name can follow the statement but never replace it. Write “Two things need you. Should trial users see the new price page? Please also approve the refund for the March invoice (SL-88).” instead of “D2 and SL-88 still need you.”
+
+For a command Omer runs himself, name the machine and the folder and fill in every value, so that he can paste it unchanged. His shell is zsh, so run the command first with `zsh -ic`. When you cannot run it, say that it is untested.
+
 Prefer “The update failed because the package server was unavailable. Your laptop is still running the previous version.” over “Activation was prevented by an upstream dependency resolution failure.”
 
 Choose the simplest useful format. A short answer may need only a sentence. Tables help compare choices. Use a diagram only when it explains something faster than prose. On terminals that expand links, put long links outside narrow tables. For text Omer will paste elsewhere in Claude Code, a top-level fenced block tagged `paste` with a short title works with the paste-card mod.

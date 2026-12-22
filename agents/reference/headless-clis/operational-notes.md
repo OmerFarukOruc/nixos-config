@@ -4,6 +4,7 @@ Notes from live sessions, not vendor documentation. Read alongside the live docs
 
 ## Claude Code
 
+- Run a review or consult that only reads files with `claude-ask` (`model-consult` skill). A headless `claude -p` whose file read is denied still exits 0 and answers without the file. For a run that needs other tools, check that `permission_denials` in the JSON result is empty.
 - A login or quota refusal applies to one account. Before switching models or providers, follow **Claude Code accounts** in the `model-consult` skill. Refresh usage first because `claude-tools usage --order --model "$model"` only reads the cache. Try each eligible profile for the requested model unless Omer specified an account.
 
 - Claude Code 2.1.272 through 2.1.317 reject a `--json-schema` document declaring `https://json-schema.org/draft/2020-12/schema` before starting a model request: 2.1.317 exits 1 with `Error: --json-schema is not a valid JSON Schema: no schema with key or ref "https://json-schema.org/draft/2020-12/schema"` on stderr. Use a Draft 7 schema instead.
@@ -56,6 +57,7 @@ grok --model "$model" -p "<findings>" --resume "$SID" --output-format json --cwd
 
 ## Antigravity CLI (agy)
 
+- In a brief for a Gemini reviewer, give the full path of every file it must read. Some runs offer only `read_file` and no tool that lists or searches, and the model then guesses file names. Leave the names of listing and search tools out of the brief, and put search results it needs into it.
 - Default to Neon High (`gemini-4-neon-high`). Helium XHigh (`gemini-helium-xhigh`) is also an option for reviews. Keep Neon at High even for critical reviews unless Omer requests another effort.
 
 - **Catalog.** Before each print run, check `timeout 20 agy models` and match the exact first column. The timeout bounds discovery only. If the CLI asks for sign-in, stop and have Omer run `agy` interactively. Keep login URLs and codes private. A timeout alone leaves availability unknown. Check stderr and connectivity before diagnosing a login failure.
