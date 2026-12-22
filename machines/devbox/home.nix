@@ -41,7 +41,13 @@ let
   };
   ampOrbDispatch = pkgs.writeShellApplication {
     name = "amp-orb-dispatch";
-    runtimeInputs = [ pkgs.docker-client ];
+    runtimeInputs = with pkgs; [
+      coreutils
+      curl
+      docker-client
+      gnutar
+      jq
+    ];
     text = builtins.readFile ./amp-orb-dispatch.sh;
   };
   home = config.home.homeDirectory;
@@ -230,6 +236,27 @@ in
   systemd.user.timers.openchamber-refresh = {
     Unit.Description = "Check every 10 minutes whether OpenChamber runs its installed version and environment";
     Timer.OnCalendar = "*:0/10";
+    Install.WantedBy = [ "timers.target" ];
+  };
+
+  systemd.user.services.amp-orb-refresh = {
+    Unit = {
+      Description = "Cache the approved Amp orb base and report upstream digest changes";
+      After = [ "docker.service" ];
+      Requires = [ "docker.service" ];
+    };
+    Service = {
+      Type = "oneshot";
+      Environment = [ "DOCKER_HOST=unix://%t/docker.sock" ];
+      ExecStart = "${lib.getExe ampOrbDispatch} refresh";
+    };
+  };
+  systemd.user.timers.amp-orb-refresh = {
+    Unit.Description = "Check the Amp orb image daily";
+    Timer = {
+      OnCalendar = "daily";
+      Persistent = true;
+    };
     Install.WantedBy = [ "timers.target" ];
   };
 

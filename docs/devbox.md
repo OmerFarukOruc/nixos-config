@@ -739,13 +739,22 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   provider `devbox`, the default orb for his new threads (Amp's Settings >
   Orbs). For each job it runs `machines/devbox/amp-orb-dispatch.sh`, which
   keeps each orb as a rootless Docker container named after the thread's orb
-  ID (`amp-<thread id>`). The first orb pulls Amp's orb image, 6.18 GB
-  unpacked, which took 64 s on 2026-11-11. The image stays as pulled, so
-  `docker pull` it by hand to move orbs to a newer one. A pause stops the
+  ID (`amp-<thread id>`). Spawn and the daily `amp-orb-refresh` user timer
+  fetch the approved linux/amd64 digest if absent. Amp republishes `latest`
+  several times a day, so a changed upstream digest only logs a warning and
+  keeps the pin; a failed fetch or a manifest without linux/amd64 fails the
+  unit. To move the pin, read `journalctl --user -u amp-orb-refresh -p warning`,
+  verify the candidate in isolation against the official Node release, then
+  review `digest` and `node_sha` together in the script.
+  A different Node hash also blocks existing orbs, so plan their individual
+  upgrades before rotating it. The dispatcher checks `/usr/local/bin/node`
+  before starting a container or saving a snapshot. On failure, preserve the
+  stopped container and inspect it with its owner. A pause stops the
   container, so the orb's running processes, such as its Terminal and Desktop,
   end, and its files stay. When Amp asks for a project snapshot, the pause
-  also commits the container as an image under that ID, and later threads of
-  the project start from it. A thread's deletion removes its container but not
+  also commits the container as an image under that ID. New threads use it
+  only if its layers extend the pinned base and its Node label matches.
+  Otherwise they start from the pinned base. A thread's deletion removes its container but not
   the project's snapshot images, so remove those with `docker rmi` when
   `docker images` shows them piling up. Each container is limited to 4 CPUs and
   8 GB, with no swap of its own, so one orb cannot take this 16 CPU, 62 GB host
