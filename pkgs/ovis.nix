@@ -9,12 +9,12 @@
   makeWrapper,
 }:
 let
-  version = "0.5.18";
+  version = "0.5.19";
   src = fetchFromGitHub {
     owner = "ovis-sh";
     repo = "ovis";
     tag = "v${version}";
-    hash = "sha256-oXLZvHIk4IqwaRjmbs3OsYNruWPE/s2fELLxVyKUW5M=";
+    hash = "sha256-uYZQ6fdDJhe6XGMFYOECOGLa4ja250OGGI3v9LwT+Fs=";
   };
   deps = stdenvNoCC.mkDerivation {
     pname = "ovis-deps";
@@ -29,7 +29,7 @@ let
     dontFixup = true;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-sGZqxN1/7Fp8duZaA4rWU3+9whEUtCujuIK3DeixbBs=";
+    outputHash = "sha256-+PLHrdYoOcyZQvH3kgTC3YNNK0ZT+iwMOtC4LddYUxs=";
   };
   ptyHost = rustPlatform.buildRustPackage {
     pname = "ovis-pty-sidecar";
