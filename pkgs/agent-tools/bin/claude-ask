@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Starts a read-only Claude Code session detached and returns at once, as codex-ask does for Codex.
+# Usage: claude-ask [--effort <level>] [--read <dir>]... --model <model> <folder> <brief-file> <out-dir>
+# The session has only Read, Grep and Glob, and reads below <folder> and each --read folder only, so name the
+# folder of every file the brief mentions outside <folder>.
+# <out-dir> must be new or empty. <out-dir>/answer.md gets the final message, <out-dir>/result.json the whole result,
+# <out-dir>/claude.log its stderr, and <out-dir>/status the line `exit N` once the session ends. N is Claude Code's own
+# exit code, or, when that is 0: 3 for an error result or an empty answer, and 4 when a tool call was denied, with the
+# denied calls in <out-dir>/denied.json. After exit 4 the answer lacks what the session could not read: start again with
+# the missing --read folders. The last line printed is a `wait-exit` command, whose exit 124 means the session still runs.
+# The login is the caller's: set CLAUDE_CONFIG_DIR to use another account.
+set -euo pipefail
+
+usage_line="usage: claude-ask [--effort <level>] [--read <dir>]... --model <model> <folder> <brief-file> <out-dir>"
+usage() {
+	echo "$usage_line" >&2
+	exit 2
+}
+if [[ ${1-} == -h || ${1-} == --help ]]; then
+	echo "$usage_line"
+	exit 0
+fi
+
+if [[ ${1:-} == --run ]]; then
+	out=$2 folder=$3 model=$4 effort=$5
+	shift 5
+	ec=143
+	child=
+	stop=0
+	forward() {
+		stop=1
+		{ [[ -n $child ]] && kill -TERM "$child"; } 2>/dev/null || true
+	}
+	trap 'echo "exit $ec" >"$out/status.tmp" && mv "$out/status.tmp" "$out/status"' EXIT
+	trap forward TERM INT
+	scope=()
+	if command -v heavy >/dev/null; then scope=(heavy); fi
+	dirs=()
+	for dir in "$@"; do dirs+=(--add-dir "$dir"); done
+	cd "$folder"
+	"${scope[@]}" env -u CLAUDE_CODE_SESSION_ID claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob \
+		--permission-prompts none --no-session-persistence --output-format json --model "$model" --effort "$effort" \
+		"${dirs[@]}" <"$out/prompt.md" >"$out/result.json" 2>"$out/claude.log" &
+	child=$!
+	[[ $stop == 0 ]] || forward
+	while :; do
+		set +e
+		wait "$child"
+		ec=$?
+		set -e
+		kill -0 "$child" 2>/dev/null || break
+	done
+	jq -r '.result // empty' "$out/result.json" >"$out/answer.md" 2>/dev/null || true
+	if [[ $ec -eq 0 ]]; then
+		if ! jq -e '.is_error == false and (.permission_denials | type == "array")' "$out/result.json" >/dev/null 2>&1 ||
+			! grep -q '[^[:space:]]' "$out/answer.md"; then
+			ec=3
+		elif jq -e '.permission_denials | length > 0' "$out/result.json" >/dev/null; then
+			jq '.permission_denials' "$out/result.json" >"$out/denied.json"
+			ec=4
+		fi
+	fi
+	exit "$ec"
+fi
+
+model=
+effort=high
+wait_slice=540
+reads=()
+while [[ ${1:-} == --* ]]; do
+	case $1 in
+	--model) model=${2:-}; [[ -n $model ]] || usage; shift 2 ;;
+	--effort) effort=${2:-}; [[ -n $effort ]] || usage; shift 2 ;;
+	--read)
+		if [[ ! -d ${2:-} ]]; then
+			echo "claude-ask: --read takes an existing folder, not ${2:-nothing}" >&2
+			exit 2
+		fi
+		reads+=("$(realpath -- "$2")")
+		shift 2
+		;;
+	*) usage ;;
+	esac
+done
+[[ -n $model && $# -eq 3 && -d $1 && -s $2 ]] || usage
+if [[ -e $3 && -n $(ls -A "$3") ]]; then
+	echo "claude-ask: $3 is not empty; give each run a new folder" >&2
+	exit 2
+fi
+folder=$(cd "$1" && pwd)
+mkdir -p "$3"
+out=$(cd "$3" && pwd)
+cp -- "$2" "$out/prompt.md"
+setsid "$0" --run "$out" "$folder" "$model" "$effort" "${reads[@]}" </dev/null >"$out/launch.log" 2>&1 &
+pid=$!
+until [[ -e $out/claude.log || -e $out/status ]]; do
+	if ! ps -p "$pid" >/dev/null; then
+		echo "claude-ask: the session ended before Claude Code started; $out/launch.log:" >&2
+		cat "$out/launch.log" >&2
+		exit 1
+	fi
+	sleep 0.05
+done
+echo "claude-ask: $model $effort started for $folder as pid $pid"
+printf 'wait-exit --pid %s %q %s\n' "$pid" "$out/status" "$wait_slice"

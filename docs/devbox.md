@@ -973,7 +973,8 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
   Codex (`pkgs/codex.nix`) and the Grok Build CLI (`pkgs/grok-build-cli.nix`),
   the same packages omer's profile takes, and from `pkgs/agent-tools`
   `codex-ask`, `wait-exit`, `sandbox-run`, `dryer`, `review-slices` and
-  `removed-defs`, the commands the `code-reviewer` agent's definition calls, and
+  `removed-defs`, the commands the `code-reviewer` agent's definition calls,
+  `claude-ask`, which the skill `model-consult` calls, and
   `path-claims` and `scratch-dir`, which `agents/shared/core.md` asks for.
   Codex is logged in, so the reviewer's second pass runs.
 - Sudo: `omer` may run any command as `sl-factory` without a password. The rule

@@ -76,7 +76,7 @@ machine.succeed("runuser -u sl-factory -- rm /home/sl-factory/env-probe")
 machine.succeed("""echo '{"tool_name":"Bash","tool_input":{"command":"true"},"cwd":"/tmp"}' | runuser -l sl-factory -c /home/sl-factory/.claude/hooks/bash-guard.py""")
 machine.succeed("test $(stat -c %U:%a /home/sl-factory/.config) = sl-factory:700")
 machine.succeed("test $(stat -c %U:%a /home/sl-factory/.config/claude-tokens) = sl-factory:700")
-for tool in ["codex-ask", "wait-exit", "sandbox-run", "dryer", "review-slices", "removed-defs", "path-claims", "scratch-dir", "codex"]:
+for tool in ["claude-ask", "codex-ask", "wait-exit", "sandbox-run", "dryer", "review-slices", "removed-defs", "path-claims", "scratch-dir", "codex"]:
     machine.succeed(f"runuser -l sl-factory -c 'command -v {tool}'")
 machine.succeed("runuser -u sl-factory -- bash -c 'mkdir -p /tmp/agents && mktemp -d -p /tmp/agents probe-review.XXXXXX'")
 machine.fail("runuser -u sl-factory -- ls /tmp/agents")

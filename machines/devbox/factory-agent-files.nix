@@ -68,6 +68,7 @@ let
         path = "${agentTools}/bin/${tool}";
       })
       [
+        "claude-ask"
         "codex-ask"
         "wait-exit"
         "sandbox-run"
