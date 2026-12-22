@@ -100,12 +100,13 @@ in
       wget = "wget -c";
     };
     # Claude Code and Codex run each command as `zsh -c`, which reads .zshenv
-    # but not .zshrc, and set CLAUDECODE or CODEX_THREAD_ID. In those shells an
+    # but not .zshrc, and set CLAUDECODE or CODEX_THREAD_ID; sshd runs a remote
+    # command the same way and sets SSH_CONNECTION. In those shells an
     # unmatched glob stays as text instead of aborting the command, and a word
     # that starts with = stays as text instead of a path. A script file, and a
     # shell a person types in, keep zsh's defaults.
     envExtra = ''
-      if [[ -n $ZSH_EXECUTION_STRING && ( -n $CLAUDECODE || -n $CODEX_THREAD_ID ) ]]; then
+      if [[ -n $ZSH_EXECUTION_STRING && ( -n $CLAUDECODE || -n $CODEX_THREAD_ID || -n $SSH_CONNECTION ) ]]; then
         setopt nonomatch noequals
       fi
     '';
