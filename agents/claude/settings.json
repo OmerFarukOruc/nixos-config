@@ -156,7 +156,8 @@
     "eli5@claude-community": false,
     "avoid-ai-writing@conorbronsdon-skills": false,
     "grill-for-unknowns@grill-for-unknowns-marketplace": false,
-    "diagram-design@diagram-design": false
+    "diagram-design@diagram-design": false,
+    "stripe@anthropic-plugin-directory": true
   },
   "extraKnownMarketplaces": {
     "claude-plugins-official": {
