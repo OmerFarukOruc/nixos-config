@@ -21,6 +21,12 @@ let
     install -m755 ${./core-watch-lapsed.py} $out/core-watch-lapsed.py
     echo '{"stop_hook_active":true}' | ${pkgs.python3}/bin/python3 -EsB $out/core-watch-lapsed.py
   '';
+  # nixpkgs ships strings only with the compiler tools, whose ld and ar would
+  # shadow a project's own.
+  strings = pkgs.runCommandLocal "strings" { } ''
+    mkdir -p $out/bin
+    ln -s ${pkgs.binutils-unwrapped}/bin/strings $out/bin/strings
+  '';
   live = path: {
     source = config.lib.file.mkOutOfStoreSymlink "${cfg.checkout}/agents/${path}";
     force = true;
@@ -98,9 +104,16 @@ in
       home.packages = [
         pull
         (pkgs.callPackage ../../pkgs/agent-tools.nix { })
+        pkgs.bc
         pkgs.bubblewrap
         pkgs.corepack
+        pkgs.dnsutils
         pkgs.go_latest
+        pkgs.poppler-utils
+        pkgs.psmisc
+        pkgs.sqlite
+        strings
+        pkgs.unixtools.xxd
       ];
     }
     {
