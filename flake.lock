@@ -341,11 +341,11 @@
         "systems": "systems_2"
       },
       "locked": {
-        "lastModified": 1797963142,
-        "narHash": "sha256-bK7HqyFCiDx0zi0WDLj3Tmu3/chxvxaDhpuTz5tadYo=",
+        "lastModified": 1797966666,
+        "narHash": "sha256-JeOmd8VfIZzUNTifZnY/beCDIwEpOZrNFSXIZG35KSE=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "083ea7c50da68de71db94b79fd62c08406f034e7",
+        "rev": "a322642814db9fbd89d954caad857fc02181cd1f",
         "type": "github"
       },
       "original": {
@@ -595,16 +595,16 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1797693188,
-        "narHash": "sha256-HjE5xph8Vb+PnKeDx8xQqAz03qgkP2goAiUmJSTUk9k=",
+        "lastModified": 1797964826,
+        "narHash": "sha256-YFUtQxHag6Y/eNpLtimv47M7tkRhulh/Ba2ooE6mFqE=",
         "owner": "superultrainc",
         "repo": "pods",
-        "rev": "71396655d4525bfd4d5be42fb8a1a62a7613623a",
+        "rev": "1b5256f0f7d6771c240e4588ef998a2ee66ae05e",
         "type": "github"
       },
       "original": {
         "owner": "superultrainc",
-        "ref": "v1.0.9",
+        "ref": "v1.0.10",
         "repo": "pods",
         "type": "github"
       }
@@ -795,11 +795,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1797963708,
-        "narHash": "sha256-b+hwvnPPrT5Q1z+yHAYAEpXK6ZYsRKXC7dwqon12q+s=",
+        "lastModified": 1797969572,
+        "narHash": "sha256-rWbYda9aQUssgVOplubY/MIyKg6yhypVV5dS2iOspgA=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "559710039bb365c5a5e465ddc40cdfcdbc4a4c1a",
+        "rev": "aadb0331b392a43329d6bae45f5976e22a519a24",
         "type": "github"
       },
       "original": {
