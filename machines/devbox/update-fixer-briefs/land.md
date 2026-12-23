@@ -17,3 +17,5 @@ Push nothing and start no workflow. Once you report `RESULT: ready`, the timer t
 ## Report
 
 Write the report with a Bash here-doc to `@REPORT@.tmp`, then `mv` it to `@REPORT@` as your last step. The timer that started you posts it on the public issue and stops you, so write no token, private address or account name in it. The first line is exactly one of `RESULT: ready`, `RESULT: nothing to fix`, `RESULT: refused` or `RESULT: failed`; the timer posts a report with any other first line as unreadable. Below it, at most 15 lines of at most 200 characters: what you changed, each check you ran and its result, the review findings and their fixes, and for `refused` or `failed` the cause and the change you would make.
+
+Before the `mv`, end every Monitor and background task you started, and start none afterwards: while one runs, the timer counts you as working, cannot stop you and does not push your commit.
