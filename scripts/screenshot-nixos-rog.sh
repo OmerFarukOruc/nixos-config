@@ -45,22 +45,26 @@ rog_pick_host
 status=0
 rog_ssh_session --wayland "$window" <<'EOF' >"$out" || status=$?
 dir=$(mktemp -d /tmp/screenshot.XXXXXX)
-cleanup() {
-  if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || true; fi
-  rm -rf -- "$dir"
+trap 'rm -rf -- "$dir"' EXIT
+shoot() {
+  spectacle --background --nonotify --fullscreen --output "$dir/shot.png" >&2
+  cat "$dir/shot.png"
 }
-trap cleanup EXIT
-if [[ $1 == true ]]; then
-  ghostty --gtk-single-instance=false --window-width=90 --window-height=28 >/dev/null 2>&1 &
-  pid=$!
-  sleep 4
-  if ! kill -0 "$pid" 2>/dev/null; then
-    echo "Ghostty exited before the screenshot." >&2
-    exit 1
-  fi
+if [[ $1 != true ]]; then
+  shoot
+  exit
 fi
-spectacle --background --nonotify --fullscreen --output "$dir/shot.png" >&2
-cat "$dir/shot.png"
+ghostty --gtk-single-instance=false --window-width=90 --window-height=28 >/dev/null 2>&1 &
+# Claude Code's command guard lets a script stop its own background job only
+# when one unindented line like the next saves the process ID.
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true; rm -rf -- "$dir"' EXIT
+sleep 4
+if ! kill -0 "$pid" 2>/dev/null; then
+  echo "Ghostty exited before the screenshot." >&2
+  exit 1
+fi
+shoot
 EOF
 if ((status)); then
   rm -f -- "$out"

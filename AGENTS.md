@@ -29,7 +29,7 @@ Agents run on nixos-desktop, nixos-rog or devbox; `hostname` tells which. These 
 - Before changing DNS, NextDNS, zapret2 or anything on the home router, or when Discord or a site fails at home, read [docs/home-network.md](docs/home-network.md).
 - Before changing power, fan or heat settings, read [Power and heat](docs/nixos-rog.md#power-and-heat). It names the one owner of each setting and the `scripts/thermal-test-rog.sh` CPU and GPU load test.
 - For a change visible on screen, follow [Check a visual change](docs/nixos-rog.md#check-a-visual-change).
-- The command guard refuses `scripts/screenshot-nixos-rog.sh` and `scripts/check-theme.sh`, because they contain `kill`. For a screenshot, copy the commands you need from the first into a scratch script, instead of calling it; to stop a window that the script opened, save its PID once on an unindented `pid=$!` line and run `kill "$pid"`. For the themes, run `theme SCHEME` by hand and switch back.
+- The command guard refuses `scripts/check-theme.sh`, because it contains `kill`. Run `theme SCHEME` by hand for each scheme instead, then switch back to the scheme that was active before.
 - Before changing Deskflow, keyboard keys, Plasma panels, a Plasma look or VS Code settings on nixos-rog, read [Deskflow](docs/nixos-rog.md#deskflow), [Keyboard keys](docs/nixos-rog.md#keyboard-keys), [Plasma panels](docs/nixos-rog.md#plasma-panels), [Plasma looks](docs/nixos-rog.md#plasma-looks) or [VS Code settings](docs/nixos-rog.md#vs-code-settings). To click in VS Code there, use [Drive VS Code](docs/nixos-rog.md#drive-vs-code).
 
 # Nixpkgs
