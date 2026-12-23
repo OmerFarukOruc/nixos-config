@@ -12,17 +12,17 @@
     };
     # The VS Code and Neovim themes of the warm-burnout-* schemes in
     # assets/schemes, which color syntax beyond the 16 Base16 slots. The
-    # schemes copy this revision's palette (v1.8.0), so a commit pin keeps
+    # schemes copy this revision's palette, so a commit pin keeps
     # scripts/move-inputs.sh from moving the themes away from them.
     warm-burnout = {
-      url = "github:felipefdl/warm-burnout/e45c7717e430d8f12a9b9b26145c0456b0c7a319";
+      url = "github:felipefdl/warm-burnout/6e1f75fd769adf2ecd45ac1e46f7c7e705b2356c";
       flake = false;
     };
     # The VS Code theme template that home-manager/modules/theme.nix renders
     # with the scheme for every scheme but the warm-burnout-* ones. A commit
     # pin keeps scripts/move-inputs.sh from changing the template.
     tinted-vscode = {
-      url = "github:tinted-theming/tinted-vscode/3beb4614b6eea1ce60524a404977ee16ff931bfb";
+      url = "github:tinted-theming/tinted-vscode/0169b7613a4855c26fd5693278e28a91c8501853";
       flake = false;
     };
     home-manager = {

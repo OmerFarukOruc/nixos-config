@@ -1175,17 +1175,17 @@
     "tinted-vscode": {
       "flake": false,
       "locked": {
-        "lastModified": 1791091887,
-        "narHash": "sha256-xVGzSSFsORJoL8/9ABYSNDg56OdbRjJqSjfGkABPxu0=",
+        "lastModified": 1797771172,
+        "narHash": "sha256-cRLIQ60FpsaVv5Qyg4+DagkiHjMykxeHOoc616loo7U=",
         "owner": "tinted-theming",
         "repo": "tinted-vscode",
-        "rev": "3beb4614b6eea1ce60524a404977ee16ff931bfb",
+        "rev": "0169b7613a4855c26fd5693278e28a91c8501853",
         "type": "github"
       },
       "original": {
         "owner": "tinted-theming",
         "repo": "tinted-vscode",
-        "rev": "3beb4614b6eea1ce60524a404977ee16ff931bfb",
+        "rev": "0169b7613a4855c26fd5693278e28a91c8501853",
         "type": "github"
       }
     },
@@ -1244,17 +1244,17 @@
     "warm-burnout": {
       "flake": false,
       "locked": {
-        "lastModified": 1779819377,
-        "narHash": "sha256-EtAPdh+voNf+z4dDq38jKwbniEJu2htlQNYaqH3lcQI=",
+        "lastModified": 1790305354,
+        "narHash": "sha256-Tx1wpUOuuCCc/QqH+A6GC4GOWllRidITZBs9qw99q7A=",
         "owner": "felipefdl",
         "repo": "warm-burnout",
-        "rev": "e45c7717e430d8f12a9b9b26145c0456b0c7a319",
+        "rev": "6e1f75fd769adf2ecd45ac1e46f7c7e705b2356c",
         "type": "github"
       },
       "original": {
         "owner": "felipefdl",
         "repo": "warm-burnout",
-        "rev": "e45c7717e430d8f12a9b9b26145c0456b0c7a319",
+        "rev": "6e1f75fd769adf2ecd45ac1e46f7c7e705b2356c",
         "type": "github"
       }
     }

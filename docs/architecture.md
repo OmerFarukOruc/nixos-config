@@ -475,7 +475,7 @@ with `yq`'s.
 
 `assets/schemes` holds the schemes that tinted-theming lacks. The
 `warm-burnout-dark` and `warm-burnout-light` schemes there copy the palette of
-the `warm-burnout` input's pinned commit (github:felipefdl/warm-burnout v1.8.0,
+the `warm-burnout` input's pinned commit (github:felipefdl/warm-burnout,
 `nvim/lua/warm-burnout/palette.lua`). Some slots are derived, not copied:
 
 - In both schemes, `base06` lies halfway between `base05` and `base07`.
