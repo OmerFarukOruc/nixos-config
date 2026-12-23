@@ -10,6 +10,8 @@ export type Cancel = { isCancelled: boolean }
 
 export type Writer = { model: string; effort: string; turnMs: number }
 
+export type Folders = { session: string; guides: string }
+
 export type Copy = {
   send: (text: string) => Promise<Turn>
   read: (prompt: string) => Promise<string | null>
@@ -22,6 +24,7 @@ type CopyPlan = {
   sessionId: string
   isStarted: boolean
   writer: Writer
+  folders: Folders
   cancel: Cancel
   onProgress: (progress: string | null) => void
 }
@@ -30,7 +33,6 @@ type Place = { id: string; cwd: string }
 
 const DENIED_TOOLS = 'Edit,Write,NotebookEdit,AskUserQuestion,WebFetch'
 const COPY_PERMISSION_MODE = 'bypassPermissions'
-const COPY_SETTINGS = '{"disableAllHooks":true,"permissions":{"denyInsteadOfPrompting":true},"env":{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1","CLAUDE_CODE_PROMPT_CACHE_TTL":"5m"}}'
 const SCRATCH_ROOT = '/tmp/agents'
 const TOOL_CWD = '/'
 const STDERR_TAIL_CHARS = 300
@@ -46,22 +48,51 @@ export function runTool($: EngineInterface, argv: readonly string[], init: Omit<
   return $.process.run(argv, { ...init, cwd: TOOL_CWD })
 }
 
-function sharedFlags(writer: Writer): string[] {
-  return ['--model', writer.model, '--effort', writer.effort, '--permission-mode', COPY_PERMISSION_MODE, '--settings', COPY_SETTINGS]
+// Bypass mode asks nobody, so the sandbox is what keeps the copy's shell commands from changing files.
+function copySettings({ session, guides }: Folders): string {
+  return JSON.stringify({
+    disableAllHooks: true,
+    permissions: { denyInsteadOfPrompting: true },
+    env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', CLAUDE_CODE_PROMPT_CACHE_TTL: '5m' },
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      allowUnsandboxedCommands: false,
+      filesystem: { denyWrite: [session], allowWrite: [guides] },
+    },
+  })
+}
+
+function sharedFlags({ writer, folders }: CopyPlan): string[] {
+  return [
+    '--model',
+    writer.model,
+    '--effort',
+    writer.effort,
+    '--permission-mode',
+    COPY_PERMISSION_MODE,
+    '--strict-mcp-config',
+    '--settings',
+    copySettings(folders),
+  ]
 }
 
 function copyFlags(plan: CopyPlan, isFirstTurn: boolean): string[] {
-  const shared = [...sharedFlags(plan.writer), '--disallowedTools', DENIED_TOOLS]
+  const shared = [...sharedFlags(plan), '--disallowedTools', DENIED_TOOLS]
 
   return isFirstTurn ? [...shared, '--session-id', plan.sessionId] : ['--resume', plan.sessionId, ...shared]
 }
 
-function readerFlags(writer: Writer): string[] {
-  return [...sharedFlags(writer), '--tools', '', '--no-session-persistence']
+function readerFlags(plan: CopyPlan): string[] {
+  return [...sharedFlags(plan), '--tools', '', '--no-session-persistence']
 }
 
 export async function configDir($: EngineInterface): Promise<string> {
   return (await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${(await $.env.get('HOME')) ?? ''}/.claude`
+}
+
+export async function guidesDir($: EngineInterface): Promise<string> {
+  return `${(await $.env.get('XDG_CACHE_HOME')) ?? `${(await $.env.get('HOME')) ?? ''}/.cache`}/enhance-prompt`
 }
 
 function draftDirOf(sessionId: string): string {
@@ -251,7 +282,7 @@ export function headlessCopy($: EngineInterface, plan: CopyPlan): Copy {
     read: async prompt => {
       plan.onProgress('cold reader')
       try {
-        const turn = await turnOf(readerFlags(plan.writer), '', READER_TURN_MS, `${READER_ASK}\n\n<prompt>\n${prompt}\n</prompt>\n`)
+        const turn = await turnOf(readerFlags(plan), '', READER_TURN_MS, `${READER_ASK}\n\n<prompt>\n${prompt}\n</prompt>\n`)
 
         return turn.kind === 'reply' ? turn.text.replace(/\s+/g, ' ').trim() || null : null
       } catch {

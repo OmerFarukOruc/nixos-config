@@ -215,6 +215,23 @@ test('in a session with turns, the copy starts fresh and is pointed at a file of
   expect([...seen.written.keys()].filter(left => left.startsWith('/tmp/agents/'))).toEqual([])
 })
 
+test('the commands of the copy and of the cold reader run in a sandbox that writes only the guide cache, and no MCP server starts', async ($, on) => {
+  const seen = stubSession(on, { replies: [PROMPT, READING] })
+
+  await typed($, seen, 'a draft')
+
+  expect(seen.spawned.length).toBe(2)
+  for (const { argv } of seen.spawned) {
+    expect(JSON.parse(argv[argv.indexOf('--settings') + 1] ?? '').sandbox).toEqual({
+      enabled: true,
+      failIfUnavailable: true,
+      allowUnsandboxedCommands: false,
+      filesystem: { denyWrite: ['/work'], allowWrite: ['/home/t/.cache/enhance-prompt'] },
+    })
+    expect(argv.includes('--strict-mcp-config')).toBe(true)
+  }
+})
+
 test('in a session that keeps no transcript, the copy is pointed at the conversation file alone', async ($, on) => {
   const seen = stubSession(on, { turns: 1, messages: [said('user', 'fix the login')], transcriptPath: '', replies: [PROMPT] })
 

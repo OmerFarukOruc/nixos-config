@@ -15,7 +15,7 @@
       "title": "Writer effort",
       "description": "The effort level the copy runs at",
       "options": ["low", "medium", "high", "xhigh", "max"],
-      "default": "high"
+      "default": "medium"
     },
     "turn_seconds": {
       "type": "number",

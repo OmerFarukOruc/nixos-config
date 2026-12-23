@@ -4,7 +4,7 @@ import type { EngineInterface, PluginOptions, PromptSubmitCommand, Register, Ren
 import type { Delivery, Enhanced, Receiver, Run, RunOutcome, RunRecord, Session } from '../types'
 import { conversationOf } from './conversation'
 import type { Conversation } from './conversation'
-import { forgetCopy, headlessCopy, withCopyFiles, withImagePaths } from './copies'
+import { forgetCopy, guidesDir, headlessCopy, withCopyFiles, withImagePaths } from './copies'
 import { liveEffort, trackEffort } from './effort'
 import type { Cancel, Copy, Turn, Writer } from './copies'
 import { missingNotes } from './missing'
@@ -290,6 +290,7 @@ async function replyOf($: EngineInterface, me: ActiveRun, session: Session, task
     sessionId: me.copyId,
     isStarted: task.revise !== null,
     writer,
+    folders: { session: session.cwd, guides: await guidesDir($) },
     cancel: me.cancel,
     onProgress: progress => whileRunning($, me, running => ({ ...running, progress })),
   })
