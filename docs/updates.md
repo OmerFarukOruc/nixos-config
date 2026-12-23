@@ -37,8 +37,16 @@ it is, such as an app that does not build, nixpkgs held back, a patch that no
 longer applies or an input after whose move a host does not evaluate, leaves
 the run green: the run opens the issue
 `update: <item> stays where it is` with the label `update-held`, comments on it
-when the warning changes, such as a new upstream revision, and closes it once a
-pushed move lists that item. A missing warning alone leaves it open. On devbox, `update-fixer.timer` starts an agent that
+when the warning or the item's version on `main` changes, such as after a new
+upstream revision, and closes it once a run pushes a move of that item. A run also
+closes it when `main` holds the item at another version than when the run held
+it back, as after a fix that `update-fixer` pushed, and the run prints no
+warning about the item. The first line of the issue and of each comment on the
+warning names that version as `at=`: the start of an input's revision, the
+version in an app's file, or the start of `devenv.lock`'s blob ID. A missing
+warning alone leaves the issue open. So does a run whose apps or inputs could
+not be prepared, and, for an input, a run in which every input stays where it
+is, because that run does not check the patches. On devbox, `update-fixer.timer` starts an agent that
 fixes the patch of a `patch` issue, or the Nix code that reads the input of
 an `eval` issue, and `update-fixer` checks and lands the fix
 ([Agent runtime](devbox.md#agent-runtime)). When the run opens a new
@@ -610,7 +618,8 @@ that changes the line above `value:` breaks the patch, so the next `update`
 run holds the input back and opens an `update-held` issue of kind `patch`,
 with the triage when the key is there. The fixing agent on devbox then writes
 the patch again and never deletes it, and `update-fixer` lands it with the
-moved input and starts the workflow, which closes the issue. To run the test from a checkout of this
+moved input and starts the workflow, which closes the issue because `main` holds
+the input at the new revision. To run the test from a checkout of this
 repository, whose pre-push hook runs the gate on the push and refuses a commit
 without a common history with `main`, so the new commit gets `main` as its
 second parent. Every path counts as changed, so the gate runs all its checks,

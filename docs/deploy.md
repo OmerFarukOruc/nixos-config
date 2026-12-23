@@ -70,8 +70,8 @@ devenv tasks run ci
 ```
 
 The `validate` workflow runs `ci/checks.sh`, `scripts/test-install-report.sh`,
-`scripts/test-upgrade-policy.sh` and `scripts/test-update-fixer.sh`, and the
-upgrade VM tests when the commit changes a path listed in
+`scripts/test-upgrade-policy.sh`, `scripts/test-update-fixer.sh` and
+`scripts/test-update-issues.sh`, and the upgrade VM tests when the commit changes a path listed in
 `ci/lifecycle-paths.txt` ([Test deploy.sh in a VM](#test-deploysh-in-a-vm)). A
 run for a commit that already has a successful `validate` run, which a push
 followed by the `update` workflow's run produces, ends after a lookup of that

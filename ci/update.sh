@@ -238,6 +238,15 @@ mark_of() {
   printf '<!-- %s %s -->' "$1" "$(sed -E 's|/nix/store/[a-z0-9]{32}-|/nix/store/…-|g' <<<"$2" | sha256sum | cut -c1-16)"
 }
 
+# last_post NUMBER: the first two lines, the mark and the warning, of the newest
+# post with a mark on issue NUMBER that this workflow or the owner wrote.
+last_post() {
+  gh issue view "$1" --json author,body,comments | jq -r --arg owner "$owner" '
+    def trusted: . == "app/github-actions" or . == "github-actions" or . == $owner;
+    [(select(.author.login | trusted) | .body), (.comments[] | select(.author.login | trusted) | .body)]
+    | map(select(startswith("<!-- update-"))) | last // "" | split("\n")[:2][]'
+}
+
 # post_issue LABEL TITLE MARK BODY [COMMAND...]: opens the issue TITLE with
 # LABEL, assigned to the repository's owner, with BODY and what COMMAND prints
 # with BODY on its stdin, or comments BODY on the open one when its last mark
@@ -254,11 +263,8 @@ post_issue() {
     gh issue create --title "$title" --label "$label" --assignee "$owner" --body "$body" >/dev/null || return
     return
   fi
-  seen=$(gh issue view "$number" --json author,body,comments | jq -r --arg owner "$owner" '
-    def trusted: . == "app/github-actions" or . == "github-actions" or . == $owner;
-    [(select(.author.login | trusted) | .body), (.comments[] | select(.author.login | trusted) | .body)]
-    | map(select(startswith("<!-- update-")) | split("\n")[0]) | last // ""') || return
-  [[ $seen == "$mark" ]] || gh issue comment "$number" --body "$body" >/dev/null
+  seen=$(last_post "$number") || return
+  [[ ${seen%%$'\n'*} == "$mark" ]] || gh issue comment "$number" --body "$body" >/dev/null
 }
 
 triage_runs=0
@@ -271,12 +277,14 @@ triage() {
   env -u GH_TOKEN ci/triage.sh "$1" "$2" "$head" 3<<<"$triage_key"
 }
 
+is_input() { jq -e --arg item "$1" '.nodes.root.inputs | has($item)' flake.lock >/dev/null; }
+
 # held_items: prints "ITEM<tab>KIND<tab>TEXT" for each app or input that this run
 # holds back, one TEXT line per warning, without an app that the inputs move
 # moved after the apps move held it.
 item_known() {
   [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || return 1
-  [[ -e pkgs/$1.nix || $1 == devenv.lock ]] || jq -e --arg item "$1" '.nodes.root.inputs | has($item)' flake.lock >/dev/null
+  [[ -e pkgs/$1.nix || $1 == devenv.lock ]] || is_input "$1"
 }
 
 held_items() {
@@ -306,34 +314,95 @@ held_items() {
   done
 }
 
+# item_version ITEM COMMIT: the version of ITEM at COMMIT: the start of an
+# input's revision (or hash), as prepare-update.sh prints it, the start of
+# devenv.lock's blob ID, or what update-app.sh moves in an app's file. Prints
+# nothing for an app without a version.
+item_version() {
+  local blob text name
+  if is_input "$1"; then
+    git show "$2:flake.lock" | jq -r --arg item "$1" '
+      .nodes as $nodes | $nodes.root.inputs[$item]
+      | if type == "string" then $nodes[.].locked | (.rev // .narHash // "")[0:12] else "" end'
+  elif [[ $1 == devenv.lock ]]; then
+    blob=$(git rev-parse "$2:devenv.lock") || return
+    echo "${blob:0:12}"
+  else
+    text=$(git show "$2:pkgs/$1.nix") || return
+    for name in version buildId 'passthru\.depsBun'; do
+      sed -nE "s/^  $name = \"([A-Za-z0-9._+~-]+)\";$/\1/p" <<<"$text"
+    done | paste -sd,
+  fi
+}
+
+# stuck_version ITEM POST: the version of ITEM that main held when the run wrote
+# POST: at= in its mark, or else, for a post without at=, the old version in
+# the warning's "ITEM OLD -> NEW" or "ITEM (OLD -> NEW)". Prints nothing when
+# POST names none.
+stuck_version() {
+  local mark=${2%%$'\n'*} warning=${2#*$'\n'}
+  local at='^<!-- update-held .* at=([^ ]+) -->$'
+  local move=' \(?([A-Za-z0-9+/=-]{1,12}) -> '
+  if [[ $mark =~ $at ]]; then
+    echo "${BASH_REMATCH[1]}"
+  elif [[ " $warning" =~ \ "$1"$move ]]; then
+    echo "${BASH_REMATCH[1]}"
+  fi
+}
+
+# reported ITEM: whether this run warned about ITEM. A run whose inputs stall
+# stops before it checks the patches, so it counts as a warning about each input
+# that the stall keeps where it is.
+reported() {
+  local stall=false
+  if [[ $1 != llm-agents ]] && is_input "$1"; then stall=true; fi
+  awk -F '\t' -v item="$1" -v stall="$stall" '
+    $2 == item || ($1 == "stalled" && stall == "true") { found = 1 }
+    END { exit !found }' "$logs/apps.warnings" "$logs/inputs.warnings"
+}
+
 held_issues() {
-  local item kind text mark body number title
+  local item kind text mark body number title version before post stuck comment list rc
   local -a addition
   local -A held=()
   while IFS=$'\t' read -r item kind text; do
     held[$item]=1
     text=${text//$'\x1f'/$'\n'}
+    version=$(item_version "$item" "$head") || return
     mark=$(mark_of "update-held $kind $item" "$text")
+    [[ -z $version ]] || mark="${mark% -->} at=$version -->"
     body=$(
       printf '%s\n%s\n\n' "$mark" "$text"
       [[ -z $run_url ]] || printf 'Run: %s\n\n' "$run_url"
       [[ -L $logs/inputs.warnings.d/$item.md ]] || grep -v '^<!--' "$logs/inputs.warnings.d/$item.md" 2>/dev/null | head -c 8000 || true
-      printf 'This issue closes when a pushed update lists a move for %s.\n' "$item"
+      printf 'This issue closes when a run pushes a move of %s, or when main has moved it off this version and a run reports no problem with it.\n' "$item"
     )
     addition=()
     [[ $kind != patch && $kind != eval ]] || addition=(triage "$kind" "$item")
     post_issue update-held "update: $item stays where it is" "$mark" "$body" "${addition[@]}" || return
   done < <(held_items)
+  list=$(gh issue list --state open --label update-held --limit 100 --json number,title --jq '.[] | "\(.number)\t\(.title)"') || return
   while IFS=$'\t' read -r number title; do
     item=${title#update: }
     item=${item% stays where it is}
-    [[ $title == "update: $item stays where it is" && $head != "$base" ]] || continue
+    [[ $title == "update: $item stays where it is" ]] || continue
     item_known "$item" || continue
     [[ -z ${held[$item]:-} ]] || continue
-    if awk -v item="$item" '$2 == item":" || $2 == item { found = 1 } END { exit !found }' "$logs/moved"; then
-      gh issue close "$number" --comment "\`$item\` moved in $(git rev-parse --short "$head")." >/dev/null || return
+    before=$(item_version "$item" "$base") && version=$(item_version "$item" "$head") || return
+    if [[ $before != "$version" ]]; then
+      comment="\`$item\` moved in $(git rev-parse --short "$head")."
+    else
+      rc=0
+      reported "$item" || rc=$?
+      ((rc != 0)) || continue
+      ((rc == 1)) || return "$rc"
+      post=$(last_post "$number") || return
+      stuck=$(stuck_version "$item" "$post")
+      [[ -n $stuck && -n $version && $stuck != "$version" ]] || continue
+      comment="\`main\` moved \`$item\` from $stuck to $version, and the run reports no problem with it."
     fi
-  done < <(gh issue list --state open --label update-held --limit 100 --json number,title --jq '.[] | "\(.number)\t\(.title)"')
+    gh issue close "$number" --comment "$comment" >/dev/null || return
+  done <<<"$list"
 }
 
 stalled_issue() {
@@ -361,8 +430,10 @@ stalled_issue() {
 # report_issues: keeps one update-held issue open per app or input that the run
 # holds back and one update-stalled issue while a move stays out of main, each
 # assigned to the repository's owner, because GitHub notifies an assignee even
-# when the owner does not watch the repository. A held issue closes only with a recorded move
-# that reached main. A run whose apps or inputs could not be
+# when the owner does not watch the repository. A held issue closes with a
+# run that pushed a move of the item, or once main holds the item at another
+# version than when it was held, as after a fix that update-fixer pushed, and
+# the run does not warn about the item. A run whose apps or inputs could not be
 # prepared leaves the update-held issues alone, and a run whose push lost to a
 # moving main leaves every issue alone.
 report_issues() {

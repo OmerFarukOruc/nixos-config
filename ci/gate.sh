@@ -109,6 +109,10 @@ if changed machines/devbox/update-fixer.sh machines/devbox/update-fix-check.sh m
   bash scripts/test-update-fixer.sh
 fi
 
+if changed ci/update.sh scripts/lib/build-error.sh scripts/test-update-issues.sh; then
+  bash scripts/test-update-issues.sh
+fi
+
 if changed scripts/gastrodili-health.sh scripts/lib/github-issue.sh scripts/test-gastrodili-health.sh; then
   bash scripts/test-gastrodili-health.sh
 fi
