@@ -50,13 +50,13 @@
     };
     # Most Glass fixes land on main after its latest tag, so this pins a commit.
     kwin-effects-glass = {
-      url = "github:4v3ngR/kwin-effects-glass/2ef07fa1a2a062da12289ad8de1393e01f5c1d8e";
+      url = "github:4v3ngR/kwin-effects-glass/a589608d036b3742b3cbae1632428419ededadb3";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # The Qt style and window decoration that match the Glass effect. The
     # repository has no tags, so this pins a commit.
     glass-style = {
-      url = "github:4v3ngR/Glass/81edfa7f7f0d74997ab730598fa32805b20e4040";
+      url = "github:4v3ngR/Glass/7f3ec7c5f2759cece144e6513047bfd5cafe4080";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # The launcher, dock task manager and OLED pixel shift of the macOS Tahoe
