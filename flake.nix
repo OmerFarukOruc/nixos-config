@@ -86,9 +86,9 @@
       url = "github:superultrainc/pods/v1.0.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    nixpkgs-spotify.url = "github:nixos/nixpkgs/7fd4004d0511991fff3a0524856a9be09e28c5f0";
+    nixpkgs-spotify.url = "github:nixos/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
     spicetify-nix = {
-      url = "github:Gerg-L/spicetify-nix/50246f67d72e042291e426823dd61567b796fea9";
+      url = "github:Gerg-L/spicetify-nix/67e42004ace9d2f0b7ced130b0ee7ffd40ea88a9";
       inputs.nixpkgs.follows = "nixpkgs-spotify";
     };
     # The encrypted secrets, one folder per host. The default holds none; a
