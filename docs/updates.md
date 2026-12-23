@@ -620,11 +620,13 @@ run holds the input back and opens an `update-held` issue of kind `patch`,
 with the triage when the key is there. The fixing agent on devbox then writes
 the patch again and never deletes it, and `update-fixer` lands it with the
 moved input and starts the workflow, which closes the issue because `main` holds
-the input at the new revision. To run the test from a checkout of this
-repository, whose pre-push hook runs the gate on the push and refuses a commit
-without a common history with `main`, so the new commit gets `main` as its
-second parent. Every path counts as changed, so the gate runs all its checks,
-VM tests included, which took about 20 minutes on nixos-desktop:
+the input at the new revision.
+
+Run the test from a checkout of this repository. Its pre-push hook runs the
+gate on the push and refuses a commit without a common history with `main`, so
+the new commit gets `main` as its second parent. Every path counts as changed,
+so the gate runs all its checks, VM tests included, which took about 20 minutes
+on nixos-desktop:
 
 ```sh
 git fetch origin main update-canary
