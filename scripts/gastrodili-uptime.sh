@@ -36,7 +36,7 @@ span() {
 # the body holds MARKER. The body is read here and deleted, never logged.
 check() {
   local out code=0 status final scheme authority expected
-  out=$(curl --silent --proto =https --user-agent "$USER_AGENT" --max-time "$timeout" \
+  out=$(curl --silent --proto =https --user-agent "$USER_AGENT" --header "$TOOL_HEADER" --max-time "$timeout" \
     --location --max-redirs "${MAX_REDIRECTS:-5}" --max-filesize "${MAX_BYTES:-10000000}" "${trust[@]}" --output "$body" \
     --write-out '%{http_code} %{url_effective}' -- "$TARGET" 2>/dev/null) || code=$?
   case $code in

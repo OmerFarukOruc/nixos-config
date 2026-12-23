@@ -1434,8 +1434,10 @@ whoever responds. This box sets `oruc.gastrodiliUptime.probe.enable`, and
 nixos-desktop sets `oruc.gastrodiliUptime.staleCheck.enable`.
 
 - `gastrodili-uptime.timer` runs `scripts/gastrodili-uptime.sh probe`. It
-  requests `probe.target` over HTTPS with the user agent `gastrodili-uptime/1`,
-  a 20 s limit, the system's certificate authorities and at most 5 redirects.
+  requests `probe.target`, `https://gastrodili.com/`, over HTTPS with the user
+  agent `gastrodili-uptime/1`, the header `X-Gastrodili-Tool: uptime`, which
+  keeps its requests out of the site's page counts, a 20 s limit, the system's
+  certificate authorities and at most 5 redirects.
   A run passes when the last redirect ends on `probe.expectedHost` over HTTPS,
   the status is 200 and the page holds `probe.marker`. A failure is checked
   again 20 s later. A second failure counts only when one of
@@ -1489,7 +1491,8 @@ nixos-desktop sets `oruc.gastrodiliUptime.staleCheck.enable`.
   and restore it with `ssh root@devbox rm /var/lib/gastrodili-uptime/suspended`.
   A suspended run requests and reports nothing but still records `last_run`,
   so the stale check stays quiet, and the suspension outlasts reboots and
-  deploys.
+  deploys. The check has been suspended since 2026-12-22 and stays so until the
+  site is launched (its `docs/runbooks/uptime.md`, Start the check at launch).
 
 ## gastrodili host health check
 

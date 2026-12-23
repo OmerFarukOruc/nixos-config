@@ -95,12 +95,12 @@ in
       enable = lib.mkEnableOption "a check of the gastrodili home page every five minutes that opens one GitHub issue per confirmed outage and closes it at recovery (docs/devbox.md, gastrodili uptime check)";
       target = lib.mkOption {
         type = lib.types.str;
-        default = "https://gastrodili-site.gastrodili.workers.dev/";
+        default = "https://gastrodili.com/";
         description = "The HTTPS address the check requests.";
       };
       expectedHost = lib.mkOption {
         type = lib.types.str;
-        default = "gastrodili-site.gastrodili.workers.dev";
+        default = "gastrodili.com";
         description = "The host, with \":port\" when it is not 443, that the last redirect must end on.";
       };
       marker = lib.mkOption {
@@ -160,6 +160,7 @@ in
           MARKER = cfg.probe.marker;
           CONTROL_URLS = lib.concatStringsSep " " cfg.probe.controlUrls;
           USER_AGENT = "gastrodili-uptime/1";
+          TOOL_HEADER = "X-Gastrodili-Tool: uptime";
         }
         // lib.optionalAttrs (cfg.probe.caFile != null) { CA_FILE = cfg.probe.caFile; };
         serviceConfig = {
