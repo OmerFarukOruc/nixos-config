@@ -472,7 +472,10 @@ commit. A deploy that another session made is that session's: report it and
 leave it. End a deploy this session made after its change is on `main`: run
 `upgrade` on the host, or deploy the pushed commit with the block in
 [Deploy a change on main](#deploy-a-change-on-main), then
-run `--running` again until the host prints `current`. On devbox, when `main`
+run `--running` again until the host prints `current`. In that block, set `d` to
+the checkout that made the test deploy, with the pushed commit checked out:
+when its commits were amended since, the deploy from another worktree exits
+78. On devbox, when `main`
 has a new kernel, `upgrade` outside the reboot window only sets the boot
 default and the host keeps running the test deploy
 ([Deploy to a server](#deploy-to-a-server)), so use the block there.
