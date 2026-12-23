@@ -1014,7 +1014,8 @@ runs, such as the Status Lantern factory, Amp's runner and CLIProxyAPI, stays in
 `home.nix`.
 
 - **Login.** `ssh -p 2222 enes@devbox.<tailnet-name>.ts.net` with the key that
-  `server-root-keys.nix` calls `co-admin`. omer's key does not open the account.
+  `server-root-keys.nix` calls `co-admin`, or with the key of his iPhone, which
+  opens this account only and not root. omer's key does not open the account.
 - **Root.** The account is in `wheel`. Its sudo password comes from
   `/var/lib/accounts/enes.password-hash`, which every activation reads again.
   Set or change it with `ssh -t -p 2222 root@devbox.<tailnet-name>.ts.net

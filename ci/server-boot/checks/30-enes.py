@@ -12,7 +12,7 @@ machine.succeed("id enes | grep -Fx 'uid=1101(enes) gid=1101(enes) groups=1101(e
 machine.succeed("grep -Fx enes:300000:65536 /etc/subuid && grep -Fx enes:300000:65536 /etc/subgid")
 machine.succeed("test $(stat -c %U:%a /home/enes) = enes:700")
 assert "allowusers enes" in sshd_settings("enes"), "sshd does not admit enes"
-machine.succeed("grep -c . /etc/ssh/authorized_keys.d/enes | grep -Fx 1")
+machine.succeed("grep -c . /etc/ssh/authorized_keys.d/enes | grep -Fx 2")
 enes_key = "grep -Ff <(awk 'NF {print $2}' /etc/ssh/authorized_keys.d/enes) /etc/ssh/authorized_keys.d"
 machine.succeed(f"{enes_key}/root")
 machine.fail(f"{enes_key}/{BOX_USER}")
