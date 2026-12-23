@@ -98,7 +98,7 @@
 
   sops = {
     defaultSopsFile = config.oruc.secretFiles."nixos-rog.yaml";
-    age.sshKeyPaths = [ "/etc/ssh/ssh_host_ed25519_key" ];
+    age.sshKeyPaths = [ ];
   };
 
   oruc.autoUpgrade.enable = true;
