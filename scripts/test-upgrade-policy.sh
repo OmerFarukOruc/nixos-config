@@ -2241,9 +2241,13 @@ SH
 }
 fresh
 run_case "a live install defers while the new system's Core check refuses" core_refusal_defers
-# On a host that reboots, a live install asks the work probe only about work
-# a switch would cut off: a working agent holds a reboot, not the switch.
-live_probe_scope() {
+# A live install on a host that reboots. The probe prints the file live-work, and
+# "Core agent is working" unless it is asked only about work a switch would cut
+# off. SECONDS is a plain variable here, so only a pause of the install's wait
+# moves it on. A pause also logs its length and whether the install refuses
+# managed starts meanwhile, and calls on_pause, which a case replaces. An
+# install that goes on ends at its first pin with 9.
+live_install_setup() {
   cat >fakes/nix <<SH
 #!/usr/bin/env bash
 if [[ \$1 == build ]]; then ln -sfnT "$WORK/sys/b" "$WORK/upgrade/built"; fi
@@ -2254,17 +2258,34 @@ SH
   printf '#!/usr/bin/env bash\n[[ $1 == live ]] || echo "Core agent is working"\ncat %q 2>/dev/null || true\n' "$WORK/live-work" >fakes/work
   chmod +x fakes/nix fakes/work sys/b/bin/switch-to-configuration
   rm upgrade/pending
+  rm -f live-work run/nixos-upgrade-activating
   ln -sfnT "$WORK/sys/b" profiles/system
   check_candidate() { :; }
-  baseline() { :; }
+  baseline() { echo "baseline $(start_guard)" >>"$WORK/log"; }
   boot_matches() { return 0; }
+  start_guard() {
+    local marker=absent lock=free
+    [[ ! -e $WORK/run/nixos-upgrade-activating ]] || marker=present
+    flock -n "$WORK/run/nixos-upgrade-start.lock" true || lock=held
+    echo "marker=$marker lock=$lock"
+  }
+  on_pause() { :; }
+  unset SECONDS
+  SECONDS=0
+  sleep() {
+    echo "pause $1 $(start_guard)" >>"$WORK/log"
+    SECONDS=$((SECONDS + $1))
+    on_pause
+  }
   pin() {
-    echo "pin $1" >>"$WORK/log"
+    echo "pin $1 $(start_guard)" >>"$WORK/log"
     exit 9
   }
   core_check 'exit 0'
-  local out status
-  echo "active factory scopes" >live-work
+}
+# Sets out and status.
+live_install() {
+  touch log
   set +e
   out=$(
     set -e
@@ -2272,23 +2293,143 @@ SH
   )
   status=$?
   set -e
-  test "$status" = 0
-  grep -qx deferred upgrade/phase
-  [[ $out == *"work probe or maintenance hold. active factory scopes"* ]]
-  rm live-work
-  set +e
-  (
-    set -e
-    HOST=h REBOOTS=true REBOOT_WORK=$WORK/fakes/work revision=r PATH=$WORK/fakes:$PATH install
-  ) >/dev/null 2>&1
-  status=$?
-  set -e
-  test "$status" = 9
-  grep -qx 'pin previous' log
   rm -r sys/b/etc
 }
+live_install_went_on() {
+  test "$status" = 9
+  # The health baseline must describe the host after the wait, or the trial
+  # checks services that ended or misses ones that started during it.
+  test "$(tail -n 2 log)" = 'baseline marker=present lock=held
+pin previous marker=present lock=held'
+  if grep -q '^Activation postponed' <<<"$out"; then return 1; fi
+}
+# Deferred with this one message, which upgrade and install-report read.
+live_install_deferred() {
+  test "$status" = 0
+  grep -qx deferred upgrade/phase
+  test "$(grep '^Activation postponed' <<<"$out")" = "$1"
+  test ! -e upgrade/transaction
+  test ! -e run/nixos-upgrade-activating
+  if grep -q '^pin' log; then return 1; fi
+}
+waited_to_limit() {
+  test "$(awk '$1 == "pause" { total += $2 } END { print total }' log)" = 60
+  test "$(grep -c '^Waiting up to 60 seconds' <<<"$out")" = 1
+}
+live_probe_scope() {
+  local out status
+  live_install_setup
+  live_install
+  live_install_went_on
+  if grep -q '^pause' log; then return 1; fi
+}
 fresh
-run_case "a live install on a host that reboots ignores working agents but not other work" live_probe_scope
+run_case "a live install on a host that reboots ignores working agents" live_probe_scope
+live_wait_ends() {
+  local out status
+  live_install_setup
+  echo "user unit short.service is running" >live-work
+  on_pause() {
+    if (($(grep -c '^pause' log) == 3)); then rm live-work; fi
+  }
+  live_install
+  live_install_went_on
+  test "$(grep '^pause' log | sort | uniq -c | xargs)" = "3 pause 2 marker=absent lock=free"
+  test "$(grep '^Waiting' <<<"$out")" = "Waiting up to 60 seconds for running work to end: user unit short.service is running"
+}
+fresh
+run_case "a live install waits for a short job and refuses no managed start meanwhile" live_wait_ends
+live_wait_limit() {
+  local out status
+  live_install_setup
+  echo "active factory scopes" >live-work
+  live_install
+  live_install_deferred "Activation postponed by the work probe or maintenance hold. active factory scopes"
+  waited_to_limit
+  if grep '^pause' log | grep -qv 'marker=absent lock=free'; then return 1; fi
+}
+fresh
+run_case "a live install defers when work outlasts its wait" live_wait_limit
+live_wait_late_work() {
+  local out status
+  live_install_setup
+  cat >fakes/work <<SH
+#!/usr/bin/env bash
+if [[ -e $WORK/run/nixos-upgrade-activating && ! -e $WORK/late-work ]]; then
+  touch $WORK/late-work
+  echo "user unit late.service is running"
+fi
+SH
+  live_install
+  rm late-work
+  live_install_went_on
+  test "$(grep '^pause' log)" = "pause 2 marker=absent lock=free"
+}
+fresh
+run_case "a live install lets managed starts go on when work began before its lock" live_wait_late_work
+live_wait_start_lock() {
+  local out status
+  live_install_setup
+  # A managed start holds the lock shared. The install inherits descriptor 7, so
+  # a pause can end that start.
+  exec 7<run/nixos-upgrade-start.lock
+  flock -s 7
+  live_install
+  live_install_deferred "Activation postponed while a managed start holds the lock."
+  waited_to_limit
+  if grep '^pause' log | grep -qv 'marker=absent'; then return 1; fi
+  rm log
+  core_check 'exit 0'
+  on_pause() { flock -u 7; }
+  live_install
+  live_install_went_on
+  test "$(grep -c '^pause' log)" = 1
+}
+fresh
+run_case "a live install waits for a managed start that holds the lock" live_wait_start_lock
+live_wait_held_host() {
+  local out status held
+  live_install_setup
+  echo "active factory scopes" >live-work
+  for held in upgrade/maintenance run/nixos-upgrade-reboot; do
+    core_check 'exit 0'
+    touch "$held"
+    live_install
+    rm "$held"
+    live_install_deferred "Activation postponed by the work probe or maintenance hold. active factory scopes"
+    if grep -q '^pause' log; then return 1; fi
+  done
+  # A hold on an idle host defers too, and one that begins during a wait ends it.
+  core_check 'exit 0'
+  on_pause() { touch upgrade/maintenance; }
+  live_install
+  live_install_deferred "Activation postponed by the work probe or maintenance hold. active factory scopes"
+  test "$(grep -c '^pause' log)" = 1
+  rm live-work log
+  core_check 'exit 0'
+  live_install
+  live_install_deferred "Activation postponed by the work probe or maintenance hold. "
+  if grep -q '^pause' log; then return 1; fi
+}
+fresh
+run_case "a live install defers at once under a maintenance hold or a pending reboot" live_wait_held_host
+live_wait_failed_probe() {
+  local out status
+  live_install_setup
+  printf '#!/usr/bin/env bash\nexit 1\n' >fakes/work
+  live_install
+  live_install_deferred "Activation postponed by the work probe or maintenance hold. "
+  waited_to_limit
+  rm log
+  core_check 'exit 0'
+  printf '#!/usr/bin/env bash\n[[ ! -e %q ]]\n' "$WORK/run/nixos-upgrade-activating" >fakes/work
+  live_install
+  live_install_deferred "Activation postponed by the work probe or maintenance hold. "
+  waited_to_limit
+  if grep '^pause' log | grep -qv 'marker=absent lock=free'; then return 1; fi
+}
+fresh
+run_case "a live install never takes a failed work probe for an idle host" live_wait_failed_probe
 deploy_core_refusal() {
   local remote out status=0
   remote=$(awk '/declare -f check_candidate check_esp_space/ { found = 1; next } found && /<<.REMOTE.$/ { on = 1; next } on && /^REMOTE$/ { exit } on { print }' "$deploy_script")

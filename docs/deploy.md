@@ -531,15 +531,18 @@ and a failed check holds the host and makes the accepted system the boot
 default again ([Updater](workstations.md#updater)). A later run whose `main`
 builds the running, accepted system changes nothing (phase `unchanged`).
 Another build takes the usual test activation and health checks before
-committing boot entries. Before test activation the installer locks out new managed starts and checks
-for the work a switch would cut off: active factory scopes, user jobs,
-services in transition and shutdown inhibitors. Core activity (working
-agents, their shell commands and job scopes) does not count, since a live
-switch leaves those programs running; the Core check below guards a
-replacement of Core itself. A switch that restarts a service such a program
+committing boot entries. Before test activation the installer checks for the
+work a switch would cut off: active factory scopes, user jobs, services in
+transition and shutdown inhibitors. Once it finds none, it locks out new
+managed starts and checks again. While it finds work or a managed start
+holds the lock, it checks again every 2 seconds for up to a minute, without
+locking out starts meanwhile. A maintenance hold or a pending reboot ends the
+wait at once. Core activity (working agents, their shell commands and job
+scopes) does not count, since a live switch leaves those programs running; the
+Core check below guards a replacement of Core itself. A switch that restarts a service such a program
 uses, such as rootless Docker or `vibe-proxy`, can still break the command
-that uses it. Busy or incomplete checks defer activation before a
-transaction begins. Every live activation, on any host, also first runs the new system's
+that uses it. Work that outlasts the minute, or a check that
+keeps failing, defers activation before a transaction begins. Every live activation, on any host, also first runs the new system's
 own Core check, the one its Home Manager activation runs before it writes
 anything, as each user that has Core, and defers while one refuses. Only a running generation matching the boot default enters the
 installed ledger. An unchanged commit can still require a reboot. Check

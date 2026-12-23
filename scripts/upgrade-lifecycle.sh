@@ -1153,8 +1153,48 @@ stage_secrets() {
   rm -f "$state/snapshot-wait"
 }
 
+# Whether a live switch may start now. If not, busy names the work and
+# postponed is the message of a deferred run. A failed probe counts as work.
+# Core work holds no live switch: the switch leaves Core's programs and job
+# scopes running, install's Core check guards a Core replacement, and agents
+# that never stop would hold it for good.
+switch_idle() {
+  if busy=$("${REBOOT_WORK:?}" live) &&
+    [[ -z $busy && ! -e /run/nixos-upgrade-reboot && ! -e $state/maintenance ]]; then
+    return 0
+  fi
+  postponed="Activation postponed by the work probe or maintenance hold. $busy"
+  return 1
+}
+
+# Waits up to a minute for a moment without work that a live switch would cut
+# off. On success managed starts stay locked out: descriptor 8 holds the start
+# lock and the activating marker exists. Otherwise it leaves neither behind and
+# postponed says why. It waits with neither, because they make new managed
+# starts fail and guarded timer jobs skip, so it probes again once it has both.
+admit_switch() {
+  local busy waiting=false deadline=$((SECONDS + 60)) marker=/run/nixos-upgrade-activating
+  while true; do
+    if switch_idle; then
+      if exec 8</run/nixos-upgrade-start.lock && flock -n -x 8; then
+        touch "$marker" || exit 1
+        ! switch_idle || return 0
+        rm -f "$marker" || exit 1
+      else
+        busy="a managed start holds the lock"
+        postponed="Activation postponed while a managed start holds the lock."
+      fi
+      exec 8<&-
+    fi
+    [[ ! -e /run/nixos-upgrade-reboot && ! -e $state/maintenance ]] && ((SECONDS < deadline)) || return 1
+    $waiting || echo "Waiting up to 60 seconds for running work to end: ${busy:-the work probe failed}"
+    waiting=true
+    sleep 2
+  done
+}
+
 install() {
-  local reason recovering=false
+  local reason recovering=false postponed=
   if [[ -e $state/recovering && $(<"$state/recovering") == "${INVOCATION_ID:?}" ]]; then
     recovering=true
   elif reason=$(upgrade_hold); then
@@ -1205,28 +1245,19 @@ install() {
   boot_before=$(readlink -e "$profile")
   record preflight
   check_candidate "$new" switch "$HOST" "$SECRETS_DIGEST"
-  baseline
   # A boot-only install can wait for an idle night. Live activation needs
   # exclusive admission before the transaction makes recovery necessary.
   stage=false
   if [[ ${REBOOTS:-false} == true || -e /proc/driver/nvidia/version ]] && ! boot_matches "$new"; then
     stage=true
-  elif [[ ${REBOOTS:-false} == true ]]; then
-    if ! exec 8</run/nixos-upgrade-start.lock || ! flock -n -x 8; then
-      echo "Activation postponed while a managed start holds the lock."
-      record deferred
-      exit 0
-    fi
-    touch /run/nixos-upgrade-activating
-    # Core work holds no live switch: the switch leaves Core's programs and
-    # job scopes running, the Core check below guards a Core replacement,
-    # and agents that never stop would hold it for good.
-    if ! busy=$("${REBOOT_WORK:?}" live) || [[ -n $busy || -e /run/nixos-upgrade-reboot || -e $state/maintenance ]]; then
-      echo "Activation postponed by the work probe or maintenance hold. $busy"
-      record deferred
-      exit 0
-    fi
+  elif [[ ${REBOOTS:-false} == true ]] && ! admit_switch; then
+    echo "$postponed"
+    record deferred
+    exit 0
   fi
+  # The trial compares the services with this record, so it is taken after the
+  # wait, in which services start and end.
+  baseline
   # The activation refuses a Core build change while a session holds work or
   # cannot be inspected, so the same check first defers a live install.
   if ! $stage && ! core=$(check_core "$new"); then
