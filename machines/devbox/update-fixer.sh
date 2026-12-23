@@ -3,7 +3,10 @@
 # Starts one fixing agent in Core for the newest patch or eval warning of an
 # open update-held issue of nixos-config, from the templates KIND.md and
 # land.md in the folder BRIEFS, and posts its result, a block, a missed
-# deadline or a failed start on the issue. A start that fails, a wait for an
+# deadline or a failed start on the issue. The agent only commits: once it
+# reports that its commit is ready and is stopped, this script checks with
+# update-fix-check that the commit changes nothing the run may not change, and
+# pushes it to main through the pre-push hook. A start that fails, a wait for an
 # account that ends, and an agent that ends without a report each use one of
 # attempts_max attempts, with a backoff between them, after the run's branch and
 # origin/main are checked for a push that run already made.
@@ -16,10 +19,12 @@ checkout=$HOME/Desktop/workspace/nixos-config
 runs=${STATE_DIRECTORY:?}/runs
 model=claude-sonnet-5-6
 deadline=$((120 * 60))
+report_margin=$((20 * 60))
 retry_after=$((24 * 3600))
 account_wait_max=$((24 * 3600))
 api_key_env=${XDG_RUNTIME_DIR:?}/infisical-agent/update-fixer.env
 attempts_max=3
+pushes_max=3
 retry_backoff=$((30 * 60))
 errors=0
 mkdir -p "$runs"
@@ -47,21 +52,27 @@ agent_state() {
   fi
 }
 
+# report_text REPORT [RESULT]: the report for the issue, with RESULT in place of
+# its first line when given.
 report_text() {
-  local first
-  first=$(head -n 1 "$1")
-  [[ $first =~ ^RESULT:\ (pushed\ [0-9a-f]{7,40}|nothing\ to\ fix|refused|failed)$ ]] ||
-    first="RESULT: unreadable (the report does not start with a RESULT line)"
+  local first=${2:-}
+  if [[ -z $first ]]; then
+    first=$(head -n 1 "$1")
+    [[ $first =~ ^RESULT:\ (nothing\ to\ fix|refused|failed)$ ]] ||
+      first="RESULT: unreadable (the report does not start with a RESULT line)"
+  fi
   printf '%s\n\n```\n' "$first"
   sed -n '2,16p' "$1" | cut -c1-200 | tr '`' "'"
   printf '```\n'
 }
 
+worktree_of() { git -C "$checkout" branch --list "$1" --format='%(worktreepath)'; }
+
 # remove_worktree BRANCH: returns non-zero when a step fails, so the caller
 # decides whether that blocks anything.
 remove_worktree() {
   local branch=$1 path changes
-  path=$(git -C "$checkout" branch --list "$branch" --format='%(worktreepath)') || return
+  path=$(worktree_of "$branch") || return
   [[ -n $path ]] || return 0
   changes=$(git -C "$path" status --porcelain) || return
   if [[ -n $changes ]]; then
@@ -72,11 +83,21 @@ remove_worktree() {
   wt -C "$checkout" remove --reap --foreground "$branch"
 }
 
+# start_workflow RUN: starts the update workflow once after the script pushed
+# the run's commit, so the workflow closes the issue.
+start_workflow() {
+  local run=$1
+  [[ -e $run/pushed && ! -e $run/workflow-started ]] || return 0
+  gh workflow run update.yml -R "$repo" >/dev/null || return
+  touch "$run/workflow-started"
+}
+
 # cleanup RUN: the steps that need no agent. A failure leaves the phase at
 # finishing for the next timer run.
 cleanup() {
   local run=$1
   comment_once "$run" final "$(<"$run/final.md")" &&
+    start_workflow "$run" &&
     remove_worktree "$(<"$run/branch")" &&
     echo "done" >"$run/phase"
 }
@@ -99,26 +120,55 @@ stop_agent() {
   fi
 }
 
-# finish RUN TEXT: stops the run's agent, and once the stop is confirmed
-# records it in RUN/stopped, which ends the run's claim on the one agent slot.
-# After the deadline the stop is forced, and a forced stop that fails counts in
-# errors. A failing cleanup after the stop is counted in errors and retried at
-# the next timer run, and blocks nothing.
-finish() {
-  local run=$1 text=$2 name force=()
+# confirm_stopped RUN: stops the run's agent and records the confirmed stop in
+# RUN/stopped. After the deadline the stop is forced, and a forced stop that
+# fails counts in errors.
+confirm_stopped() {
+  local run=$1 name force=()
+  [[ ! -e $run/stopped ]] || return 0
   name=$(<"$run/name")
+  if [[ -e $run/receipt.json || -e $run/started ]]; then
+    ! past_deadline "$run" || force=(--force)
+    if ! stop_agent "$run" "$name" "${force[@]}"; then
+      ((${#force[@]} == 0)) || errors=$((errors + 1))
+      return 1
+    fi
+  fi
+  touch "$run/stopped"
+}
+
+# record_usage RUN: writes RUN/usage.json with the run's minutes since its last
+# agent started, its result, and its tokens by model, of every session in the
+# run's worktree with their subagents. The transcripts repeat a message for each
+# of its content blocks, so the last row of a message ID counts.
+record_usage() {
+  local run=$1 path started
+  [[ ! -e $run/usage.json && -e $run/path ]] || return 0
+  path=$(<"$run/path")
+  started=$(stat -c %Y "$run/started" 2>/dev/null || date +%s)
+  find -H "$HOME/.claude/projects/${path//[^a-zA-Z0-9]/-}" -name '*.jsonl' -exec cat {} + 2>/dev/null |
+    jq -nR --argjson minutes "$((($(date +%s) - started) / 60))" --arg attempts "$(cat "$run/attempts" 2>/dev/null)" \
+      --arg result "$(grep -m1 '^RESULT: ' "$run/final.md")" '
+      reduce (inputs | fromjson? | select(.type? == "assistant") | .message | select(.usage? and .id?)) as $m
+        ({}; .[$m.id] = $m)
+      | [.[]] | group_by(.model) | map({model: .[0].model, requests: length,
+          input: (map(.usage.input_tokens // 0) | add),
+          cache_write: (map(.usage.cache_creation_input_tokens // 0) | add),
+          cache_read: (map(.usage.cache_read_input_tokens // 0) | add),
+          output: (map(.usage.output_tokens // 0) | add)})
+      | {result: $result, minutes: $minutes, attempts: ($attempts | tonumber? // 0), models: .}' >"$run/usage.json.tmp" &&
+    mv "$run/usage.json.tmp" "$run/usage.json"
+}
+
+# finish RUN TEXT: stops the run's agent; the confirmed stop ends the run's
+# claim on the one agent slot. A failing cleanup after the stop is counted in
+# errors and retried at the next timer run, and blocks nothing.
+finish() {
+  local run=$1 text=$2
   [[ -s $run/final.md ]] || printf '%s\n' "$text" >"$run/final.md"
   echo finishing >"$run/phase"
-  if [[ ! -e $run/stopped ]]; then
-    if [[ -e $run/receipt.json || -e $run/started ]]; then
-      ! past_deadline "$run" || force=(--force)
-      if ! stop_agent "$run" "$name" "${force[@]}"; then
-        ((${#force[@]} == 0)) || errors=$((errors + 1))
-        return 0
-      fi
-    fi
-    touch "$run/stopped"
-  fi
+  confirm_stopped "$run" || return 0
+  record_usage "$run" || printf 'update-fixer: could not record the tokens of %s\n' "$run" >&2
   if ! cleanup "$run"; then
     errors=$((errors + 1))
     printf 'update-fixer: cleanup of %s failed, tried again at the next run\n' "$run" >&2
@@ -169,7 +219,7 @@ pushed_commit() {
     ((dropped == 0)) || continue
     cherry=$(git -C "$checkout" cherry "$remote" "$sha") || return 2
     if grep -q "^- $sha" <<<"$cherry"; then
-      printf '%s\n' "$sha"
+      git -C "$checkout" log --cherry-mark --right-only --format='%m %H' "$sha...$remote" | sed -n '/^= /{s///p;q;}'
       return 0
     fi
   done <<<"$log"
@@ -191,6 +241,108 @@ RESULT: pushed $sha"
     printf 'update-fixer: cannot tell whether %s pushed; tried again at the next run\n' "$2" >&2
   fi
   return "$rc"
+}
+
+# rebase_and_check RUN WORKTREE: puts the run's one commit on the fetched
+# origin/main, checks what it changes before any code of the branch runs, and
+# writes the checked commit to RUN/candidate. Returns 1 with the reason in
+# land_text when the commit may not land, and 2 when git cannot tell.
+rebase_and_check() {
+  local run=$1 path=$2 changes count refused rc=0
+  changes=$(git -C "$path" status --porcelain) && git -C "$path" fetch -q origin &&
+    count=$(git -C "$path" rev-list --count origin/main..HEAD) || return 2
+  if [[ -n $changes ]]; then
+    land_text="RESULT: failed (the worktree holds changes that are not committed)"
+    return 1
+  fi
+  if [[ $count != 1 ]]; then
+    land_text="RESULT: failed (the branch holds $count commits instead of one)"
+    return 1
+  fi
+  if ! git -C "$path" rebase -q origin/main >>"$run/push.log" 2>&1; then
+    git -C "$path" rebase --abort >>"$run/push.log" 2>&1 || true
+    land_text="RESULT: failed (the commit conflicts with main)"
+    return 1
+  fi
+  count=$(git -C "$path" rev-list --count origin/main..HEAD) || return 2
+  if [[ $count == 0 ]]; then
+    land_text="RESULT: nothing to fix (main already holds the same change)"
+    return 1
+  fi
+  refused=$(cd "$path" && update-fix-check "$(cat "$run/kind" 2>/dev/null || echo patch)" "$(<"$run/item")" "$run/issue.md" origin/main HEAD) || rc=$?
+  case $rc in
+    0) git -C "$path" rev-parse HEAD >"$run/candidate" || return 2 ;;
+    1)
+      land_text="RESULT: refused (the commit changes more than this run may)
+
+$(printf '%s\n' "$refused" | head -n 10 | tr -cd '[:alnum:]._/: \n-' | cut -c1-200 | sed 's/^/    /')"
+      return 1
+      ;;
+    *) return 2 ;;
+  esac
+}
+
+# candidate_on_main RUN: whether the fetched main holds the commit that the
+# script checked last. Returns 1 when it does not and 2 when git cannot tell.
+candidate_on_main() {
+  [[ -s $1/candidate ]] || return 1
+  git -C "$checkout" fetch -q origin || return 2
+  git -C "$checkout" merge-base --is-ancestor "$(<"$1/candidate")" origin/main || return $(($? == 1 ? 1 : 2))
+}
+
+# land RUN: pushes the commit of a run whose report says it is ready. Only the
+# checked commit in RUN/candidate counts as pushed, so a run cut off between
+# the push and its record does not push again, and an earlier version of the
+# commit on main is not taken for it. The run keeps the agent slot meanwhile.
+land() {
+  local run=$1 name branch path pushes rc=0
+  name=$(<"$run/name")
+  branch=$(<"$run/branch")
+  echo landing >"$run/phase"
+  confirm_stopped "$run" || return 0
+  candidate_on_main "$run" || rc=$?
+  if ((rc == 1)); then
+    path=$(worktree_of "$branch") || rc=2
+    if ((rc == 1)) && [[ -z $path ]]; then
+      finish "$run" "The worktree of the fixing agent \`$name\` is gone, so its commit was not pushed.
+
+RESULT: failed (no worktree)"
+      return
+    fi
+    # The count is on disk, so a run cut off during a push stays within the limit.
+    pushes=$(cat "$run/pushes" 2>/dev/null || echo 0)
+    while ((rc == 1 && pushes < pushes_max)); do
+      rc=0
+      rebase_and_check "$run" "$path" || rc=$?
+      if ((rc == 1)); then
+        finish "$run" "The commit of the fixing agent \`$name\` was not pushed. Its branch \`$branch\` stays on devbox.
+
+$land_text"
+        return
+      fi
+      ((rc == 0)) || break
+      echo $((++pushes)) >"$run/pushes"
+      if direnv exec "$path" git -C "$path" push origin "$(<"$run/candidate"):refs/heads/main" >>"$run/push.log" 2>&1; then break; fi
+      # The push failed: only a main that moved meanwhile is worth another try.
+      candidate_on_main "$run" || rc=$?
+      if ((rc == 1)) && git -C "$path" merge-base --is-ancestor origin/main HEAD; then break; fi
+    done
+    if ((rc == 1)); then
+      finish "$run" "The push of the fixing agent \`$name\` failed. Its branch \`$branch\` stays on devbox, and the log is there in \`~/.local/state/update-fixer/runs/$(basename "$run")/push.log\`.
+
+RESULT: failed (the pre-push checks or the push failed)"
+      return
+    fi
+  fi
+  if ((rc != 0)); then
+    errors=$((errors + 1))
+    printf 'update-fixer: cannot tell whether %s can be pushed; tried again at the next run\n' "$name" >&2
+    return
+  fi
+  touch "$run/pushed"
+  finish "$run" "The fix of the agent \`$name\` is on \`main\`.
+
+$(report_text "$run/report.md" "RESULT: pushed $(<"$run/candidate")")"
 }
 
 # retry_later RUN FINAL: an infrastructure failure ended one attempt. The run
@@ -223,6 +375,10 @@ check_run() {
   local run=$1 name state rc=0
   name=$(<"$run/name")
   state=$(agent_state "$name") || state=unknown
+  if [[ -s $run/report.md && $(head -n 1 "$run/report.md") == 'RESULT: ready' ]]; then
+    land "$run"
+    return
+  fi
   if [[ -s $run/report.md ]]; then
     finish "$run" "The fixing agent \`$name\` finished on devbox.
 
@@ -324,7 +480,10 @@ start_agent() {
       { cat "$briefs/$kind.md" && echo && cat "$briefs/land.md"; } |
       sed -e "s|@ISSUE@|$(<"$run/issue")|g" -e "s|@INPUT@|$(<"$run/item")|g" -e "s|@WORKTREE@|$path|g" \
         -e "s|@BRANCH@|$branch|g" -e "s|@REPORT@|$run/report.md|g" -e "s|@ISSUE_TEXT@|$run/issue.md|g" \
+        -e "s|@STOP_AT@|$(date -d "+$deadline seconds" '+%F %H:%M %Z')|g" \
+        -e "s|@REPORT_BY@|$(date -d "+$((deadline - report_margin)) seconds" '+%F %H:%M %Z')|g" \
         >"$run/brief.md" &&
+      printf '%s\n' "$path" >"$run/path" &&
       claude-tools agent start "$name" --role maintenance --space fixer --receipt "$run/receipt.json" --background --cwd "$path" \
         --model "$model" --effort high "${login[@]}" --brief "$run/brief.md"
   } 2>>"$run/start.log"; then
@@ -367,8 +526,8 @@ hc ls --json >/dev/null 2>&1 ||
   echo "update-fixer: Core is unreachable, open runs still reach their deadline" >&2
 
 # A run holds the one agent slot until its agent is confirmed gone: while it
-# waits to start or retry, while its agent runs, and while a stop is
-# unconfirmed. A run that only has cleanup left holds nothing.
+# waits to start or retry, while its agent runs, while its commit lands, and
+# while a stop is unconfirmed. A run that only has cleanup left holds nothing.
 active=false
 for run in "$runs"/*/; do
   run=${run%/}
@@ -376,11 +535,12 @@ for run in "$runs"/*/; do
   case $(<"$run/phase") in
     starting) start_agent "$run" ;;
     started) check_run "$run" ;;
+    landing) land "$run" ;;
     finishing) finish "$run" "" ;;
     *) continue ;;
   esac
   case $(<"$run/phase") in
-    starting | started) active=true ;;
+    starting | started | landing) active=true ;;
     finishing) [[ -e $run/stopped ]] || active=true ;;
   esac
 done

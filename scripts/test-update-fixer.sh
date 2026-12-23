@@ -42,8 +42,49 @@ new_env() {
   git init -q --bare -b main "$T/origin.git"
   git clone -q "$T/origin.git" "$HOME/Desktop/workspace/nixos-config" 2>/dev/null
   checkout=$HOME/Desktop/workspace/nixos-config
-  echo '{"nodes":{"root":{"inputs":{"nixpkgs":"nixpkgs"}}},"root":"root","version":7}' >"$checkout/flake.lock"
-  git -C "$checkout" add flake.lock
+  mkdir -p "$checkout"/{agents/skills,ci,docs,home-manager/modules/agent-skills/patches,machines,overlays,.github}
+  lock a a >"$checkout/flake.lock"
+  cat >"$checkout/flake.nix" <<'EOF'
+    nixpkgs.url = "github:o/nixpkgs/v1";
+    twin.url = "github:O/nixpkgs/small";
+    other = {
+      url = "github:o/other/v1";
+    };
+EOF
+  for name in app second; do
+    echo old >"$checkout/overlays/$name.patch"
+    echo "# ./$name.patch" >"$checkout/overlays/$name.nix"
+  done
+  echo '# https://example.com/fetched.patch' >"$checkout/overlays/fetched.nix"
+  echo old >"$checkout/home-manager/modules/agent-skills/patches/skill.patch"
+  printf -- '- before\n- skill: text\n- one, skill, two: text\n- skill-after: text\n' >"$checkout/agents/skills/SOURCES.md"
+  printf 'before\napp\napp-after\n' >"$checkout/ci/patches.nix"
+  echo old >"$checkout/ci/canary.patch"
+  echo true >"$checkout/ci/gate.sh"
+  echo on >"$checkout/.github/update.yml"
+  printf 'nixpkgs\n# why\n./app.patch\nafter\n' >"$checkout/machines/host.nix"
+  echo '# nixpkgs' >"$checkout/ci/checks.nix"
+  echo '# unrelated' >"$checkout/machines/unrelated.nix"
+  echo 'see overlays/app.patch' >"$checkout/docs/guide.md"
+  echo 'see nothing' >"$checkout/docs/other.md"
+  cat >"$checkout/.git/hooks/pre-push" <<'EOF'
+#!/usr/bin/env bash
+echo gate >>"$STUB/gate.log"
+cat "$STUB"/agents/* >"$STUB/agents-at-push" 2>/dev/null
+left=$(cat "$STUB/main-moves" 2>/dev/null || echo 0)
+if ((left > 0)); then
+  echo $((left - 1)) >"$STUB/main-moves"
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+  rm -rf "$STUB/mover"
+  git clone -q "$STUB/../origin.git" "$STUB/mover" 2>/dev/null
+  git -C "$STUB/mover" commit -q --allow-empty -m moved
+  git -C "$STUB/mover" push -q origin HEAD:main
+fi
+if [[ -e $STUB/cut-off ]]; then touch "$STUB/fetch-fails"; fi
+[[ ! -e $STUB/gate-fails && ! -e $STUB/cut-off ]]
+EOF
+  chmod +x "$checkout/.git/hooks/pre-push"
+  git -C "$checkout" add .
   git -C "$checkout" commit -q -m init
   git -C "$checkout" push -q origin HEAD:main
   git -C "$checkout" fetch -q origin
@@ -52,6 +93,24 @@ new_env() {
   : >"$S/comments"
   stubs
 }
+
+# lock NIXPKGS-REV OTHER-REV [NIXPKGS-OWNER [REF]]: a flake.lock with three
+# inputs, whose moved inputs carry REF.
+lock() {
+  jq -n --arg a "$1" --arg b "$2" --arg owner "${3:-o}" --arg ref "${4:-v1}" '
+    def node($owner; $repo; $rev; $ref): {original: {type: "github", owner: $owner, repo: $repo, ref: $ref},
+      locked: {type: "github", owner: $owner, repo: $repo, rev: $rev, lastModified: 1}};
+    def ref($rev): if $rev == "a" then "v1" else $ref end;
+    {nodes: {nixpkgs: node($owner; "nixpkgs"; $a; ref($a)), other: node("o"; "other"; $b; ref($b)),
+      twin: node("O"; "nixpkgs"; "t"; "small"),
+      app: {original: {type: "tarball", url: "https://example.com/app.tar.gz"},
+        locked: {type: "tarball", narHash: "a", url: "https://example.com/app/1.1.0-preview.3.tar.gz"}},
+      root: {inputs: {nixpkgs: "nixpkgs", other: "other", twin: "twin", app: "app"}}}, root: "root", version: 7}'
+}
+# lock_with FILTER: the first flake.lock changed by the jq FILTER.
+lock_with() { lock a a | jq "$1"; }
+app_lock() { lock_with ".nodes.app.locked |= (.narHash = \"b\" | .url = \"$1\")"; }
+broken_lock() { echo '{"nodes": '; }
 
 stubs() {
   cat >"$T/bin/gh" <<'EOF'
@@ -63,6 +122,9 @@ case "$1 $2" in
     [[ ! -e $STUB/gh-fails ]] || exit 1
     while [[ $1 != --body ]]; do shift; done
     printf '=== issue ===\n%s\n' "$2" >>"$STUB/comments" ;;
+  'workflow run')
+    [[ ! -e $STUB/workflow-fails ]] || exit 1
+    echo "$3" >>"$STUB/workflows" ;;
   *) exit 2 ;;
 esac
 EOF
@@ -153,16 +215,34 @@ case $cmd in
     git -C "$co" worktree remove --force "$dir" ;;
 esac
 EOF
+  cat >"$T/bin/direnv" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == exec ]] || exit 2
+cd "$2" && exec "${@:3}"
+EOF
+  cat >"$T/bin/update-fix-check" <<EOF
+#!/usr/bin/env bash
+exec bash "$root/machines/devbox/update-fix-check.sh" "\$@"
+EOF
   cat >"$T/bin/git" <<EOF
 #!/usr/bin/env bash
+if [[ -e \$STUB/fetch-fails ]]; then for arg; do [[ \$arg != fetch ]] || exit 128; done; fi
 if [[ -e \$STUB/show-ref-fails ]]; then for arg; do [[ \$arg != show-ref ]] || exit 128; done; fi
 exec $real_git "\$@"
 EOF
   chmod +x "$T/bin/"*
 }
 
+# issue NUMBER [KIND [PATCH]]: an open issue whose build log applies
+# second.patch and fails at PATCH, with a triage section that names another.
 issue() {
-  printf '<!-- update-held patch nixpkgs %s -->\nThe patch no longer applies.\n' "aaaaaaaaaaaaaaaa" >"$S/issue-$1.md"
+  local store
+  store=/nix/store/$(printf 'a%.0s' {1..32})
+  {
+    printf '<!-- update-held %s nixpkgs %s -->\nThe input is held back.\n\nLog of app.drv:\n' "${2:-patch}" "aaaaaaaaaaaaaaaa"
+    printf 'applying patch %s-%s\n' "$store" second.patch "$store" "${3:-app.patch}"
+    printf '1 out of 1 hunk FAILED\n\n## Triage\n\napplying patch %s-canary.patch\n' "$store"
+  } >"$S/issue-$1.md"
   echo "$1" >>"$S/issues"
 }
 
@@ -425,7 +505,7 @@ other_picks 121
 agent_ends 121
 run_fixer
 check "run ends" phase_is 121 'done'
-check "the push is reported" final_has 121 "RESULT: pushed"
+check "the push is reported with the commit main holds" final_has 121 "RESULT: pushed $(main_sha)"
 check "no second agent" starts_are 1
 
 new_env "a commit whose patch main holds, then a rebase that dropped it, is retried"
@@ -585,6 +665,312 @@ for fault in stop-fails core-down; do
   check "run ends once the stop is confirmed" phase_is 401 'done'
   check "next issue starts after that" starts_are 2
 done
+
+# fix_with NUMBER FILE...: the agent moves nixpkgs, adds a line to each FILE,
+# deletes it when written as -FILE, takes out what names the app or skill patch
+# when written as =FILE, the line after it too when written as ~FILE, and more
+# than the name, or other text for it, when written as ^FILE, commits and reports that its commit is ready.
+fix_with() {
+  local number=$1 dir file
+  shift
+  dir=$(worktree_of "$number")
+  [[ -e $S/lock ]] || lock b a >"$S/lock"
+  cp "$S/lock" "$dir/flake.lock"
+  for file; do
+    case $file in
+      -*) rm "$dir/${file#-}" ;;
+      [=~]*)
+        sed -i -e '/^# why$/d' -e 's/ skill,//' -e '/^- skill: text$/d' -e '/^app$/d' -e '/^\.\/app\.patch$/d' "$dir/${file:1}"
+        [[ $file == =* ]] || sed -i '/after\(: text\)*$/d' "$dir/${file:1}"
+        ;;
+      ^*) sed -i -e '/^- .*\<skill\>[:,]/d' -e 's/^app$/other/' -e 's/^\.\/app\.patch$/other/' "$dir/${file:1}" ;;
+      *) echo new >>"$dir/$file" ;;
+    esac
+  done
+  git -C "$dir" add .
+  git -C "$dir" commit -q -m "fix: $number"
+  report "$number" 'RESULT: ready'
+}
+main_has() { [[ $(git -C "$checkout" log --format=%s "$(main_sha)" | grep -cx "fix: $1") == "$2" ]]; }
+fetch_main() { git -C "$checkout" fetch -q origin; }
+
+for case in "patch app.patch overlays/app.patch" "patch canary.patch ci/canary.patch" \
+  "patch app.patch -overlays/app.patch -overlays/app.nix =ci/patches.nix =machines/host.nix docs/guide.md" \
+  "patch skill.patch -home-manager/modules/agent-skills/patches/skill.patch =agents/skills/SOURCES.md" \
+  "patch fetched.patch -overlays/fetched.nix" "eval - machines/host.nix"; do
+  read -r kind patch files <<<"$case"
+  new_env "the script pushes a $kind fix of $files"
+  issue 501 "$kind" "$patch"
+  run_fixer
+  check "the brief holds no placeholder" test -z "$(grep -oE '@[A-Z_]+@' "$(run_of 501)/brief.md")"
+  mkdir -p "$HOME/.claude/projects/$(worktree_of 501 | tr -c 'a-zA-Z0-9\n' -)/session/subagents"
+  for part in session.jsonl session/subagents/agent-1.jsonl; do
+    for output in 1 5; do
+      jq -cn --arg id "$part" --argjson n "$output" '{type: "assistant", message: {id: $id, model: "m", usage: {input_tokens: 2, output_tokens: $n}}}'
+    done >"$HOME/.claude/projects/$(worktree_of 501 | tr -c 'a-zA-Z0-9\n' -)/$part"
+  done
+  read -ra list <<<"$files"
+  fix_with 501 "${list[@]}"
+  run_fixer
+  fetch_main
+  check "the commit is on main" main_has 501 1
+  check "the pre-push gate ran" test "$(wc -l <"$S/gate.log")" = 2
+  check "the push is reported" comments_have "RESULT: pushed $(main_sha)"
+  check "the agent was stopped before the push" test "$(cat "$S/agents-at-push")" = finished
+  check "the workflow started once" test "$(cat "$S/workflows")" = update.yml
+  check "the run ends" phase_is 501 'done'
+  check "tokens count each message once, subagents included" jq -e '.models == [{model: "m", requests: 2, input: 4, cache_write: 0, cache_read: 0, output: 10}]' "$(run_of 501)/usage.json"
+done
+
+for case in "patch ci/gate.sh" "patch .github/update.yml" "patch machines/unrelated.nix" "patch docs/other.md" "patch new.patch.sh" \
+  "patch overlays/new.patch" "patch flake.nix" "patch overlays/second.patch" "patch overlays/second.nix" "patch overlays/app.nix" \
+  "patch ci/patches.nix" "patch ci/canary.patch" "patch agents/skills/SOURCES.md" "patch machines/host.nix" "patch docs/guide.md" "eval ci/checks.nix" "eval overlays/app.patch" "eval machines/unrelated.nix" "eval docs/guide.md"; do
+  read -r kind file <<<"$case"
+  new_env "a $kind fix that changes $file is not pushed"
+  issue 502 "$kind"
+  run_fixer
+  before=$(main_sha)
+  [[ $kind == eval ]] || echo new >>"$(worktree_of 502)/overlays/app.patch"
+  fix_with 502 "$file"
+  run_fixer
+  check "main is unchanged" test "$(main_sha)" = "$before"
+  check "no hook ran" test "$(wc -l <"$S/gate.log")" = 1
+  check "the file is named" comments_have "$file:"
+  check "the run is refused" final_has 502 "RESULT: refused"
+  check "the branch stays" git -C "$checkout" show-ref --quiet --verify refs/heads/fix/update-held-502-aaaaaaaa
+  check "no workflow starts" test ! -e "$S/workflows"
+done
+
+for case in "app.patch - ^ci/patches.nix -overlays/app.patch -overlays/app.nix" "app.patch - ^machines/host.nix -overlays/app.patch -overlays/app.nix" \
+  "skill.patch - ^agents/skills/SOURCES.md -home-manager/modules/agent-skills/patches/skill.patch" \
+  "app.patch machines/host.nix -overlays/app.patch -overlays/app.nix" "app.patch ci/patches.nix -overlays/app.patch -overlays/app.nix" \
+  "skill.patch ci/patches.nix -home-manager/modules/agent-skills/patches/skill.patch" \
+  "skill.patch - ~agents/skills/SOURCES.md -home-manager/modules/agent-skills/patches/skill.patch" \
+  "app.patch - ~ci/patches.nix -overlays/app.patch -overlays/app.nix" "app.patch - ~machines/host.nix -overlays/app.patch -overlays/app.nix" \
+  "skill.patch agents/skills/SOURCES.md -home-manager/modules/agent-skills/patches/skill.patch" "unknown.patch ci/patches.nix"; do
+  read -r patch file rest <<<"$case"
+  new_env "a removal of $patch gives no leave for more in $file $rest"
+  issue 517 patch "$patch"
+  run_fixer
+  read -ra list <<<"$rest"
+  if [[ $file == - ]]; then file=${list[0]:1}; else list+=("$file"); fi
+  fix_with 517 "${list[@]}"
+  run_fixer
+  fetch_main
+  check "main lacks the commit" main_has 517 0
+  check "only that file is named" test "$(grep -c 'this run may not change it' "$(run_of 517)/final.md")" = 1
+  check "the file is named" final_has 517 "$file: this run"
+done
+
+for case in "two inputs move|lock b b|must move one input" "the source of the input changes|lock b a evil|the source of nixpkgs changed" \
+  "no input moves|lock a a|does not move the input" "only the lock's metadata changes|lock_with .nodes.nixpkgs.locked.lastModified=2|stays at its revision" \
+  "the lock file is broken|broken_lock|no valid lock file" "a lock node is broken|lock_with .nodes.nixpkgs.locked=[]|no valid lock file" \
+  "the lock's inputs are broken|lock_with .nodes.other.inputs=3|no valid lock file" "the input changes to a branch|lock b a o main|the ref of nixpkgs" \
+  "the input goes back a release|lock b a o v0|the ref of nixpkgs" "the input is pinned|lock b a o 81edfa7f7f0d74997ab730598fa32805b20e4040|the ref of nixpkgs" \
+  "a resolved url leaves its site|app_lock https://evil.example/app/1.1.0-preview.4.tar.gz|the source of app changed" \
+  "a resolved url leaves its path|app_lock https://example.com/other/1.1.0-preview.4.tar.gz|the source of app changed"; do
+  IFS='|' read -r what make reason <<<"$case"
+  new_env "a fix is not pushed when $what"
+  issue 503
+  issue 518
+  run_fixer
+  before=$(main_sha)
+  $make >"$S/lock"
+  fix_with 503 overlays/app.patch
+  run_fixer
+  check "main is unchanged" test "$(main_sha)" = "$before"
+  check "the reason is given" comments_have "$reason"
+  check "the run ends" phase_is 503 'done'
+  check "the next issue starts" starts_are 2
+done
+
+new_env "an input whose resolved url holds the release may move"
+issue 519
+run_fixer
+app_lock https://example.com/app/1.1.0-preview.4.tar.gz >"$S/lock"
+fix_with 519 overlays/app.patch
+run_fixer
+fetch_main
+check "the commit is on main" main_has 519 1
+
+new_env "an eval fix that moves another input is not pushed"
+issue 504 eval
+run_fixer
+lock a b >"$S/lock"
+fix_with 504 machines/host.nix
+run_fixer
+check "the reason is given" comments_have "moves other instead of nixpkgs"
+
+# url_fix NUMBER SED LOCK...: an eval fix that also edits flake.nix with SED.
+url_fix() {
+  local number=$1
+  issue "$number" eval
+  run_fixer
+  sed -i "$2" "$(worktree_of "$number")/flake.nix"
+  lock "${@:3}" >"$S/lock"
+  fix_with "$number" machines/host.nix
+  run_fixer
+  fetch_main
+}
+new_env "the url of the moved input may change"
+url_fix 505 's|o/nixpkgs/v1|o/nixpkgs/v2|' b a o v2
+check "the commit is on main" main_has 505 1
+
+for case in "of another input|s|o/other/v1|o/other/v2|" "of an input from the same repository|s|O/nixpkgs/small|O/nixpkgs/v2|" \
+  "to a ref the lock does not hold|s|o/nixpkgs/v1|o/nixpkgs/v3|" "to the same ref in capitals|s|o/nixpkgs/v1|o/nixpkgs/V2|" "to another repository|s|o/nixpkgs/v1|evil/nixpkgs/v2|"; do
+  new_env "no url may change ${case%%|*}"
+  url_fix 506 "${case#*|}" b a o v2
+  check "the commit is refused" main_has 506 0
+  check "the reason is given" comments_have "flake.nix: only the url"
+done
+
+new_env "a worktree with uncommitted changes is not pushed and stays"
+issue 507
+run_fixer
+fix_with 507 overlays/app.patch
+echo more >>"$(worktree_of 507)/overlays/app.patch"
+run_fixer
+check "the reason is given" comments_have "changes that are not committed"
+check "the worktree stays" test -d "$(worktree_of 507)"
+
+new_env "two commits are not pushed"
+issue 508
+run_fixer
+agent_commits 508
+fix_with 508 overlays/app.patch
+run_fixer
+check "the reason is given" comments_have "2 commits instead of one"
+
+new_env "a commit that conflicts with main is not pushed"
+issue 509
+run_fixer
+fix_with 509 overlays/app.patch
+git clone -q "$T/origin.git" "$T/other"
+echo theirs >"$T/other/overlays/app.patch"
+git -C "$T/other" commit -q -a -m theirs
+git -C "$T/other" push -q origin HEAD:main
+run_fixer
+check "the reason is given" comments_have "conflicts with main"
+
+for moves in 1 3; do
+  new_env "a main that moves during $moves pushes"
+  issue 510
+  run_fixer
+  fix_with 510 overlays/app.patch
+  echo "$moves" >"$S/main-moves"
+  run_fixer
+  fetch_main
+  check "3 pushes at most" test "$(wc -l <"$S/gate.log")" = $((moves == 1 ? 3 : 4))
+  check "the commit is on main only when a push won" main_has 510 $((moves == 1 ? 1 : 0))
+  check "the run ends" phase_is 510 'done'
+done
+
+new_env "the limit of pushes holds across timer runs that are cut off"
+issue 520
+run_fixer
+fix_with 520 overlays/app.patch
+touch "$S/cut-off"
+for push in 1 2 3; do
+  rm -f "$S/fetch-fails"
+  run_fixer
+  check "timer run $push fails after its push" test "$rc $(wc -l <"$S/gate.log")" = "1 $((push + 1))"
+  check "the run waits" phase_is 520 landing
+done
+rm "$S/fetch-fails" "$S/cut-off"
+run_fixer
+check "no fourth push" test "$(wc -l <"$S/gate.log")" = 4
+check "the failure is reported" final_has 520 "RESULT: failed"
+check "the run ends" phase_is 520 'done'
+
+new_env "a push that was cut off once is tried again"
+issue 521
+run_fixer
+fix_with 521 overlays/app.patch
+touch "$S/cut-off"
+run_fixer
+rm "$S/fetch-fails" "$S/cut-off"
+run_fixer
+fetch_main
+check "the commit is on main" main_has 521 1
+
+new_env "an earlier version of the commit on main is not taken for the ready one"
+issue 515
+run_fixer
+fix_with 515 overlays/app.patch
+other_picks 515
+echo reviewed >>"$(worktree_of 515)/overlays/app.patch"
+git -C "$(worktree_of 515)" commit -q -a --amend --no-edit
+run_fixer
+check "the run does not claim a push" final_has 515 "RESULT: failed (the commit conflicts with main)"
+check "no workflow starts" test ! -e "$S/workflows"
+
+new_env "a commit that main already holds is not pushed again"
+issue 516
+run_fixer
+fix_with 516 overlays/app.patch
+other_pushes
+other_picks 516
+run_fixer
+fetch_main
+check "the commit is on main once" main_has 516 1
+check "the run says so" final_has 516 "RESULT: nothing to fix"
+
+new_env "a failing gate ends the run without a push"
+issue 511
+run_fixer
+fix_with 511 overlays/app.patch
+touch "$S/gate-fails"
+run_fixer
+fetch_main
+check "main lacks the commit" main_has 511 0
+check "the log is named, not posted" comments_have "push.log"
+check "the run ends" phase_is 511 'done'
+
+new_env "a run cut off after its push does not push again"
+issue 512
+run_fixer
+fix_with 512 overlays/app.patch
+git -C "$(worktree_of 512)" rev-parse HEAD >"$(run_of 512)/candidate"
+agent_pushes 512
+pushed=$(main_sha)
+other_pushes
+run_fixer
+fetch_main
+check "the commit is on main once" main_has 512 1
+check "no second push" test "$(wc -l <"$S/gate.log")" = 2
+check "the workflow started" test "$(cat "$S/workflows")" = update.yml
+check "the push is reported" final_has 512 "RESULT: pushed $pushed"
+check "the run ends" phase_is 512 'done'
+
+new_env "a workflow that does not start holds back no other issue"
+issue 512
+issue 513
+run_fixer
+fix_with 512 overlays/app.patch
+touch "$S/workflow-fails"
+run_fixer
+check "the timer run fails" test "$rc" != 0
+check "the push is reported" comments_have "RESULT: pushed $(main_sha)"
+check "the run waits in finishing" phase_is 512 finishing
+check "the next issue starts" starts_are 2
+rm "$S/workflow-fails"
+run_fixer
+check "the workflow starts later" test "$(cat "$S/workflows")" = update.yml
+check "the run ends" phase_is 512 'done'
+
+new_env "an agent that still works is not pushed"
+issue 514
+run_fixer
+fix_with 514 overlays/app.patch
+echo running >"$S/agents/update-fix-514-aaaaaaaa"
+run_fixer
+fetch_main
+check "main lacks the commit" main_has 514 0
+check "the run waits" phase_is 514 landing
+echo idle >"$S/agents/update-fix-514-aaaaaaaa"
+run_fixer
+fetch_main
+check "the commit lands once the agent is idle" main_has 514 1
 
 echo "$cases cases, $failures failures"
 ((failures == 0))

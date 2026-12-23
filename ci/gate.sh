@@ -105,7 +105,7 @@ if $scan; then
   bash scripts/test-workload.sh
 fi
 
-if changed machines/devbox/update-fixer.sh machines/devbox/update-fixer-briefs/ scripts/test-update-fixer.sh; then
+if changed machines/devbox/update-fixer.sh machines/devbox/update-fix-check.sh machines/devbox/update-fixer-briefs/ scripts/test-update-fixer.sh; then
   bash scripts/test-update-fixer.sh
 fi
 

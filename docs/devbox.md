@@ -605,12 +605,32 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   single move breaks it. The `eval` brief lets it change only `flake.lock`, the input's `url` line in
   `flake.nix`, and the other `.nix` files that name the input outside
   `ci/`, `scripts/`, `.github/`, `agents/` and
-  `machines/devbox/update-fixer*`, so the code that reads the input matches
+  `machines/devbox/update-fix*`, so the code that reads the input matches
   the new upstream; any other file, holding or pinning the input, an overlay
   or patch that brings back the old upstream, and removing a feature end with
-  a report instead. Both land the fix with the moved input in one commit after
-  one `code-reviewer` review, pushed to `main` with omer's SSH key; any
-  other fix ends with a report and no push. One agent runs at a time, and
+  a report instead. After one `code-reviewer` review on Opus 5.6 at `medium`
+  effort, the agent commits the fix with the moved input in one commit, runs
+  `devenv test` and reports `RESULT: ready`. It pushes nothing: its brief says
+  so, and the `bash-guard.py` hook refuses a `git push` from a
+  `fix/update-held-*` branch. The timer run then stops the agent, rebases the
+  commit onto `main` and runs `update-fix-check`
+  (`machines/devbox/update-fix-check.sh`), which reads from `main` and the
+  issue what the run may change: one root input that moves to another revision
+  of the same source, its `url` when it moves to a newer release tag, and the
+  files of the kind above. A `patch` run may rewrite only the patch at which
+  the issue's build log ends. When it deletes that patch, or `main` holds no
+  copy of it because a `.nix` file fetches it, its overlay, the lines that name
+  it in other `.nix` files, the entry of a deleted overlay in `ci/patches.nix`,
+  the line of a skill patch in `SOURCES.md` and the guides in `docs/` that name
+  a changed file may change too. A commit that changes anything else, more than one commit, uncommitted
+  changes and a conflict end the run without a push, and the branch stays.
+  Otherwise the timer run pushes to `main` with omer's SSH key through the
+  pre-push hook, up to 3 times when `main` moves meanwhile or the timer run is
+  cut off (`push.log` in the run's folder), posts the result and starts the `update` workflow. A workflow
+  that does not start fails the timer run and is tried again at the next one,
+  while another issue can start. The agent runs as omer and could reach the same
+  key, so the check stops a mistake or a misled agent, not one that works
+  around the hook. Any other fix ends with a report and no push. One agent runs at a time, and
   each warning gets one run: one logical repair with up to 3 attempts. An issue with a run that ended without a push or
   a `nothing to fix` result in the last 24 hours gets no new run, because
   each new upstream revision of the held input makes a new warning. While
@@ -664,8 +684,8 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   because `claude-tools agent stop` otherwise refuses an agent that works or
   waits at a question, and a forced stop that fails makes the timer run exit
   with status 1. A run holds the one agent slot, so no other
-  issue starts, while it waits for an attempt, while its agent runs and while
-  a stop is unconfirmed, for example when Core does not answer or
+  issue starts, while it waits for an attempt, while its agent runs, while its
+  commit lands and while a stop is unconfirmed, for example when Core does not answer or
   `claude-tools agent stop` fails; the run stays in `finishing`. Once the
   agent is confirmed gone (the `stopped` file in the run's folder), the
   final comment and the worktree removal hold nothing: a failure there is
@@ -674,7 +694,8 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   changes remain, it keeps the worktree and logs its path in the journal.
   Otherwise `wt remove --reap --foreground` removes the worktree and keeps
   the local branch when its changes have not landed. Each run's state, brief,
-  report and start log are in `~/.local/state/update-fixer/runs/<issue>-<hash>/`,
+  report, start log and `usage.json` (its result, minutes and tokens by model,
+  subagents included) are in `~/.local/state/update-fixer/runs/<issue>-<hash>/`,
   and a failed timer run leaves the failure marker below.
 - `home.nix` also installs the agents' CLIs (`home-manager/modules/agent-cli.nix`,
   which brings worktrunk and the daily `worktree-sweep.timer` of

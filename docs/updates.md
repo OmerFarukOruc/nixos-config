@@ -40,7 +40,7 @@ the run green: the run opens the issue
 when the warning changes, such as a new upstream revision, and closes it once a
 pushed move lists that item. A missing warning alone leaves it open. On devbox, `update-fixer.timer` starts an agent that
 fixes the patch of a `patch` issue, or the Nix code that reads the input of
-an `eval` issue, and lands the fix
+an `eval` issue, and `update-fixer` checks and lands the fix
 ([Agent runtime](devbox.md#agent-runtime)). When the run opens a new
 `patch` or `eval` issue, `ci/triage.sh` first runs a read-only Claude Code
 session on Opus 5.6, with at most $2 and 8 minutes, on the warning, a copy of
@@ -608,8 +608,8 @@ input. It tests the `update-held` loop from end to end: a commit to the branch
 that changes the line above `value:` breaks the patch, so the next `update`
 run holds the input back and opens an `update-held` issue of kind `patch`,
 with the triage when the key is there. The fixing agent on devbox then writes
-the patch again, never deletes it, lands it with the moved input and starts
-the workflow, which closes the issue. To run the test from a checkout of this
+the patch again and never deletes it, and `update-fixer` lands it with the
+moved input and starts the workflow, which closes the issue. To run the test from a checkout of this
 repository, whose pre-push hook runs the gate on the push:
 
 ```sh
