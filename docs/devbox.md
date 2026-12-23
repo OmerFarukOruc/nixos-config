@@ -847,9 +847,14 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `http://127.0.0.1:8788/openai/v1` and an `env` list that names
   `MISTRAL_VIBE_API_KEY`, a record of `/harness/openchamber`. So OpenCode
   sends the key, and the proxy never adds one, because the unit points its key
-  file at `/dev/null` (`VIBE_PROXY_KEY_FILE`). The provider has no `discovery`
-  entry and lists its models by hand, so a new Mistral model shows up in OpenCode
-  and OpenChamber only once `models` names it. The unit runs `vibe-proxy run`
+  file at `/dev/null` (`VIBE_PROXY_KEY_FILE`). The provider's
+  `discovery` entry (`{"format": "openai"}`) makes OpenCode read Mistral's model
+  list through the proxy every 10 minutes, so a new model shows up in OpenCode and
+  OpenChamber by itself, with its limits and reasoning levels from models.dev. An
+  entry under `models` overrides what discovery finds, and stays in the list after
+  Mistral retires the model, until someone deletes the entry. Mistral's list also
+  holds aliases and models that do not chat, such as OCR and speech; an entry with
+  `"disabled": true` hides each of those, and a new one needs the same. The unit runs `vibe-proxy run`
   and the binary is not on omer's PATH, because every other command of the
   proxy acts outside Nix: it writes a unit, the binary, the key file or the
   agents' settings files. `journalctl --user -u vibe-proxy` shows a line for a

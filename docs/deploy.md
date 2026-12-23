@@ -484,7 +484,8 @@ default and the host keeps running the test deploy
 
 Every host installs the newest `main` by itself every hour with NixOS's
 `system.autoUpgrade` ([Updater](workstations.md#updater)). Run `upgrade` on a host
-to do it now. It starts `nixos-upgrade.service`, prints the unit's log while it
+to do it now. On devbox run it as root (`ssh root@devbox upgrade`), because
+omer's sudo needs a password there. It starts `nixos-upgrade.service`, prints the unit's log while it
 runs and exits with the run's status, or 1 when the run skipped or postponed
 its activation, on every host. It refuses to start on battery. On devbox, a `main` that changes the kernel outside the night
 window only becomes the boot default, and `upgrade` still exits 0
