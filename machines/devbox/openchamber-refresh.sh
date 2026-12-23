@@ -51,7 +51,10 @@ if [[ $cmdline != *"$package/"* ]]; then
   stale+=("OpenChamber $(jq -r .openchamberVersion <<<"$health") runs instead of ${package##*-}")
 fi
 running=$(store_dir "/proc/$opencode_pid/exe")
-wanted=$(store_dir "$(jq -re '.opencodeBinary | strings' "$policy")")
+# The policy names our wrapper, which starts the program linked next to it.
+wrapper=$(jq -re '.opencodeBinary | strings' "$policy") || fail "$policy names no opencodeBinary"
+wrapper=$(readlink -e "$wrapper") || fail "the opencodeBinary of $policy does not exist"
+wanted=$(store_dir "${wrapper%/*}/.opencode2-wrapped")
 if [[ $running != "$wanted" ]]; then
   stale+=("OpenCode $(jq -r .version <<<"$info") runs from $running instead of $wanted")
 fi

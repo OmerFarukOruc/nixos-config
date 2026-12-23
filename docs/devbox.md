@@ -804,9 +804,9 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
 - `openchamber-refresh.timer` restarts OpenChamber into its installed version
   and environment. Every 10 minutes `machines/devbox/openchamber-refresh.sh`
   checks whether OpenChamber runs a store path other than its unit's, its
-  OpenCode server one other than the binary that `/etc/openchamber/policy.json`
-  names, or that server lacks a record of
-  `%t/infisical-agent/openchamber.env` or holds another value for it. That
+  OpenCode server one other than `.opencode2-wrapped`, the program that the
+  wrapper named in `/etc/openchamber/policy.json` starts, or that server lacks a
+  record of `%t/infisical-agent/openchamber.env` or holds another value for it. That
   comparison leaves out a name the run's own environment holds, which covers
   the sops file's two passwords, and a run that cannot read the file says so
   and skips the comparison. It
