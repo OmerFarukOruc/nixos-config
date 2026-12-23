@@ -120,6 +120,7 @@ in
         pkgs.go_latest
         pkgs.poppler-utils
         pkgs.psmisc
+        pkgs.socat
         pkgs.sqlite
         strings
         pkgs.unixtools.xxd
