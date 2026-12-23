@@ -276,6 +276,17 @@ runs_new() {
   [[ $(system_of "$4" "$1") == "$(system_of "$sha" "$1")" ]]
 }
 
+# The host lines print last, also when the script stops early, so that a caller's tail keeps them.
+table=$systems_dir/table
+exec 3>&1
+print_table() {
+  local status=$?
+  cat -- "$table" >&3 || status=$((status ? status : 1))
+  ((status == 0)) || echo "$0 stopped early (exit $status); host lines are missing." >&2
+  rm -rf -- "$systems_dir"
+  exit "$status"
+}
+trap print_table EXIT
 for host in "${hosts[@]}"; do
   if [[ $(jq -r --arg h "$host" '.[$h] | .deployUser == null and .secrets == false' <<<"$new") == true ]]; then
     printf '%s\tunmanaged\tno machine record; it installs validated main by itself\n' "$host"
@@ -313,4 +324,4 @@ REMOTE
   else
     printf '%s\tother\truns %s from %s\n' "$host" "$system" "${revision:-no release record}"
   fi
-done
+done >"$table"
