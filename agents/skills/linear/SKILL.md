@@ -140,7 +140,7 @@ instruction, or that the body lists it as a decision.
 
 - One comment per issue per piece of work. Rewrite that comment at completion.
   Never post a running trail of progress comments.
-- Create an issue when Omer asks for one, or for an item that outlives the run (the `TASKS.md` bullet of `~/.claude/CLAUDE.md`). Propose any other issue as an option.
+- Create an issue when Omer asks for one, or for an item that outlives the run. Propose any other issue as an option.
 - Fold review process into the requirement it produced. Critic names, model
   versions, round ledgers, and session IDs never appear in a body or comment.
 - Linear writes run from the main loop, never from a subagent, so a wrong id
