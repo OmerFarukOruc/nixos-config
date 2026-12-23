@@ -224,8 +224,9 @@ Claude Code does not start it. Both modules read a server's flags from
 an entry of the same name in `programs.claude-code.mcpServers` replaces the
 shared one, flags included. The `nixos` server is off this way; agents look
 Nix names up with `nix-search-tv` instead (`AGENTS.md`, Lookups). The `a11y`
-and `axe` servers run accessibility audits in nixpkgs' Chromium and start through
-`npx` at a pinned version: `a11y` is the npm package `a11y-mcp`, and `axe` is
+and `axe` servers run accessibility audits in nixpkgs' Chromium and run
+from the packages `pkgs/a11y-mcp.nix` and `pkgs/axe-mcp-server.nix`, which the
+`update` workflow moves: `a11y` is the npm package `a11y-mcp`, and `axe` is
 Deque's `axe-mcp-server`, which reads `AXE_API_KEY` from the folder `/axe-mcp`
 of the Infisical project `personal-secrets` through `infisical run`. The
 `refero` server is Refero's remote server for design references

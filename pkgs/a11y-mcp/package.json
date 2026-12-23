@@ -1,0 +1,8 @@
+{
+  "name": "a11y-mcp-cli",
+  "version": "1.1.1",
+  "private": true,
+  "dependencies": {
+    "a11y-mcp": "1.1.1"
+  }
+}

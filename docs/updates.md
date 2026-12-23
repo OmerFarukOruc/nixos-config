@@ -112,7 +112,7 @@ Grok Build desktop app, Amp desktop and Brave Origin (only Brave Origin's index
 is signed, and it checks that with `gpgv` through Nix), for the release-pointer packages
 Claude Code and the Grok Build CLI and for Linear's local coding worker, whose
 channel it checks with `openssl`; npm and `prefetch-npm-deps` through Nix
-for cf and openchamber-web; and `nix flake prefetch` and a build for the apps
+for the packages with an npm wrapper folder; and `nix flake prefetch` and a build for the apps
 with a GitHub release source. Run those scripts in a
 checkout on nixos-desktop or nixos-rog, which have Nix, `gh` and `jq`.
 `update-app.sh antigravity-hub`, `update-app.sh openchamber` and
@@ -563,7 +563,7 @@ repository's package record names SpaceXAI as the vendor.
 | Proton-CachyOS, Proton Wineland | the newest GitHub release in `passthru.githubRepo` whose tag is `passthru.releaseTagPrefix` and a dated Proton version (`cachyos-11.0-20261015-slr`, `wineland-11.0-20261103`); other tags of those repositories, such as `wineland-bleeding-edge-*` or `cachyos-wineland-*`, are skipped. `update-app.sh` takes the hash from the `.sha512sum` file beside the `x86_64_v3` tarball. GE-Proton comes from nixpkgs as `proton-ge-bin` |
 | Claude Code, Grok Build CLI | the `latest` file of the vendor's release bucket in `passthru.releasePointer`, and for Claude Code the `linux-x64` checksum in that version's `manifest.json`, for the Grok Build CLI the `.sha256` file beside the binary; `update-app.sh` follows `latest` down as well as up, because Anthropic withdraws a bad release by moving `latest` back |
 | Linear's local coding worker | the signed envelope of Linear's `prod` channel in `passthru.releaseChannel`, the file `install.sh` reads; `update-app.sh` checks its signature with `pkgs/linear-coding-worker/release-key.pem`, the key `install.sh` pins, and sets the version, the build ID and the `linux-x64` sha256 from it. It follows the channel down as well as up |
-| cf, impeccable, Oracle, OpenChamber's web server | the `latest` dist-tag of the npm package in `passthru.npmPackage`; for cf, Oracle and `openchamber-web`, whose `pkgs/NAME/` holds a wrapper `package.json` and its lockfile, `update-app.sh` writes both again and sets `npmDepsHash` |
+| cf, impeccable, Oracle, OpenChamber's web server, a11y-mcp, axe-mcp-server | the `latest` dist-tag of the npm package in `passthru.npmPackage`; all but impeccable keep a wrapper `package.json` and its lockfile in `pkgs/NAME/`, and `update-app.sh` writes both again and sets `npmDepsHash` |
 
 The wrapper `package.json` of cf depends on cf, because cf has only beta releases
 and its own `package.json` pins dev dependencies that do not resolve. The cf

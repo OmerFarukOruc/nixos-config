@@ -13,22 +13,18 @@ let
   hasNvidia = gpu == "nvidia" || gpu == "hybrid";
   superwhisperApp = "${config.services.superwhisper.package}/share/superwhisper/app";
   chromiumExe = lib.getExe pkgs.chromium;
-  a11yMcp = pkgs.writeShellApplication {
-    name = "a11y-mcp";
-    runtimeInputs = [ pkgs.nodejs ];
-    text = "exec npx -y a11y-mcp@1.1.1";
+  nodeRuntime = {
+    inherit (inputs.nodepkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}) nodejs_26;
   };
+  a11yMcp = pkgs.callPackage ../../pkgs/a11y-mcp.nix nodeRuntime;
   axeMcp = pkgs.writeShellApplication {
     name = "axe-mcp-server";
-    runtimeInputs = [
-      pkgs.infisical
-      pkgs.nodejs
-    ];
+    runtimeInputs = [ pkgs.infisical ];
     text = ''
       exec infisical run \
         --projectId "''${INFISICAL_PERSONAL_SECRETS_PROJECT:?is unset, so the axe MCP server cannot read AXE_API_KEY from Infisical}" \
         --domain https://eu.infisical.com --env secrets --path /axe-mcp --silent \
-        -- npx -y axe-mcp-server@1.10.0
+        -- ${lib.getExe (pkgs.callPackage ../../pkgs/axe-mcp-server.nix nodeRuntime)}
     '';
   };
 in
@@ -131,9 +127,7 @@ in
       (pkgs.callPackage ../../pkgs/grok-bot.nix { })
       (pkgs.callPackage ../../pkgs/grok-build.nix { })
       (pkgs.callPackage ../../pkgs/openchamber.nix { })
-      (pkgs.callPackage ../../pkgs/oracle.nix {
-        inherit (inputs.nodepkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}) nodejs_26;
-      })
+      (pkgs.callPackage ../../pkgs/oracle.nix nodeRuntime)
       (pkgs.callPackage ../../pkgs/stay-green.nix { src = inputs.stay-green; })
     ]
     ++ [
@@ -156,10 +150,7 @@ in
   programs.mcp.servers = {
     a11y = {
       command = lib.getExe a11yMcp;
-      env = {
-        PUPPETEER_EXECUTABLE_PATH = chromiumExe;
-        PUPPETEER_SKIP_DOWNLOAD = "true";
-      };
+      env.PUPPETEER_EXECUTABLE_PATH = chromiumExe;
     };
     axe = {
       command = lib.getExe axeMcp;
