@@ -1,8 +1,8 @@
 {
   "name": "oracle-cli",
-  "version": "0.27.3",
+  "version": "0.28.0",
   "private": true,
   "dependencies": {
-    "@steipete/oracle": "0.27.3"
+    "@steipete/oracle": "0.28.0"
   }
 }
