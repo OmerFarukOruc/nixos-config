@@ -199,6 +199,23 @@ in
   home.sessionVariables.MISE_NODE_COMPILE = "false";
   home.sessionVariables.PYTHONNOUSERSITE = "true";
 
+  # OpenCode's background server continues each unfinished chat in the shared
+  # database when it starts, also one that OpenChamber's own OpenCode is running.
+  # With the service disabled, a command such as `opencode models` starts a
+  # private server instead, which continues none. OpenCode keeps the service's
+  # password in the same file.
+  home.activation.opencodeServiceOff = lib.hm.dag.entryAfter [ "linkGeneration" ] (
+    lib.hm.generators.mkImpureConfigMerger {
+      inherit pkgs;
+      format = "json";
+      empty = "{}";
+      mode = "600";
+      path = "${config.xdg.configHome}/opencode/service.json";
+      staticSettings = (pkgs.formats.json { }).generate "opencode-service.json" { disabled = true; };
+      jqOperation = "$dynamic * $static";
+    }
+  );
+
   systemd.user.services.openchamber = {
     Unit = {
       Description = "OpenChamber web UI for OpenCode (loopback only)";

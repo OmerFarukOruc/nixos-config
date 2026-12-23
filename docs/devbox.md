@@ -825,6 +825,14 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   shell, instead of the OpenCode server that its npm package bundles, and
   reports an OpenCode update as unsupported, because the update would install
   a copy in `~/.opencode/bin` that Nix never moves.
+- OpenCode's background service is off on this host: each activation sets
+  `disabled` in `~/.config/opencode/service.json`
+  (`home.activation.opencodeServiceOff`), so `opencode models` or `opencode` in
+  a shell starts a private server that ends with the command. The background
+  server reads the same database as OpenChamber's OpenCode, and at its start it
+  continues every chat without a finished reply, so a chat that OpenChamber was
+  running ran twice. `opencode service start` and `opencode pair` start that
+  server despite the setting, so run neither here; `opencode service stop` ends it.
 - `vibe-proxy.service` runs [vibe-proxy](https://github.com/pinion05/vibe-proxy)
   (`pkgs/vibe-proxy.nix`) on 127.0.0.1:8788. It forwards each request to
   `api.mistral.ai`, which the unit names in `VIBE_PROXY_UPSTREAM`, and gives a
