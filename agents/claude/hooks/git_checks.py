@@ -4,6 +4,9 @@ stages everything (a dry run, `-n` or `--dry-run` without a later `--no-dry-run`
 `pr-land`, a HEAD move in a repository's main checkout, a `git worktree add` outside the worktrees folder, and a GitHub
 post that still holds a placeholder.
 
+The agent that update-fixer starts on devbox works on a `fix/update-held-*` branch and only commits: the timer that
+started it checks the commit and pushes it. So a push from such a branch is refused.
+
 Sessions share a main checkout's index, so a commit without a pathspec can take files another session staged. It passes
 where the command certainly works (Call.certain_git_directory) in a linked worktree or under /tmp or $TMPDIR, whose
 index belongs to one session. A `git add` that stages everything passes only under /tmp or $TMPDIR, because elsewhere it
@@ -607,6 +610,24 @@ def _push_merge_reason(call):
     return None
 
 
+FIXER_BRANCH = "fix/update-held-"
+FIXER_PUSH_REASON = (
+    "This branch belongs to a run of update-fixer, which checks the commit and pushes it itself. Commit the fix, write "
+    "the report your brief describes with the first line `RESULT: ready`, and push nothing."
+)
+
+
+def _fixer_push_reason(call):
+    for commands in (call.top_level, call.commands):
+        for command in commands:
+            if command.git and command.git.args[:1] == ["push"] and command.git_directory is not None:
+                branch = git_output(command.git_directory, "symbolic-ref", "--quiet", "--short", "HEAD",
+                                    deadline=call.deadline)
+                if branch and branch.startswith(FIXER_BRANCH):
+                    return FIXER_PUSH_REASON
+    return None
+
+
 def _default_branch(directory, deadline):
     head = git_output(directory, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD", deadline=deadline)
     if head and "/" in head:
@@ -929,5 +950,5 @@ def _placeholder_reason(call):
     return None
 
 
-CHECKS = (_placeholder_reason, _push_merge_reason, _index_call_reason, _main_checkout_reason, _discard_reason,
-          _worktree_reason)
+CHECKS = (_placeholder_reason, _push_merge_reason, _fixer_push_reason, _index_call_reason, _main_checkout_reason,
+          _discard_reason, _worktree_reason)
