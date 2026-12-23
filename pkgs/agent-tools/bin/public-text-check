@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Check a text for private values and tokens before it goes into a public GitHub post.
+#   public-text-check [FILE...]      without a file, or for the file -, it reads stdin
+# It searches each text for the values listed one per line in AGENTS_PRIVATE_VALUES (default
+# /run/secrets/agents-private-values), in any letter case, and runs gitleaks on it. Each hit prints one line with its
+# kind, its file and its line number, never the value. Where the list is missing or unreadable, it looks for tokens only
+# and says so on stderr.
+# Exit 0 = clean, 1 = a hit, 2 = the check could not run.
+set -euo pipefail
+
+usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; }
+die() {
+  printf 'public-text-check: %s\n' "$*" >&2
+  exit 2
+}
+
+case ${1-} in
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  -?*)
+    usage >&2
+    exit 2
+    ;;
+esac
+(($#)) || set -- -
+
+# In a Turkish locale grep does not take I and i for the same letter.
+export LC_ALL=C.UTF-8
+list=${AGENTS_PRIVATE_VALUES:-/run/secrets/agents-private-values}
+values=
+if [[ -r $list ]]; then
+  values=$(sed 's/\r//g; s/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d' -- "$list") || die "cannot read $list"
+  [[ -n $values ]] || die "$list holds no value"
+else
+  echo "public-text-check: $list is missing or unreadable, so this checks for tokens only" >&2
+fi
+
+# The text stays in memory, because a caller that kills this script at a time limit would leave a file behind.
+# gitleaks reads a .gitleaks.toml and a .gitleaksignore from its working folder, so it runs in an empty one.
+unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
+empty=$(mktemp -d) || die "cannot make a temporary folder"
+trap 'rmdir -- "$empty"' EXIT
+hit=0
+
+for file; do
+  name=$file
+  if [[ $file == - ]]; then
+    name=stdin
+    text=$(tr '\0' ' ') || die "cannot read stdin"
+  else
+    text=$(tr '\0' ' ' <"$file") || die "cannot read $file"
+  fi
+
+  if [[ -n $values ]]; then
+    status=0
+    lines=$(printf '%s\n' "$text" | grep -naiF -f <(printf '%s\n' "$values") | cut -d: -f1) || status=$?
+    ((status < 2)) || die "the search for private values failed on $name"
+    for line in $lines; do
+      printf 'public-text-check: private value in %s, line %s\n' "$name" "$line"
+      hit=1
+    done
+  fi
+
+  status=0
+  report=$(cd "$empty" && printf '%s\n' "$text" | gitleaks stdin --no-banner --redact --log-level error --ignore-gitleaks-allow \
+    --exit-code 3 --report-format json --report-path -) || status=$?
+  ((status == 0 || status == 3)) || die "gitleaks failed on $name"
+  if ((status == 3)); then
+    hit=1
+    jq -r --arg name "$name" \
+      '.[] | "public-text-check: token (\(.RuleID)) in \($name), line \(.StartLine)"' < <(printf '%s\n' "$report") || die "cannot read the gitleaks report"
+  fi
+done
+exit "$hit"

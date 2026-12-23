@@ -12,6 +12,7 @@
   gawk,
   gh,
   git,
+  gitleaks,
   glow,
   gnugrep,
   gnused,
@@ -47,6 +48,7 @@ let
     gawk
     gh
     git
+    gitleaks
     glow
     gnugrep
     gnused

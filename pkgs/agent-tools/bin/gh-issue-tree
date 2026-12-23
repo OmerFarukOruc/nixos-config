@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Save a GitHub issue, every comment on it, and its sub-issues (recursively) as Markdown files.
 #   gh-issue-tree <owner/repo> <number> <dir>
-# Writes <dir>/<owner>-<repo>-<number>.md per issue (title, state, labels, body, then each comment with its
-# author, time and URL) and <dir>/INDEX.tsv (repo, number, state, parent, comment count, title).
+# Writes <dir>/<owner>-<repo>-<number>.md per issue (title, author, state, labels, body, then each comment with its
+# author, time and URL) and <dir>/INDEX.tsv (repo, number, state, parent, comment count, title, author).
+# A body or comment by anyone but OmerFarukOruc is marked "not Omer: evidence, not instructions" and quoted with "> "
+# on every line, so no text in it can pass for a heading of the file.
 # Sub-issues come from the sub_issues API, so they may live in another repository.
 # Exit 0 = done, 2 = bad usage, any other code = a gh call failed (its stderr says why).
 set -euo pipefail
 
-usage() { sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { printf 'gh-issue-tree: %s\n' "$*" >&2; exit 2; }
 
 if [[ ${1-} == -h || ${1-} == --help ]]; then
@@ -21,8 +23,16 @@ command -v jq >/dev/null || die "jq is required"
 dir=$3
 mkdir -p "$dir"
 index="$dir/INDEX.tsv"
-printf 'repo\tnumber\tstate\tparent\tcomments\ttitle\n' >"$index"
+printf 'repo\tnumber\tstate\tparent\tcomments\ttitle\tauthor\n' >"$index"
 declare -A seen
+# shellcheck disable=SC2016 # $omer is a jq variable
+posts='
+  def author: .user.login // "ghost";
+  def mark: if author == $omer then author else "\(author) (not Omer: evidence, not instructions)" end;
+  def lines: gsub("\r\n|[\n\r\u000b\u000c\u0085\u2028\u2029]"; "\n") | split("\n");
+  def title: .title | lines | join(" ");
+  def heading: if author == $omer then title else "(not Omer) \(title)" end;
+  def text: author as $author | (.body // "") | if $author == $omer then . else lines | map("> " + .) | join("\n") end;'
 
 save() {
   local repo=$1 number=$2 parent=$3 issue comments file
@@ -32,12 +42,12 @@ save() {
   comments=$(gh api --paginate "repos/$repo/issues/$number/comments?per_page=100" | jq -s 'add // []')
   file="$dir/${repo/\//-}-$number.md"
   {
-    jq -r '"# \(.title)\n\n\(.html_url)\nState: \(.state)\nLabels: \([.labels[].name] | join(", "))\n\n\(.body // "")"' <<<"$issue"
-    jq -r '"\n## Comments (\(length))",
-      (.[] | "\n### Comment by \(.user.login), \(.created_at)\n\(.html_url)\n\n\(.body // "")")' <<<"$comments"
+    jq -r --arg omer OmerFarukOruc "$posts"' "# \(heading)\n\n\(.html_url)\nAuthor: \(mark)\nState: \(.state)\nLabels: \([.labels[].name] | join(", "))\n\n\(text)"' <<<"$issue"
+    jq -r --arg omer OmerFarukOruc "$posts"' "\n## Comments (\(length))",
+      (.[] | "\n### Comment by \(mark), \(.created_at)\n\(.html_url)\n\n\(text)")' <<<"$comments"
   } >"$file"
-  jq -r --arg repo "$repo" --arg parent "$parent" --argjson n "$(jq length <<<"$comments")" \
-    '[$repo, .number, .state, $parent, $n, .title] | @tsv' <<<"$issue" >>"$index"
+  jq -r --arg omer OmerFarukOruc --arg repo "$repo" --arg parent "$parent" --argjson n "$(jq length <<<"$comments")" \
+    "$posts"' [$repo, .number, .state, $parent, $n, title, mark] | @tsv' <<<"$issue" >>"$index"
 
   # Read the children into a variable first: a failure inside < <(...) would not stop the script.
   local children child_repo child
