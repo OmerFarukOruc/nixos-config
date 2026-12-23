@@ -237,7 +237,10 @@ let
   # Gruvbox Plus; both have only its symbolic form.
   tahoeLauncher = {
     name = "org.kde.mac-tahoe-liquid-kde.launcher";
-    config.General.icon = "view-app-grid-symbolic";
+    config.General = {
+      icon = "view-app-grid-symbolic";
+      numberColumns = 5;
+    };
   };
 
   claudeAccounts = lib.optional config.oruc.plasma.claudeAccountsWidget "org.oruc.claudeaccounts";

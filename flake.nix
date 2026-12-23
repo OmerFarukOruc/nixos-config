@@ -65,7 +65,7 @@
     # and our pkgs. A commit pin keeps scripts/move-inputs.sh from moving
     # it, and the hosts from rebuilding it, for every upstream move.
     mac-tahoe = {
-      url = "github:lestercorderomurillo/macos-tahoe-liquid-kde/6d7802faae8d306dd00f4a3d1fc0a8c47d46e827";
+      url = "github:lestercorderomurillo/macos-tahoe-liquid-kde/40524cf0f8cbf23700f687ac85108127850f5a8d";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.home-manager.follows = "home-manager";
     };

@@ -363,17 +363,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1792348186,
-        "narHash": "sha256-13JlnsVTmRzGpmci9Ao5t9O7uX++JLgKDvLXDucFpOU=",
+        "lastModified": 1797884094,
+        "narHash": "sha256-dz2NLdDTG4YJKbntI4uyqYMfHIjAXT611z+UZ6JwpPA=",
         "owner": "lestercorderomurillo",
         "repo": "macos-tahoe-liquid-kde",
-        "rev": "6d7802faae8d306dd00f4a3d1fc0a8c47d46e827",
+        "rev": "40524cf0f8cbf23700f687ac85108127850f5a8d",
         "type": "github"
       },
       "original": {
         "owner": "lestercorderomurillo",
         "repo": "macos-tahoe-liquid-kde",
-        "rev": "6d7802faae8d306dd00f4a3d1fc0a8c47d46e827",
+        "rev": "40524cf0f8cbf23700f687ac85108127850f5a8d",
         "type": "github"
       }
     },

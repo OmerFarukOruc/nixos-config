@@ -18,6 +18,8 @@ in
     };
     Service = {
       Type = "oneshot";
+      # The script below compares a message that the tool translates.
+      Environment = "MTTKDE_LANGUAGE=en";
       ExecStart = "${pkgs.writeShellScript "oled-care-shift" ''
         if ! state=$(${oledCare} status 2>&1) && [[ $state == "recovery pending"* ]]; then
           echo "$state; restoring the panels"

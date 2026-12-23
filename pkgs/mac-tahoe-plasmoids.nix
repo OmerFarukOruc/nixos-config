@@ -16,7 +16,7 @@ stdenvNoCC.mkDerivation {
   # showSessionActionsButton setting; this puts it back where TahoeLauncher has it.
   postPatch = ''
     substituteInPlace src/offline/plasmoids/org.kde.mac-tahoe-liquid-kde.launcher/contents/ui/SearchBar.qml \
-      --replace-fail 'import org.kde.kirigami as Kirigami' 'import org.kde.kirigami as Kirigami
+      --replace-fail 'import QtQuick.Controls' 'import QtQuick.Controls
     import org.kde.plasma.plasmoid' \
       --replace-fail '    MenuButton {' '    SessionButtons {
             visible: Plasmoid.configuration.showSessionActionsButton
@@ -31,6 +31,12 @@ stdenvNoCC.mkDerivation {
     mkdir -p $dir
     cp -r src/offline/plasmoids/org.kde.mac-tahoe-liquid-kde.launcher \
       src/offline/plasmoids/org.kde.mac.tahoe.liquid.icontasks $dir/
+    # The launcher imports these files by a relative path, and the dock's
+    # tooltips find them in the data folders. Without its metadata.json, the
+    # Control Center itself does not show up as a widget.
+    controls=org.kde.mac-tahoe-liquid-kde.controlcenter/contents
+    mkdir -p $dir/$controls
+    cp -r src/offline/plasmoids/$controls/ui $dir/$controls/
     runHook postInstall
   '';
 
