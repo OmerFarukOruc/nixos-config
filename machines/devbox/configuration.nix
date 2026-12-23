@@ -58,6 +58,7 @@ in
 
   sops = {
     defaultSopsFile = config.oruc.secretFiles."devbox.yaml";
+    age.sshKeyPaths = [ ];
     secrets = {
       omer-password-hash.neededForUsers = true;
       root-password-hash.neededForUsers = true;
