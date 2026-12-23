@@ -485,6 +485,10 @@ if $block; then
   {
     echo "Stop checks failed in ${failed_names[*]}. Fix these before you end the turn:"
     printf -- '- %s\n' "${summary[@]}"
+    total=$(wc -l <"$scratch/failures")
+    if ((total > output_lines)); then
+      echo "[The first $((total - output_lines)) of $total lines of check output are left out. Run a failed check for all of its output.]"
+    fi
     tail -n "$output_lines" "$scratch/failures"
     for notice in "${notices[@]}"; do echo "Also: $notice"; done
   } >&2
