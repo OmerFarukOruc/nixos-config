@@ -1,9 +1,9 @@
 {
   "hosts": {
-    "devbox": "ed1b7ce31f91b3b21fb93e5a8a8db7e7c8ef5147459b67fb56f28fd57c8978c4",
-    "nixos-desktop": "a50fcd35306e781af93028e85a247e59c8ecaac02789f2e820ba7ce15a82a561",
-    "nixos-latitude": "6a63aaa23ac2963f2678bb3b83d5c9baa24f89296c7ae6f0e04a690115d423fc",
-    "nixos-rog": "e49ac36c930a65b7b64aadff440b1857a21750132e34cfccd307144149076624"
+    "devbox": "683b40f78ddacad276759f16326f87c2dc862cc1c890861b47e46cbe308de3fe",
+    "nixos-desktop": "7db16b2c329bd498af15075011116861bc6b2198bd222f79f589df96295d4e79",
+    "nixos-latitude": "0574687d6709c19eef7b2c53edbe02270aa62f9e0dad00d034f142e3e6dc86d1",
+    "nixos-rog": "c6ad05e6467c1f4f9976d4265244dbd7e548316bc4d3469c91cefb72f5d3021f"
   },
   "kind": "live",
   "schema": 1
