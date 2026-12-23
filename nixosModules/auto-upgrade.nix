@@ -82,8 +82,9 @@ let
       config.systemd.package
     ];
     runtimeEnv = {
-      AGENTS_USER = config.oruc.machine.user;
-      AGENTS_HOME = config.users.users.${config.oruc.machine.user}.home;
+      AGENT_HOMES = lib.concatMapStringsSep " " (
+        user: "${user}:${config.users.users.${user}.home}"
+      ) cfg.agentUsers;
       CORE_WORK = toString coreWork;
     };
     text = builtins.readFile ../scripts/reboot-work.sh;
@@ -171,6 +172,11 @@ in
     reboot = lib.mkEnableOption "a night reboot when the new main changes the kernel, the initrd or the kernel modules (docs/deploy.md, Deploy to a server)";
     issueReports = lib.mkEnableOption "a GitHub issue when installs of main fail on the same build step or check twice within six hours (a temporary failure three times), or on a boot check once, posted as the GitHub App nixos-config-hosts (docs/workstations.md, Failures and notifications); nixosModules/install-reports.nix sets it with the App's secrets";
     offlineBoots = lib.mkEnableOption "boots without a network: a staged system that boots with no default route waits for its network check instead of failing it, for a laptop (docs/recovery.md, A held host)";
+    agentUsers = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "The users whose Herdr Core terminals, agents and user units a night reboot waits for. The machine's user is always one.";
+    };
     rebootScript = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = null;
@@ -189,6 +195,8 @@ in
         message = "oruc.autoUpgrade.reboot sets a rebootWindow in Europe/Istanbul time; change the window with the time zone.";
       }
     ];
+
+    oruc.autoUpgrade.agentUsers = lib.mkBefore [ config.oruc.machine.user ];
 
     oruc.upgrade = {
       updater = "nixos-upgrade";

@@ -26,13 +26,30 @@ in
       type = lib.types.port;
       default = 443;
     };
+    ports = lib.mkOption {
+      type = lib.types.attrsOf lib.types.port;
+      default = { };
+      example = {
+        alice = 7318;
+      };
+      description = "The loopback port of each user's own Ovis. The machine's user has 7317. Behind Caddy the firewall lets only that user, root and Caddy connect to it.";
+    };
   };
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
       {
-        home-manager.users.${user}.imports = [ ../home-manager/modules/ovis.nix ];
+        oruc.ovis.ports.${user} = 7317;
+        home-manager.users = lib.mapAttrs (_: _: {
+          imports = [ ../home-manager/modules/ovis.nix ];
+        }) cfg.ports;
       }
       (lib.mkIf cfg.serve {
+        assertions = [
+          {
+            assertion = lib.attrNames cfg.ports == [ user ];
+            message = "Tailscale Serve publishes one Ovis, the one of oruc.machine.user.";
+          }
+        ];
         oruc.ownerLoopbackPorts = [ 7317 ];
         oruc.failurePopupUnits = [ "ovis-serve" ];
         systemd.services.ovis-serve = {
@@ -70,13 +87,19 @@ in
           *filter
           -F ovis-local
           -A ovis-local -m owner --uid-owner 0 -j RETURN
-          -A ovis-local -m owner --uid-owner ${user} -j RETURN
           -A ovis-local -m owner --uid-owner caddy -j RETURN
+          ${lib.concatStringsSep "\n" (
+            lib.mapAttrsToList (
+              owner: port: "-A ovis-local -p tcp --dport ${toString port} -m owner --uid-owner ${owner} -j RETURN"
+            ) cfg.ports
+          )}
           -A ovis-local -p tcp -j REJECT --reject-with tcp-reset
           COMMIT
           RULES
-            "$ipt" -w -C OUTPUT -o lo -p tcp --dport 7317 -j ovis-local 2>/dev/null ||
-              "$ipt" -w -I OUTPUT -o lo -p tcp --dport 7317 -j ovis-local
+            for port in ${lib.escapeShellArgs (lib.attrValues cfg.ports)}; do
+              "$ipt" -w -C OUTPUT -o lo -p tcp --dport "$port" -j ovis-local 2>/dev/null ||
+                "$ipt" -w -I OUTPUT -o lo -p tcp --dport "$port" -j ovis-local
+            done
           done
         '';
       })

@@ -2,7 +2,7 @@
 
 Home Manager is integrated into the NixOS configuration of every host through
 `nixosModules/home-manager.nix`. The machine record's `user` (`oruc`, or `omer` on devbox) gets `home-manager/common.nix` plus the
-host layer in `machines/<host>/home.nix`. root gets only
+host layer in `machines/<host>/home.nix`. devbox gives `enes` the same layer without omer's own services ([Enes's account](../docs/devbox.md#eness-account)). root gets only
 `home-manager/modules/shell.nix`, so `sudo -i` has the same shell and tools. A
 NixOS rebuild activates the matching user environment, and rolling back to a
 retained NixOS generation rolls back its Home Manager generation too.

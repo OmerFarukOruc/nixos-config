@@ -1,5 +1,4 @@
 {
-  agents,
   config,
   inputs,
   lib,
@@ -8,12 +7,6 @@
   ...
 }:
 let
-  nodeRuntime = {
-    inherit (inputs.nodepkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}) nodejs_26;
-  };
-  openchamberWeb = pkgs.callPackage ../../pkgs/openchamber-web.nix nodeRuntime;
-  openchamberPort = 3000;
-  openchamberHarnessEnv = "%t/infisical-agent/openchamber.env";
   vibeProxy = pkgs.callPackage ../../pkgs/vibe-proxy.nix { };
   vibeProxyPort = 8788;
   stayGreen = pkgs.callPackage ../../pkgs/stay-green.nix { src = inputs.stay-green; };
@@ -26,18 +19,6 @@ let
       util-linux
     ];
     text = builtins.readFile ./amp-install.sh;
-  };
-  openchamberRefresh = pkgs.writeShellApplication {
-    name = "openchamber-refresh";
-    runtimeInputs = with pkgs; [
-      coreutils
-      curl
-      gnugrep
-      jq
-      procps
-      systemd
-    ];
-    text = builtins.readFile ./openchamber-refresh.sh;
   };
   ampOrbDispatch = pkgs.writeShellApplication {
     name = "amp-orb-dispatch";
@@ -172,88 +153,20 @@ in
           paths.statuslantern-factory-run = trigger;
         };
     }
-    ../../home-manager/modules/agent-cli.nix
-    ../../home-manager/modules/claude-tools.nix
+    ./account.nix
     ../../home-manager/modules/openrouter-free-guardrail.nix
-    ../../home-manager/modules/playwright.nix
     ../../home-manager/modules/rex.nix
   ];
 
   home.packages = [
-    agents.amp
     ampOrbDispatch
-    pkgs.aws-signing-helper
-    pkgs.awscli2
-    (pkgs.callPackage ../../pkgs/cf.nix nodeRuntime)
-    pkgs.defuddle
-    pkgs.devenv
-    pkgs.glow
-    (pkgs.callPackage ../../pkgs/impeccable.nix nodeRuntime)
-    pkgs.openssl
     stayGreen
-    pkgs.wrangler
   ];
 
-  # Node from a project's mise.toml comes prebuilt and runs through nix-ld;
-  # mise's default on NixOS compiles it, which fails.
-  home.sessionVariables.MISE_NODE_COMPILE = "false";
-  home.sessionVariables.PYTHONNOUSERSITE = "true";
-
-  # OpenCode's background server continues each unfinished chat in the shared
-  # database when it starts, also one that OpenChamber's own OpenCode is running.
-  # With the service disabled, a command such as `opencode models` starts a
-  # private server instead, which continues none. OpenCode keeps the service's
-  # password in the same file.
-  home.activation.opencodeServiceOff = lib.hm.dag.entryAfter [ "linkGeneration" ] (
-    lib.hm.generators.mkImpureConfigMerger {
-      inherit pkgs;
-      format = "json";
-      empty = "{}";
-      mode = "600";
-      path = "${config.xdg.configHome}/opencode/service.json";
-      staticSettings = (pkgs.formats.json { }).generate "opencode-service.json" { disabled = true; };
-      jqOperation = "$dynamic * $static";
-    }
-  );
-
-  systemd.user.services.openchamber = {
-    Unit = {
-      Description = "OpenChamber web UI for OpenCode (loopback only)";
-      After = [
-        "network-online.target"
-        "infisical-agent.service"
-      ];
-      Wants = [
-        "network-online.target"
-        "infisical-agent.service"
-      ];
-      X-SwitchMethod = "keep-old";
-    };
-    Service = {
-      EnvironmentFile = [
-        "-${openchamberHarnessEnv}"
-        osConfig.sops.templates."openchamber.env".path
-      ];
-      ExecStart = "${lib.getExe pkgs.zsh} -c 'exec ${lib.getExe openchamberWeb} --port ${toString openchamberPort} --host 127.0.0.1 --foreground'";
-      WorkingDirectory = "${home}/Desktop/workspace";
-      Restart = "on-failure";
-      RestartSec = 3;
-    };
-    Install.WantedBy = [ "default.target" ];
-  };
-
-  systemd.user.services.openchamber-refresh = {
-    Unit.Description = "Restart OpenChamber into its installed version and environment once no OpenCode session runs";
-    Service = {
-      Type = "oneshot";
-      EnvironmentFile = osConfig.sops.templates."openchamber.env".path;
-      ExecStart = "${lib.getExe openchamberRefresh} ${openchamberWeb} ${toString openchamberPort} ${openchamberHarnessEnv}";
-    };
-  };
-  systemd.user.timers.openchamber-refresh = {
-    Unit.Description = "Check every 10 minutes whether OpenChamber runs its installed version and environment";
-    Timer.OnCalendar = "*:0/10";
-    Install.WantedBy = [ "timers.target" ];
+  oruc.openchamber = {
+    port = 3000;
+    environmentFile = osConfig.sops.templates."openchamber.env".path;
+    harnessEnvironment = "%t/infisical-agent/openchamber.env";
   };
 
   systemd.user.services.amp-orb-refresh = {
@@ -368,20 +281,7 @@ in
     Install.WantedBy = [ "default.target" ];
   };
 
-  services.gnome-keyring = {
-    enable = true;
-    components = [ "secrets" ];
-  };
-
   systemd.user.services = {
-    gnome-keyring = {
-      Unit.PartOf = lib.mkForce [ ];
-      Service = {
-        Type = "dbus";
-        BusName = "org.freedesktop.secrets";
-      };
-      Install.WantedBy = lib.mkForce [ "default.target" ];
-    };
     amp-runner = {
       Unit = {
         Description = "Shared Amp workspace runner (outbound connection only)";
@@ -807,8 +707,4 @@ in
     };
     Install.WantedBy = [ "timers.target" ];
   };
-
-  # /etc/zshenv replaces a unit's PATH, so every zsh, interactive or not, gets
-  # the CLIs that installers put in ~/.local/bin.
-  home.sessionPath = [ "$HOME/.local/bin" ];
 }

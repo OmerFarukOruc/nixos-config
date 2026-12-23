@@ -12,6 +12,7 @@
 - [Rex](#rex)
 - [Containers](#containers)
 - [Agent runtime](#agent-runtime)
+- [Enes's account](#eness-account)
 - [Factory run user](#factory-run-user)
 - [CLIProxyAPI](#cliproxyapi)
 - [Threadsift](#threadsift)
@@ -29,9 +30,10 @@
 devbox is Omer's dev box, a netcup KVM guest with one 2 TiB virtio disk.
 It is the first host with `kind = "server"` in `machines/inventory.nix`: no
 login session, no workstation module, and the kernel from nixpkgs. Its files are
-`machines/devbox/` (`configuration.nix`, `disk.nix`,
-`hardware-configuration.nix`, `home.nix`, `rex.nix`, `services.nix`,
-`threadsift.nix`, the `cliproxy/` folder of the CLIProxyAPI containers and the
+`machines/devbox/` (`account.nix`, `configuration.nix`, `disk.nix`,
+`enes.nix`, `hardware-configuration.nix`, `home.nix`, `openchamber.nix`,
+`rex.nix`, `services.nix`, `threadsift.nix`, the `enes/` folder of
+[Enes's account](#eness-account), the `cliproxy/` folder of the CLIProxyAPI containers and the
 `threadsift/` folder of Omer's Threadsift containers) and
 `nixosModules/server-access.nix`.
 The host imports four more modules for its services: `tailnet-web.nix`,
@@ -102,7 +104,7 @@ keeps 0.0.0.0 until `docker compose down` or `docker network rm` removes it.
   (`grokbot-user-…`) in as omer, with the tailnet's other member devices,
   because the tailnet policy, kept in the Tailscale admin console and not in
   this repository, admits them (both checked 2026-11-18).
-  `AllowUsers` lists root and omer.
+  `AllowUsers` lists root, omer and enes ([Enes's account](#eness-account)).
 
 ## Install
 
@@ -335,8 +337,9 @@ no deploy checks that user's services.
 ## Web names
 
 `nixosModules/tailnet-web.nix` serves the names of `oruc.tailnetWeb.sites` with
-Caddy, for the tailnet. The host lists two: OpenChamber on 127.0.0.1:3000
-and Ovis on 127.0.0.1:7317. Each name has a public, DNS-only A
+Caddy, for the tailnet. The host lists omer's OpenChamber on 127.0.0.1:3000
+and Ovis on 127.0.0.1:7317, and enes's on 3001 and 7318
+([Enes's account](#eness-account)). Each name has a public, DNS-only A
 record to the tailnet address, kept outside this repository, so it resolves
 everywhere and connects from the tailnet only.
 
@@ -998,6 +1001,47 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `statuslantern-factory-run` needs no rerun, because its run moves the event
   out of the inbox only at its end, and `statuslantern-factory-run.path`
   starts it again while the inbox holds an event.
+
+## Enes's account
+
+Enes, who runs Status Lantern with Omer, works on devbox as the Linux user
+`enes` (uid 1101, `machines/devbox/enes.nix`), with a home, a Herdr Core, an
+Ovis and an OpenChamber of his own account. Both accounts take their shell,
+agent CLIs, instructions, skills and settings from the same modules:
+`home-manager/common.nix`, `home-manager/modules/agents.nix` and
+`machines/devbox/account.nix`. A change there reaches both. What only omer
+runs, such as the Status Lantern factory, Amp's runner and CLIProxyAPI, stays in
+`home.nix`.
+
+- **Login.** `ssh -p 2222 enes@devbox.<tailnet-name>.ts.net` with the key that
+  `server-root-keys.nix` calls `co-admin`. omer's key does not open the account.
+- **Root.** The account is in `wheel`. Its sudo password comes from
+  `/var/lib/accounts/enes.password-hash`, which every activation reads again.
+  Set or change it with `ssh -t -p 2222 root@devbox.<tailnet-name>.ts.net
+  enes-sudo-password`, which asks for it and stores only the hash. Until then
+  `sudo` refuses the account and root needs the SSH login above. The file is in
+  no backup, so a reinstall needs the command again.
+- **Web pages.** `https://herdr-enes.risoluto.dev` (Ovis, 127.0.0.1:7318) and
+  `https://openchamber-enes.risoluto.dev` (OpenChamber, 127.0.0.1:3001). The
+  first activation makes their passwords in `~/.local/state/web-logins`:
+  `ovis-token`, and `OPENCHAMBER_UI_PASSWORD` in `openchamber.env`. To replace
+  one, delete its file, run `sudo systemctl restart home-manager-enes` and
+  restart the user service. The firewall lets only the owner of an Ovis, root
+  and Caddy connect to its port.
+- **Logins.** Every tool starts signed out. The account reads none of omer's
+  secrets: it has no Infisical Agent, no `accounts.json` for `claude-tools`,
+  and no Refero MCP server, whose key is omer's. `enes/instructions.md`, put
+  ahead of `agents/shared/core.md`, tells the agents whose account this is.
+- **Shared with omer.** The Nix store, Tailscale (whose operator is omer, so
+  `show` and `tailscale serve` need root here), `/tmp/agents`, memory and CPU.
+  The box browser, the Grok Bot app, Rex and the Android phone's adb server
+  run for omer only, and the firewall keeps enes from the ports of the first,
+  second and last (`oruc.ownerLoopbackPorts`). Unlike omer, enes is no trusted
+  user of Nix, because that gives root without a password.
+- **Updates.** A night reboot waits for the agents of both accounts:
+  `reboot-work` probes each user of `oruc.autoUpgrade.agentUsers`. An install
+  without a reboot leaves the agents of both running, and the Core check, which
+  runs once per user, refuses it while it would replace a Core that has work.
 
 ## Factory run user
 
@@ -1753,7 +1797,9 @@ The flake check `devbox-boot-bios` boots the host's own configuration
 with NixOS's VM test driver (`ci/server-boot.nix`, disko's `makeDiskoTest`)
 under SeaBIOS, the firmware the netcup box boots with (it has no
 `/sys/firmware/efi`). The builder needs the Nix system feature `kvm`. For a
-faster boot test, run locally on a host with working KVM acceleration.
+faster boot test, run locally on a host with working KVM acceleration. Without
+it, as on devbox itself, the driver's limit of 3600 s ends the run before the
+last check: on 2026-12-23 the checks of `30-enes.py` alone took 2297 s there.
 
 ```sh
 scripts/build.sh .#checks.x86_64-linux.devbox-boot-bios
@@ -1810,7 +1856,9 @@ tries to keep the source address of a client that is not on loopback
 (`--source-ip-transparent`, on by default), and never tries it for a loopback
 client. `box-browser status` passes, and the Chromium of
 nixpkgs' Playwright, found through omer's session variables, loads a local page
-headless.
+headless. `ci/server-boot/checks/30-enes.py` covers enes's login settings, sudo
+password, web passwords, instructions and the owner rule of both Ovis ports; it
+starts no Core, Ovis or OpenChamber.
 
 The test shows that the layout installs, that Limine boots from it under BIOS,
 that the units start, and that the template and the user
@@ -1835,7 +1883,7 @@ enables smartd unless a host says otherwise.
 
 A deploy rolls back when a system unit fails during the switch or root's
 session check fails ([Deploys](#deploys)). After a deploy, run `systemctl
---failed`, `systemctl --user -M omer@ --failed` and
+--failed`, `systemctl --user -M omer@ --failed`, the same for `enes@` as root, and
 `sudo -u threadsift env XDG_RUNTIME_DIR=/run/user/1100 systemctl --user --failed`
 on the box, and `timeout 5
 busctl --user call org.freedesktop.secrets /org/freedesktop/secrets

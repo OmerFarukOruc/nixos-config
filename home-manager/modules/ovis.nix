@@ -13,7 +13,7 @@ let
   start = pkgs.writeShellScript "ovis-start" ''
     set -eu
     ${lib.optionalString (!cfg.serve) ''
-      OVIS_TOKEN=$(<${osConfig.sops.secrets.herdr-web-token.path})
+      OVIS_TOKEN=$(<${config.oruc.ovis.tokenFile})
       [[ -n $OVIS_TOKEN ]] || { echo "Empty Ovis token" >&2; exit 1; }
       export OVIS_TOKEN
     ''}
@@ -21,7 +21,14 @@ let
   '';
 in
 {
-  systemd.user.services.ovis = {
+  options.oruc.ovis.tokenFile = lib.mkOption {
+    type = lib.types.str;
+    default = osConfig.sops.secrets.herdr-web-token.path;
+    defaultText = lib.literalExpression "osConfig.sops.secrets.herdr-web-token.path";
+    description = "File that holds the token which signs a browser in to Ovis behind Caddy.";
+  };
+
+  config.systemd.user.services.ovis = {
     Unit = {
       Description = "Ovis for the local Herdr Core session";
       Requires = [ "herdr-core.service" ];
@@ -38,7 +45,7 @@ in
         + lib.optionalString (!cfg.serve) " OVIS_TAILSCALE_SERVE_ONLY";
       Environment = [
         "HOST=127.0.0.1"
-        "PORT=7317"
+        "PORT=${toString cfg.ports.${config.home.username}}"
         "OVIS_RUNTIME=herdr-core"
         "OVIS_HC_BIN=${agents.herdr-core}/bin/hc"
         "OVIS_APP_NAME=${osConfig.networking.hostName}"

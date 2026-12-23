@@ -7,7 +7,7 @@
 }:
 let
   cfg = config.oruc.agents;
-  instructions = pkgs.callPackage ./core-instructions.nix { };
+  instructions = pkgs.callPackage ./core-instructions.nix { inherit (cfg) preface; };
   pinned = path: {
     source = "${instructions}/${path}";
     force = true;
@@ -37,7 +37,6 @@ let
     lib.mapAttrs' (name: _: lib.nameValuePair "${home}/${name}" (live "${folder}/${name}")) (
       builtins.readDir (../../agents + "/${folder}")
     );
-  infisicalIds = osConfig.sops.secrets.agents-infisical-ids.path;
   pull = pkgs.writeShellApplication {
     name = "agents-pull";
     runtimeInputs = [
@@ -95,7 +94,32 @@ in
     description = "The nixos-config main checkout whose agents/ folder the agent CLIs read live (agents/README.md).";
   };
 
+  options.oruc.agents.preface = lib.mkOption {
+    type = lib.types.nullOr lib.types.path;
+    default = null;
+    description = "A Markdown file put ahead of agents/shared/core.md in the instructions of every agent CLI. An account that is not Omer's says here whose it is, because the instructions name Omer as the user.";
+  };
+
+  options.oruc.agents.infisicalIds = lib.mkOption {
+    type = lib.types.nullOr lib.types.str;
+    default = osConfig.sops.secrets.agents-infisical-ids.path;
+    defaultText = lib.literalExpression "osConfig.sops.secrets.agents-infisical-ids.path";
+    description = "The file of Omer's Infisical project IDs, which every zsh sources and the Refero MCP server's login reads. null leaves both out.";
+  };
+
   config = lib.mkMerge [
+    (lib.mkIf (cfg.infisicalIds != null) {
+      # Not in programs.mcp.servers: only Claude Code knows headersHelper.
+      programs.claude-code.mcpServers.refero = {
+        url = "https://api.refero.design/mcp";
+        headersHelper = "${lib.getExe referoMcpHeaders} ${cfg.infisicalIds}";
+      };
+      programs.zsh.envExtra = ''
+        if [[ -r ${cfg.infisicalIds} ]]; then
+          source ${cfg.infisicalIds}
+        fi
+      '';
+    })
     {
       oruc.agents.claudeSettings =
         claude.settings
@@ -148,11 +172,6 @@ in
         };
       programs.claude-code = {
         mutableSettings = true;
-        # Not in programs.mcp.servers: only Claude Code knows headersHelper.
-        mcpServers.refero = {
-          url = "https://api.refero.design/mcp";
-          headersHelper = "${lib.getExe referoMcpHeaders} ${infisicalIds}";
-        };
         lspServers.python = {
           command = lib.getExe tyServer;
           args = [ "server" ];
@@ -227,11 +246,6 @@ in
       home.activation.agentsPull = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         run ${lib.getExe' pkgs.coreutils "timeout"} 2m ${lib.getExe pull} ${lib.escapeShellArg cfg.checkout} \
           || warnEcho "agents-pull failed, so links under ~/.claude can point at files the checkout lacks until a run succeeds"
-      '';
-      programs.zsh.envExtra = ''
-        if [[ -r ${infisicalIds} ]]; then
-          source ${infisicalIds}
-        fi
       '';
     }
     (scheduledUnit {

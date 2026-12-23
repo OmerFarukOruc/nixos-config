@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 workspace=$HOME/Desktop/workspace
-report_dir=/tmp/agents/worktree-sweep
+report_dir=${REPORT_DIR:-/tmp/agents/worktree-sweep}
 draft=$report_dir/.report.draft
 failed=()
 

@@ -62,7 +62,9 @@ in
       )
       [
         3000
+        3001
         7317
+        7318
       ]
   );
 
@@ -92,6 +94,12 @@ in
         (_: {
           Install.WantedBy = lib.mkForce [ ];
         });
+  };
+  home-manager.users.enes.systemd.user = {
+    services = lib.genAttrs [ "herdr-core" "ovis" "openchamber" ] (_: {
+      Install.WantedBy = lib.mkForce [ ];
+    });
+    timers.claude-tools-limit-switch.Install.WantedBy = lib.mkForce [ ];
   };
   home-manager.users.threadsift.systemd.user = {
     services.threadsift.Install.WantedBy = lib.mkForce [ ];

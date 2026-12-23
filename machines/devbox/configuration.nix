@@ -14,6 +14,7 @@ in
     inputs.disko.nixosModules.disko
     inputs.sops-nix.nixosModules.sops
     ./disk.nix
+    ./enes.nix
     ./factory-agent-files.nix
     ./rex.nix
     ./services.nix

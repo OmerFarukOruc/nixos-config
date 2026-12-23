@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-usage="usage: openchamber-refresh OPENCHAMBER_PACKAGE OPENCHAMBER_PORT HARNESS_ENV_FILE"
+usage="usage: openchamber-refresh OPENCHAMBER_PACKAGE OPENCHAMBER_PORT [HARNESS_ENV_FILE]"
 package=${1:?$usage}
 chamber_port=${2:?$usage}
-harness_env=${3:?$usage}
+harness_env=${3:-}
 unit=openchamber.service
 policy=/etc/openchamber/policy.json
 
@@ -59,7 +59,9 @@ if [[ $running != "$wanted" ]]; then
   stale+=("OpenCode $(jq -r .version <<<"$info") runs from $running instead of $wanted")
 fi
 
-if [[ -r $harness_env ]]; then
+if [[ -z $harness_env ]]; then
+  :
+elif [[ -r $harness_env ]]; then
   declare -A opencode_env
   while IFS= read -r -d '' pair; do
     opencode_env[${pair%%=*}]=${pair#*=}

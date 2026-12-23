@@ -63,11 +63,12 @@ assert svc_rex_accounts == {
     "accounts": {BOX_USER: {"principals": ["tailscale:owner@example.com", "tailscale:tag:desktop-relay"]}},
 }, f"the Rex accounts file admits {svc_rex_accounts}"
 
+svc_backends = {"openchamber": 3000, "herdr": 7317, "openchamber-enes": 3001, "herdr-enes": 7318}
 machine.succeed("test $(stat -c '%a' /run/secrets/cloudflare-acme-dns-token) = 400")
 machine.succeed(
     "grep -Fx test-token-not-for-cloudflare /run/secrets/cloudflare-acme-dns-token"
 )
-for svc_site in ["openchamber", "herdr"]:
+for svc_site in svc_backends:
     svc_unit = f"acme-order-renew-{svc_site}.risoluto.dev.service"
     svc_cat = machine.succeed(f"systemctl cat {svc_unit}")
     assert "LoadCredential=CLOUDFLARE_DNS_API_TOKEN_FILE:" in svc_cat, (
@@ -79,7 +80,7 @@ for svc_site in ["openchamber", "herdr"]:
     machine.succeed(f"grep -F -e --dns.propagation.disable-rns {svc_script}")
 
 machine.wait_for_unit("caddy.service")
-for svc_port in [3000, 7317]:
+for svc_port in svc_backends.values():
     machine.wait_for_open_port(svc_port)
 
 
@@ -91,7 +92,6 @@ def svc_site_headers(name):
     ).lower()
 
 
-svc_backends = {"openchamber": 3000, "herdr": 7317}
 for svc_site in svc_backends:
     svc_headers = svc_site_headers(svc_site)
     assert f"x-backend-port: {svc_backends[svc_site]}\n" in svc_headers, (
@@ -103,7 +103,7 @@ for svc_site in svc_backends:
     assert "tailscale-user-login" not in svc_headers, (
         f"{svc_site} passes a forged Tailscale-User-Login on"
     )
-for svc_site in ["openchamber", "herdr"]:
+for svc_site in svc_backends:
     machine.succeed(
         f"echo | openssl s_client -connect 127.0.0.1:443 -servername {svc_site}.risoluto.dev 2>/dev/null"
         f" | openssl x509 -noout -subject | grep -F {svc_site}.risoluto.dev"

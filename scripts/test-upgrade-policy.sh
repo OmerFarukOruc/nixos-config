@@ -7,7 +7,7 @@ bash test-upgrade-core-work.sh
 bash test-upgrade-core-reconcile.sh
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-export PATH="$work:$PATH" DEPLOY_HOME=$work AGENTS_HOME=$work AGENTS_USER=test
+export PATH="$work:$PATH" DEPLOY_HOME=$work AGENT_HOMES=test:$work
 export REBOOT_WINDOW_LOWER=03:00 REBOOT_WINDOW_UPPER=07:00 INVOCATION_ID=attempt
 export RUNNING_REVISION_LIB=$work/revision
 sed -e "s|^state=.*|state=$work|" -e "s|/run/|$work/run/|g" \
@@ -178,7 +178,7 @@ unlink busy
 # A working agent and its shell command defer a reboot but no live switch.
 mkdir agent-fakes
 printf '#!/usr/bin/env bash\necho "Core agent is working"\n' >agent-fakes/core-busy
-printf '#!/usr/bin/env bash\necho "4242 claude"\n' >agent-fakes/ps
+printf '#!/usr/bin/env bash\necho "1000 4242 claude"\n' >agent-fakes/ps
 printf '#!/usr/bin/env bash\necho 2\n' >agent-fakes/pgrep
 chmod +x agent-fakes/*
 agent_probe() {
@@ -187,6 +187,28 @@ agent_probe() {
 test "$(agent_probe)" = "$(printf 'Core agent is working\nclaude pid 4242 runs 2 shell commands')"
 out=$(agent_probe live)
 test -z "$out"
+# Each listed user is probed under their own name, home and uid, and a probe
+# that fails for one of them counts.
+mkdir two-fakes
+printf '#!/usr/bin/env bash\ncase ${*: -1} in first) echo 1001 ;; second) echo 1002 ;; *) exit 1 ;; esac\n' >two-fakes/id
+printf '#!/usr/bin/env bash\nprintf "1002 4242 claude\\n1003 4243 claude\\n"\n' >two-fakes/ps
+printf '#!/usr/bin/env bash\necho 2\n' >two-fakes/pgrep
+cat >two-fakes/runuser <<'SH'
+#!/usr/bin/env bash
+[[ $* == "-u first -- env -i HOME=/first XDG_RUNTIME_DIR=/run/user/1001 "* ||
+  $* == "-u second -- env -i HOME=/second XDG_RUNTIME_DIR=/run/user/1002 "* ]] || exit 1
+shift 3
+exec "$@"
+SH
+# env -i clears PATH, so these two name bash by its path.
+printf '#!%s\necho "Core of $HOME is working"\n' "$(command -v bash)" >two-fakes/core-busy
+printf '#!%s\n[[ $HOME != /second ]]\n' "$(command -v bash)" >two-fakes/core-broken
+chmod +x two-fakes/*
+two_probe() {
+  AGENT_HOMES="first:/first second:/second" PATH=$work/two-fakes:$PATH CORE_WORK=$work/two-fakes/$1 bash probe
+}
+test "$(two_probe core-busy)" = "$(printf '%s\n' 'Core of /first is working' 'Core of /second is working' 'claude pid 4242 runs 2 shell commands')"
+test "$(two_probe core-broken)" = "$(printf '%s\n' 'unchecked: Core activity probe failed' 'claude pid 4242 runs 2 shell commands')"
 # The checks live keeps still report, and fail closed.
 touch unchecked
 [[ $(agent_probe live) == "unchecked: shutdown locks"* ]]

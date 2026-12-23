@@ -25,15 +25,12 @@ activating_units() {
 }
 
 running_work() {
-  local user=${AGENTS_USER:?} home=${AGENTS_HOME:?} uid out pid comm shells
-  if ! uid=$(id -u "$user" 2>/dev/null); then
-    echo "unchecked: every probe, because user $user does not exist"
-    return
-  fi
-  if [[ $scope != live ]]; then
-    timeout 15 runuser -u "$user" -- env -i HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" \
-      "${CORE_WORK:?}" || echo "unchecked: Core activity probe failed"
-  fi
+  local out account
+  local -a homes
+  read -ra homes <<<"${AGENT_HOMES:?}"
+  for account in "${homes[@]}"; do
+    agent_work "${account%%:*}" "${account#*:}"
+  done
   if ! has_manager sl-factory; then
     :
   elif ! out=$(timeout 10 systemctl --user -M sl-factory@ list-units --type=scope --state=active,activating,deactivating --plain --no-legend 'factory-*.scope'); then
@@ -41,8 +38,7 @@ running_work() {
   elif [[ -n $out ]]; then
     echo "active factory scopes"
   fi
-  local account
-  for account in "$user" sl-factory; do
+  for account in "${homes[@]%%:*}" sl-factory; do
     has_manager "$account" || continue
     if ! out=$(timeout 10 systemctl --user -M "$account@" list-jobs --no-legend --plain); then
       echo "unchecked: user jobs for $account"
@@ -55,15 +51,24 @@ running_work() {
       echo "unchecked: user units for $account"
     fi
   done
-  if [[ $scope == live ]]; then
-    :
-  elif ! out=$(ps -u "$uid" -o pid=,comm= | awk '$2 ~ /^\.?((claude|codex|opencode)(-wrapped|2-wrap)?|opencode-wrappe?)$/'); then
-    echo "unchecked: agent process list"
+  shutdown_locks
+}
+
+# The Core terminals and the agent processes of one user.
+agent_work() {
+  local user=$1 home=$2 uid out
+  if ! uid=$(id -u "$user" 2>/dev/null); then
+    echo "unchecked: every probe, because user $user does not exist"
     return
+  fi
+  [[ $scope != live ]] || return 0
+  timeout 15 runuser -u "$user" -- env -i HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" \
+    "${CORE_WORK:?}" || echo "unchecked: Core activity probe failed"
+  if ! out=$(ps -eo uid=,pid=,comm= | awk -v uid="$uid" '$1 == uid && $3 ~ /^\.?((claude|codex|opencode)(-wrapped|2-wrap)?|opencode-wrappe?)$/ {print $2, $3}'); then
+    echo "unchecked: agent process list"
   else
     agent_commands "$out"
   fi
-  shutdown_locks
 }
 
 agent_commands() {

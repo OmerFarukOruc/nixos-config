@@ -25,6 +25,18 @@ in
         # makeDiskoTest moves GRUB's device there but not Limine's.
         boot.loader.limine.biosDevice = lib.mkOverride 70 (lib.head config.boot.loader.grub.devices);
       };
+    # disko starts the installed system without a network option, which gives
+    # it an e1000 card. The netcup box has a virtio card.
+    postDisko = ''
+      import test_driver.machine as qemu_machine
+
+      default_cmd = qemu_machine.QemuStartCommand.cmd
+      setattr(
+          qemu_machine.QemuStartCommand,
+          "cmd",
+          lambda self, *args, **kwargs: default_cmd(self, *args, **kwargs) + " -nic user,model=virtio-net-pci",
+      )
+    '';
     extraTestScript = lib.concatStringsSep "\n" (
       [ (import ./box-names.nix host) ] ++ map builtins.readFile (filesIn ".py" ./server-boot/checks)
     );
