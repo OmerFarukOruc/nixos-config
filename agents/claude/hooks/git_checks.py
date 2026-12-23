@@ -1,14 +1,14 @@
 """Checks on calls that run git or gh: a push that rewrites main or skips the repository's hooks, a `git add` that
 stages everything (a dry run, `-n` or `--dry-run` without a later `--no-dry-run`, stages nothing and passes unless
 `-e`, `-p` or `-i` makes git stage anyway) or a `git commit` without a pathspec, a merge or label that bypasses
-`pr-land`, a HEAD move in a repository's main checkout, a `git worktree add` outside the worktrees folder, and a GitHub
-post that still holds a placeholder.
+`pr-land`, a HEAD move in a repository's main checkout, a `git worktree add` outside the worktrees folder, a GitHub
+post that still holds a placeholder, and a public GitHub post that holds a private value or a token.
 
 The agent that update-fixer starts on devbox works on a `fix/update-held-*` branch and only commits: the timer that
 started it checks the commit and pushes it. So a push from such a branch is refused.
 
 Sessions share a main checkout's index, so a commit without a pathspec can take files another session staged. It passes
-where the command certainly works (Call.certain_git_directory) in a linked worktree or under /tmp or $TMPDIR, whose
+where the command certainly works (Call.certain_directory) in a linked worktree or under /tmp or $TMPDIR, whose
 index belongs to one session. A `git add` that stages everything passes only under /tmp or $TMPDIR, because elsewhere it
 can also take a secret or a build result that nobody ignored. A commit that git refuses to make partial, the one that
 concludes a merge, cherry-pick or revert, passes, and so does a dry run (`--dry-run`, `--short`, `--porcelain`,
@@ -41,17 +41,30 @@ so `--no-dry-run` after `-n` cancels the dry run. A pathspec of named files, of 
 `--pathspec-from-file`. The check passes a command whose folder it cannot follow: one with a GIT_DIR, GIT_WORK_TREE
 or GIT_COMMON_DIR setting, a `--git-dir` or `--work-tree` option, an `env -C` or `direnv exec`, or a `pushd`.
 
+The public post check runs `public-text-check` on the command text and the body files of each gh call that posts text: an
+issue, pull request, discussion, release or gist, and a `gh api` request that writes. When the body comes from stdin, a
+variable or a substitution, it also reads the other files the call names, except one that only sets a GitHub token; of
+those with a NUL byte it reads the smallest, up to 1 MiB together. After a hit it looks up the visibility of each repository the call posts to and refuses the call unless every one is
+private; a gist counts as public. A check that fails or runs out of time refuses like a hit, and a host without the
+command passes the post. The check does not see the text that a script posts by itself, the output of a program that
+feeds gh, a file that a program writes in the same call or whose name the call computes, the part of a file after its
+first 1 MiB, attachments, commit text that `gh pr create --fill` takes, and what other gh commands publish, such as
+`gh project` items and the description `gh repo edit` sets.
+
 Every check but the commit pathspec check fails open: a command that does not parse, a directory git cannot read, or a
 file that cannot be read lets the call through. A commit without a pathspec whose repository git cannot read is refused,
 because the hook cannot tell whether it concludes a merge, cherry-pick or revert. The placeholder check also searches
-the raw command text, so a command that does not parse still gets that search.
+the raw command text, so a command that does not parse still gets that search. The public post check refuses only in the
+cases named above.
 """
 import dataclasses
 import os
 import re
 import shutil
+import subprocess
+import time
 
-from bash_call import DECLARERS
+from bash_call import DECLARERS, unquoted
 from checkouts import git as git_output
 from checkouts import is_shared_checkout, private_checkout
 
@@ -64,7 +77,7 @@ GH_VALUE_OPTIONS = {"-R", "--repo", "--hostname"}
 GH_LONG = "|".join(re.escape(option) for option in sorted(GH_VALUE_OPTIONS) if option.startswith("--"))
 GH_SHORT = "".join(re.escape(option[1:]) for option in sorted(GH_VALUE_OPTIONS) if not option.startswith("--"))
 GH_OPTION = rf"(?:\s+(?:(?:{GH_LONG})(?:\s+|=)|-[{GH_SHORT}]\s*)\S+)*"
-POSTING = re.compile(rf"\bgh{GH_OPTION}\s+(?:(?:issue|pr){GH_OPTION}\s+(?:comment|create|edit|review|close)|api\b)")
+POSTING = re.compile(rf"\bgh{GH_OPTION}\s+(?:(?:issue|pr){GH_OPTION}\s+(?:comment|create|new|edit|review|close|revert)|api\b)")
 # Bytes of a post body file that the check reads (guess); GitHub takes at most 65536 characters in a body.
 PLACEHOLDER_CAP = 1 << 20
 FORCE_FLAGS = {"--force"}
@@ -79,8 +92,36 @@ LABEL = "automerge"
 CREATE_VALUES = "aBbFHlmprRTt"
 EDIT_VALUES = "BbFmRt"
 COMMENT_VALUES = "bF"
-POST_VALUES = {"create": CREATE_VALUES, "edit": EDIT_VALUES, "comment": COMMENT_VALUES, "review": COMMENT_VALUES}
+POST_VALUES = {"create": CREATE_VALUES, "edit": EDIT_VALUES, "comment": COMMENT_VALUES, "review": COMMENT_VALUES,
+               "close": "cr", "reopen": "c", "merge": "AbFt", "revert": "bFt"}
+RELEASE_VALUES = "Fnt"
+DISCUSSION_VALUES = "bcFlt"
+GIST_VALUES = "adfr"
 API_VALUES = "FfHpqXt"
+API_VALUE_OPTIONS = {"--cache", "--field", "--header", "--hostname", "--input", "--jq", "--method", "--preview",
+                     "--raw-field", "--template"}
+# The gh commands that publish text, besides `gh api`.
+TEXT_POSTS = {"issue": set(POST_VALUES), "pr": set(POST_VALUES), "discussion": {"create", "edit", "comment"},
+              "release": {"create", "edit"}, "gist": {"create", "edit"}}
+# The options whose value is the text of a post, and their short letters. `gh pr review --comment` takes no value.
+TEXT_OPTIONS = {"--body", "--title", "--comment", "--notes", "--subject"}
+TEXT_LETTERS = set("btcn")
+# Options of those commands that take no value, so the word after one can be the issue or pull request.
+FLAG_OPTIONS = {"--admin", "--approve", "--auto", "--comment", "--create-if-none", "--delete-branch", "--delete-last",
+                "--disable-auto", "--draft", "--edit", "--edit-last", "--editor", "--merge", "--rebase",
+                "--remove-milestone", "--remove-parent", "--remove-type", "--request-changes", "--squash", "--web", "--yes"}
+# `gh api` endpoints that render the text they get and publish nothing.
+RENDER_PATH = re.compile(r"/?markdown(?:/raw)?")
+API_REPOSITORY = re.compile(r"(?:https://api\.github\.com)?/?repos/([^/?]+)/([^/?]+)")
+POST_URL = re.compile(r"https?://github\.com/([^/\s]+/[^/\s]+)/(?:issues|pull|discussions|releases)/\S+")
+REPOSITORY_NAME = re.compile(r"(?:https?://github\.com/)?[\w.][\w.-]*(?:/[\w.][\w.-]*){1,2}")
+TOKEN_SETTING = re.compile(r"(?:GH|GITHUB)(?:_ENTERPRISE)?_TOKEN=")
+TEXT_CHECK = "public-text-check"
+TEXT_HIT = re.compile(rf"{TEXT_CHECK}: (.+) in stdin, line (\d+)")
+TEXT_CHECK_SECONDS = 4
+LOOKUP_SECONDS = 3
+# Characters of the text of one call that the check reads (guess): it takes 8 MB of ASCII text in 1.8 s.
+TEXT_CAP = 8 << 20
 # The git subcommands whose `--no-verify` skips a hook, and the `git commit` short options that take a value, so `-mn`
 # is a message and not `-n`.
 VERIFY_COMMANDS = {"commit", "push", "merge", "rebase", "am"}
@@ -155,7 +196,7 @@ COMMIT_THEN_PUSH_REASON = (
 def _gh_words(args):
     """(group, verb, rest) of the words after `gh`. gh's own options that take a value, such as `-R o/r`, may sit
     anywhere before the verb. For `gh api` the word after the group is the endpoint, so the verb is "" and rest holds
-    every word after the group."""
+    every word after the group. The verb `new` reads as `create`, which gh gives it as an alias."""
     at, k = [], 0
     while k < len(args):
         if args[k].startswith("-"):
@@ -169,7 +210,8 @@ def _gh_words(args):
         return "", "", []
     if len(at) == 1:
         return args[at[0]], "", args[at[0] + 1:]
-    return args[at[0]], args[at[1]], [a for j, a in enumerate(args) if j not in at]
+    verb = "create" if args[at[1]] == "new" else args[at[1]]
+    return args[at[0]], verb, [a for j, a in enumerate(args) if j not in at]
 
 
 def _short_bundle(word, values, attached=""):
@@ -260,16 +302,22 @@ def _has_label(values):
     return LABEL in {name.strip().lower() for value in values for name in value.split(",")}
 
 
+def _api_request(args):
+    """The fields and the `--input` values of the `gh api` words args, and whether the request writes."""
+    fields = _option_values(args, "field", "F", API_VALUES) + _option_values(args, "raw-field", "f", API_VALUES)
+    inputs = _option_values(args, "input", None, API_VALUES)
+    methods = _option_values(args, "method", "X", API_VALUES)
+    method = methods[-1].upper() if methods else "POST" if fields or inputs else "GET"
+    return fields, inputs, method in ("POST", "PUT", "PATCH")
+
+
 def _writes_label_through_api(args, call):
     """Whether the `gh api` call with args (uncut) sends the label with a request that writes labels. The body may
     come from a field or from `--input`: a file, or stdin. Stdin text that this command writes shows in the raw
     command; stdin from a file shows in the files that any command of the call names, such as a `<` redirect or a
     `cat file |`."""
-    fields = _option_values(args, "field", "F", API_VALUES) + _option_values(args, "raw-field", "f", API_VALUES)
-    inputs = _option_values(args, "input", None, API_VALUES)
-    methods = _option_values(args, "method", "X", API_VALUES)
-    method = methods[-1].upper() if methods else "POST" if fields or inputs else "GET"
-    if method not in ("POST", "PUT", "PATCH") or not any(
+    fields, inputs, writes = _api_request(args)
+    if not writes or not any(
             len(word) <= 512 and LABEL_PATH.search(word.split("?", 1)[0]) for word in args):
         return False
     if _has_label([f.partition("=")[2] for f in fields]):
@@ -540,7 +588,7 @@ def _index_call_reason(call):
         seen.add(command.span)
         own = resolved.get(command.span, command)
         unknown = _directory_unknown(command, call.command)
-        certain = call.certain_git_directory(own)
+        certain = call.certain_directory(own)
         if reason := _index_reason(command.git, own.git_directory, certain, call.deadline, head_moved, unknown):
             return reason
         head_moved = head_moved or command.git.args[:1] and command.git.args[0] in HEAD_MOVING_VERBS
@@ -908,6 +956,27 @@ def _worktree_reason(call):
     return None
 
 
+def _post_letters(group, verb):
+    """The short options of a gh command that posts text that take a value."""
+    values = {"release": RELEASE_VALUES, "discussion": DISCUSSION_VALUES, "gist": GIST_VALUES}.get(group)
+    return (values or POST_VALUES[verb]) + "R"
+
+
+def _body_names(group, verb, rest):
+    """The file names that the gh words rest give for the text of a post, `-` for stdin."""
+    if group == "api":
+        fields = _option_values(rest, "field", "F", API_VALUES)
+        return _option_values(rest, "input", None, API_VALUES) + [f.partition("=@")[2] for f in fields if "=@" in f]
+    if group == "gist":
+        return _option_values(rest, "add", "a", GIST_VALUES) + [word for word in rest if word == "-" or word[:1] != "-"]
+    if group in ("discussion", "release") or (group in ("pr", "issue") and verb in POST_VALUES):
+        name = "notes-file" if group == "release" else "body-file"
+        names = _option_values(rest, name, "F", _post_letters(group, verb))
+        # The template of `gh issue create` is a name, and that of `gh pr create` a file.
+        return names + _option_values(rest, "template", "T", CREATE_VALUES + "R") if (group, verb) == ("pr", "create") else names
+    return []
+
+
 def _body_files(call):
     files = []
     for command in call.commands:
@@ -915,14 +984,7 @@ def _body_files(call):
             continue
         group, verb, rest = _gh_words(command.args_full)
         rest = [text for word in rest for text in (call.expand(word) if "$" in word else [word])]
-        if group in ("pr", "issue") and verb in POST_VALUES:
-            names = _option_values(rest, "body-file", "F", POST_VALUES[verb])
-        elif group == "api":
-            fields = _option_values(rest, "field", "F", API_VALUES)
-            names = _option_values(rest, "input", None, API_VALUES) + [f.partition("=@")[2] for f in fields if "=@" in f]
-        else:
-            continue
-        files += [path for name in names if name != "-" for path in call.existing_files(name)]
+        files += [path for name in _body_names(group, verb, rest) if name != "-" for path in call.existing_files(name)]
     return files
 
 
@@ -950,5 +1012,277 @@ def _placeholder_reason(call):
     return None
 
 
+def _api_endpoint(rest):
+    """The endpoint of the `gh api` words rest, or "" without one."""
+    k = 0
+    while k < len(rest):
+        word = rest[k]
+        if word.startswith("--"):
+            k += word in API_VALUE_OPTIONS
+        elif word.startswith("-"):
+            k += _short_bundle(word, API_VALUES)[2]
+        else:
+            return word
+        k += 1
+    return ""
+
+
+@dataclasses.dataclass
+class Post:
+    """A gh command that publishes text: its words without that text, the files it names as the text, and the other
+    files the text can come from. Its command has the uncut words, and its place is the reading of the same command that
+    knows the directory it runs in."""
+    command: object
+    place: object
+    group: str
+    verb: str
+    rest: list
+    bodies: list
+    sources: list
+
+
+def _feeds_token(command):
+    """Whether the command runs in the `$(...)` of a setting of a GitHub token."""
+    needle, taker = unquoted(" ".join(command.invocation)), command.taker
+    return taker is not None and any(TOKEN_SETTING.match(word) and needle in unquoted(word) for word in taker.full)
+
+
+def _without_text(verb, rest, letters):
+    """The gh words rest without the values of TEXT_OPTIONS, which can look like an option or like the URL of another
+    post. letters are the short options of the command that take a value."""
+    options = TEXT_OPTIONS - {"--comment"} if verb == "review" else TEXT_OPTIONS
+    words, k = [], 0
+    while k < len(rest):
+        word, k = rest[k], k + 1
+        if word.startswith("--"):
+            name, equals, _ = word.partition("=")
+            if name in options:
+                k += not equals
+                continue
+            words.append(word)
+        elif word.startswith("-") and len(word) > 1:
+            bundle, value, takes_next = _short_bundle(word, letters)
+            if value is not None and bundle[-1] in TEXT_LETTERS:
+                k += takes_next
+                continue
+            words += [word, *rest[k:k + takes_next]]
+            k += takes_next
+        else:
+            words.append(word)
+    return words
+
+
+def _certain_directory(command, call):
+    """The directory the command certainly runs in, or None."""
+    return None if _directory_unknown(command, call.command) else call.certain_directory(command)
+
+
+def _named_body(place, name, call, wide):
+    """The files that the body file name of the gh command at place can be: the one in the directory it certainly runs
+    in when that holds it, and otherwise one in any directory the call works in."""
+    if directory := _certain_directory(place, call):
+        paths = [os.path.join(directory, os.path.expanduser(text)) for text in call.expand(name)]
+        if paths and all(os.path.isfile(path) for path in paths):
+            return paths
+    return wide.existing_files(name)
+
+
+def _post_files(command, place, group, verb, rest, call, wide):
+    """The files the post names as its text, and whether the text can come from any other file the call names."""
+    names = _body_names(group, verb, rest)
+    if "-" in names:
+        names = names + [target for sign, target in command.reads if sign == "<"]
+    bodies = [path for name in names if name != "-" for path in _named_body(place, name, call, wide)]
+    computed = group == "gist" or any(name == "-" or name.startswith("/dev/") for name in names) \
+        or any(mark in word for word in command.args_full for mark in ("$", "`", "<("))
+    return bodies, computed
+
+
+def _named_files(wide):
+    """The files the commands name, except in the setting of a GitHub token."""
+    return [path for command in wide.commands if not _feeds_token(command) for path in wide.named_files(command)]
+
+
+def _posts(call):
+    posts, wide, named = [], None, None
+    own = {command.span: command for command in call.top_level if command.program == "gh"}
+    for command in call.commands:
+        # A gh whose runner is another gh is a second reading of that one.
+        if command.program != "gh" or (command.runner is not command and command.runner.program == "gh"):
+            continue
+        place = own.get(command.span, command)
+        group, verb, rest = _gh_words(command.args_full)
+        if group == "api":
+            if not _api_request(rest)[2] or RENDER_PATH.fullmatch(_api_endpoint(rest)):
+                continue
+        elif verb not in TEXT_POSTS.get(group, ()):
+            continue
+        else:
+            rest = _without_text(verb, rest, _post_letters(group, verb))
+        wide = wide or call.with_environment()
+        bodies, computed = _post_files(command, place, group, verb, rest, call, wide)
+        if computed and named is None:
+            named = _named_files(wide)
+        sources = named if computed else []
+        if group == "api" and _api_endpoint(rest).lstrip("/") == "graphql":
+            texts = [call.command, *(call.read(path, PLACEHOLDER_CAP) for path in [*bodies, *sources])]
+            if not any(re.search(r"\bmutation\b", text) for text in texts):
+                continue
+        posts.append(Post(command, place, group, verb, rest, bodies, sources))
+    return posts
+
+
+def _check_texts(texts, deadline):
+    """What public-text-check finds in the (place, text) pairs, as "<kind> in <place>, line <n>" strings, and why it
+    could not check them, or None."""
+    starts, line = [], 1
+    for place, text in texts:
+        starts.append((line, place))
+        line += text.count("\n") + 1
+    timeout = min(TEXT_CHECK_SECONDS, deadline - time.monotonic())
+    if timeout <= 0:
+        return [], "no time was left"
+    try:
+        p = subprocess.run([TEXT_CHECK], input="\n".join(text for _, text in texts).encode("utf-8", "replace"),
+                           capture_output=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        return [], "it ran out of time"
+    except OSError as error:
+        return [], error.strerror
+    hits = []
+    for kind, number in TEXT_HIT.findall(p.stdout.decode("utf-8", "replace")):
+        start, place = next((entry for entry in reversed(starts) if entry[0] <= int(number)), starts[0])
+        hits.append(f"{kind} in {place}, line {int(number) - start + 1}")
+    if p.returncode == 0 or (p.returncode == 1 and hits):
+        return list(dict.fromkeys(hits)), None
+    return [], f"it exited {p.returncode}"
+
+
+def _named_repositories(post, call):
+    """The repositories that the words of the post name, None for a name they compute, and whether one of them is
+    certainly the target. A URL can be the value of the option before it, as in `--parent <url>`. A computed issue or
+    pull request can be a URL, so without `--repo` it names an unknown repository; a release argument is a tag or a file."""
+    if post.group == "api":
+        endpoint = _api_endpoint(post.rest)
+        start = API_REPOSITORY.match(endpoint)
+        texts = [start[0]] if start and "$" not in start[0] and "`" not in start[0] else [text or "" for text in call.values(endpoint)]
+        found = [match and match.groups() for match in map(API_REPOSITORY.match, texts)]
+        named = [names and "/".join(names) for names in found if names not in (("{owner}", "{repo}"), (":owner", ":repo"))]
+        return named, bool(named)
+    letters = _post_letters(post.group, post.verb)
+    options = _option_values(post.rest, "repo", "R", letters)
+    named = [name for word in options for name in call.values(word)]
+    certain = bool(named)
+    for before, word in zip(["", *post.rest], post.rest):
+        value = _takes_next(before, letters)
+        for text in [word] if POST_URL.fullmatch(word) else call.values(word):
+            match = POST_URL.fullmatch(text or "")
+            if match:
+                named += call.values(match[1])
+                certain = certain or not value
+            elif text is None and not value and not options and post.group != "release" and not word.startswith("-"):
+                named.append(None)
+                certain = True
+    return named, certain
+
+
+def _takes_next(option, letters):
+    """Whether the word after option can be its value: it can for a short option in letters and for a long one that is
+    not in FLAG_OPTIONS, but not for the `--` that ends the options."""
+    if option.startswith("--"):
+        return option != "--" and "=" not in option and option not in FLAG_OPTIONS
+    return option.startswith("-") and _short_bundle(option, letters)[2]
+
+
+def _repositories(post, call):
+    """The repositories the post can go to, as `gh repo view` names them: "" for the one of the command's directory, and
+    None for one the words do not show."""
+    named, certain = _named_repositories(post, call)
+    if certain:
+        return named
+    lead = post.command.full[:len(post.command.full) - len(post.command.invocation)]
+    prefix = [word.partition("=")[2] for word in lead if word.startswith("GH_REPO=")]
+    if prefix:
+        return [*named, *call.values(prefix[-1])]
+    own = os.environ.get("GH_REPO", "")
+    if "GH_REPO" in call.command:
+        # Another command of the call can set or unset it for the post, or for itself alone.
+        return [*named, *call.values("$GH_REPO"), own, ""]
+    return [*named, own]
+
+
+def _visibility(name, directory, deadline):
+    timeout = min(LOOKUP_SECONDS, deadline - time.monotonic())
+    if name is None or directory is None or timeout <= 0 or (name and not REPOSITORY_NAME.fullmatch(name)):
+        return None
+    try:
+        p = subprocess.run(["gh", "repo", "view", *([name] if name else []), "--json", "visibility", "--jq", ".visibility"],
+                           cwd=directory, capture_output=True, text=True, timeout=timeout, check=False)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+def _exposure(posts, call):
+    """Why the posts may be public, as a sentence, or None when each goes to a private repository."""
+    known = {}
+    for post in posts:
+        if post.group == "gist":
+            return "A gist is public to anyone with its link."
+        for name in _repositories(post, call):
+            directory = call.cwd if name else _certain_directory(post.place, call)
+            if (name, directory) not in known:
+                known[name, directory] = _visibility(name, directory, call.deadline)
+            visibility = known[name, directory]
+            if visibility != "PRIVATE":
+                if visibility:
+                    return f"{name or 'The repository it goes to'} is {visibility.lower()}."
+                return ("The hook could not tell whether the repository it goes to is private; when it is, write its name "
+                        "out, as in `-R <owner>/<repo>`.")
+    return None
+
+
+def _post_texts(posts, call):
+    """The (place, text) pairs to check for the posts, or None when they are longer than TEXT_CAP. A file with a NUL byte
+    that no post names as its text is mostly a program, an image or a release asset, which would take the check past its
+    time limit, so only the smallest of them count, up to PLACEHOLDER_CAP together."""
+    bodies = {path for post in posts for path in post.bodies}
+    texts, binaries = [("the command", call.command)], []
+    for path in dict.fromkeys(path for post in posts for path in [*post.bodies, *post.sources]):
+        text = call.read(path, PLACEHOLDER_CAP)
+        place = os.path.relpath(path, call.cwd) if path.startswith(call.cwd + os.sep) else path
+        (binaries if "\0" in text and path not in bodies else texts).append((place, text))
+    room = TEXT_CAP - sum(len(text) for _, text in texts)
+    if room < 0:
+        return None
+    room = min(room, PLACEHOLDER_CAP)
+    for place, text in sorted(binaries, key=lambda pair: len(pair[1])):
+        if len(text) <= room:
+            texts.append((place, text))
+            room -= len(text)
+    return texts
+
+
+def _public_post_reason(call):
+    if "gh" not in call.command or not shutil.which(TEXT_CHECK):
+        return None
+    posts = _posts(call)
+    if not posts:
+        return None
+    texts = _post_texts(posts, call)
+    hits, failure = _check_texts(texts, call.deadline) if texts else ([], "it names too much text")
+    if not hits and not failure:
+        return None
+    exposure = _exposure(posts, call)
+    if exposure is None:
+        return None
+    if failure:
+        return (f"`{TEXT_CHECK}` could not check this GitHub post: {failure}. {exposure} Run `{TEXT_CHECK} <file>` on the "
+                "text to see why, and post after it exits 0.")
+    return (f"This GitHub post would publish a value that must stay private: {'; '.join(hits[:5])}. {exposure} Put a "
+            "placeholder such as `<lan-ip>`, `<tailnet-name>` or `<token>` in its place. When the value is not part of "
+            "the post, run the post in a call of its own.")
+
+
 CHECKS = (_placeholder_reason, _push_merge_reason, _fixer_push_reason, _index_call_reason, _main_checkout_reason,
-          _discard_reason, _worktree_reason)
+          _discard_reason, _worktree_reason, _public_post_reason)

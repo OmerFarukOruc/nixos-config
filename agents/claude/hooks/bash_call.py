@@ -44,6 +44,7 @@ from checkouts import git
 # Directories tried besides the working directory, words tried as files, and matches taken from one glob. All are
 # guesses: past them a command is written to hide a file, and the checks that use these fail open.
 MAX_CDS = 8
+MAX_PLACES = 16
 MAX_WORDS = 4096
 MAX_MATCHES = 64
 MAX_PATH = 4096
@@ -71,7 +72,7 @@ PIPE_GAP = re.compile(r"(?:\s|\\\n)*\|(?:\s|\\\n)*")
 STAGE_GAP = re.compile(r"(?:[ \t\r]|\\\n)*\|(?![|&])(?:\s|\\\n|\()*")
 
 
-def _unquoted(text):
+def unquoted(text):
     """text without quote characters and with each run of blanks as one space, to compare a command's words with the
     text of a substitution that holds them."""
     return " ".join(text.replace('"', "").replace("'", "").split())
@@ -273,6 +274,7 @@ class _Group(list):
                 for word in tokens[at + 1:] if declaring else tokens[:at] if at < len(tokens) else tokens:
                     if m := LITERAL_ASSIGNMENT.fullmatch(word):
                         known[m[1]] = self._value(m[2], known, here)
+            command._directory = here
             if at >= len(tokens):
                 continue
             name = tokens[at].rsplit("/", 1)[-1]
@@ -319,7 +321,7 @@ class Command:
     def __init__(self, call, group, tokens, words, span, piped=False):
         self._call, self._group, self._tokens, self._words = call, group, tokens, words
         self._span, self.piped, self.runner = span, piped, self
-        self._git_directory, self._connector = None, None
+        self._directory, self._git_directory, self._connector = None, None, None
 
     @property
     def span(self):
@@ -372,6 +374,12 @@ class Command:
     @functools.cached_property
     def git(self):
         return Git(self.args) if self.word.rsplit("/", 1)[-1] == "git" else None
+
+    @property
+    def directory(self):
+        """The directory the command runs in, or None when it is unknown."""
+        self._group.track()
+        return self._directory
 
     @property
     def git_directory(self):
@@ -457,15 +465,15 @@ class Command:
         `process` for a `<(...)` or `>(...)` word, `argument` for another word after the command word, and `prefix` for
         a `NAME=value` word, the command word, or an assignment. Quotes do not count in the comparison, and a
         substitution found in no word of a command that has a command word counts as an argument."""
-        needle = _unquoted(" ".join(child.invocation))
+        needle = unquoted(" ".join(child.invocation))
         for k, token in enumerate(self._tokens[:-1]):
             target = self._words[k + 1]
-            if token == "<<<" and self._words[k] is None and target and needle in _unquoted(target):
+            if token == "<<<" and self._words[k] is None and target and needle in unquoted(target):
                 return "here-string"
         for word in self.full[self._at + 1:]:
-            if needle in _unquoted(word):
+            if needle in unquoted(word):
                 return "process" if word[:2] in ("<(", ">(") else "argument"
-        if not self.word or any(needle in _unquoted(word) for word in self.full[:self._at + 1]):
+        if not self.word or any(needle in unquoted(word) for word in self.full[:self._at + 1]):
             return "prefix"
         return "argument"
 
@@ -521,18 +529,19 @@ class Call:
     def backgrounded(self):
         return any(command.backgrounded for command in self.top_level)
 
-    def certain_git_directory(self, command):
-        """The directory the git command certainly works in, for a check that permits something there, or None.
+    def certain_directory(self, command):
+        """The directory the command certainly works in, for a git command the one git works in, for a check that permits
+        something there, or None.
 
-        `git_directory` follows every `cd` as if the shell ran it, which is only good enough for a check that refuses
+        `directory` and `git_directory` follow every `cd` as if the shell ran it, which is only good enough for a check that refuses
         something. This one takes the hook's working directory when the call moves nowhere, and otherwise one plain
-        `cd PATH` of the call itself that must have worked when git runs: every command up to git is joined by `&&`,
+        `cd PATH` of the call itself that must have worked when the command runs: every command up to it is joined by `&&`,
         or the `cd` comes first and PATH exists. No path may hold a variable or a substitution."""
         if command.runner is not command and not command.runner.shell or any(
                 PLACERS.fullmatch(word) for word in command.words[:command._at]):
             return None
-        paths = [value for option, value in command.git.options if option == "-C" and value]
-        moves = sum(c.word == "." or c.program != "git" and not MOVES.isdisjoint(c.words) for c in self.commands)
+        paths = [value for option, value in command.git.options if option == "-C" and value] if command.git else []
+        moves = sum(c.word == "." or c.program not in ("git", "gh") and not MOVES.isdisjoint(c.words) for c in self.commands)
         if moves:
             lead = list(itertools.takewhile(lambda c: c.span != command.span, (c for c in self.top_level if not c.empty)))
             cds = [c for c in lead if c.words[:1] == ["cd"]]
@@ -553,7 +562,7 @@ class Call:
             paths += target
         if any(c in path for path in paths for c in "$`{*?["):
             return None
-        return command.git_directory
+        return command.git_directory if command.git else command.directory
 
     @functools.cached_property
     def _starts(self):
@@ -629,12 +638,34 @@ class Call:
         scoped.commands, scoped._words_left, scoped._seen_names = list(commands), MAX_WORDS, set()
         return scoped
 
+    def with_environment(self):
+        """A Call of the same commands that finds more files: a name also takes its value from the hook's environment,
+        `$PWD` is each directory that a `cd` or `pushd` of the call can lead to, and a relative path is tried in each of
+        them. It suits a check that refuses on what a file holds, because a value can be one that the command never
+        sees."""
+        scoped = self.only(self.commands)
+        known = {name: [value] for name, value in os.environ.items()}
+        places = list(dict.fromkeys([self.cwd, *(c.directory for c in self.top_level if c.directory)]))
+        scoped._env = scoped._assigned(known | {"PWD": places})
+        for command in self.commands:
+            if command.program not in ("cd", "pushd"):
+                continue
+            scoped._env["PWD"] = places
+            words = [word for word in command.args_full if not word.startswith("-")] or ["~"]
+            targets = [path for word in words for path in scoped.expand(word)]
+            reached = [match for path in targets if "\0" not in path for place in places
+                       for match in itertools.islice(glob.iglob(os.path.join(place, os.path.expanduser(path))), MAX_PLACES)]
+            places = list(dict.fromkeys([*places, *map(os.path.normpath, filter(os.path.isdir, reached))]))[:MAX_PLACES]
+        scoped._env = scoped._assigned(known | {"PWD": places})
+        scoped._cds = places
+        return scoped
+
     @functools.cached_property
     def _cds(self):
         out = {}
         for command in self.commands:
             tokens, at = command.words, command._at
-            if at < len(tokens) and tokens[at] == "cd":
+            if at < len(tokens) and tokens[at] in ("cd", "pushd"):
                 args = [a for a in tokens[at + 1:] if a != "--" and not (a.startswith("-") and len(a) > 1)]
                 if args and "$" not in args[0] and "`" not in args[0]:
                     out[os.path.expanduser(args[0])] = None
@@ -647,20 +678,43 @@ class Call:
         """The literal values given to each name by the `NAME=value` words that come before a command or stand alone,
         and by the arguments of `export` and its kin, anywhere in the commands. A value that holds another name is
         read through the values known so far."""
-        env = {}
+        return self._assigned({})
+
+    def _assigned(self, env):
+        """env, which holds the values already known for each name, with the values the commands assign added."""
+        for name, text in self._assignments():
+            values = env.setdefault(name, [])
+            for value in _expand(text, env):
+                if value not in values and len(values) < MAX_VALUES:
+                    values.append(value)
+        return env
+
+    def _assignments(self):
+        """The name and the text of each assignment in the commands, in order."""
         for command in self.commands:
             plain, at = command.full, command._at
             names = plain[:at] if at < len(plain) else plain
             if at < len(plain) and plain[at] in DECLARERS:
                 names = names + plain[at + 1:]
             for word in names:
-                if not (m := LITERAL_ASSIGNMENT.fullmatch(word)):
-                    continue
-                values = env.setdefault(m[1], [])
-                for value in _expand(m[2], env):
-                    if value not in values and len(values) < MAX_VALUES:
-                        values.append(value)
-        return env
+                if m := LITERAL_ASSIGNMENT.fullmatch(word):
+                    yield m[1], m[2]
+
+    @functools.cached_property
+    def _computed(self):
+        """The names that an assignment gives a value the words do not show, such as `$(...)`, or one that holds such a
+        name."""
+        computed = set()
+        for name, text in self._assignments():
+            if not _expand(text, self._env) or computed & {m[1] or m[2] for m in VARIABLE.finditer(text)}:
+                computed.add(name)
+        return computed
+
+    def values(self, word):
+        """The values word can take, with None among them when it can take one that the words of the call do not show."""
+        found = self.expand(word)
+        names = {m[1] or m[2] for m in VARIABLE.finditer(word)}
+        return [*found, None] if not found or names & self._computed else found
 
     def expand(self, word):
         """The variants of word with each variable the commands assign replaced by its values."""
