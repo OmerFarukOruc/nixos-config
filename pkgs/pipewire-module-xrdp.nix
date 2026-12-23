@@ -14,13 +14,13 @@
 }:
 stdenv.mkDerivation (finalAttrs: {
   pname = "pipewire-module-xrdp";
-  version = "0.1";
+  version = "0.2";
 
   src = fetchFromGitHub {
     owner = "neutrinolabs";
     repo = "pipewire-module-xrdp";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-ZiKVAMAFBkMpZFqrn4hjZZPxdR+sBtcd4W30z8pkdzk=";
+    hash = "sha256-7UspJxpxFy/W15Hz4mtLCIxx42t+vpnRxNJk67BmWJk=";
   };
 
   nativeBuildInputs = [
@@ -65,7 +65,7 @@ stdenv.mkDerivation (finalAttrs: {
       --set PIPEWIRE_MODULE_DIR $out/lib/pipewire-0.3:${pipewire}/lib/pipewire-0.3
   '';
 
-  passthru.githubRepo = "neutrinolabs/pipewire-module-xrdp";
+  passthru.githubTags = "neutrinolabs/pipewire-module-xrdp";
 
   meta = {
     description = "PipeWire sink and source that carry sound over an xrdp session";

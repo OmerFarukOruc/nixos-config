@@ -31,6 +31,11 @@
 #                         such as cachyos-11.0-20261015-slr, and the hash
 #                         comes from the .sha512sum file published beside the
 #                         url's .tar.xz asset.
+#   passthru.githubTags   OWNER/REPO, at its newest tag that is a v and digits,
+#                         for a repository that tags a version without a
+#                         GitHub release. The script sets the hashes as it
+#                         does for passthru.githubRepo, without a
+#                         passthru.releaseTagPrefix.
 #   passthru.releasePointer  a release bucket whose latest file names the
 #                         version. When the url lies under VERSION/, that
 #                         folder's manifest.json holds the sha256 of each
@@ -75,6 +80,8 @@ keyring=$(attr passthru.aptKeyring)
 feed=$(attr passthru.releaseFeed)
 npm=$(attr passthru.npmPackage)
 github=$(attr passthru.githubRepo)
+tags=$(attr passthru.githubTags)
+repo=${github:-$tags}
 pointer=$(attr passthru.releasePointer)
 prefix=$(attr passthru.releaseTagPrefix)
 channel=$(attr passthru.releaseChannel)
@@ -82,7 +89,7 @@ wrapper=$(dirname "$file")/$name
 current=$(attr version)
 build=$(attr buildId)
 newbuild=
-[[ -n $index$feed$npm$github$pointer$channel ]] || exit 0
+[[ -n $index$feed$npm$repo$pointer$channel ]] || exit 0
 [[ -n $current ]] || {
   echo "$file names no version" >&2
   exit 1
@@ -158,15 +165,20 @@ if [[ -n $index ]]; then
     echo "$index lists ${package:-$name} $latest, below the current version $current" >&2
     exit 1
   fi
-elif [[ -n $github ]]; then
-  auth=()
-  token=${GITHUB_TOKEN:-${GH_TOKEN:-}}
-  [[ -n $token ]] && auth=(-H "Authorization: Bearer $token")
-  pattern='^v[0-9][0-9.]*$'
-  [[ -n $prefix ]] && pattern="^${prefix}[0-9]+\\.[0-9]+-[0-9]{8}(\\.[0-9]+)?(-slr)?\$"
-  latest=$(curl -fsSL --max-time 20 --retry 2 "${auth[@]}" "https://api.github.com/repos/$github/releases?per_page=30" |
-    jq -r --arg pattern "$pattern" --arg prefix "${prefix:-v}" '.[] | select(.draft | not) | select(.prerelease | not) | .tag_name | select(test($pattern)) | ltrimstr($prefix)' |
-    sort -V | tail -n 1) || latest=
+elif [[ -n $repo ]]; then
+  if [[ -n $github ]]; then
+    auth=()
+    token=${GITHUB_TOKEN:-${GH_TOKEN:-}}
+    [[ -n $token ]] && auth=(-H "Authorization: Bearer $token")
+    pattern='^v[0-9][0-9.]*$'
+    [[ -n $prefix ]] && pattern="^${prefix}[0-9]+\\.[0-9]+-[0-9]{8}(\\.[0-9]+)?(-slr)?\$"
+    latest=$(curl -fsSL --max-time 20 --retry 2 "${auth[@]}" "https://api.github.com/repos/$github/releases?per_page=30" |
+      jq -r --arg pattern "$pattern" --arg prefix "${prefix:-v}" '.[] | select(.draft | not) | select(.prerelease | not) | .tag_name | select(test($pattern)) | ltrimstr($prefix)' |
+      sort -V | tail -n 1) || latest=
+  else
+    latest=$(GIT_TERMINAL_PROMPT=0 timeout 60 git ls-remote --tags --refs "https://github.com/$tags" |
+      sed -nE 's|^[0-9a-f]+\trefs/tags/v([0-9][0-9.]*)$|\1|p' | sort -V | tail -n 1) || latest=
+  fi
   if [[ -z $latest ]]; then
     sha=
   elif [[ -n $prefix ]]; then
@@ -174,7 +186,7 @@ elif [[ -n $github ]]; then
     hex=$(curl -fsSL --max-time 20 --retry 2 "${asset%.tar.xz}.sha512sum" | cut -d ' ' -f 1) || hex=
     sha=$([[ -n $hex ]] && nix hash convert --hash-algo sha512 --to sri "$hex") || sha=
   else
-    sha=$(nix flake prefetch --json "https://github.com/$github/archive/refs/tags/v$latest.tar.gz" | jq -r .hash) || sha=
+    sha=$(nix flake prefetch --json "https://github.com/$repo/archive/refs/tags/v$latest.tar.gz" | jq -r .hash) || sha=
   fi
 elif [[ -n $pointer ]]; then
   latest=$(curl -fsSL --max-time 20 --retry 2 "$pointer/latest") || latest=
@@ -267,7 +279,7 @@ else
   fi
 fi
 [[ -n $latest && -n $sha ]] || {
-  echo "could not read $name from ${index:-${feed:-${github:-${pointer:-${channel:-npm}}}}}" >&2
+  echo "could not read $name from ${index:-${feed:-${repo:-${pointer:-${channel:-npm}}}}}" >&2
   exit 1
 }
 depsbun=$(attr passthru.depsBun)
@@ -282,7 +294,7 @@ fi
 
 if [[ -n $index || -n $pointer || -n $channel ]]; then
   sri=$(nix hash convert --hash-algo sha256 --to sri "$sha")
-elif [[ -n $npm || -n $github ]]; then
+elif [[ -n $npm || -n $repo ]]; then
   sri=$sha
 else
   sri=sha512-$sha
@@ -322,7 +334,7 @@ if ! grep -qxF "  version = \"$latest\";" "$edited" || ! grep -qxF "    hash = \
   exit 1
 fi
 deps_line='^[[:blank:]]*(outputHash|cargoHash|vendorHash) = "'
-if [[ -n $github ]] && grep -qE "$deps_line" "$edited"; then
+if [[ -n $repo ]] && grep -qE "$deps_line" "$edited"; then
   placeholders=()
   while IFS=: read -r line _; do
     placeholder=$(nix hash convert --hash-algo sha256 --to sri "$(printf '%064x' $((${#placeholders[@]} + 1)))")
