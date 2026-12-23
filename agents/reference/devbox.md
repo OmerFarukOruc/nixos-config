@@ -122,5 +122,6 @@ Agents drive browsers with agent-browser; the agent-browser skill says which bro
   3. Omer enters the code at github.com/login/device in a browser signed in as OmerFarukOruc, which the box browser is not.
   4. The login is done when `gh api user --jq .login` prints `OmerFarukOruc` and `gh auth status` names `hosts.yml`.
 - Codex, the Grok Build CLI (`grok`, with its Grok and Cursor sign-ins), amp, and linctl are logged in too.
+- gcloud is signed in as Omer here too (his choice, 23-12-2026), so every `omer` process can change all his Google Cloud projects. The Search Console sign-in in `~/.config/gastrodili/seo-report/` is separate and read-only. Rules and renewal of both: gastrodili `docs/runbooks/google-access.md`.
 - OpenCode holds API keys for OpenCode, OpenRouter, DeepSeek, Exa, Firecrawl, Parallel, Tavily, and TinyFish. Omer signs in to OpenAI, xAI, and Cursor himself in OpenChamber. A ChatGPT sign-in calls back to `127.0.0.1:<port>` on the machine with the browser, so from elsewhere use Codex device code, or run the callback URL with `curl` on the box while OpenChamber waits.
 - Risoluto's domains (`risolu.to`, `risoluto.dev`) live in the Cloudflare account `risoluto`, not Omer's primary account. Before planning a DNS write from this box, verify access to the target zone with a read call using `STATUSLANTERN_CLOUDFLARE_DNS_API_TOKEN`.
