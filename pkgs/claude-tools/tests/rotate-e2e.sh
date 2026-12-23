@@ -235,12 +235,14 @@ mkdir -p "$mstate" "$dir/move-cache" "$dir/move-data"
 MX=$(idle_profile)
 MY=$(idle_profile "$MX")
 MA="" MZ=""
-for n in $(profiles names); do
+# MZ needs an account without a claude process, so MA takes one that has a process when it can.
+by_use=$(for a in $(profiles names); do if no_claude_on "$a"; then echo "1 $a"; else echo "0 $a"; fi; done | sort -s -k1,1)
+while read -r _ n; do
   signed_in "$n" && has_room "$n" && [[ "$n" != "$MX" && "$n" != "$MY" ]] && ! manual_names | grep -qxF "$n" && {
     MA=$n
     break
   }
-done
+done <<<"$by_use"
 [[ -n "$MA" && -n "$MX" && -n "$MY" ]] ||
   fail "the move step needs three signed-in accounts with room (5h under 70%, week under 80%), two of them profiles without an open claude session"
 MZ=$(idle_account "$MA" "$MX" "$MY")
