@@ -661,6 +661,7 @@
         "skills-impeccable": "skills-impeccable",
         "skills-improve": "skills-improve",
         "skills-mattpocock": "skills-mattpocock",
+        "skills-modern-seo": "skills-modern-seo",
         "skills-modern-web-guidance": "skills-modern-web-guidance",
         "skills-oh-my-opencode-slim": "skills-oh-my-opencode-slim",
         "skills-refero": "skills-refero",
@@ -933,6 +934,22 @@
       "original": {
         "owner": "mattpocock",
         "repo": "skills",
+        "type": "github"
+      }
+    },
+    "skills-modern-seo": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798066071,
+        "narHash": "sha256-W8PTrJytaUORpf2/wUk/XJAOG3mAT9JpD4cyGB3JbcU=",
+        "owner": "KyaniteHQ",
+        "repo": "modern-seo",
+        "rev": "b5c5aaa78e6dbf69727d95a2adb69b93d57d43aa",
+        "type": "github"
+      },
+      "original": {
+        "owner": "KyaniteHQ",
+        "repo": "modern-seo",
         "type": "github"
       }
     },

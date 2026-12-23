@@ -106,6 +106,10 @@ let
       src = inputs.skills-refero;
       path = "skills/refero-design";
     };
+    modern-seo = {
+      src = inputs.skills-modern-seo;
+      path = "skills/modern-seo";
+    };
     merge-risk = {
       src = inputs.skills-warpdotdev;
       path = ".agents/skills/merge-risk";

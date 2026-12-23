@@ -198,6 +198,10 @@
       url = "github:referodesign/refero_skill";
       flake = false;
     };
+    skills-modern-seo = {
+      url = "github:KyaniteHQ/modern-seo";
+      flake = false;
+    };
     skills-warpdotdev = {
       url = "github:warpdotdev/common-skills";
       flake = false;
