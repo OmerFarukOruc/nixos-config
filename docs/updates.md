@@ -362,7 +362,8 @@ release, with no waiting period, and prints the new version. It
 prints nothing when the app is current or when the package names no release
 source.
 
-Every app in `pkgs/` with an upstream release names its release source.
+Every app in `pkgs/` with an upstream release names its release source, except
+Vibe Proxy, which is pinned to a commit of our fork for now (below the table).
 The others are this repository's own code or follow a flake input or another
 package: claude-tools, the Claude accounts widget, the Mac Tahoe plasmoids, the
 glass Plasma style, stay-green, the cursor theme (from bibata-cursors) and the
@@ -558,12 +559,37 @@ repository's package record names SpaceXAI as the vendor.
 | --- | --- |
 | Grok Bot, Grok Build desktop, Amp desktop, Brave Origin | an APT index in `passthru.aptIndex`; `passthru.aptPackage` names the package when it differs from the file name, as `cursor` does for the Grok Build desktop app. For Brave Origin, `passthru.aptKeyring` names `pkgs/brave-origin/archive-keyring.gpg`, so `update-app.sh` reads the index only through the suite's `InRelease`, signed by that keyring, and refuses a version below the current one |
 | Antigravity, OpenChamber | its electron-builder feed (`latest-x64-linux.yml`, `latest-linux.yml`) in `passthru.releaseFeed`; for Antigravity, `update-app.sh` also moves the build ID in its URL |
-| Ovis, KVitals, linctl, the Infisical CLI, Vibe Proxy | the newest GitHub release tagged v and digits, in `passthru.githubRepo`; `update-app.sh` sets the source hash. For a package that names a dependency hash, it then builds once with a placeholder in each one to learn them: `vendorHash` for linctl and the Infisical CLI, `cargoHash` for Vibe Proxy, and for the Ovis the `outputHash` of its Bun dependencies and the `cargoHash` of its Rust program `ovis-pty-sidecar`, the PTY host that runs each terminal the web UI opens. `passthru.depsBun` holds the bun version that produced the Ovis's hash, so `update-app.sh` learns the hash again when nixpkgs' bun differs |
+| Ovis, KVitals, linctl, the Infisical CLI | the newest GitHub release tagged v and digits, in `passthru.githubRepo`; `update-app.sh` sets the source hash. For a package that names a dependency hash, it then builds once with a placeholder in each one to learn them: `vendorHash` for linctl and the Infisical CLI, and for the Ovis the `outputHash` of its Bun dependencies and the `cargoHash` of its Rust program `ovis-pty-sidecar`, the PTY host that runs each terminal the web UI opens. `passthru.depsBun` holds the bun version that produced the Ovis's hash, so `update-app.sh` learns the hash again when nixpkgs' bun differs |
 | pipewire-module-xrdp | the newest Git tag that is a v and digits, in `passthru.githubTags`, because upstream made no GitHub release for 0.2; `update-app.sh` sets the hash as it does for `passthru.githubRepo` |
 | Proton-CachyOS, Proton Wineland | the newest GitHub release in `passthru.githubRepo` whose tag is `passthru.releaseTagPrefix` and a dated Proton version (`cachyos-11.0-20261015-slr`, `wineland-11.0-20261103`); other tags of those repositories, such as `wineland-bleeding-edge-*` or `cachyos-wineland-*`, are skipped. `update-app.sh` takes the hash from the `.sha512sum` file beside the `x86_64_v3` tarball. GE-Proton comes from nixpkgs as `proton-ge-bin` |
 | Claude Code, Grok Build CLI | the `latest` file of the vendor's release bucket in `passthru.releasePointer`, and for Claude Code the `linux-x64` checksum in that version's `manifest.json`, for the Grok Build CLI the `.sha256` file beside the binary; `update-app.sh` follows `latest` down as well as up, because Anthropic withdraws a bad release by moving `latest` back |
 | Linear's local coding worker | the signed envelope of Linear's `prod` channel in `passthru.releaseChannel`, the file `install.sh` reads; `update-app.sh` checks its signature with `pkgs/linear-coding-worker/release-key.pem`, the key `install.sh` pins, and sets the version, the build ID and the `linux-x64` sha256 from it. It follows the channel down as well as up |
 | cf, impeccable, Oracle, OpenChamber's web server, a11y-mcp, axe-mcp-server | the `latest` dist-tag of the npm package in `passthru.npmPackage`; all but impeccable keep a wrapper `package.json` and its lockfile in `pkgs/NAME/`, and `update-app.sh` writes both again and sets `npmDepsHash` |
+
+Vibe Proxy (`pkgs/vibe-proxy.nix`) builds the branch of
+[pull request 5](https://github.com/pinion05/vibe-proxy/pull/5) from our fork,
+because no upstream release holds its changes. The file has no
+`passthru.githubRepo` line, so `update-app.sh` skips it, and a new commit on the
+branch reaches devbox only through a hand edit of `rev`, `hash` and `version`.
+To return to upstream after the pull request is merged and a release follows,
+restore the upstream form of the file, let the updater pick the release, and
+check that this release holds the merge:
+
+```sh
+merge=$(gh pr view 5 -R pinion05/vibe-proxy --json mergeCommit --jq '.mergeCommit.oid // empty')
+git show 9925503:pkgs/vibe-proxy.nix > pkgs/vibe-proxy.nix
+scripts/update-app.sh vibe-proxy
+version=$(sed -n 's/^  version = "\(.*\)";$/\1/p' pkgs/vibe-proxy.nix)
+gh api "repos/pinion05/vibe-proxy/compare/${merge:-not-merged}...v$version" --jq .status
+```
+
+Keep the new file only when every command succeeded and the last one prints
+`ahead` or `identical`. On any other answer, such as `behind`, `diverged` or an HTTP 404, run
+`git checkout pkgs/vibe-proxy.nix` and stay on the fork. In the same commit, add
+Vibe Proxy (`cargoHash`) to the table row of `passthru.githubRepo` again, and
+remove this note, the exception above the table and the mention of the fork in
+[Agent runtime](devbox.md#agent-runtime). From then on the `update` workflow moves
+the package.
 
 The wrapper `package.json` of cf depends on cf, because cf has only beta releases
 and its own `package.json` pins dev dependencies that do not resolve. The cf

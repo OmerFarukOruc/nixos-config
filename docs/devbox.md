@@ -837,7 +837,8 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   running ran twice. `opencode service start` and `opencode pair` start that
   server despite the setting, so run neither here; `opencode service stop` ends it.
 - `vibe-proxy.service` runs [vibe-proxy](https://github.com/pinion05/vibe-proxy)
-  (`pkgs/vibe-proxy.nix`) on 127.0.0.1:8788. It forwards each request to
+  (`pkgs/vibe-proxy.nix`, a commit of our fork for now, [Apps](updates.md#apps))
+  on 127.0.0.1:8788. It forwards each request to
   `api.mistral.ai`, which the unit names in `VIBE_PROXY_UPSTREAM`, and gives a
   chat request the Vibe CLI's `User-Agent` and `metadata`,
   `call_source = "vibe_code"` included. OpenCode reaches it through the
@@ -846,7 +847,9 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `http://127.0.0.1:8788/openai/v1` and an `env` list that names
   `MISTRAL_VIBE_API_KEY`, a record of `/harness/openchamber`. So OpenCode
   sends the key, and the proxy never adds one, because the unit points its key
-  file at `/dev/null` (`VIBE_PROXY_KEY_FILE`). The unit runs `vibe-proxy run`
+  file at `/dev/null` (`VIBE_PROXY_KEY_FILE`). The provider has no `discovery`
+  entry and lists its models by hand, so a new Mistral model shows up in OpenCode
+  and OpenChamber only once `models` names it. The unit runs `vibe-proxy run`
   and the binary is not on omer's PATH, because every other command of the
   proxy acts outside Nix: it writes a unit, the binary, the key file or the
   agents' settings files. `journalctl --user -u vibe-proxy` shows a line for a
