@@ -22,6 +22,7 @@
     agents.antigravity-cli
     agents.pi
     (pkgs.callPackage ../../pkgs/linctl.nix { })
+    pkgs.google-cloud-sdk
     pkgs.mise
     pkgs.mitmproxy
   ];
