@@ -121,6 +121,12 @@ check_prompted() {
     -F "The usage limit of your Claude account $1 has reset. Continue where you stopped." ||
     fail "scan did not prompt the agent on its own account $1 to continue"
 }
+# check_told WHAT REASON: the prompt after a move gives the reason and says that the restart ended background work.
+check_told() {
+  transcript_shows '[.[] | select(.type == "user") | .message.content | if type == "string" then . else (.[]?.text? // empty) end] | last' \
+    -E "$2, so Claude Code was restarted.*ended the background work.*Monitors, subagents.*may still run.*CronList" ||
+    fail "$1 did not tell the agent why it moved and what ended"
+}
 inject_limit() {
   local t parent
   t=$(transcript)
@@ -305,6 +311,7 @@ wait_ready "$name" 120 >/dev/null || fail "the agent did not settle after the he
 
 cls switch "$name" || fail "switch exited $?"
 first=$(account "$pane")
+check_told switch "limit-switch switch\` was run for this session"
 check_move switch "$start" "$hand"
 if [[ $mode != settings ]]; then
   grep -q "answered the background-work dialog of $name" "$state/events.log" ||
@@ -332,6 +339,7 @@ echo "printed limit: scan left the agent on $first"
 inject_limit "$(limit_line "$reset")"
 rm -f "$state/switched.json"
 cls scan || fail "scan after a limit message exited $?"
+check_told "scan after a limit" "hit its usage limit"
 check_move "scan after a limit" "$first" "$hand"
 first=$(account "$pane")
 

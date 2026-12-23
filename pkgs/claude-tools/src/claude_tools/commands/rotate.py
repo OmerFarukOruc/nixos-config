@@ -381,6 +381,14 @@ def first_account(r: Rotation, args: list[str]) -> str | None:
     return current
 
 
+def restarted_message(why: str) -> str:
+    return (f"{why} The restart ended the background work that Claude Code ran for this session: background shell "
+            "tasks, Monitors, subagents and self-paced loops. A program that runs on its own, such as a service or a job "
+            "on another machine, may still run, and a fixed-interval /loop may come back, so check for them, and run "
+            "CronList, before you start one again. Before you run a command again that was running at the stop, check "
+            "what it already did. Then continue where you stopped, and start again the background work you still need.")
+
+
 def supervise(r: Rotation, runner: Runner, current: str, flag: Path) -> tuple[Stop, str] | int:
     stop: Stop | None = None
     wake: float | None = None
@@ -431,12 +439,12 @@ def run(settings: Settings, args: list[str]) -> int:
         session = stop.session
         if nxt == current:
             r.say(f"the usage limit of {current} has reset; resuming session {session} on it")
-            message = (f"The usage limit of your Claude account {current} has reset, so claude-tools rotate resumed "
-                       "this session on it. Continue where you stopped.")
+            message = restarted_message(f"The usage limit of your Claude account {current} has reset, so "
+                                        "claude-tools rotate resumed this session on it.")
         else:
             r.say(f"{current} hit its usage limit; resuming session {session} on {nxt}")
-            message = (f"Your Claude account {current} hit its usage limit, so claude-tools rotate resumed this "
-                       f"session on the {nxt} account. Continue where you stopped.")
+            message = restarted_message(f"Your Claude account {current} hit its usage limit, so claude-tools rotate "
+                                        f"resumed this session on the {nxt} account.")
         runner.stop()
         args = with_model(carried_args(args, opts), r.resume_model, opts)
         argv, cwd = ["claude", *args, "--resume", session, message], stop.cwd

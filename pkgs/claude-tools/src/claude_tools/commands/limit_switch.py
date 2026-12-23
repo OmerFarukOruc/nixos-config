@@ -19,6 +19,7 @@ from claude_tools.commands.rotate import (
     help_text,
     parse_help,
     parsed_flags,
+    restarted_message,
     with_model,
 )
 from claude_tools.core import managed_start, process_id, session_of, shell_ready, status
@@ -204,7 +205,7 @@ def resume_message(r: Record, why: str, moved: bool) -> str:
     where = "in a new workspace, because its pane was gone or held another agent" if moved else "in the same pane"
     how = "on the same account with the same flags and model" if claude else "with the same flags"
     loops = "A fixed-interval /loop comes back, so run CronList before you start one again. " if claude else ""
-    return (f"{why}, so every process this session started has ended: {lost}. This session was resumed {where} "
+    return (f"{why}, so the background work of this session has ended: {lost}. This session was resumed {where} "
             f"{how}. {loops}Before you run a command again that was running when the session stopped, check what "
             "it already did, such as whether a `git worktree add` already made its folder. If your last turn had "
             "finished and you were waiting for Omer, stay idle. Otherwise continue where you stopped, and start "
@@ -412,9 +413,10 @@ class Switcher:
         self.agents.exit_claude(name, pid)
         self.agents.start_claude(pane, name, dirs[to], args)
         self.verify_session(pane, session)
-        self.notify_move(agent, (
-            f"Your Claude account {current} hit its usage limit, so this session now runs on the {to} account. "
-            "Continue where you stopped."))
+        why = f"Your Claude account {current} hit its usage limit" if after_limit else \
+            "`claude-tools limit-switch switch` was run for this session"
+        self.notify_move(agent, restarted_message(
+            f"{why}, so Claude Code was restarted and this session now runs on the {to} account."))
         self.move_done(agent)
         self.log(f"{name}: moved from {current} to {to}, session {session}")
         return True

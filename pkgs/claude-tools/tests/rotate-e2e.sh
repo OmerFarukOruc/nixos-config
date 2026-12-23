@@ -320,6 +320,8 @@ t send-keys -t "${m}2" Enter
 for i in 1 2; do
   mnext[$i]=$(moved "$(cut -f1 <<<"${mfirst[$i]}")" 300 "${mwr[$i]}" "${msid[$i]}")
   [[ -n "${mnext[$i]}" ]] || fail "claude-tools rotate did not resume session $i in 300 s after the limit on $MA"
+  grep -qE "ended the background work that Claude Code ran for this session.*may still run.*CronList" <<<"$(cut -f3 <<<"${mnext[$i]}")" ||
+    fail "claude-tools rotate did not tell session $i what the restart ended"
   mto[$i]=$(account_of "$(cut -f2 <<<"${mnext[$i]}")")
 done
 [[ "$(printf '%s\n' "${mto[1]}" "${mto[2]}" | sort | tr '\n' ' ')" == "$(printf '%s\n' "$MX" "$MY" | sort | tr '\n' ' ')" ]] ||
