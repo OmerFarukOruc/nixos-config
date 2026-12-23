@@ -92,7 +92,7 @@ case "$1 ${2:-}" in
     done
     echo "Both readers did not reach the cold cache" >&2
     exit 1 ;;
-  'eval --raw') echo desktop ;;
+  'eval --raw') echo "${HOSTS:-desktop}" ;;
   'eval --json')
     [[ ${TEST_SCOPE:-} == 1 ]]
     if [[ $3 == .#nixosConfigurations ]]; then
@@ -341,4 +341,32 @@ done
 # A host without a machine record and without secrets is not reached.
 [[ $(SECRET_FREE=1 RUNS_DIGEST='' scripts/affected-hosts.sh --running free) == $'desktop\tunmanaged\t'* ]] || {
   echo "a host without a machine record and without secrets is unmanaged" >&2; exit 1
+}
+# --running prints the host lines after every log line, also when it stops early,
+# so that a caller's tail keeps them.
+mkdir -p commits/pair/{secrets-snapshot,ci/secrets-fixtures}
+echo '{"hosts":{"desktop":"0123456789ab1","laptop":"0123456789ab1"}}' >commits/pair/secrets-snapshot/lock.json
+echo fixtures >commits/pair/ci/secrets-fixtures/lock.json
+cat >bin/ssh <<'SSH'
+#!/usr/bin/env bash
+cat >/dev/null
+echo 'a log line from inside the host loop' >&2
+digest=0123456789ab0 revision=abc
+if [[ " $* " == *' laptop '* && -n ${LAPTOP_REVISION:-} ]]; then
+  digest=0123456789ab1 revision=$LAPTOP_REVISION
+fi
+echo "/nix/store/live $digest"
+echo "$revision false switch main"
+SSH
+export HOSTS='desktop laptop'
+output=$(scripts/affected-hosts.sh --running pair 2>&1)
+[[ $(tail -n 2 <<<"$output" | cut -f1) == $'desktop\nlaptop' ]] || {
+  echo "the host lines must print last: $output" >&2; exit 1
+}
+# The second host's release cannot be evaluated, so the script stops after the first.
+if output=$(LAPTOP_REVISION=fresh FAIL_EVAL=1 scripts/affected-hosts.sh --running pair 2>&1); then
+  echo "a failed evaluation must fail --running" >&2; exit 1
+fi
+[[ $(tail -n 2 <<<"$output") == $'desktop\tbehind\t'*$'\n'*'stopped early (exit 1)'* ]] || {
+  echo "an early stop must print the finished hosts, then say so: $output" >&2; exit 1
 }
