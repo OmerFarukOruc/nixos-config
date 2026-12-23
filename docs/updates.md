@@ -602,21 +602,27 @@ leave it to the hourly install, and check `threadsift.service` as the user
 ## Canary
 
 The flake input `update-canary` follows the branch `update-canary` of this
-repository, which holds only `canary.txt`. `ci/canary.patch` changes its
-`value:` line, and the `patches` check applies the patch. No host uses the
+repository, which holds `canary.txt` and an empty
+`ci/public-ciphertext-allow.txt`, without which the gate refuses a push.
+`ci/canary.patch` changes the `value:` line of `canary.txt`, and the `patches` check applies the patch. No host uses the
 input. It tests the `update-held` loop from end to end: a commit to the branch
 that changes the line above `value:` breaks the patch, so the next `update`
 run holds the input back and opens an `update-held` issue of kind `patch`,
 with the triage when the key is there. The fixing agent on devbox then writes
 the patch again and never deletes it, and `update-fixer` lands it with the
 moved input and starts the workflow, which closes the issue. To run the test from a checkout of this
-repository, whose pre-push hook runs the gate on the push:
+repository, whose pre-push hook runs the gate on the push and refuses a commit
+without a common history with `main`, so the new commit gets `main` as its
+second parent. Every path counts as changed, so the gate runs all its checks,
+VM tests included, which took about 20 minutes on nixos-desktop:
 
 ```sh
-git fetch origin update-canary
+git fetch origin main update-canary
 blob=$(git show origin/update-canary:canary.txt |
   sed "s/^line: one.*/line: one, changed $(date -u +%FT%TZ)/" | git hash-object -w --stdin)
-tree=$(printf '100644 blob %s\tcanary.txt\n' "$blob" | git mktree)
-git push origin "$(git commit-tree "$tree" -p origin/update-canary -m 'test: break the update canary'):refs/heads/update-canary"
+allow=$(printf '100644 blob %s\tpublic-ciphertext-allow.txt\n' "$(git hash-object -w --stdin </dev/null)" | git mktree)
+tree=$(printf '100644 blob %s\tcanary.txt\n040000 tree %s\tci\n' "$blob" "$allow" | git mktree)
+commit=$(git commit-tree "$tree" -p origin/update-canary -p origin/main -m 'test: break the update canary')
+git push origin "$commit:refs/heads/update-canary"
 gh workflow run update.yml
 ```
