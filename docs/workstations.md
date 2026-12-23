@@ -125,7 +125,10 @@ switch that re-executes systemd makes `systemctl start` print "D-Bus
 connection terminated while waiting for jobs."; `upgrade` then takes the run's
 result from the journal. Its run ignores the skips for a deploy the hour would undo, a failed revision,
 validation and memory. A hold applies unless you run `upgrade --recover` after reading
-[A held host](recovery.md#a-held-host). From nixos-desktop:
+[A held host](recovery.md#a-held-host). On devbox the work probe still applies:
+while one of `omer`'s user jobs runs, the run records `deferred` and keeps the
+running system, and `upgrade` exits 1. Its output names the job (`user unit <name> is
+running`); run `upgrade` again once it ends. From nixos-desktop:
 
 ```sh
 ssh -t nixos-rog upgrade
