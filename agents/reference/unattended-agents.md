@@ -8,7 +8,7 @@ Terms used below:
 
 - **Orchestrator**: an agent that prompts other agents and keeps their state in a board file, such as `~/handoffs/orchestrator/BOARD.md`.
 - **Named agent**: an agent that `claude-tools agent start NAME` started in its own Core tab, with a task ID (`hc get NAME --json`, label `claude-tools.owner`). `claude-tools limit-switch` moves only named agents at a usage limit.
-- **Resume message**: the first prompt `claude-tools limit-switch` sends to an agent after it starts the agent again (switch, restore, and `resume`). It is the text of `~/.config/claude-tools/resume/NAME` when that file exists, else "... Continue where you stopped."
+- **Resume message**: the first prompt `claude-tools limit-switch` sends to an agent after it moves the agent (switch, scan) or restores one whose turn was cut off. `resume` by hand sends none. It is the text of `~/.config/claude-tools/resume/NAME` when that file exists, else a default that says why the session stopped, which of its processes ended with it, and to continue.
 
 ## An agent waits forever after its turn ends
 
@@ -44,7 +44,7 @@ When the session has a scheduled task, `/exit` opens "Background work is running
 
 ## An account hits its usage limit
 
-- **Handled by:** `claude-tools-limit-switch.timer`, which runs `claude-tools limit-switch scan` (nixos-config `pkgs/claude-tools`) every minute. The scan holds the account back until the reset its limit message names, in `~/.local/state/claude-tools/limits.json`, which `claude-tools rotate` shares. It then reads the usage of every account not held back and moves each named agent whose last output is a limit message to the first account of `claude-tools usage --order` (team accounts first, then the weekly-limited reserve, as nixos-config `pkgs/claude-tools/README.md` describes), then sends it its resume message. When the agent's own limit has reset by then, the agent stays on its account and gets only the resume message. A move to an account in another organization drops Fable 5.2's thinking blocks from the conversation with no error, and the messages and tool results stay (https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#account-bound-thinking).
+- **Handled by:** `claude-tools-limit-switch.timer`, which runs `claude-tools limit-switch scan` (nixos-config `pkgs/claude-tools`) every minute. The scan holds the account back until the reset its limit message names, in `~/.local/state/claude-tools/limits.json`, which `claude-tools rotate` shares. It then reads the usage of every account not held back and moves each named agent whose last output is a limit message to the first account of `claude-tools usage --order` (team accounts first, then the weekly-limited reserve, as nixos-config `pkgs/claude-tools/README.md` describes), then sends it its resume message. When the agent's own limit has reset by then, the agent stays on its account and gets only the resume message. A move to an account in another organization drops the thinking blocks of Fable 5.2, Opus 5.6, Sonnet 5.6, Sonnet 5.5 and Haiku 5.5 from the conversation with no error, and the messages and tool results stay (https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#account-bound-thinking). The same page says that Claude Code can also refuse such a conversation with a 403 error; it then continues only on an account of the organization it came from.
 - **Check:** `~/.local/state/claude-tools/limit-switch/events.log`, and `events.log.1` for older lines once the log reached 1 MiB, `journalctl --user -u claude-tools-limit-switch.service -n 20`, and `jq . ~/.local/state/claude-tools/limits.json` for the accounts held back.
 - **Who sees a failure:** the log only. When no account has room, the agent stays at the limit, and the scan logs it again every 5 minutes (`COOLDOWN` in the script).
 
@@ -64,7 +64,7 @@ An Agent-tool subagent that runs when its parent's account hits the limit ends w
 
 ## An agent exits by accident
 
-- **Handled by:** an agent that exits while the same server runs moves to `ended` in its session's `hc-agents.json` with its last session. `claude-tools limit-switch resume NAME` starts it again like `clauded --resume <session>` on its recorded account and sends it its resume message. An ended entry leaves the record after 30 days (`ENDED_KEEP` in the script), and `resume` then fails with `no record of NAME`. A hand-written start loses the account or the flag.
+- **Handled by:** an agent that exits while the same server runs moves to `ended` in its session's `hc-agents.json` with its last session. `claude-tools limit-switch resume NAME` starts it again like `clauded --resume <session>` on its recorded account and sends no message, so prompt the agent yourself afterwards. An ended entry leaves the record after 30 days (`ENDED_KEEP` in the script), and `resume` then fails with `no record of NAME`. A hand-written start loses the account or the flag.
 - **Check:** `jq '.ended | keys' ~/.local/state/claude-tools/limit-switch/default/hc-agents.json` lists the agents `resume` can start.
 - **Who sees a failure:** the agent is gone from `hc --json ls`, which the orchestrator's round sees.
 
