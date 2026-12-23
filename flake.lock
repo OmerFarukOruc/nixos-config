@@ -595,16 +595,16 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1797964826,
-        "narHash": "sha256-YFUtQxHag6Y/eNpLtimv47M7tkRhulh/Ba2ooE6mFqE=",
+        "lastModified": 1798041620,
+        "narHash": "sha256-qa9DNP6EMEkwCZ3i25KCnaoVWc7lDQKwvrAo4QP9Aic=",
         "owner": "superultrainc",
         "repo": "pods",
-        "rev": "1b5256f0f7d6771c240e4588ef998a2ee66ae05e",
+        "rev": "5e7542bb64b2a01f9a6df7d0e94dd806b8687f2e",
         "type": "github"
       },
       "original": {
         "owner": "superultrainc",
-        "ref": "v1.0.10",
+        "ref": "v1.0.11",
         "repo": "pods",
         "type": "github"
       }
@@ -763,11 +763,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1798026732,
-        "narHash": "sha256-gq8G4f6dw4XVbiXtwFqR8KNDK4WLvLPFM8YPsRbY2cI=",
+        "lastModified": 1798038625,
+        "narHash": "sha256-aLMLNMuXJB88ROCOgD6Tc+dAoW03ZoExG01TkiPkVlk=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "6b0f65da2ca0b3ac99fc6667757710e6cc80c7ac",
+        "rev": "c5478e023169c5a75aa30193aaa4e192e0930979",
         "type": "github"
       },
       "original": {
