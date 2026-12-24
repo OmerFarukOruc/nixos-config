@@ -715,11 +715,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1797950474,
-        "narHash": "sha256-gxGVrZNPW/uzBDcbFRKSCh6JO70XoRnx6N5q+Y/19Ro=",
+        "lastModified": 1798127856,
+        "narHash": "sha256-9xlruL8fB76dgMDACfA5+JoO7TvWuqyHT5+w6KlEsoU=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "bca5338f3ebe355b2c99fa9d6012dd661fe83450",
+        "rev": "0505cd876896e4b5dafcd68d802ec53d9802b5ac",
         "type": "github"
       },
       "original": {
@@ -779,11 +779,11 @@
     "skills-demolab": {
       "flake": false,
       "locked": {
-        "lastModified": 1797843103,
-        "narHash": "sha256-YMnrsrv11vDTfFt4iJMU1oNl4guOjMq2QzAlSBjRdoo=",
+        "lastModified": 1798124420,
+        "narHash": "sha256-INZlidrPyVFzZvbrL1tN+qxbe97aMphNosAzKY49YSc=",
         "owner": "google-gemini",
         "repo": "demolab",
-        "rev": "5fea8df7114d443f147665f2c9917889361c1444",
+        "rev": "19edd061dae1c4d792928177b7b8a16f0de8e7b6",
         "type": "github"
       },
       "original": {
