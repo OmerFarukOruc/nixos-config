@@ -20,7 +20,7 @@ This folder holds the configuration of Omer's agent CLIs: Claude Code, Codex and
 | `claude/mods/<name>/` | `CLAUDE_CODE_PLUGIN_DIRS`, which names `claude/mods/` | Claude Code mods, each loaded at session start ([Mods](#mods)) |
 | `claude/settings.json` | `~/.claude/settings.json` | Claude Code's settings |
 | `codex/codex.md` | `~/.codex/AGENTS.md` | the Codex-only rules |
-| `codex/config.toml` | `/etc/codex/config.toml` | System defaults for the main model, reasoning effort and status line. Explicit user and project settings take precedence. |
+| `codex/config.toml` | `/etc/codex/config.toml` | System defaults for the main model, reasoning effort, status line and skill descriptions, which Codex 0.180.0 leaves out by default, so that it starts a skill only when a prompt names it. Explicit user and project settings take precedence. |
 | `codex/agents/` | `~/.codex/agents/<file>` | the Codex roles `default`, `worker`, `explorer`, `investigator`, `code_reviewer` and `critical_reviewer`. Both reviewers read `claude/agents/code-reviewer.md` |
 | `grok/agents/` | `~/.grok/agents/<file>` | the Grok roles `default`, `worker`, `explorer` and `investigator`, the Codex roles of those names without their model, so each runs the session's model |
 | `antigravity/agents/` | `~/.gemini/config/agents/<file>` | the same four roles for Antigravity, as subagents only (`mainAgent: false`) |

@@ -1,6 +1,9 @@
 model = "gpt-6.3-astra"
 model_reasoning_effort = "xhigh"
 
+[features]
+omit_skill_descriptions = false
+
 [tui]
 status_line = [
   "model-with-reasoning",
