@@ -12,6 +12,7 @@ Match the terminal, task and current foreground before acting. Leave uncertain o
 Use `claude-tools agent watch NAME-REGEX` for events. Recheck state after a disconnect.
 Inspect the account and session before an explicit `claude-tools limit-switch resume NAME`.
 A terminal name alone cannot identify an earlier run. Never replay an uncertain delivery.
+When `claude-tools agent start --kind codex` ends with `codex did not report readiness`, run `hc read <terminal>`. At `Hooks need review`, choose `Continue without trusting`, then send the brief's path with `hc send`.
 
 ## Agents on another machine
 
