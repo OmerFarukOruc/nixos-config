@@ -9,7 +9,7 @@ Identify the outcome the user or caller needs and the material regressions the c
 ## Large tests on a live service that bills by use need approval
 
 Before a large test against a live service that bills by use, such as a cloud database, a queue, or a paid API, present Omer with its cases, estimated billed usage, estimated cost, and cleanup plan.
-Wait for his explicit yes.
+Wait for his explicit yes, unless the whole run stays within a limit he has set for that service.
 Include setup, staging, index maintenance, replacement, cleanup, and failure or retry paths in the usage estimate; mark assumptions and unknowns.
 A bulk import, a restore rehearsal, a large fixture, and a load test are large, even on disposable resources or within an included allowance, and so is a test above the threshold the project's testing policy names.
 If the usage cannot be bounded, keep the run local until the estimate is ready for approval.
@@ -93,7 +93,7 @@ Use per-run directories, databases, queues and locks. Let listeners bind port 0 
 
 Follow affected coverage across files, including paths a simplified fixture bypasses. Make cheap adjacent improvements when useful. Keep unrelated cleanup separate.
 
-- Retain, repair, consolidate or remove based on the regression each assertion catches. Before dropping any proof, record the surviving assertion and evidence it catches each displaced regression, or show why the contract no longer applies. Keep uncertain coverage. Check remaining users before retiring orphaned support.
+- Retain, repair, consolidate or remove based on the regression each assertion catches. Before dropping any proof, record the surviving assertion and evidence it catches each displaced regression, or show why the contract no longer applies. Keep uncertain coverage. When the repository's testing policy sets a budget and names what the suite must cover, that policy decides instead: delete coverage outside it without a record for each test, and name the deleted areas in the pull request. Check remaining users before retiring orphaned support.
 - Use a **caught mutation** selectively when existing proof is uncertain, especially across layers or guards. In an authorized isolated copy, introduce a realistic regression, observe the named assertion fail after setup, restore the exact original bytes and verify a passing rerun. If it survives, check reachability and competing guards before diagnosing a gap.
 - Investigate failures before changing expectations. Preserve valid assertions against product bugs. For a suspected flake, follow [flaky-load.md](flaky-load.md) for reproduction, causal evidence, confirmation and temporary quarantine.
 

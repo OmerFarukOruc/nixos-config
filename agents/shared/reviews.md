@@ -2,7 +2,7 @@
 
 ## Review risk and routing
 
-The coordinator chooses the review for the whole landing change, including tests, configuration, generated output and integration. Apply explicit user and repository requirements. Judge the consequences of a mistake, uncertainty, reach and recovery cost.
+The coordinator chooses the review for the whole landing change, including tests, configuration, generated output and integration. Apply explicit user and repository requirements. A repository's own review rule replaces the reviewer counts, models, efforts and rounds on this page, Dudu's turn included. Judge the consequences of a mistake, uncertainty, reach and recovery cost.
 
 - **Small** work with understood effects and easy reversal gets a self-review.
 - **Consequential** work gets one independent reviewer. Examples include changes to shared behavior, delivery gates or contracts with other systems.
