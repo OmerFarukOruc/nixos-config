@@ -6,6 +6,7 @@
 
 - Edit history with `git rebase` in your own worktree. `git history` is experimental in 2.56, runs no hooks, and by default rewrites every descendant branch, including other sessions' branches. Rewrite only authorized task branches. For a published branch verify the expected remote tip and use an explicit lease. Follow any repository prohibition on force pushes. Name the new head in the report.
 - On Git 2.56 or newer, run `git bisect run --reset-when-found` so a bisect never leaves the shared checkout in bisect state.
+- When two branches hold copies of the same commit under different SHAs, preview their merge with `git merge-tree --write-tree --merge-base=<one of the copies> <branch a> <branch b>`. Without the base, Git can report conflicts that are not real.
 
 ## Landing a PR
 
