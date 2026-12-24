@@ -1,7 +1,0 @@
-{
-  "TCP": {
-    "443": {
-      "TCPForward": "tls-proxy:443"
-    }
-  }
-}

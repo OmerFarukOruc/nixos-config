@@ -79,7 +79,6 @@ let
   fixedMarker = failureMarker "statuslantern-factory-fixed" "journalctl --user -u statuslantern-factory-fixed -n 40";
   warningIntakeMarker = failureMarker "statuslantern-factory-warning-intake" "journalctl --user -u statuslantern-factory-warning-intake -n 40";
   digestMarker = failureMarker "statuslantern-tracker-digest" "journalctl --user -u statuslantern-tracker-digest -n 40";
-  cliproxyUpdateMarker = failureMarker "cliproxy-update" "journalctl --user -u cliproxy.service -n 40";
   factoryService =
     {
       description,
@@ -347,66 +346,6 @@ in
     };
   };
 
-  systemd.user.services.cliproxy =
-    let
-      up = "${./cliproxy}/cliproxy-up.sh";
-    in
-    {
-      Unit = {
-        Description = "CLIProxyAPI (loopback; tailnet-exposed via cliproxy-share)";
-        After = [
-          "network-online.target"
-          "podman.socket"
-        ];
-        Wants = [ "network-online.target" ];
-        Requires = [ "podman.socket" ];
-      };
-      Service = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        ExecStart = up;
-        ExecReload = "${up} update";
-        ExecStop = "${up} stop";
-        Environment = [
-          "PATH=${
-            lib.makeBinPath [
-              pkgs.coreutils
-              pkgs.curl
-              pkgs.gnugrep
-              pkgs.jq
-            ]
-          }:/run/current-system/sw/bin"
-          "CLIPROXY_RENDERED_CONFIG=${osConfig.sops.templates."cliproxy-config.yaml".path}"
-          "CLIPROXY_DNS_TOKEN_FILE=${osConfig.sops.secrets.cliproxy-cloudflare-dns-token.path}"
-        ];
-        EnvironmentFile = osConfig.sops.templates."cliproxy.env".path;
-        Restart = "on-failure";
-        RestartSec = 5;
-        TimeoutStartSec = "15min";
-      };
-      Install.WantedBy = [ "default.target" ];
-    };
-  systemd.user.services.cliproxy-update = {
-    Unit = {
-      Description = "CLIProxyAPI image update";
-      After = [ "cliproxy.service" ];
-    };
-    Service = {
-      Type = "oneshot";
-      ExecStart = "${pkgs.systemd}/bin/systemctl --user reload cliproxy.service";
-    }
-    // cliproxyUpdateMarker.service;
-  };
-  systemd.user.timers.cliproxy-update = {
-    Unit.Description = "Daily CLIProxyAPI image update";
-    Timer = {
-      OnCalendar = "*-*-* 04:30 Europe/Istanbul";
-      Persistent = true;
-      RandomizedDelaySec = "15m";
-    };
-    Install.WantedBy = [ "timers.target" ];
-  };
-
   systemd.user.services.stay-green = {
     Unit.Description = "Mark Omer's Teams status Available";
     Service = {
@@ -643,7 +582,6 @@ in
     fixedMarker
     warningIntakeMarker
     digestMarker
-    cliproxyUpdateMarker
   ];
   systemd.user.services.statuslantern-factory-warning-intake = factoryService {
     description = "Collect warnings for the Status Lantern factory";

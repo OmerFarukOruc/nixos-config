@@ -14,7 +14,6 @@
 - [Agent runtime](#agent-runtime)
 - [Enes's account](#eness-account)
 - [Factory run user](#factory-run-user)
-- [CLIProxyAPI](#cliproxyapi)
 - [Threadsift](#threadsift)
 - [Android phone](#android-phone)
 - [gastrodili uptime check](#gastrodili-uptime-check)
@@ -33,9 +32,8 @@ login session, no workstation module, and the kernel from nixpkgs. Its files are
 `machines/devbox/` (`account.nix`, `configuration.nix`, `disk.nix`,
 `enes.nix`, `hardware-configuration.nix`, `home.nix`, `openchamber.nix`,
 `rex.nix`, `services.nix`, `threadsift.nix`, the `enes/` folder of
-[Enes's account](#eness-account), the `cliproxy/` folder of the CLIProxyAPI containers and the
-`threadsift/` folder of Omer's Threadsift containers) and
-`nixosModules/server-access.nix`.
+[Enes's account](#eness-account) and the `threadsift/` folder of Omer's
+Threadsift containers) and `nixosModules/server-access.nix`.
 The host imports four more modules for its services: `tailnet-web.nix`,
 `rootless-containers.nix`, `agent-runtime.nix` and `envfs.nix`. Its record sets
 `features.streamedDesktop`, which turns on `nixosModules/streamed-desktop.nix`
@@ -119,9 +117,9 @@ id. Every other file holds one secret and has its name: the password hashes of
 root and omer, the Cloudflare token for the certificates (`devbox-acme.yaml`),
 the OpenChamber and OpenCode server passwords, Ovis's token
 (`devbox-herdr-web-token.yaml`), the Infisical Agent's client secret, and the
-secrets of CLIProxyAPI (`devbox-cliproxy-*.yaml`) and Threadsift
-(`devbox-threadsift-*.yaml`). `machines/devbox/services.nix` and
-`machines/devbox/configuration.nix` declare them. A change to any of them is made in the private folder and delivered
+secrets of Threadsift (`devbox-threadsift-*.yaml`).
+`machines/devbox/services.nix` and `machines/devbox/configuration.nix` declare
+them. A change to any of them is made in the private folder and delivered
 ([Delivery](../secrets-snapshot/README.md#delivery)); `scripts/check-secrets.sh`
 on the box then decrypts the staged files with the box's keys.
 An install that makes new host keys boots with no address, no password and no
@@ -503,7 +501,7 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   without the root. A restart of `docker.service` stops every container,
   Amp orbs included; Amp starts an orb's container again at its next job.
 - Podman has no daemon; the user unit `podman.socket` answers on
-  `$XDG_RUNTIME_DIR/podman/podman.sock`. cliproxy's compose file reaches it with
+  `$XDG_RUNTIME_DIR/podman/podman.sock`. `threadsift-up.sh` reaches it with
   `DOCKER_HOST`, the docker CLI and its Compose plugin. `podman.service`, which
   the socket starts for each client, stops after 5 s without a request
   (`podman system service --time` default) and has no start limit
@@ -990,10 +988,9 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   so `-u` missed the `updated` line of a run on 2026-11-07, and the unit sets
   `SyslogIdentifier=` to its name.
 - The failure marker. Every unit built with
-  `home-manager/modules/scheduled-unit.nix`, the Status Lantern units above
-  and `cliproxy-update` ([CLIProxyAPI](#cliproxyapi)) through `failureMarker`
-  in `machines/devbox/home.nix`, run a
-  marker command as `ExecStopPost=`, which systemd runs after every run with
+  `home-manager/modules/scheduled-unit.nix`, and each service that uses
+  `failureMarker` in `machines/devbox/home.nix`, runs a marker command as
+  `ExecStopPost=`, which systemd runs after every run with
   `$SERVICE_RESULT` set ([systemd.service(5)](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)).
   The marker is `~/.local/state/<unit>/failed`. Any result except `success`
   writes it, including a non-zero exit, a kill by signal, a `TimeoutStartSec`
@@ -1021,8 +1018,7 @@ Ovis and an OpenChamber of his own account. Both accounts take their shell,
 agent CLIs, instructions, skills and settings from the same modules:
 `home-manager/common.nix`, `home-manager/modules/agents.nix` and
 `machines/devbox/account.nix`. A change there reaches both. What only omer
-runs, such as the Status Lantern factory, Amp's runner and CLIProxyAPI, stays in
-`home.nix`.
+runs, such as the Status Lantern factory and Amp's runner, stays in `home.nix`.
 
 - **Login.** `ssh -p 2222 enes@devbox.<tailnet-name>.ts.net` with the key that
   `server-root-keys.nix` calls `co-admin`, or with the key of his iPhone. Both keys
@@ -1191,74 +1187,6 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
 - The tokens, the clone and the SigNoz key of `sl-factory` are state, not
   configuration. Statuslantern's `docs/agents/factory.md`, Run user, lists them.
 
-## CLIProxyAPI
-
-`cliproxy.service`, a user unit of omer in `home.nix`, serves the Claude,
-Codex, Gemini and Grok CLI logins as one OpenAI-compatible API on 127.0.0.1:8317.
-It runs `machines/devbox/cliproxy/cliproxy-up.sh`, which starts the
-compose stack of that folder on rootless Podman through the docker CLI
-([Containers](#containers)). The unit owns the stack, so no container starts
-before its config exists.
-
-- The keys, the management key, the share node's `ts.net` name, its Tailscale
-  auth key and the Cloudflare token are in the `devbox-cliproxy-*.yaml` files.
-  sops-nix renders the app's config and an environment file from them
-  (`services.nix`). `cliproxy.service` sets `CLIPROXY_RENDERED_CONFIG` and
-  `CLIPROXY_DNS_TOKEN_FILE` to the rendered config and the Cloudflare token
-  file, and passes `CLIPROXY_SHARE_HOST` and `CLIPROXY_TS_AUTHKEY` through its
-  `EnvironmentFile`. The management panel can change the config, so
-  `cliproxy-up.sh` gives the app a writable copy in `$XDG_RUNTIME_DIR/cliproxy`,
-  which is tmpfs, and makes the copy again on every start. After a key changes, run
-  `systemctl --user restart cliproxy.service`. A deploy that changes a file
-  of the folder restarts the unit too, which stops the containers for the
-  length of a start.
-- The `share` profile adds `cliproxy-share`, a Tailscale container that joins
-  the tailnet as its own node `cliproxy`, so a friend shared on that node reaches
-  only the API. Its Serve config forwards port 443 as raw TCP to `tls-proxy`, a
-  Caddy with the Cloudflare DNS provider that `cliproxy-up.sh` builds from
-  `cliproxy/tls-proxy/`. Caddy serves the `ts.net` name with the certificate
-  from the sidecar's tailscaled, and `cliproxy.risoluto.dev` with a Let's
-  Encrypt certificate from the DNS-01 challenge.
-- `cliproxy.risoluto.dev` (`CLIPROXY_PUBLIC_HOST` in `env.public`) is the share
-  node's second name, beside its `ts.net` name (`CLIPROXY_SHARE_HOST`). It is a
-  public, DNS-only A record at Cloudflare to the node's tailnet address, so it
-  answers only on the tailnet. `cliproxy-up.sh` runs
-  `cliproxy/dns-record.sh apply` after every start and update; the script
-  changes only that one record. To see what it would do, run
-  `"$(dirname "$(systemctl --user show -p ExecStart --value cliproxy.service | grep -o '/nix/store/[^ ;]*cliproxy-up.sh')")"/dns-record.sh plan`
-  on the box.
-- `cliproxy-update.timer` reloads the unit daily at 04:30 Istanbul time. The
-  reload pulls the CLIProxyAPI and Tailscale images, rebuilds `tls-proxy`, and
-  recreates the containers whose image changed. When a container of the stack
-  is stopped or missing, the reload starts the whole stack again, as a start
-  does. A failed pull or `tls-proxy` build leaves that image as it is. The
-  reload still recreates each container whose image did change, then exits 75,
-  so the reload fails. `cliproxy.service` stays active and does not restart.
-  The containers whose image did not change keep running.
-  `cliproxy-update.service` fails instead. `systemctl --user --failed` lists
-  it, and it writes the failure marker `~/.local/state/cliproxy-update/failed`,
-  which each new shell prints. The next successful run of
-  `cliproxy-update.service` deletes the marker. That run is the timer's or a
-  `systemctl --user start cliproxy-update.service`. A
-  `systemctl --user reload cliproxy.service` by hand leaves the marker.
-  `journalctl --user -u cliproxy.service` holds the warning of the failed
-  step. The images float (`env.public`, `tls-proxy/Dockerfile`), so the reload
-  logs each image id it replaces and its successor to
-  `journalctl --user -u cliproxy.service`, and tags the replaced image
-  `localhost/cliproxy-previous/<container>:latest` until the next replacement.
-  To go back to it, stop `cliproxy-update.timer`, which stays stopped until the
-  next login or Home Manager activation. Then tag the previous image in
-  Podman's store with the name `env.public` gives, such as
-  `podman tag localhost/cliproxy-previous/cliproxy:latest docker.io/eceasy/cli-proxy-api:latest`,
-  and restart `cliproxy.service`. A start pulls no image that exists locally.
-- OAuth token files stay in `~/.local/state/fleet/cliproxy/auths`, because the
-  app owns that store. The logs, the sidecar's Tailscale state and Caddy's
-  certificates are under `~/.local/state/fleet/cliproxy` too.
-- A provider's OAuth login in the panel redirects to a callback port on
-  127.0.0.1 of the box (8085, 1455, 54545, 51121 or 11451, by provider).
-  Forward that port from a workstation before the login, for example
-  `ssh -N -L 1455:127.0.0.1:1455 omer@devbox`.
-
 ## Threadsift
 
 `threadsift.service`, a user unit of the user `threadsift` in
@@ -1266,7 +1194,7 @@ before its config exists.
 [Threadsift](https://github.com/KyaniteHQ/threadsift) Instance at
 `https://my.threadsift.app`. It runs `machines/devbox/threadsift/threadsift-up.sh`,
 which starts the compose stack of that folder on that user's rootless Podman,
-through the docker CLI as `cliproxy.service` does ([Containers](#containers)).
+through the docker CLI ([Containers](#containers)).
 
 ```
 Browser -> Cloudflare (my.threadsift.app, behind Cloudflare Access)     -+
@@ -1885,11 +1813,10 @@ The test shows that the layout installs, that Limine boots from it under BIOS,
 that the units start, and that the template and the user
 settings work with sops-nix's real activation. It does not show that the box's
 own host key opens the real secrets files, that the netcup network works, that
-Tailscale logs in, that a tailnet peer reaches sshd, that CLIProxyAPI,
-Threadsift and stay-green start (they need a registry, a Cloudflare tunnel or a
-Teams sign-in, so the test turns them off and checks only the rendered secrets of
-CLIProxyAPI and Threadsift), that Let's Encrypt issues the host's certificates
-with the real Cloudflare token, or that the BIOS stage installs from the kexec
+Tailscale logs in, that a tailnet peer reaches sshd, that Threadsift and
+stay-green start (they need a registry, a Cloudflare tunnel or a Teams sign-in,
+so the test turns them off and checks only the rendered secrets of Threadsift),
+that Let's Encrypt issues the host's certificates with the real Cloudflare token, or that the BIOS stage installs from the kexec
 installer. The cutover proves the real certificates and the tailnet address. It also does
 not cover the VGA console. QEMU gives the test only a serial console and no
 guest agent channel, so `qemu-guest-agent` does not start. The VM has 1 GiB of RAM instead of 62 GiB,
@@ -1937,7 +1864,7 @@ off to a desktop's daemon stops as `inactive` and leaves both lists empty
   <account> status` then checks the three units and DevTools
   ([Grok Bot app](box-browser.md#grok-bot-app)).
 - **omer's and threadsift's user units.** A root deploy checks only root's
-  own services, so a failed Home Manager unit of omer, such as cliproxy, or of
+  own services, so a failed Home Manager unit of omer, such as stay-green, or of
   `threadsift` rolls nothing back. As root,
   `systemctl --user -M threadsift@ --failed` lists the second user's.
 - **Units that keep their old version.** OpenChamber, the Amp runner,

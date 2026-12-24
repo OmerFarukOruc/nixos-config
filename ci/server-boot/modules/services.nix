@@ -75,7 +75,6 @@ in
       lib.genAttrs
         [
           "amp-runner"
-          "cliproxy"
           "grok-worker"
           "herdr-core"
           "ovis"
@@ -88,7 +87,6 @@ in
       lib.genAttrs
         [
           "claude-tools-limit-switch"
-          "cliproxy-update"
           "stay-green"
         ]
         (_: {
