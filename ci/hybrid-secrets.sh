@@ -8,6 +8,8 @@
 # 2. ci/private-scan.sh, with this repository's .gitleaks.toml, refuses a push
 #    that adds a hybrid identity, and passes recipients, sops ciphertext and
 #    prose that only names the format.
+# 3. The same scan refuses a private value, in any letter case, in an added
+#    line, a commit message or the name of a new file, and never prints it.
 set -euo pipefail
 shopt -s inherit_errexit
 
@@ -190,7 +192,8 @@ repo=$work/repo
 mkdir -p "$repo/ci"
 cp "${PRIVATE_SCAN:?}" "$repo/ci/private-scan.sh"
 cp "${GITLEAKS_CONFIG_FILE:?}" "$repo/.gitleaks.toml"
-printf 'synthetic-private-value-in-no-commit\n' >"$work/private-values"
+printf 'a file for the rename case\n' >"$repo/rename-me.txt"
+printf '%s\n' synthetic-private-value-in-no-commit 'synthetic\quoted' >"$work/private-values"
 export AGENTS_PRIVATE_VALUES=$work/private-values
 git() { command git -C "$repo" -c user.name=check -c user.email=check@example.invalid -c commit.gpgsign=false "$@"; }
 git init -q -b main || fail "cannot create the throwaway repository"
@@ -309,5 +312,48 @@ passed "a sops file that holds a hybrid identity"
 printf 'A hybrid identity starts with AGE-SECRET-KEY-PQ-1 and holds 58 more characters.\n' >"$repo/README.md"
 passed "prose that names the identity format"
 echo "hybrid-secrets: private-scan refuses hybrid and classic identities and passes recipients, sops files and prose"
+
+# holds_value WHERE WHAT: the scan names WHERE as the only place that holds the
+# private value, and does not print the value.
+holds_value() {
+  scan "$2"
+  ((scan_status == 1)) || fail "private-scan exits $scan_status on a private value in $1, not 1: $(<"$work/scan.log")"
+  local places
+  places=$(sed -n 's/^private-scan: commit [0-9a-f]* adds a private value to //p' "$work/scan.log") || fail "cannot read the scan log"
+  [[ $places == "$1" ]] || fail "private-scan names \"$places\", not \"$1\""
+  if grep -qi synthetic "$work/scan.log"; then fail "private-scan prints the private value"; fi
+  reset
+}
+value=synthetic-private-value-in-no-commit
+mixed=Synthetic-PRIVATE-Value-In-No-Commit
+printf 'host: %s\n' "$value" >"$repo/exact.txt"
+holds_value exact.txt "a value in its listed spelling"
+printf 'host: %s\n' "$mixed" >"$repo/mixed.txt"
+holds_value mixed.txt "a value in another letter case"
+printf 'x\n' >"$repo/x.txt"
+holds_value 'its message' "docs: name $mixed"
+# A message line that looks like a diff header is still part of the message.
+printf 'x\n' >"$repo/x.txt"
+holds_value 'its message' $'docs: quote a diff\n\n+++ b/file\n@@ -1 +1 @@\n'"$mixed"
+: >"$repo/$mixed.txt"
+holds_value 'a file name' "an empty file with the value in its name"
+git mv rename-me.txt "$mixed.txt" || fail "cannot rename a file of the throwaway repository"
+holds_value 'a file name' "a rename to a name that holds the value"
+printf 'host: %s\n' "$value" >"$repo/$mixed.txt"
+holds_value $'a file name\na file with a private name' "a value in a file name and in its content"
+# Git escapes a backslash or a double quote in a file name.
+: >"$repo/"'Synthetic\Quoted.txt'
+holds_value 'a file name' "a value that git escapes in a file name"
+
+# A commit that takes a value away must pass, or nobody could remove one.
+printf 'host: %s\n' "$mixed" >"$repo/$mixed.txt"
+commit "add a value to remove"
+clean_base=$base
+base=$(git rev-parse HEAD) || fail "cannot read the commit that holds a value"
+git rm -q "$mixed.txt" || fail "cannot remove the file that holds a value"
+passed "the removal of a value"
+base=$clean_base
+reset
+echo "hybrid-secrets: private-scan refuses a private value in any letter case and never prints it"
 
 touch "${out:?}"

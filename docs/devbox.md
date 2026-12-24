@@ -1069,7 +1069,9 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
   `codex-ask`, `wait-exit`, `sandbox-run`, `dryer`, `review-slices` and
   `removed-defs`, the commands the `code-reviewer` agent's definition calls,
   `claude-ask`, which the skill `model-consult` calls, and
-  `path-claims` and `scratch-dir`, which `agents/shared/core.md` asks for.
+  `path-claims`, `public-text-check` and `scratch-dir`, which
+  `agents/shared/core.md` asks for. `public-text-check` finds only tokens
+  there, because the user cannot read omer's list of private values.
   Codex is logged in, so the reviewer's second pass runs.
 - Sudo: `omer` may run any command as `sl-factory` without a password. The rule
   gives no passwordless access as another user, and omer's wheel access still

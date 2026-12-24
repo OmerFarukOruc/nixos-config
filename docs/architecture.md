@@ -883,9 +883,9 @@ host key, and a refused install keeps the installed generation. It
 also proves that `ci/private-scan.sh`, which only `ci/gate.sh` runs locally
 (the pre-push hook and `devenv test`; the fresh copy of `scripts/check.sh`
 has no merge base, so it skips the scan), refuses a push that adds a hybrid
-identity; no gitleaks scan of pushed
-commits runs on GitHub. gitleaks' default rules miss that form (`AGE-SECRET-KEY-PQ-1...`),
-so `.gitleaks.toml` adds a rule for it.
+identity, or a private value in any letter case; no gitleaks scan of pushed
+commits runs on GitHub. gitleaks' default rules miss a hybrid identity
+(`AGE-SECRET-KEY-PQ-1...`), so `.gitleaks.toml` adds a rule for it.
 
 ## Home Manager
 

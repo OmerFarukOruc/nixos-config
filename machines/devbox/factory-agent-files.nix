@@ -76,6 +76,7 @@ let
         "review-slices"
         "removed-defs"
         "path-claims"
+        "public-text-check"
         "scratch-dir"
       ]
   );
