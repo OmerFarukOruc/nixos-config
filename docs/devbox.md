@@ -281,8 +281,10 @@ renew it together with omer's.
 To renew one, first put the CA key into the account's folder. It lives as
 `AWS_AGENT_CA_KEY` in the `operator` profile of Status Lantern's sops
 (StatusLantern/statuslantern `docs/secrets.md`), which the age keys of Omer's PCs
-and of both accounts on the box open. Run this from a `statuslantern` checkout on
-the box, in the account whose certificate you renew:
+and of both accounts on the box open. When the authority itself was replaced
+(StatusLantern/statuslantern `docs/aws.md`), first write its new certificate to
+`ca.pem` in the same folder. Run this from a `statuslantern` checkout on the
+box, in the account whose certificate you renew:
 
 ```bash
 (umask 077; secretspec get AWS_AGENT_CA_KEY --profile operator --reason "renew the devbox AWS certificate" > ~/.aws/rolesanywhere/ca.key)
