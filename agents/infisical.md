@@ -128,7 +128,7 @@ returned `pitRecovery: false` and `secretVersioning: false` on 21-11-2026; read 
 org id from `GET /api/v1/organization` (`.organizations[] | select(.name ==
 "personal") | .id`), and read the plan again before relying on this. So before the
 delete, write a backup that holds each record's env, folder, key, value, and
-description, encrypted to Omer's SSH key with no plaintext file on disk. A failed
+description, encrypted to Omer's administrator and recovery keys with no plaintext file on disk. Run it on nixos-desktop or nixos-rog, where the private folder `~/Desktop/workspace/nixos-secrets` names those keys. A failed
 backup blocks the delete. List the keys with `IN(...)`; run it once with `wc -l` in
 place of the `age` step and check the count equals the manifest's:
 
@@ -137,17 +137,20 @@ mkdir -p ~/Desktop/archive && infisical user get token --plain | sed 's/^/Author
   curl -sS -H @- "https://eu.infisical.com/api/v3/secrets/raw?workspaceId=<id>&environment=<env>&secretPath=/&recursive=true" | \
   jq -c --arg env <env> '.secrets[] | select(.secretKey | IN("KEY1", "KEY2"))
     | {env: $env, path: .secretPath, key: .secretKey, value: .secretValue, comment: .secretComment}' | \
-  nix shell nixpkgs#age -c age -R ~/.ssh/id_ed25519_omer.pub -o ~/Desktop/archive/<project>-infisical-deleted-<DD-MM-YYYY>.jsonl.age
+  nix shell nixpkgs#age -c age -R <(jq -r '.admins[]' ~/Desktop/workspace/nixos-secrets/policy.json) -o ~/Desktop/archive/<project>-infisical-deleted-<DD-MM-YYYY>.jsonl.age
 ```
 
-Name the backup's path in the report. The private key has a passphrase, so an agent
+Name the backup's path in the report. The administrator key has a passphrase, so an agent
 cannot decrypt it: Omer restores one folder with the recipe below, then the agent
 writes each record's `comment` back with `infisical-describe set` (Descriptions).
 `secrets set --file` reads dotenv, so a multi-line value needs the Infisical web UI.
 
+For a backup from before 24-12-2026 the `age` step is
+`age -d -i ~/.ssh/id_ed25519_omer -o "$f" <backup file>` instead.
+
 ```bash
-( umask 077; f=$(mktemp) && \
-  nix shell nixpkgs#age -c age -d -i ~/.ssh/id_ed25519_omer -o "$f" <backup file> && \
+( umask 077; f=$(mktemp) && export f && \
+  ~/Desktop/workspace/nixos-secrets/admin-key.sh run sh -c 'nix shell nixpkgs#age -c age -d -i "$SOPS_AGE_KEY_FILE" -o "$f" <backup file>' && \
   jq -r 'select(.env == "<env>" and .path == "/the-folder") | "\(.key)=\(.value)"' "$f" > "$f.env" && \
   infisical secrets set --file "$f.env" --projectId <id> --env <env> --path /the-folder --type shared --silent > /dev/null; \
   rm -f "$f" "$f.env" )

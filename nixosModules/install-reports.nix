@@ -7,7 +7,7 @@
       key = "app_id";
     };
     install-reports-key = {
-      sopsFile = config.oruc.secretFiles."install-reports.yaml";
+      sopsFile = config.oruc.secretFiles."install-reports-private-key.yaml";
       key = "private_key";
     };
   };

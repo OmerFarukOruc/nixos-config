@@ -61,8 +61,14 @@ in
     defaultSopsFile = config.oruc.secretFiles."devbox.yaml";
     age.sshKeyPaths = [ ];
     secrets = {
-      omer-password-hash.neededForUsers = true;
-      root-password-hash.neededForUsers = true;
+      omer-password-hash = {
+        sopsFile = config.oruc.secretFiles."devbox-omer-password-hash.yaml";
+        neededForUsers = true;
+      };
+      root-password-hash = {
+        sopsFile = config.oruc.secretFiles."devbox-root-password-hash.yaml";
+        neededForUsers = true;
+      };
       network-ipv4-address = { };
       network-ipv4-gateway = { };
       network-ipv6-address = { };

@@ -1,16 +1,19 @@
 { config, ... }:
 let
-  secrets = config.oruc.secretFiles."devbox-services.yaml";
-  cliproxy = config.oruc.secretFiles."devbox-cliproxy.yaml";
-  threadsift = config.oruc.secretFiles."devbox-threadsift.yaml";
+  secretFile = name: config.oruc.secretFiles."devbox-${name}.yaml";
+  settings = secretFile "services";
   inherit (config.sops) placeholder;
   user = config.oruc.machine.user;
-  userSecret = {
-    sopsFile = secrets;
+  userSetting = {
+    sopsFile = settings;
+    owner = user;
+  };
+  userSecret = key: {
+    sopsFile = secretFile key;
     owner = user;
   };
   cliproxySecret = key: {
-    sopsFile = cliproxy;
+    sopsFile = secretFile "cliproxy-${key}";
     inherit key;
     owner = user;
   };
@@ -24,7 +27,7 @@ let
   };
   threadsiftUser = config.users.users.threadsift.name;
   threadsiftSecret = key: {
-    sopsFile = threadsift;
+    sopsFile = secretFile "threadsift-${key}";
     inherit key;
     owner = threadsiftUser;
   };
@@ -34,12 +37,14 @@ in
 
   sops = {
     secrets = {
-      openchamber-ui-password.sopsFile = secrets;
-      opencode-server-password.sopsFile = secrets;
-      herdr-web-token = userSecret;
-      rex-owner-login.sopsFile = secrets;
+      openchamber-ui-password.sopsFile = secretFile "openchamber-ui-password";
+      opencode-server-password.sopsFile = secretFile "opencode-server-password";
+      herdr-web-token = userSecret "herdr-web-token";
+      rex-owner-login.sopsFile = settings;
       cliproxy-api-key-omer = cliproxySecret "api-key-omer";
       cliproxy-api-key-friend = cliproxySecret "api-key-friend";
+      cliproxy-api-key-omer-old = cliproxySecret "api-key-omer-old";
+      cliproxy-api-key-friend-old = cliproxySecret "api-key-friend-old";
       cliproxy-management-key = cliproxySecret "management-key";
       cliproxy-cloudflare-dns-token = cliproxySecret "cloudflare-dns-token";
       cliproxy-ts-authkey = cliproxySecret "ts-authkey";
@@ -48,9 +53,9 @@ in
       threadsift-secret-key = threadsiftSecret "secret-key";
       threadsift-setup-code = threadsiftSecret "setup-code";
       threadsift-claude-code-oauth-token = threadsiftSecret "claude-code-oauth-token";
-      infisical-client-id = userSecret;
-      infisical-client-secret = userSecret;
-      infisical-project-id = userSecret;
+      infisical-client-id = userSetting;
+      infisical-client-secret = userSecret "infisical-client-secret";
+      infisical-project-id = userSetting;
     };
     templates."infisical-agent.yaml" = {
       owner = user;
@@ -86,6 +91,9 @@ in
         api-keys = [
           placeholder.cliproxy-api-key-omer
           placeholder.cliproxy-api-key-friend
+          # The replaced keys stay valid until every client has the new one.
+          placeholder.cliproxy-api-key-omer-old
+          placeholder.cliproxy-api-key-friend-old
         ];
         debug = false;
         logging-to-file = false;

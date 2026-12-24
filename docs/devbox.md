@@ -109,20 +109,19 @@ keeps 0.0.0.0 until `docker compose down` or `docker network rm` removes it.
 
 ## Install
 
-sops-nix decrypts `devbox.yaml`, `devbox-acme.yaml`, `devbox-services.yaml`,
-`devbox-cliproxy.yaml` and `devbox-threadsift.yaml` of the box's snapshot
-([Private secrets snapshot](../secrets-snapshot/README.md)) while the system
-activates, with the box's keys. The first boot needs those keys in place,
-because
-the network file and both password hashes come from the first file, the Cloudflare
-token for the certificates from the second, the OpenChamber and OpenCode server
-passwords, Ovis's token, the Tailscale login that Rex admits and
-the Infisical Agent's client id, client secret and project id from the third,
-CLIProxyAPI's keys, its Cloudflare DNS token, its Tailscale auth key and its
-share host from the fourth, and Threadsift's
-tunnel connector token, secret key, setup code and Claude Code token from the
-fifth. `machines/devbox/services.nix` declares the secrets of the last three
-files. A change to any of them is made in the private folder and delivered
+sops-nix decrypts `devbox.yaml` and the `devbox-*.yaml` files of the box's
+snapshot ([Private secrets snapshot](../secrets-snapshot/README.md)) while the
+system activates, with the box's keys. The first boot needs those keys in
+place, because the network file and both password hashes come from them.
+`devbox.yaml` holds the network settings, and `devbox-services.yaml` the
+Tailscale login that Rex admits and the Infisical Agent's client id and project
+id. Every other file holds one secret and has its name: the password hashes of
+root and omer, the Cloudflare token for the certificates (`devbox-acme.yaml`),
+the OpenChamber and OpenCode server passwords, Ovis's token
+(`devbox-herdr-web-token.yaml`), the Infisical Agent's client secret, and the
+secrets of CLIProxyAPI (`devbox-cliproxy-*.yaml`) and Threadsift
+(`devbox-threadsift-*.yaml`). `machines/devbox/services.nix` and
+`machines/devbox/configuration.nix` declare them. A change to any of them is made in the private folder and delivered
 ([Delivery](../secrets-snapshot/README.md#delivery)); `scripts/check-secrets.sh`
 on the box then decrypts the staged files with the box's keys.
 An install that makes new host keys boots with no address, no password and no
@@ -144,10 +143,11 @@ the sops files; with a file argument it compares only the main file.
 
 `devbox.yaml` is the box's main sops file. Its recipients are in the private
 folder's `policy.json`, as for the other hosts. Edit it there and deliver it as
-[Secrets](nixos-rog.md#secrets) describes. It holds the password
-hashes of root and omer (`neededForUsers`, so they exist before the users do)
-and the public network: the IPv4 address with its prefix, the IPv4 gateway, the
-IPv6 address with its prefix, and three resolvers. Passwords change only in
+[Secrets](nixos-rog.md#secrets) describes. It holds the
+public network: the IPv4 address with its prefix, the IPv4 gateway, the IPv6
+address with its prefix, and three resolvers. The password hashes of root and
+omer are in `devbox-root-password-hash.yaml` and `devbox-omer-password-hash.yaml`
+(`neededForUsers`, so they exist before the users do). Passwords change only in
 this file, because `users.mutableUsers` is false and a `passwd` on the box is
 lost at the next activation.
 
@@ -1201,7 +1201,7 @@ compose stack of that folder on rootless Podman through the docker CLI
 before its config exists.
 
 - The keys, the management key, the share node's `ts.net` name, its Tailscale
-  auth key and the Cloudflare token are in `devbox-cliproxy.yaml`.
+  auth key and the Cloudflare token are in the `devbox-cliproxy-*.yaml` files.
   sops-nix renders the app's config and an environment file from them
   (`services.nix`). `cliproxy.service` sets `CLIPROXY_RENDERED_CONFIG` and
   `CLIPROXY_DNS_TOKEN_FILE` to the rendered config and the Cloudflare token
@@ -1321,7 +1321,7 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
   creates them. To rebuild the tunnel, first make the Access application and
   the three rules of the Addresses bullet below, then make the tunnel with that
   name, those hostnames and records, and put its connector token into
-  `devbox-threadsift.yaml` as `connector-token`. To rotate the token,
+  `devbox-threadsift-connector-token.yaml`. To rotate the token,
   change it there the same way and apply it as the Secrets bullet below says.
 - **Addresses.** `my.threadsift.app` is the library address, for the owner's
   browser. A Cloudflare Access application of the account's Zero Trust covers
@@ -1358,8 +1358,8 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
   anywhere else in the image fails.
 - **Secrets.** The connector token, `THREADSIFT_SECRET_KEY` (the 64-character hex
   key that seals stored provider secrets), `SETUP_CODE` (the one-time code the
-  first owner setup asks for) and `CLAUDE_CODE_OAUTH_TOKEN` are in
-  `devbox-threadsift.yaml`. sops-nix renders them into the environment
+  first owner setup asks for) and `CLAUDE_CODE_OAUTH_TOKEN` are in the
+  `devbox-threadsift-*.yaml` files. sops-nix renders them into the environment
   file `threadsift.env`, which belongs to `threadsift` and which the unit
   reads. `env.public` holds the public
   values: the image to pull, the public origin and the two loopback ports. A
@@ -1733,7 +1733,7 @@ that give a graphical user fonts, a browser and the keyboard layout to apply
 - **First use.** The workstations have Remmina
   (`home-manager/profiles/workstation.nix`): open its `devbox` profile and log
   in as omer with omer's password, the one `sudo` asks for on devbox (the hash
-  is in `devbox.yaml`). Turn on Save password at that login, and
+  is in `devbox-omer-password-hash.yaml`). Turn on Save password at that login, and
   Remmina keeps the password in the session's Secret Service and connects
   without asking from then on. It does so only when the Secret Service has the
   `default` alias, which step 2 of `home-manager/README.md` checks; without

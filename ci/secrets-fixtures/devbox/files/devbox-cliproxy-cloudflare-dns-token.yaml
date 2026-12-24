@@ -1,0 +1,25 @@
+cloudflare-dns-token: ENC[AES256_GCM,data:sPI0Sti7cQ==,iv:FD4IN2xwwW0FyzLgW6aImmoeRtmItxu/A2pABBFr1LQ=,tag:/1uFrWiHQZ7K91bHBLqE6w==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBzdlJwUDlTUlh4MDB6OFdG
+            TWowUDJ3YzNpY0c0RUpsaTJYZjExemEwTVVFCk1iV3QvKytPWnNKT2ovR0l1UFB4
+            RFBaVk1JSE5qMFYrZDVHTVhTUnZSYnMKLS0tIEZaUk5WbGFYNDdMWjdBSHVBTVc5
+            dGtrTUs4aUMveWRPb01YS3QybWVBbzgKJuu1YJ2ImDTkasRMQSut1Ep9fXdxm980
+            rlGTITvYpVcYUwqpANclfGLCL8GVsOhpqYdoPAFBS6VeH+37+oa8rQ==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age13p79s0ju5left8h0872qey3xl6k7vkdknpl5lmr0m9qplzakhyfsjc8wgn
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBtVnJFRi9VNWR1TWN4R2RK
+            ZGFOWEJvR2ZkcHVNWmxPakZNU3FTU0ZJVm5RCk1VR3J1ODh1RmJBZ2s1a0FvVVow
+            b3F5OUxOSENIaUd4Tm1RWFhMNWFkNUkKLS0tIHc2Zm80YzdUVnQrZ0k3YUt3aWVl
+            SVNGdlZIbnpIWkVYYVBYeWt6NzQyYWMKZDFnAA4yshkp7dv1rcDMhD/jiFsYXkCY
+            1lgVieGtLH0w5/F+2oyo/2OwDTfRHrV0jShq4sXPnsdOMetOlPt4Kw==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age13j7hlx2hefmvls8p6lw3362rv5gftrz9a9q62snptax3alwmvprs56fg7z
+    lastmodified: "2026-12-24T09:34:28Z"
+    mac: ENC[AES256_GCM,data:EPfMEAcbXCoQGBP5JIMjZQEsoy+vqG1j9MfWCxMFUt0c4iWOI6P70G7pUas7yx03FwCR0jwYDlLCrVF2WtbQELCQMhq8BvUV/iHaTFHt3eBSmY0kHHRnBSxhhtOrofmaY7N72LUQrkXUAdcGAHclN/brcw1FMSaxtXuzQOlShCk=,iv:cfsHTcMDih15FodnEMAzIhCvQEd6etR4JomC5EfVuyY=,tag:tXfa/6DBb0lwpH4iQ45Tzw==,type:str]
+    unencrypted_suffix: _unencrypted
+    version: 3.13.3

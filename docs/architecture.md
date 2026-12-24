@@ -720,11 +720,13 @@ These stay fixed on purpose, and the check does not cover them:
 The encrypted files live in a private folder outside this public repository,
 whose `policy.json` lists the recipients of each file, and reach each host as
 its snapshot ([`secrets-snapshot/`](../secrets-snapshot/README.md)). Each host
-decrypts its own file, `<host>.yaml`, with its own keys. Two files are shared
+decrypts its own file, `<host>.yaml`, with its own keys. A secret
+that is replaced on its own has a file of its own, so a new value needs no
+administrator key. Three files are shared
 by several hosts. nixos-desktop, nixos-rog and devbox each decrypt
 `agents.yaml` for the private-value scan of
-[agents/README.md](../agents/README.md#checks), and `install-reports.yaml`, the
-ID and key of the GitHub App that opens an issue for a failed install
+[agents/README.md](../agents/README.md#checks), and `install-reports.yaml`
+and `install-reports-private-key.yaml`, the ID and key of the GitHub App that opens an issue for a failed install
 ([Failures and notifications](workstations.md#failures-and-notifications)).
 nixos-desktop and nixos-rog decrypt `workstations.yaml`, whose
 `ssh-config` key is Omer's SSH client config; `nixosModules/ssh-hosts.nix`

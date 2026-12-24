@@ -30,9 +30,10 @@ laptop's sops files stay in that folder, outside this public repository, and its
 `policy.json` lists each file's recipients
 ([Private secrets snapshot](../secrets-snapshot/README.md)).
 
-To change a value, open the file with `sops secrets/nixos-rog.yaml` in a
-checkout of the private folder, with an administrator key that `policy.json`
-names; the folder's own README gives the exact command. Commit it there, run
+To replace a value, give the new one to the private folder's `replace-value.sh`,
+which needs no administrator key when the file holds only that secret. To read or
+edit a file, open it with an administrator key that `policy.json` names. The
+folder's own README gives both commands. Commit the file there, run
 `scripts/deliver-secrets.sh` and commit the `secrets-snapshot/lock.json` it
 writes ([Delivery](../secrets-snapshot/README.md#delivery)).
 
