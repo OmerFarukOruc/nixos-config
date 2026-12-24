@@ -191,10 +191,9 @@ stay readable.
   (`PerSourcePenalties`). So every login to this host pins one key with
   `IdentitiesOnly` and an identity file, as the commands below do, written
   with `<Omer's key file>` for the path of Omer's shared private key. The
-  deploy tool must do the same: its ssh calls set neither `IdentitiesOnly`
-  nor an identity file today, and the gastrodili repository owns that
-  change. The only host key is ed25519; NixOS's default RSA
-  and ML-DSA-44/ed25519 keys are not made. Root logs in by key only
+  deploy tool does the same when it is given the key file (gastrodili
+  repository, `docs/runbooks/deploy.md`, One SSH key). The only host key is
+  ed25519; NixOS's default RSA and ML-DSA-44/ed25519 keys are not made. Root logs in by key only
   (`PermitRootLogin prohibit-password`), read only from
   `/etc/ssh/authorized_keys.d`. DECISION, Omer's to change: root takes only
   Omer's shared key (`omer-all-devices`) of
@@ -451,7 +450,7 @@ sshd settings of [Access](#access-upgrades-and-logs), which is accepted.
 
   In between the port keeps its state, so a short drop neither opens nor
   closes it. The 30 minutes and the 5-minute timer are those the hardening
-  research of 2026-12-19 proposed (gastrodili repository,
+  research of 2026-12-19 proposed (gastrodili repository at `dfc32a5`,
   `docs/research/2026-12-19-hardening.md`, C2).
 - **Its record.** `/run/public-ssh-fallback/state` holds `up` or `down`
   and the time, in seconds since 1970, since which Tailscale has been in a
@@ -642,8 +641,8 @@ reinstall:
 ## After the first boot
 
 1. Pin the host key on each PC that deploys as the gastrodili runbook says
-   (When the VPS exists, step 3). No user has a password, so the provider's
-   console cannot show the fingerprint
+   (`docs/runbooks/deploy.md`, The server's host key). No user has a
+   password, so the provider's console cannot show the fingerprint
    (`ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key`) to compare: the key
    is trusted on its first use, read with `ssh-keyscan` right after the
    install.
@@ -682,9 +681,10 @@ reinstall:
    configured reboot window, skipping.` and leaves the switch to the next
    night. So start it outside 03:00 to 07:00, or cancel a reboot it
    scheduled with `shutdown -c`.
-6. After the first nights, the runbook's checks of the page counts (When the
-   VPS exists, step 6, where a Caddy restart restores `access.log` through
-   `gastrodili-logs.service`), `journalctl -u caddy | grep -cE
+6. After the first nights, the runbook's checks of the page counts (First
+   hours and first night after the launch, where a Caddy restart restores
+   `access.log` through `gastrodili-logs.service`),
+   `journalctl -u caddy | grep -cE
    'remote_ip|remote_port|client_ip|"(headers|tls|remote|remote_addr|user_agent|ip)":'`
    prints `0`, and `journalctl -u nixos-upgrade` shows one of `Installing
    main at`, `Waiting for successful validation of`, `Fetching main failed`

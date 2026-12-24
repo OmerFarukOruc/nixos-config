@@ -61,7 +61,8 @@ over SSH without `XDG_RUNTIME_DIR` gets `/run/user/<uid>` for its
 writes, such as a screenshot, stays on the host that runs it. With `--brave`,
 it drives this host's Brave Origin; it refuses `--on`, and it fails on a host
 with no desktop session, such as devbox. The first `--brave` call of a session
-waits up to 10 minutes for Omer's Allow click.
+needs Omer's Allow click within 5 seconds, because agent-browser 0.45.1 gives
+up on the connection after that. The command was written to wait 10 minutes.
 
 With `--app ACCOUNT`, the command drives the Grok Bot app that is signed in to
 that account. It finds the app as it finds the box browser: this host's when
