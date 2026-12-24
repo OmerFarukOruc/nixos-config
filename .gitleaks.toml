@@ -13,3 +13,13 @@ id = "age-hybrid-secret-key"
 description = "age post-quantum hybrid identity"
 regex = '''AGE-SECRET-KEY-PQ-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}'''
 keywords = ["age-secret-key-pq-1"]
+
+# The manifests of the public fixtures list files such as
+# devbox-herdr-web-token.yaml with their SHA-256, which the default rule takes for
+# an API key. Only a digest in those manifests is allowed.
+[[allowlists]]
+description = "SHA-256 digests in the fixture manifests"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^ci/secrets-fixtures/[^/]+/manifest\.json$''']
+regexes = ['''^[0-9a-f]{64}$''']
