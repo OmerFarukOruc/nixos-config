@@ -323,8 +323,8 @@ repository. Run it on a PC that deploys, from an up-to-date checkout of this
 repository:
 
 1. Change the files in FOLDER as FOLDER's own README says, and commit them there.
-   A new value for a file with one secret needs no key; every other edit needs an
-   administrator key that `policy.json` names. The script refuses uncommitted
+   A new value for a file with one secret, a new file and a removed file need no
+   key; every other edit needs an administrator key that `policy.json` names. The script refuses uncommitted
    changes, and it reads the commit.
 2. Run `scripts/deliver-secrets.sh FOLDER`. It builds the bundles, sends each
    host only its own one over the connection `deploy.sh` uses, and prints

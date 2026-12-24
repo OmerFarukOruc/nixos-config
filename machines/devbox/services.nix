@@ -91,7 +91,8 @@ in
         api-keys = [
           placeholder.cliproxy-api-key-omer
           placeholder.cliproxy-api-key-friend
-          # The replaced keys stay valid until every client has the new one.
+          # The replaced keys stay valid until every client has the new one,
+          # at the latest until 2027-01-31.
           placeholder.cliproxy-api-key-omer-old
           placeholder.cliproxy-api-key-friend-old
         ];

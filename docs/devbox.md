@@ -148,8 +148,8 @@ public network: the IPv4 address with its prefix, the IPv4 gateway, the IPv6
 address with its prefix, and three resolvers. The password hashes of root and
 omer are in `devbox-root-password-hash.yaml` and `devbox-omer-password-hash.yaml`
 (`neededForUsers`, so they exist before the users do). Passwords change only in
-this file, because `users.mutableUsers` is false and a `passwd` on the box is
-lost at the next activation.
+those two files, because `users.mutableUsers` is false and a `passwd` on the box
+is lost at the next activation.
 
 `configuration.nix` renders those values into a systemd-networkd `.network` file
 with `sops.templates`, so no address is in this public repository. sops-nix
