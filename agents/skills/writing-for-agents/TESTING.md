@@ -9,6 +9,7 @@ The testing branch of [`writing-for-agents`](SKILL.md): how to show that a new o
 3. The tester is an agent that did not write the document. An author running its own document already knows what it meant, so its run proves little.
 4. Run on the weakest model that will use the document. A line that is a no-op for a strong model can carry a weaker one, and over-explaining slows a strong one.
 5. Ask each run to list where the document left it unsure and what it worked around. Those notes show defects even when the output looks right.
+6. To test a change to `core.md` or `CLAUDE.md`, put each version's full text in the `CLAUDE.md` of its own scratch repository and run `claude -p --setting-sources project --strict-mcp-config --no-session-persistence` there, so the installed version does not load beside it.
 
 When the output is a matter of judgement, such as writing style, an agent that wrote neither version compares the two outputs without knowing which is which. Save assertions for outputs a check can decide, and make each one fail on a wrong output: "the file exists" passes when the content is wrong.
 
