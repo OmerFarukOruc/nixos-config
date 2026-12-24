@@ -20,7 +20,6 @@ in
       ];
       extra-trusted-public-keys = [
         "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
-        "cache.statuslantern.com-1:YuiSL/ReMZsXcCknifqLZMwJBFeslPtxaiwEw2QbOwc="
         "cache.statuslantern.com-2:LylycPjO7v+4BKyswnJuTw0abKmBIhTT6BW93KLGcwY="
       ];
     };
