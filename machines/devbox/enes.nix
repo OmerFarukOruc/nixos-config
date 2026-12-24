@@ -12,6 +12,7 @@ let
   passwordHash = "/var/lib/accounts/${account}.password-hash";
   openchamberPort = 3001;
   ovisPort = 7318;
+  iphoneKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDgY4+Xwc4DCpFm8GQ8L+wwIIJlJCOrlNl1Wpaj2Hs/8 enes iphone key";
   sudoPassword = pkgs.writeShellApplication {
     name = "${account}-sudo-password";
     runtimeInputs = [
@@ -38,7 +39,7 @@ in
     linger = true;
     openssh.authorizedKeys.keys = [
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJPOeV4rvCOb2SRldAvkVh6fyEb/p/c2rzoZkUroBYhr enes"
-      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDgY4+Xwc4DCpFm8GQ8L+wwIIJlJCOrlNl1Wpaj2Hs/8 enes iphone key"
+      iphoneKey
     ];
     # The account's owner sets it as root, so nobody else learns it. Without
     # the file sudo refuses the account.
@@ -57,6 +58,7 @@ in
       }
     ];
   };
+  users.users.root.openssh.authorizedKeys.keys = [ iphoneKey ];
   environment.systemPackages = [ sudoPassword ];
   services.openssh.settings.AllowUsers = [ account ];
   oruc.autoUpgrade.agentUsers = [ account ];

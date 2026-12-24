@@ -14,6 +14,7 @@ machine.succeed("test $(stat -c %U:%a /home/enes) = enes:700")
 assert "allowusers enes" in sshd_settings("enes"), "sshd does not admit enes"
 machine.succeed("grep -c . /etc/ssh/authorized_keys.d/enes | grep -Fx 2")
 enes_key = "grep -Ff <(awk 'NF {print $2}' /etc/ssh/authorized_keys.d/enes) /etc/ssh/authorized_keys.d"
+machine.succeed("grep -c . /etc/ssh/authorized_keys.d/root | grep -Fx 4")
 machine.succeed(f"{enes_key}/root")
 machine.fail(f"{enes_key}/{BOX_USER}")
 

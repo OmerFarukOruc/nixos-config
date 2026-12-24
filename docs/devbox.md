@@ -97,7 +97,8 @@ keeps 0.0.0.0 until `docker compose down` or `docker network rm` removes it.
   on the public interface and accepts everything on tailscale0, so only the
   tailnet reaches sshd. Port 22 on the tailnet address belongs to Tailscale SSH.
 - Root logs in by key, and only with the three keys in the module (Omer's shared
-  key, the box's own key and the co-admin's). omer logs in with Omer's shared
+  key, the box's own key and the co-admin's) and the key of Enes's iPhone
+  (`machines/devbox/enes.nix`). omer logs in with Omer's shared
   key. sshd also reads `~/.ssh/authorized_keys`, which omer does not have, so
   the Grok bots' key in Infisical `/risoluto-fleet` opens no OpenSSH login
   here. Tailscale SSH on port 22 does let the bots' tailnet device
@@ -1022,8 +1023,8 @@ runs, such as the Status Lantern factory, Amp's runner and CLIProxyAPI, stays in
 `home.nix`.
 
 - **Login.** `ssh -p 2222 enes@devbox.<tailnet-name>.ts.net` with the key that
-  `server-root-keys.nix` calls `co-admin`, or with the key of his iPhone, which
-  opens this account only and not root. omer's key does not open the account.
+  `server-root-keys.nix` calls `co-admin`, or with the key of his iPhone. Both keys
+  also open root on this host. omer's key does not open the account.
 - **Root.** The account is in `wheel`. Its sudo password comes from
   `/var/lib/accounts/enes.password-hash`, which every activation reads again.
   Set or change it with `ssh -t -p 2222 root@devbox.<tailnet-name>.ts.net
