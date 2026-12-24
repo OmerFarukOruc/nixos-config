@@ -276,19 +276,21 @@ the CN `devbox` from the trust anchor `statuslantern-agent-ca`; `arns.env` in
 the same folder holds the trust anchor and profile ARNs. The SigNoz rule
 `devbox AWS certificate expiring or missing` ([Telemetry](#telemetry)) posts to
 Slack 30 days before the certificate expires, or when its metric stops for 2
-hours.
+hours. enes holds a certificate of his own in the same folder of his home, with
+the same CN and the OU `enes`. It ends on 2027-12-24 and no rule watches it, so
+renew it together with omer's.
 
-To renew it, first copy the CA key to the box. It lives as `AWS_AGENT_CA_KEY`
-in the `operator` profile of Status Lantern's sops (StatusLantern/statuslantern
-`docs/secrets.md`), which only Omer's PC age keys open, so run this from a
-`statuslantern` checkout on nixos-desktop or nixos-rog:
+To renew one, first put the CA key into the account's folder. It lives as
+`AWS_AGENT_CA_KEY` in the `operator` profile of Status Lantern's sops
+(StatusLantern/statuslantern `docs/secrets.md`), which the age keys of Omer's PCs
+and of both accounts on the box open. Run this from a `statuslantern` checkout on
+the box, in the account whose certificate you renew:
 
 ```bash
-secretspec get AWS_AGENT_CA_KEY --profile operator --reason "renew the devbox AWS certificate" |
-  ssh devbox 'umask 077; cat > ~/.aws/rolesanywhere/ca.key'
+(umask 077; secretspec get AWS_AGENT_CA_KEY --profile operator --reason "renew the devbox AWS certificate" > ~/.aws/rolesanywhere/ca.key)
 ```
 
-Then run this on the box as omer. It stops at the first failed step, replaces
+Then run this in the same account. It stops at the first failed step, replaces
 `leaf.key` and `leaf.pem` only after the new certificate is valid and matches
 the new key, and deletes the CA key on every exit:
 
@@ -310,9 +312,9 @@ the new key, and deletes the CA key on every exit:
 aws sts get-caller-identity --profile statuslantern
 ```
 
-Then open SigNoz and check that `tlscheck.time_left` for devbox rises within an
-hour, because the collector reads the certificate once an hour and reloads it
-when the file changes.
+After a renewal of omer's certificate, open SigNoz and check that
+`tlscheck.time_left` for devbox rises within an hour, because the collector
+reads the certificate once an hour and reloads it when the file changes.
 
 ## Deploys
 
@@ -1042,6 +1044,13 @@ runs, such as the Status Lantern factory, Amp's runner and CLIProxyAPI, stays in
   secrets: it has no Infisical Agent, no `accounts.json` for `claude-tools`,
   and no Refero MCP server, whose key is omer's. `enes/instructions.md`, put
   ahead of `agents/shared/core.md`, tells the agents whose account this is.
+- **Status Lantern hosts and AWS.** The account has an SSH key of its own,
+  `enes@devbox`, which StatusLantern/statuslantern `nix/modules/base.nix` lets in
+  as root on the hosts, and a copy of the read-only production key
+  `~/.ssh/prod-ro`. It has its own AWS certificate too
+  ([AWS certificate](#aws-certificate)), and a copy of the box's age key for
+  Status Lantern's sops in `~/.config/sops/age/keys.txt`. A reinstall needs all
+  four again.
 - **Shared with omer.** The Nix store, Tailscale (whose operator is omer, so
   `show` and `tailscale serve` need root here), `/tmp/agents`, memory and CPU.
   The box browser, the Grok Bot app, Rex and the Android phone's adb server
