@@ -1049,10 +1049,10 @@ glitches with no GPU error in the kernel log, and at 1250 MHz they did not.
 When the LACT window changed the VRAM clock, the screen went black for a
 moment, with no GPU error in the kernel log.
 
-The second monitor pins the VRAM clock because the display code of kernel 7.3
-finds no safe moment to change it with the 3840x2160 160 Hz monitor (DSC) and
-the 2560x1440 165 Hz monitor connected. It then sets the memory clock's
-minimum to its maximum (`dcn32_update_clocks` in
+The second monitor pins the VRAM clock because the display code of kernels 7.3
+and 7.4 finds no safe moment to change it with the 3840x2160 160 Hz monitor
+(DSC) and the 2560x1440 165 Hz monitor connected. It then sets the memory
+clock's minimum to its maximum (`dcn32_update_clocks` in
 `dc/clk_mgr/dcn32/dcn32_clk_mgr.c`). `dram_clk_change` 0.000 in `WM_Set[0]`
 of `/sys/kernel/debug/dri/1/amdgpu_dm_dtn_log` shows this decision: the driver
 writes that zero only when no switch method fits (`dc/dml/dcn32/dcn32_fpu.c`).
