@@ -1702,10 +1702,9 @@ What to do for each failure, as root on the server over the tailnet:
   web-server`, from stdin) and the public half in `publishKey` of
   `machines/gastrodili-web/configuration.nix`, and switch both hosts.
 - On 2026-12-25 a gate took 6 to 8 minutes, the 8 at a load of 30 to 68 from
-  a Nix build beside it, and at most 8.2 GiB, of which 5 GiB were not page
-  cache. With a quota of 8 cores it was throttled in most periods
-  (`cpu.stat`), also on an idle box, and one of six gates failed on a WebKit
-  page that did not open in 30 seconds, so the quota is 12 of the 16 cores.
+  a Nix build beside it, and at most 9.2 GiB, about half of it page cache.
+  With a quota of 8 cores it was throttled in most periods (`cpu.stat`), also
+  on an idle box, so the quota is 12 of the 16 cores.
 - A switch restarts neither a runner nor its network, because that would end a
   job. A runner follows the new system after its next job, and the network after
   a boot. To apply both at once, run
