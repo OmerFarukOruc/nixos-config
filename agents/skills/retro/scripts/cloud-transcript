@@ -68,7 +68,7 @@ def main():
             entry = entry_of(event)
             entries[entry.get("uuid") or json.dumps(entry, sort_keys=True)] = entry
         if times and (oldest is None or min(times) < oldest[0]):
-            oldest = min(times), page["first_id"], page["has_more"]
+            oldest = min(times), page["first_id"], page.get("has_more", False)
     ordered = sorted(entries.values(), key=lambda entry: entry["timestamp"])
     ids = collections.Counter(e["session_id"] for e in ordered if e.get("session_id") and e["type"] in ("user", "assistant"))
     if not ids:
