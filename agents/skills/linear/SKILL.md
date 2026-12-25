@@ -118,9 +118,9 @@ lists the pages the last refresh could not fetch.
 
 ## Prose in a ticket
 
-A Linear body is a durable artifact. It follows the voice rules in
-`~/.claude/rules/voice.md`: short sentences, active voice, one meaning per
-word, no em dashes and no unicode arrows.
+A Linear body is a durable artifact. It follows `~/.claude/rules/voice.md`.
+Also use short sentences, active voice and one meaning per word, with no em
+dashes and no unicode arrows.
 
 Write the outcome and the evidence. A ticket body is read months later by
 someone deciding whether a decision still holds, so record what was decided and
