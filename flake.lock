@@ -340,11 +340,11 @@
         "systems": "systems"
       },
       "locked": {
-        "lastModified": 1798158634,
-        "narHash": "sha256-pAVkpxn3ZdKt3KFSZd7MgCzDd4TxB07Z89dndggVj3o=",
+        "lastModified": 1798172209,
+        "narHash": "sha256-4WKyfu5aLJGqMKK+vbMgpmVFUO0HDix5ifz749SpQ00=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "e160667e5cdde7c735a8b901c4c90cd13f869b4a",
+        "rev": "5e4913b73623c8c07ac9a52f55744527f7d4e636",
         "type": "github"
       },
       "original": {
@@ -715,11 +715,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1798165591,
-        "narHash": "sha256-swYyLfjJup6jrVWVBEAaL0jmQ576/2brAU/7DMfxFcw=",
+        "lastModified": 1798167938,
+        "narHash": "sha256-eMXZjkoecdwRx2PhLCpRU49OdafAe2qHfW3MtHYts2Y=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "9a57bf7c53b9cb9b5b2e9ebcca116c3afd493c30",
+        "rev": "f12ba73ab145b6461fd81f23adfa4c603d2d16f8",
         "type": "github"
       },
       "original": {
@@ -731,11 +731,11 @@
     "skills-avoid-ai-writing": {
       "flake": false,
       "locked": {
-        "lastModified": 1798158556,
-        "narHash": "sha256-o3bnHV7O/XVMcPr/sAUubZGr31CEhvhd0r6Knf4viw4=",
+        "lastModified": 1798171054,
+        "narHash": "sha256-aA4Ld48WBVOhtg2GotGM+fC4cdkGdYAUuhdLK7fsNqE=",
         "owner": "conorbronsdon",
         "repo": "avoid-ai-writing",
-        "rev": "88809b680ba4956a3990d40c52f265808ae85729",
+        "rev": "31c6a9aab87c6dcb17a42d1769d351613b4e2751",
         "type": "github"
       },
       "original": {
