@@ -1023,6 +1023,11 @@ agent CLIs, instructions, skills and settings from the same modules:
 `machines/devbox/account.nix`. A change there reaches both. What only omer
 runs, such as the Status Lantern factory and Amp's runner, stays in `home.nix`.
 
+Omer has removed Enes from the tailnet (confirmed 2026-12-25). The SSH login
+and the web pages below answer only on the tailnet, so Enes's devices no longer
+reach them. The account, its keys and its services are still set up as
+described here.
+
 - **Login.** `ssh -p 2222 enes@devbox.<tailnet-name>.ts.net` with the key that
   `server-root-keys.nix` calls `co-admin`, or with the key of his iPhone. Both keys
   also open root on this host. omer's key does not open the account.
