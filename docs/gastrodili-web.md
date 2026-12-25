@@ -60,7 +60,7 @@ commit. `nixosModules/gastrodili-web.nix` provides it and nothing of the site:
   (util-linux), rsync and Caddy. sudo is
   turned off and no user has a password, so only root changes user.
 - **Caddy.** Caddy from nixpkgs runs as `caddy`, which is in the group
-  `gastrodili-deploy` to read `auth/*` (640) and to write into `logs/`. The
+  `gastrodili-deploy` to read the site and to write into `logs/`. The
   Caddyfile holds the global options `admin unix//run/caddy/admin.sock`,
   `persist_config off`, so a restart starts from the Caddyfile, and
   `acme_ca` ([Certificates](#access-upgrades-and-logs)); the contract's
@@ -723,8 +723,9 @@ minutes run from the login, so sign it at once.
      destination). No rule's `src` may cover the new tag: `*`,
      `autogroup:tagged`, the tag itself or a tag that owns it. Otherwise the
      server reaches the other devices, which trust the tailscale interface
-     completely. No rule may let anyone reach the tag on more than TCP 22,
-     and no `ssh` rule's `dst` may cover tagged devices.
+     completely. Only Omer's login may reach every device. Any other rule
+     may open TCP 22 or 443 of the tag at most, and no `ssh` rule's `dst`
+     may cover the tag.
    - Under Logs, network flow logs must be off, or the node takes itself
      offline ([Tailscale](#tailscale), No client logs).
 2. Add the tag, the three grants and their tests to the policy, merged into
@@ -737,14 +738,14 @@ minutes run from the login, so sign it at once.
      "tag:gastrodili-web": ["autogroup:admin"]
    },
    "grants": [
-     { "src": ["<Omer's login>"], "dst": ["tag:gastrodili-web"], "ip": ["tcp:22"] },
+     { "src": ["<Omer's login>"], "dst": ["tag:gastrodili-web"], "ip": ["tcp:22", "tcp:443"] },
      { "src": ["<devbox's tag>"], "dst": ["tag:gastrodili-web"], "ip": ["tcp:22"] },
-     { "src": ["<nixos-desktop's tag>"], "dst": ["tag:gastrodili-web"], "ip": ["tcp:22"] }
+     { "src": ["<nixos-desktop's tag>"], "dst": ["tag:gastrodili-web"], "ip": ["tcp:22", "tcp:443"] }
    ],
    "tests": [
-     { "src": "<Omer's login>", "proto": "tcp", "accept": ["tag:gastrodili-web:22"] },
-     { "src": "<devbox's tag>", "proto": "tcp", "accept": ["tag:gastrodili-web:22"] },
-     { "src": "<nixos-desktop's tag>", "proto": "tcp", "accept": ["tag:gastrodili-web:22"] },
+     { "src": "<Omer's login>", "proto": "tcp", "accept": ["tag:gastrodili-web:22", "tag:gastrodili-web:443"] },
+     { "src": "<devbox's tag>", "proto": "tcp", "accept": ["tag:gastrodili-web:22"], "deny": ["tag:gastrodili-web:443"] },
+     { "src": "<nixos-desktop's tag>", "proto": "tcp", "accept": ["tag:gastrodili-web:22", "tag:gastrodili-web:443"] },
      { "src": "tag:gastrodili-web", "deny": ["<Omer's login>:22", "<devbox's tag>:22"] }
    ]
    ```
@@ -756,6 +757,11 @@ minutes run from the login, so sign it at once.
    so dropping the grant stops those deploys. Since 2026-12-20 the policy
    also lets nixos-desktop's tag reach `tag:gastrodili-web` on TCP 22,
    because that PC joins the tailnet with a tag and not as Omer's login.
+   TCP 443 carries the stage host and the Previews, which Caddy serves only
+   to tailnet addresses since 2026-12-25. devbox stays out, because Enes has
+   an account there. Omer's NextDNS profile rewrites both names to the
+   server's tailnet address ([home network](home-network.md)), so a node that
+   gets a new address needs both rewrites changed.
 3. On the server, as root:
 
    ```sh
