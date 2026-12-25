@@ -1,6 +1,6 @@
 ---
 name: agent-browser
-description: Drives a real browser with the agent-browser CLI on Omer's machines, including his signed-in sessions. Use for a page that needs clicking, typing, a login, JavaScript rendering, or a dashboard (Cloudflare, Tailscale, Linear, ChatGPT, GitHub settings), and for screenshots. Not for a public page a plain fetch can read.
+description: Drives a real browser with the agent-browser CLI on Omer's machines, including his signed-in sessions. Use for a page that needs clicking, typing, a login, JavaScript rendering, or a dashboard (Cloudflare, Tailscale, Linear, ChatGPT, GitHub settings), and for screenshots. Not for a public page a plain fetch can read, nor as the first way to read a post on X (x.com, twitter.com) or its replies: the FxEmbed API comes first (`~/.claude/reference/tool-gotchas.md`, Searching and reading).
 allowed-tools: Bash(agent-browser:*), Bash(box-browser:*), Bash(login-code:*), Bash(scp devbox:*)
 ---
 
