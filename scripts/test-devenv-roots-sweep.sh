@@ -133,4 +133,100 @@ check 'a regular file does not replace the only plan of a machine' test -d "$pla
 check 'a plan named only -system stays and does not crash the run' test -d "$plans/plan-dash"
 check 'plans that tie for newest both stay' test -d "$plans/plan-tie-a" -a -d "$plans/plan-tie-b"
 
+# Scenario 3: shell scripts and evaluation caches of active projects.
+export WORKSPACE=$root/workspace3 CACHE_WAIT=1
+mkdir -p "$WORKSPACE"
+cache() { # cache <project>: a WAL database like devenv's; prints its path
+  local db=$WORKSPACE/$1/.devenv/nix-eval-cache.db
+  project "$1" '1 day ago'
+  sqlite3 "$db" "pragma journal_mode = wal; create table t (id integer primary key, v text);
+    with recursive n(i) as (select 1 union all select i + 1 from n where i < 2000)
+    insert into t select i, hex(randomblob(40)) from n;" >/dev/null
+  echo "$db"
+}
+corrupt() { # overwrite inner pages, so the database still opens
+  dd if=/dev/urandom of="$1" bs=4096 seek=10 count=5 conv=notrunc status=none
+}
+healthy=$(cache healthy)
+broken=$(cache 'broken [1] cache')
+corrupt "$broken"
+echo leftover >"$broken-wal"
+echo leftover >"$broken-shm"
+held=$(cache held)
+corrupt "$held"
+locked=$(cache locked)
+sqlite3 "$locked" 'pragma journal_mode = delete' >/dev/null
+starting=$(cache starting)
+corrupt "$starting"
+garbage=$(cache garbage)
+echo 'this file is not a database, whatever its name says' >"$garbage"
+outside=$(cache outside)
+corrupt "$outside"
+mv "$WORKSPACE/outside/.devenv" "$root/outside"
+ln -s "$root/outside" "$WORKSPACE/outside/.devenv"
+outside=$root/outside/nix-eval-cache.db
+
+shells=$WORKSPACE/healthy/.devenv
+old_shell=$shells/shell-0123456789abcdef.sh
+new_shell=$shells/shell-fedcba9876543210.sh
+kept_shells=("$shells/shell-env.sh" "$shells/shell-0123456789abcde.sh" "$shells/shell-0123456789abcdeg.sh"
+  "$shells/state/shell-0123456789abcdef.sh" "$root/outside/shell-0123456789abcdef.sh")
+touch "$new_shell"
+touch -d '2 hours ago' "$old_shell" "${kept_shells[@]}"
+ln -s "$old_shell" "$shells/shell-aaaaaaaaaaaaaaaa.sh"
+touch -h -d '2 hours ago' "$shells/shell-aaaaaaaaaaaaaaaa.sh"
+# shellcheck disable=SC2329 # check runs it
+all_exist() {
+  local path
+  for path in "$@"; do [[ -e $path ]] || return 1; done
+}
+
+# One process keeps a corrupt cache open, one holds a write lock on a healthy
+# cache, and one holds devenv's init lock. Each says when it is ready and ends
+# when the test closes its input.
+mkfifo "$root/hold" "$root/ready"
+(exec 8<"$held" && echo ready >"$root/ready" && read -r _ <"$root/hold") &
+read -r _ <"$root/ready"
+exec {lock_in}> >(sqlite3 "$locked" >"$root/ready")
+lock_pid=$!
+echo "begin exclusive; select 'ready';" >&"$lock_in"
+read -r _ <"$root/ready"
+exec {init_lock}>"$starting.init.lock"
+flock "$init_lock"
+
+before=$(cd "$WORKSPACE" && find . -type f -name '*.db' -exec sha256sum {} + | sort)
+rc=0
+"$here/devenv-roots-sweep.sh" --dry-run >"$root/dry3.out" 2>"$root/dry3.err" || rc=$?
+after=$(cd "$WORKSPACE" && find . -type f -name '*.db' -exec sha256sum {} + | sort)
+check 'a dry run leaves shell scripts and caches' test -e "$old_shell" -a "$before" = "$after"
+check 'a dry run names the old shell script' grep -q 'would remove 1 old shell script in healthy' "$root/dry3.out"
+check 'a dry run names the corrupt cache' grep -qF 'would remove the corrupt evaluation cache in broken [1] cache' "$root/dry3.out"
+
+rc=0
+"$here/devenv-roots-sweep.sh" >"$root/run3.out" 2>"$root/run3.err" || rc=$?
+check 'an old shell script goes' test ! -e "$old_shell"
+check 'a recent shell script stays' test -e "$new_shell"
+check 'files with similar names, in state or behind a symlinked .devenv stay' all_exist "${kept_shells[@]}"
+check 'a symlink named like a shell script stays' test -L "$shells/shell-aaaaaaaaaaaaaaaa.sh"
+check 'a healthy cache stays' test "$(sqlite3 "$healthy" 'select count(*) from t')" = 2000
+check 'a corrupt cache goes with its -wal and -shm' test ! -e "$broken" -a ! -e "$broken-wal" -a ! -e "$broken-shm"
+check 'a cache that is no database goes' test ! -e "$garbage"
+check 'a corrupt cache that a process has open stays' test -e "$held"
+check 'and the report says so' grep -q 'kept the corrupt evaluation cache in held' "$root/run3.out"
+check 'a corrupt cache stays while a devenv start holds the init lock' test -e "$starting"
+check 'a locked cache stays' test -e "$locked"
+check 'and the report says it could not be checked' grep -q 'could not check the evaluation cache in locked' "$root/run3.out"
+check 'a corrupt cache behind a symlinked .devenv stays' test -e "$outside"
+check 'a cache that had to stay fails the run' test "$rc" -eq 1
+
+echo release >"$root/hold"
+exec {lock_in}>&- {init_lock}>&-
+wait "$lock_pid" || true
+wait
+rc=0
+"$here/devenv-roots-sweep.sh" >"$root/run4.out" 2>"$root/run4.err" || rc=$?
+check 'both corrupt caches go once nothing uses them' test ! -e "$held" -a ! -e "$starting"
+check 'the cache that was locked stays' test "$(sqlite3 "$locked" 'select count(*) from t')" = 2000
+check 'a run that could check everything succeeds' test "$rc" -eq 0
+
 exit "$fail"
