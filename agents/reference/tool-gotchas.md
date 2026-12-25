@@ -52,6 +52,7 @@ Facts the tools do not print. Confirm a flag with `--help` before relying on it.
 ## Bash tool shell
 
 - To pause inside a loop, run `sleep 0.5`.
+- Save an exit code before you print it, as in `rc=$?; echo "$(date) exit $rc"`. In `echo "$(date) exit $?"`, `$?` is the exit code of `date`, so a failed command reads as passed.
 - Node looks for a package from the folder of the script file, so a scratch script under `/tmp` fails with `Cannot find package` even when it runs inside the checkout. Feed it on stdin instead, which searches from the working folder: `cd <checkout> && direnv exec . node --input-type=module - < /tmp/<script>.mjs`.
 
 ## Shell of Codex and SSH commands
