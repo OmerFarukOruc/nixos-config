@@ -9,6 +9,7 @@ Notes from live sessions, not vendor documentation. Read alongside the live docs
 
 - Claude Code 2.1.272 through 2.1.317 reject a `--json-schema` document declaring `https://json-schema.org/draft/2020-12/schema` before starting a model request: 2.1.317 exits 1 with `Error: --json-schema is not a valid JSON Schema: no schema with key or ref "https://json-schema.org/draft/2020-12/schema"` on stderr. Use a Draft 7 schema instead.
 - Check stderr for launch failures and the result event on stdout for failures during a run. Preserve the exit code and report a recognized error category without printing raw provider output. An invalid schema prints `Error: --json-schema is not a valid JSON Schema` on stderr; other failures need the result event.
+- For work that has to run in a cloud session, start `claude --cloud "<task>"` in a terminal, which `script -qec` provides to a script, on an account whose GitHub connection covers the repository. With another account it stops with `GitHub repository access check failed`. `isolation: "remote"` of the Agent tool can run the agent on this machine without saying so (2.1.358, 2026-12-25): a new entry in `git worktree list` shows a local run.
 - The official [model configuration reference](https://code.claude.com/docs/en/model-config) lists the pinned model IDs and the effort levels each model supports. Read it instead of inferring from the examples in `claude --help`.
 
 ## Grok CLI
