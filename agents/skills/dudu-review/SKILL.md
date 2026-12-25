@@ -14,6 +14,8 @@ Request a review without asking Omer when every line holds:
 - `~/.claude/shared/reviews.md` makes the change consequential or critical, so it needs an independent reviewer, and no OpenAI-family model wrote any part of it. Dudu's comment then counts as one independent reviewer from outside every implementer's family; a critical change gets its second reviewer through `model-consult`. A small change keeps its self-review.
 - The pull request is pushed, open and out of draft, and the repository's gates pass at its head.
 
+Before you wait for the gate, check that `~/.local/share/dudu-review/values.env` exists on this machine. Without it the script exits 1, so get the owed review through `model-consult`.
+
 When Omer asks for a Dudu review, request it once the second line holds; when an OpenAI model wrote part of the change, that review is advisory and the reviewers `reviews.md` requires are still owed. The script refuses a repository outside Dudu's owner list, a draft and a closed pull request without posting. For work that is not pushed, give Omer one line to send Dudu in ChatGPT, such as "Review the diff of <branch> against <base> in <checkout path> on <computer>".
 
 ## The loop
