@@ -217,7 +217,23 @@ check 'a corrupt cache stays while a devenv start holds the init lock' test -e "
 check 'a locked cache stays' test -e "$locked"
 check 'and the report says it could not be checked' grep -q 'could not check the evaluation cache in locked' "$root/run3.out"
 check 'a corrupt cache behind a symlinked .devenv stays' test -e "$outside"
-check 'a cache that had to stay fails the run' test "$rc" -eq 1
+check 'and the report names the cache of the starting devenv' grep -q 'kept the corrupt evaluation cache in starting' "$root/run3.out"
+for reason in held starting locked; do
+  rc=0
+  WORKSPACE=$WORKSPACE/$reason "$here/devenv-roots-sweep.sh" >"$root/$reason.out" 2>&1 || rc=$?
+  check "a cache that had to stay because it is $reason fails the run" test "$rc" -eq 1
+done
+chmod 000 "$healthy"
+rc=0
+WORKSPACE=$WORKSPACE/healthy "$here/devenv-roots-sweep.sh" >"$root/unreadable.out" 2>&1 || rc=$?
+check 'an unreadable cache stays and fails the run' test -e "$healthy" -a "$rc" -eq 1
+chmod 644 "$healthy"
+phrase=$(cache 'file is not a database')
+chmod 000 "$phrase"
+rc=0
+WORKSPACE="$WORKSPACE/file is not a database" "$here/devenv-roots-sweep.sh" >"$root/phrase.out" 2>&1 || rc=$?
+check 'an unreadable cache in a folder named like an SQLite error stays' test -e "$phrase" -a "$rc" -eq 1
+chmod 644 "$phrase"
 
 echo release >"$root/hold"
 exec {lock_in}>&- {init_lock}>&-

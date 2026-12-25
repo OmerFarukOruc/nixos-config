@@ -14,19 +14,20 @@
 #      too. Each `devenv shell -- COMMAND` writes one under a new name and never
 #      reads an old one.
 #   4. A corrupt .devenv/nix-eval-cache.db goes, in active projects too. devenv
-#      2.4.0 replaces only a database it cannot open, so with one that still
-#      opens every shell start evaluates from scratch and saves nothing.
+#      2.4.0 replaces only a database that it cannot open or migrate, so with
+#      other damage every shell start evaluates from scratch and saves nothing.
 #
 # Anything the script cannot read counts as unknown, and unknown keeps the
 # project or plan: a failed check never leads to a deletion. Pass --dry-run to
-# list what would go.
+# list what would go. It removes nothing, but SQLite can create an empty -wal and
+# a -shm file beside a database it reads.
 set -euo pipefail
 
 workspace=${WORKSPACE:-$HOME/Desktop/workspace}
 plan_days=${PLAN_DAYS:-7}
 idle_days=${IDLE_DAYS:-30}
 shell_minutes=${SHELL_MINUTES:-60}
-cache_wait=${CACHE_WAIT:-60} # seconds to wait for a cache that is in use
+cache_wait=${CACHE_WAIT:-30} # seconds to wait for a cache that is in use
 report_dir=${REPORT_DIR:-/tmp/agents/devenv-roots-sweep}
 draft=$report_dir/.report.draft
 dry_run=0
@@ -186,12 +187,13 @@ sweep_shell_scripts() {
   removed_scripts=$((removed_scripts + count))
 }
 
-# Prints ok, corrupt or unknown. Only SQLite's own verdict counts as corrupt; a
-# locked or unreadable database is unknown.
+# Prints ok, corrupt or unknown for the cache in a .devenv folder. Only SQLite's
+# own verdict counts as corrupt; a locked or unreadable database is unknown.
+# SQLite quotes the path in some errors, so it gets the bare file name.
 cache_state() {
   local out
-  if out=$(sqlite3 -init /dev/null -readonly -cmd ".timeout $((cache_wait * 1000))" \
-    "$1" 'pragma quick_check(1)' 2>&1 </dev/null); then
+  if out=$(cd -- "$1" && sqlite3 -init /dev/null -readonly -cmd ".timeout $((cache_wait * 1000))" \
+    nix-eval-cache.db 'pragma quick_check(1)' 2>&1 </dev/null); then
     if [[ $out == ok ]]; then echo ok; else echo corrupt; fi
   elif [[ $out == *'database disk image is malformed'* || $out == *'file is not a database'* ]]; then
     echo corrupt
@@ -205,16 +207,17 @@ cache_state() {
 # under it can corrupt the next database, so any open file handle keeps it.
 # Returns 2 when the cache is in use.
 remove_corrupt_cache() {
-  local db=$1 file files=() users
+  local dotfile=$1 db=$1/nix-eval-cache.db file files=() users rc=0
   (
-    flock -w "$cache_wait" 9 || exit 2
+    flock -n 9 || exit 2
+    [[ $(cache_state "$dotfile") == corrupt ]] || exit 1
     for file in "$db" "$db-wal" "$db-shm"; do
       if [[ -e $file ]]; then files+=("$file"); fi
     done
-    # fuser exits 1 both when nothing has the files open and on an error, and
-    # only an error prints something.
-    if users=$(fuser "${files[@]}" 2>&1) || [[ -n $users ]]; then exit 2; fi
-    [[ $(cache_state "$db") == corrupt ]] || exit 1
+    # Exit 1 without output means that nothing has the files open. An error
+    # exits 1 too, but prints a message.
+    users=$(fuser "${files[@]}" 2>&1) || rc=$?
+    if ((rc != 1)) || [[ -n $users ]]; then exit 2; fi
     rm -f -- "${files[@]}" || exit 1
   ) 9>>"$db.init.lock"
 }
@@ -222,7 +225,7 @@ remove_corrupt_cache() {
 sweep_cache() {
   local db=$1/nix-eval-cache.db label=$2 deadline rc
   [[ -f $db && ! -L $db ]] || return 0
-  case $(cache_state "$db") in
+  case $(cache_state "$1") in
     ok) return 0 ;;
     unknown)
       note "could not check the evaluation cache in $label: it is locked or unreadable"
@@ -230,12 +233,12 @@ sweep_cache() {
       ;;
   esac
   if ((dry_run)); then
-    note "would remove the corrupt evaluation cache in $label"
+    note "would remove the corrupt evaluation cache in $label, unless a process uses it"
   else
     deadline=$((SECONDS + cache_wait))
     while :; do
       rc=0
-      remove_corrupt_cache "$db" || rc=$?
+      remove_corrupt_cache "$1" || rc=$?
       if ((rc != 2 || SECONDS >= deadline)); then break; fi
       sleep 0.5
     done

@@ -311,11 +311,11 @@ In every project, active ones too, the sweep removes two more things under
 `.devenv`. Each `devenv shell -- COMMAND` leaves a `shell-<hash>.sh` of about
 130 KB under a new name, and those older than 60 minutes go; one checkout on
 devbox held 38,000 of them in December 2026. A `nix-eval-cache.db` that fails
-SQLite's `quick_check` goes too. devenv 2.4.0 replaces only a database it cannot
-open, so with a corrupt one that still opens each shell start evaluates from
+SQLite's `quick_check` goes too. devenv 2.4.0 replaces only a database that it
+cannot open or migrate, so with other damage each shell start evaluates from
 scratch and saves nothing: 18 s instead of 2 s in that checkout. The next start
 creates a new database. A corrupt database that a process still has open after
-60 seconds stays, as does one that is locked or unreadable, and the run fails.
+30 seconds stays, as does one that is locked or unreadable, and the run fails.
 
 The report is
 `/tmp/agents/devenv-roots-sweep/report.md`; `devenv-roots-sweep --dry-run`
