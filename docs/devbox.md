@@ -1023,6 +1023,13 @@ agent CLIs, instructions, skills and settings from the same modules:
 `machines/devbox/account.nix`. A change there reaches both. What only omer
 runs, such as the Status Lantern factory and Amp's runner, stays in `home.nix`.
 
+Enes has a separate tailnet and is not a member of Omer's (Omer, 2026-12-25).
+Omer gives that tailnet access to devbox through Tailscale's declarative node
+sharing. Like the rest of the tailnet policy, that is set in the Tailscale admin
+console and not in this repository.
+[nixos-hosts.md](../agents/reference/nixos-hosts.md#nixos-desktop) explains how
+declarative node sharing works.
+
 - **Login.** `ssh -p 2222 enes@devbox.<tailnet-name>.ts.net` with the key that
   `server-root-keys.nix` calls `co-admin`, or with the key of his iPhone. Both keys
   also open root on this host. omer's key does not open the account.
