@@ -65,7 +65,7 @@ The script takes its rows from the latest survey, so when this session has not r
 
 A `ghcr.io` image that remove.py keeps with `check 6` and `403` needs the steps in [references/ghcr-login.md](references/ghcr-login.md).
 
-`group:finished-worktrees` goes by `wt remove` without force, and the branch stays. To remove one path of a group, name the path.
+`group:finished-worktrees` goes by `wt remove` without force, and the branch stays. To remove one path of a group, name the path. The command guard also reads the files a command names, and a bundle's packed bytes can look like a `kill` to it. When it refuses a list of bundle paths, compare the members of `group:bundle-copies` in `survey.json` with the approved list, and name the group when it holds nothing else.
 
 After a removal that dropped worktree folders, `.direnv` or `result` links, or system generations, run `nix-collect-garbage`: `df` shows the space only after it, and its last line prints the GiB freed.
 
