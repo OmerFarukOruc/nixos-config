@@ -6,13 +6,18 @@
 # only the runner's user can read.
 # usage: gastrodili-runners-registration register STATE_FOLDER WORK_FOLDER | remove
 
+shopt -s inherit_errexit
+# The unit's HOME is the work folder of the jobs. Root would load the .curlrc and
+# .jq that a job leaves there.
+export HOME=/var/empty
+
 api=https://api.github.com
 
 call() {
   local credential=$1
   shift
   printf 'Authorization: Bearer %s\n' "$credential" |
-    curl -fsS --max-time 30 --header @- \
+    curl -q -fsS --max-time 30 --header @- \
       --header 'Accept: application/vnd.github+json' \
       --header 'X-GitHub-Api-Version: 2022-11-28' "$@"
 }

@@ -220,10 +220,7 @@ let
       login = owner;
       privateKeyFile = config.sops.secrets.gastrodili-runners-app-key.path;
     };
-    replace = true;
     ephemeral = true;
-    noDefaultLabels = true;
-    extraLabels = [ name ];
     user = name;
     group = name;
     workDir = workDir name;
