@@ -18,17 +18,13 @@ Step 2 of the retro reads this file whole: the categories to look for candidates
 
 ## Implementation vs Review
 
-Remember that all work goes through two stages: implementation and review. The implementation agent has the most **context pressure**. They are responsible for exploration, writing code, and debugging failures.
-
-The review agent has the least context pressure - it receives a diff, so no exploration needed. It often does not need to write code or debug.
-
-This means that the review agent should be responsible for imposing coding standards, not the implementation agent.
+The implementation agent has the most **context pressure**, because it explores, writes code, and debugs. The review agent has the least, because it starts from a diff. So put coding standards where the review agent reads them, not in the implementation agent's context.
 
 ## Files
 
-You have access to several files in the repo:
+Common targets for a fix:
 
-- `CLAUDE.md`/`AGENTS.md`: these files are pushed to the context window of any agent working in this repo. They should be used incredibly sparingly, usually only for **navigation pointers** to other files.
+- `CLAUDE.md`/`AGENTS.md`: these files load into the context of the agents that work in this repo on every run, so each line costs context whether or not it applies. Usually add only a **navigation pointer** to another file; add a rule here only when all work in the repo needs it.
 - `CODING_STANDARDS.md` (or the repo's equivalent): this file is read during review, not implementation. Add **navigation pointers** to docs folders if the standards file gets more than 1,000 lines long.
 - Docs: use docs as references files, pointed to by other files. Look for existing docs before writing new ones.
 - Skills: use skills for docs (since their description goes into the agent's context window), or for user-invoked commands. Follow the advice in the `writing-for-agents` skill.

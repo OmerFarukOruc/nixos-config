@@ -34,6 +34,8 @@ The other modes:
                  entries that repeat each call. --agents also searches each subagent transcript the digest lists,
                  retro refuters excepted, and prints the hits under one heading per transcript, then the total
                  and the subagent transcripts it could not read; an unreadable main transcript exits 3.
+                 In a Code Mode session one command can match in several entries: the REPL script, its own call and
+                 result, and the Poll result that returned its output.
   --find REGEX   the same match over every transcript changed in the last 30 days, or the last --days N, one line per
                  transcript with its count and title, then the total.
   --timeline     one line per tool call: line, time, tool, and its description.
@@ -79,7 +81,8 @@ from redaction import redact
 
 KNOWN_TYPES = {"user", "assistant", "system", "attachment", "summary", "queue-operation", "permission-mode", "mode",
                "ai-title", "last-prompt", "file-history-snapshot", "file-history-delta", "api-request", "api-request-blob",
-               "api-request-shape", "agent-name", "atis-latch", "cost-state", "pr-link", "custom-title", "tag"}
+               "api-request-shape", "agent-name", "atis-latch", "cost-state", "pr-link", "custom-title", "tag",
+               "api-request-route", "repl-mode", "session-owner", "call-started", "tools-used"}
 ITEMS_PER_SECTION = 30
 REPEAT_MIN = 3
 FIRST_ERROR_CHARS = 1200
@@ -89,10 +92,11 @@ FIND_WORKERS = 4
 BOOKKEEPING_TYPES = {"api-request", "api-request-blob", "api-request-shape", "api-request-route", "mode", "permission-mode",
                      "repl-mode", "session-owner", "atis-latch", "last-prompt", "ai-title", "custom-title",
                      "file-history-snapshot", "file-history-delta", "cost-state", "agent-name", "tag", "pr-link",
-                     "queue-operation"}
+                     "queue-operation", "call-started", "tools-used"}
 NOT_REPEATED = {"Poll"}
 TRANSCRIPT_PRINTING_CALL = re.compile(r"\S*session-digest\s[^|]*--(?:show|grep|find|commands|timeline)\b")
 EXPANDED_FIRST_OCCURRENCES = 5
+CONTROL_ESCAPE = re.compile(r"\\(?:u001b\[[0-9;]*m|u[0-9a-f]{4}|[bfr])")  # a color code goes as a whole
 RETRO_SKILL = re.compile(r"(?:[\w.-]+:)?retro")
 RETRO_COMMAND = re.compile(r"<command-name>/(?:[\w.-]+:)?retro</command-name>")
 COMMAND_OUTPUT_KEY_PREFIXES = ("Exit code", "unflagged")
@@ -178,6 +182,38 @@ def text_of(content):
     return ""
 
 
+def json_text(value, sort_keys=False):
+    """value as JSON with its line breaks and tabs written out, so redaction and a regex see the words the way the text had them."""
+    text = json.dumps(value, ensure_ascii=False, sort_keys=sort_keys)
+    if "\\" not in text:
+        return text
+    text = text.replace("\\\\", "\0").replace("\\n", "\n").replace("\\t", "\t")
+    return CONTROL_ESCAPE.sub(" ", text).replace("\0", "\\\\")
+
+
+def result_text(entry, block):
+    """The text of a tool result. A call made inside a Code Mode script has empty content, and its output is in toolUseResult."""
+    text = text_of(block.get("content"))
+    result = entry.get("toolUseResult")
+    if text or not result or not entry.get("isVirtual"):
+        return text
+    if isinstance(result, str):
+        return result
+    if isinstance(result, dict):
+        if "structuredPatch" in result:  # a file write or edit, whose call holds the change; the result repeats the whole file
+            return ""
+        if "stdout" in result:
+            saved, task, streamed = (result.get(k) for k in ("persistedOutputPath", "backgroundTaskId", "backgroundOutputPath"))
+            parts = [result.get("stdout"), result.get("stderr"), f"full output saved to {saved}" if saved else "",
+                     f"moved to the background as {task}" + (f", output in {streamed}" if streamed else "") if task else ""]
+            return "\n".join(str(p) for p in parts if p)
+        if isinstance(result.get("file"), dict):
+            return str(result["file"].get("content") or "")
+    if isinstance(result, list) and any(isinstance(b, dict) and b.get("type") in ("text", "image", "document") for b in result):
+        return text_of(result)
+    return json_text(result)
+
+
 def notice_summary(text):
     """Shorten a task notification or teammate message to who sent it, its status, and its summary."""
     def tag(name):
@@ -202,7 +238,9 @@ def classify_message(entry):
         att = entry.get("attachment") or {}
         if att.get("type") != "queued_command":
             return None
-        prompt = str(att.get("prompt", ""))
+        prompt = text_of(att.get("prompt"))
+        if not prompt:  # an image alone
+            return None
         kind = (att.get("origin") or {}).get("kind", "human")
         if kind != "human" or prompt.startswith(NOTICE_PREFIXES):
             summary = notice_summary(prompt)
@@ -230,7 +268,7 @@ def classify_message(entry):
 def call_text(name, inp):
     if name == "Bash":
         return str((inp or {}).get("command", ""))
-    return json.dumps(inp, sort_keys=True, ensure_ascii=False)[:300]
+    return json_text(inp, sort_keys=True)[:300]
 
 
 def prints_transcript(command):
@@ -265,7 +303,7 @@ def entry_blocks(entry):
     """Yield (kind, text) for each text, full tool call, and tool result of an entry, and for a queued message."""
     att = entry.get("attachment") if entry.get("type") == "attachment" else None
     if isinstance(att, dict) and att.get("type") == "queued_command":
-        yield "queued message", str(att.get("prompt", ""))
+        yield "queued message", text_of(att.get("prompt"))
         return
     content = (entry.get("message") or {}).get("content")
     if isinstance(content, str):
@@ -278,10 +316,10 @@ def entry_blocks(entry):
             yield "text", str(block.get("text") or "")
         elif block.get("type") == "tool_use":
             inp = block.get("input")
-            text = str(inp.get("command", "")) if block.get("name") == "Bash" and isinstance(inp, dict) else json.dumps(inp, ensure_ascii=False)
+            text = str(inp.get("command", "")) if block.get("name") == "Bash" and isinstance(inp, dict) else json_text(inp)
             yield f"tool_use {block.get('name')}", text
         elif block.get("type") == "tool_result":
-            yield "tool_result" + (" (error)" if block.get("is_error") else ""), text_of(block.get("content"))
+            yield "tool_result" + (" (error)" if block.get("is_error") else ""), result_text(entry, block)
 
 
 def entries(path, stop=None, start=None):
@@ -553,7 +591,7 @@ def scan(path, stop=None, start=None):
                         key = f"{block.get('name', '?')}: {normalize(one_line(text, 200))}"
                         calls.setdefault(key, []).append((n, text))
                 elif block.get("type") == "tool_result":
-                    text = text_of(block.get("content"))
+                    text = result_text(entry, block)
                     call = uses.get(block.get("tool_use_id"), "")
                     if block.get("is_error"):
                         key = error_key(text)
@@ -714,16 +752,16 @@ def render_entry(n, raw, cap):
     elif isinstance(content, list):
         for block in content:
             if isinstance(block, dict) and block.get("type") == "tool_use":
-                parts.append(f"tool_use {block.get('name')}: {json.dumps(block.get('input'), ensure_ascii=False)}")
+                parts.append(f"tool_use {block.get('name')}: {json_text(block.get('input'))}")
             elif isinstance(block, dict) and block.get("type") == "tool_result":
                 flag = " (error)" if block.get("is_error") else ""
-                parts.append(f"tool_result{flag}: {text_of(block.get('content'))}")
+                parts.append(f"tool_result{flag}: {result_text(entry, block)}")
             elif isinstance(block, dict) and block.get("type") == "text":
                 parts.append(str(block.get("text") or ""))
     elif isinstance(content, str):
         parts.append(content)
     else:
-        parts.append(json.dumps(entry, ensure_ascii=False))
+        parts.append(json_text(entry))
     return cut_at(redact("\n".join(parts)), cap)
 
 
