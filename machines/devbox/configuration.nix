@@ -24,6 +24,7 @@ in
     ../../nixosModules/install-reports.nix
     ../../nixosModules/envfs.nix
     ../../nixosModules/gastrodili-health.nix
+    ../../nixosModules/gastrodili-runners.nix
     ../../nixosModules/gastrodili-uptime.nix
     ../../nixosModules/rootless-containers.nix
     ../../nixosModules/tailnet-web.nix
@@ -35,6 +36,7 @@ in
 
   oruc.gastrodiliUptime.probe.enable = true;
   oruc.gastrodiliHealth.enable = true;
+  oruc.gastrodiliRunners.enable = true;
 
   services.smartd.enable = false;
 

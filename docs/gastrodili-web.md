@@ -52,8 +52,8 @@ commit. `nixosModules/gastrodili-web.nix` provides it and nothing of the site:
   `gastrodili-deploy` (mode 640). An `f` line leaves an existing file's
   content alone. The daily job makes `counts/` itself.
 - **Deploy user.** `gastrodili-deploy`, a system user with its own group, logs
-  in with the keys in `oruc.gastrodiliWeb.deployKeys` (Omer's shared key and
-  the key of `omer` on devbox) and no password. sshd gives it no terminal, no forwarding of any kind and no
+  in with the keys in `oruc.gastrodiliWeb.deployKeys` (Omer's shared key,
+  the key of `omer` on devbox and the key of the runner that publishes) and no password. sshd gives it no terminal, no forwarding of any kind and no
   `~/.ssh/authorized_keys`. Its shell is bash, because the tool runs `sh -c`
   scripts and `rsync --server` through the login shell. Its packages are the
   contract's programs: coreutils, findutils, sed, awk (gawk), `flock`
@@ -207,16 +207,18 @@ stay readable.
 - **The deploy key.** DECISION, Omer's to change: `deployKeys` holds
   Omer's shared key, which is also root's key, so whoever holds it is root
   here too, beyond the deploy user of the contract's trust boundary. That
-  changes nothing while the key stays on Omer's PCs. Before a deploy key goes
-  to CI or another person, give the deploy user a key of its own in place
-  of the shared key, in `configuration.nix`:
-  `"ssh-ed25519 <new public key> gastrodili-deploy"` in `deployKeys`.
+  changes nothing while the key stays on Omer's PCs. Any other machine,
+  runner or person that publishes gets a key of its own in `deployKeys`,
+  `"ssh-ed25519 <new public key> <holder>-deploy"`, and never the shared key.
   Since 2026-12-20 `deployKeys` also holds the key of `omer` on devbox
   (`~/.ssh/id_ed25519` there, comment `omer@devbox-deploy` here), so agents
   on devbox can deploy the site over the tailnet. That key is the deploy
   user's only: whoever holds devbox decides what the site serves and is
   not root here. Checked on the server on 2026-12-20: from devbox the key
   logs in as the deploy user, and root refuses it.
+  Since 2026-12-25 it also holds `publishKey`, the key of the runner
+  `gastrodili-publish` on devbox ([gastrodili runners](devbox.md#gastrodili-runners)).
+  `from=` limits it to tailnet addresses.
 - **Health report.** `gastrodili-monitor`, a system user with its own
   group, lets devbox's hourly health check read three facts and nothing
   else ([gastrodili host health check](devbox.md#gastrodili-host-health-check)).

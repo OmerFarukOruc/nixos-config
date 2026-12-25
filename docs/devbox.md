@@ -18,6 +18,7 @@
 - [Android phone](#android-phone)
 - [gastrodili uptime check](#gastrodili-uptime-check)
 - [gastrodili host health check](#gastrodili-host-health-check)
+- [gastrodili runners](#gastrodili-runners)
 - [Streamed desktop](#streamed-desktop)
 - [Memory and logs](#memory-and-logs)
 - [Boot test in a VM](#boot-test-in-a-vm)
@@ -1628,6 +1629,86 @@ What to do for each failure, as root on the server over the tailnet:
   The uptime check shows whether readers still reach the site, and
   [The SSH fallback](gastrodili-web.md#the-ssh-fallback) how to get in when
   Tailscale fails.
+
+## gastrodili runners
+
+`nixosModules/gastrodili-runners.nix` runs two GitHub Actions runners for
+`OmerFarukOruc/gastrodili` on this box, which sets
+`oruc.gastrodiliRunners.enable`. The workflows and their runbook,
+`docs/runbooks/deploy.md`, are in that repository.
+
+- `gastrodili-ci` runs the code of every branch: the gate and the builds.
+  `gastrodili-publish` takes only workflows of `main` and holds the key that
+  may change what gastrodili-web serves. A build runs a branch's code, so no
+  build runs beside the key.
+- Each is an entry of nixpkgs' `services.github-runners`, is `ephemeral` and
+  takes one job at a time. Its only label is its name. After a job the unit
+  ends. Its next start empties `/var/lib/<runner>/work`, which is also its home
+  folder, and registers again, so a job starts with none of the files of the
+  one before it. The runner's own logs stay 14 days in
+  `/var/log/github-runner/<runner>`, which a job can write, and store paths
+  stay until Nix's garbage collection.
+- The GitHub App `gastrodili-runners` registers them. Its installation covers
+  that repository alone, with Administration, which GitHub asks for to add a
+  runner. Root mints the token before the runner's user starts, and that user
+  cannot read the App's key.
+- **What the runners reach.** Each has a network namespace of its own, so this
+  box's loopback, with its browsers and agent servers, is not there. They
+  leave through NAT. The raw table drops their packets to the tailnet, private
+  networks and link-local addresses, because Tailscale puts its rules first
+  in `FORWARD`, and `IPAddressDeny` of the unit refuses the same networks a
+  second time. A job may use the Nix daemon. A build with a fixed output
+  runs outside the namespaces as a user of the group `nixbld`, so the chain
+  `nix-build-out` refuses the same networks and the loopback, except the
+  resolver, to every Nix build on this box.
+  `gastrodili-runners-network.service` makes the namespaces, the links and the
+  chains and takes them away when it stops, so a rollback to a system without
+  the runners leaves none of them. `ci/server-boot/checks/40-gastrodili-runners.py`
+  covers that; the test machine starts neither runner.
+- **What `gastrodili-publish` accepts.** GitHub cannot limit a repository's
+  runner to one branch, so `ACTIONS_RUNNER_HOOK_JOB_STARTED` names a script
+  that compares `GITHUB_WORKFLOW_REF` before the first step. A failed hook
+  still lets steps with `if: always()` run, so a refusal kills every process
+  of that user. GitHub then reports a lost runner, the journal has the line
+  `Refused: gastrodili-publish runs only workflows of main`, and the unit
+  starts again.
+- **The passphrase of the deploy key.** The runner also goes on with a job
+  when it cannot start the hook, for example on a full disk. So the key on
+  this box has a passphrase, which is the secret `DEPLOY_KEY_PASSPHRASE` of the
+  GitHub environment `web-server`. That environment admits only `main`, so a
+  job of another branch that gets past the hook holds a key it cannot open.
+  It would still read the stage password and could write to the backups
+  folder.
+- **The way to the web server.** `gastrodili-publish` reaches no tailnet
+  address itself. `gastrodili-web-ssh.socket` gives its user, and nobody else,
+  a socket that leads to port 22 of gastrodili-web, and the ssh configuration
+  uses it.
+- **`main` is the trust boundary.** The passphrase and the hook admit whatever
+  stands on `main`, so a job's `GITHUB_TOKEN` must not write there. The ruleset
+  `main takes changes from admins` of the repository sees to that
+  (`gh api repos/OmerFarukOruc/gastrodili/rulesets`).
+- Jobs of `gastrodili-publish` find these variables:
+  `GASTRODILI_SSH_CONFIG`, an ssh configuration with the host
+  `gastrodili-vps`, `GASTRODILI_STAGE_PASSWORD_FILE`, and
+  `GASTRODILI_BACKUPS`, `/var/lib/gastrodili-publish/backups`, the one folder
+  that stays between jobs. It holds the archive of each release published from
+  here, about 42 MB each, and nothing deletes one.
+- The App's key, the deploy key and the stage password are the files
+  `devbox-gastrodili-*.yaml` of nixos-secrets. To replace the deploy key, make
+  a new pair with a new random passphrase, put the private half there, the
+  passphrase in the environment (`gh secret set DEPLOY_KEY_PASSPHRASE --env
+  web-server`, from stdin) and the public half in `publishKey` of
+  `machines/gastrodili-web/configuration.nix`, and switch both hosts.
+- One gate took 7 minutes and at most 5.2 GiB on 2026-12-25, at a load of 13
+  to 16 from other work. The limits of the units stand in the module.
+- A switch restarts neither a runner nor its network, because that would end a
+  job. A runner follows the new system after its next job, and the network after
+  a boot. To apply both at once, run
+  `ssh root@devbox systemctl restart gastrodili-runners-network` while no job
+  runs, which also restarts both runners.
+- `ssh root@devbox journalctl -u github-runner-gastrodili-ci -n 50` shows its
+  jobs, and `gh api repos/OmerFarukOruc/gastrodili/actions/runners --jq
+  '.runners[] | [.name, .status, .busy]'` whether GitHub sees both.
 
 ## Streamed desktop
 
