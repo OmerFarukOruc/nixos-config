@@ -2,7 +2,7 @@
 
 A look row goes only after Omer has seen its evidence and a later message names it. Investigate read-only, then report for each row: what it is, the evidence (age, what uses it, what comes back and what does not), a recommendation, and what the deletion costs. One question follows the report.
 
-Contents: [Nix store rows](#nix-store-rows), [Podman and Docker](#podman-and-docker), [Work containers and snapshot images](#work-containers-and-snapshot-images), [Package stores](#package-stores), [Backups and archived homes](#backups-and-archived-homes), [`/tmp/agents` folders](#tmpagents-folders), [Agent work folders](#agent-work-folders), [Copied login files](#copied-login-files), [Transcripts](#transcripts), [Unreadable directories](#unreadable-directories).
+Contents: [Nix store rows](#nix-store-rows), [Podman and Docker](#podman-and-docker), [Work containers and snapshot images](#work-containers-and-snapshot-images), [Package stores](#package-stores), [Backups and archived homes](#backups-and-archived-homes), [`/tmp/agents` folders](#tmpagents-folders), [Agent work folders](#agent-work-folders), [Copied login files](#copied-login-files), [Transcripts](#transcripts), [Unreadable directories](#unreadable-directories), [Other rows](#other-rows).
 
 Before you quote what a deletion frees, check for hard links: `find PATH -type f -links 1 -printf '%s\n' | awk '{s+=$1} END{print s}'` sums the files only this path holds. Links from a package store keep files on disk, and links outside the folder can expire between measurement and deletion. Report the `df` reading before and after each deletion beside the estimate.
 
@@ -18,14 +18,14 @@ Before you quote what a deletion frees, check for hard links: `find PATH -type f
 - When the survey says `podman` is not on PATH, call a binary by its path (`ls -d /nix/store/*-podman-[0-9]*/bin/podman`; newest version) with `PATH=/run/wrappers/bin:$PATH`, because it needs the setuid `newuidmap`. Check that `CONTAINER_HOST` and `CONTAINER_CONNECTION` are unset and that `podman info --format '{{.Store.GraphRoot}}'` prints the path the survey named, so the command acts on this host's storage. Gather `system df`, `ps -a`, `images` and `volume ls`: names, ages, and whether any container runs.
 - `podman system prune -a --volumes -f` removes every stopped container, unused image, unused volume, and also unused pods and networks and the build cache, in one command (`man podman-system-prune`). Run it only after Omer approves all of those; list pods and networks (`podman pod ls`, `podman network ls`) beside the other evidence. A volume's data does not come back; say what each volume held.
 - A named Podman volume stays on look whatever its age. Show what it holds before Omer chooses: `podman unshare ls "$(podman volume inspect -f '{{.Mountpoint}}' NAME)"` lists it and `podman unshare du -sm` sizes it; `podman ps -a --filter volume=NAME` shows whether a container uses it. Name database files and login files by name and size only.
-- Docker: `docker system df` and `docker images` size what the survey could not (it prints "layer graph could not be read" for such an image). `docker builder prune -a -f` costs only rebuild time. `docker rmi` of a local build tag (such as `ci-*`) costs a rebuild; a pulled base image costs a pull.
+- Docker: when the survey cannot read the layer graph, one `Docker images` look row says so and stands in for every image row; `docker system df` and `docker images` then give the sizes. `docker builder prune -a -f` costs only rebuild time. `docker rmi` of a local build tag (such as `ci-*`) costs a rebuild; a pulled base image costs a pull.
 
 ## Work containers and snapshot images
 
 `group:docker-work-containers` holds stopped containers whose name starts with a `work_containers` prefix of `tables.json`, such as an Amp orb (`amp-<thread ID>`). Each keeps a repository checkout in its own layer, so its age says nothing about whether it can go. Check each one, then report one line per container with its size:
 
 1. List every checkout while the container is still stopped: `bash -o pipefail -c "docker export NAME | tar -tf - | grep -E '(^|/)\.git(/HEAD)?$'"` reads the whole layer at any depth, and the list counts only when the command exits 0. A line that ends in `.git/HEAD` is a repository, and one that ends in `.git` is the pointer file of a linked worktree, whose folder is a checkout of its own. For an orb the checkout is `home/user/workspace/repo`; others turn up elsewhere, such as one under `tmp`. Skip a path under `node_modules`.
-2. Start the container, run the commands of step 3 in each checkout with `docker exec`, and stop it again. Starting runs the container's own entrypoint, so say so when you ask: for an orb that is its idle sandbox process.
+2. Report the checkouts and ask Omer before you start any container: starting runs the container's own entrypoint, so it is the one step here that is not read-only (for an orb the entrypoint is its idle sandbox process). For each container he agrees to, start it, run the commands of step 3 in each checkout with `docker exec`, and stop it again. One he leaves out stays, and its git state is reported as unchecked.
 3. In each checkout keep each command's exit code: `git remote -v`, `git status --porcelain` (changed and untracked files), `git stash list`, and `git log --oneline HEAD --branches --tags --not --remotes=REMOTE` with one `--remotes=REMOTE` for each remote whose URL names a host (commits no hosted remote has, a detached `HEAD` and tags included). A remote that is a path on the container holds nothing elsewhere, so it gets no `--remotes`; when a remote's name has a `/` in it, its branches can sit among another remote's, so that checkout counts as holding work.
 4. A container is clean when, in every checkout, a remote names a host and the other three commands exited 0 and printed nothing: `docker rm NAME` then loses nothing a remote lacks. A checkout with no hosted remote holds work. Any output holds work; list the branch, the changed files and the commits, and leave the container until Omer decides.
 
@@ -52,7 +52,7 @@ A backup of a shell home holds `.zcompdump*` files whose text contains `kill`, s
 
 ## /tmp/agents folders
 
-The row's reason names an open `TASKS.md` or unpushed repository. Read the folder's `TASKS.md` and any `REPORT.md`, and report what is unfinished. An open item means a session may resume the work, so the folder stays until Omer says it is done.
+The row's reason names what `unfinished()` in `activity.py` found: open items in a `TASKS.md`, a git repository with changes or commits no remote has, a running agent whose ID is in the folder's name, or a document, such as a handoff, that names the folder. Read that document when there is one, the folder's `TASKS.md` and any `REPORT.md`, and report what is unfinished. An open item means a session may resume the work, so the folder stays until Omer says it is done.
 
 ## Agent work folders
 
@@ -99,4 +99,16 @@ The leave row `Agent transcripts last written 30+ days ago` gives each store's t
 
 ## Unreadable directories
 
-The survey's last line says who owns them. Root-owned `systemd-private-*` folders belong to services and are small; leave them. Files owned by a subordinate uid are container storage; read them with `podman unshare`.
+The survey's line that counts the unreadable directories, above `Full list`, says who owns them. Root-owned `systemd-private-*` folders belong to services and are small; leave them. Files owned by a subordinate uid are container storage; read them with `podman unshare`.
+
+## Other rows
+
+A row whose class has no section above is on look for the cause its reason gives:
+
+- `Trash when named` (`group:swap`, `group:backups`, an old file of Omer's, container storage in a backed-up home): list the paths with size and date. For a swap file or a backup, say whether the file it belongs to still exists and which of the two is newer, because the swap file or backup can hold the only copy of some text.
+- `in use`, `changed` within its window, or `protected`: a path that is otherwise a delete row. Name the process, the change or the rule that holds it. For the first two recommend a new survey once the work has ended, which offers the path again.
+- `belongs to another user`: name the owner and the path, and leave the removal to Omer.
+- A `versions/` folder or a clonedeps repository: the reason names the condition for deletion. Check that condition: which command or project still uses the folder.
+- `Brave`: a browser setting, with nothing to delete. Report what the row says about it.
+- `unlisted`: find what wrote it, when it last changed, which process uses it (`python3 ~/.claude/skills/disk-cleanup/scripts/holders.py PATH`) and how its contents come back. `remove.py` refuses it, so it goes by hand once Omer names it.
+- A reason that quotes a failed command: that tool's space was not measured. Report the error and what would fix it.

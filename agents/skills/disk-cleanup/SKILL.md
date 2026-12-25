@@ -57,7 +57,7 @@ A PATH is a row's path, a group such as `group:stale-cache`, or one entry from a
 
 The script takes its rows from the latest survey, so when this session has not run the survey, run step 1 first. `--dry-run` runs the checks and removes nothing. Exit 1 means a check or the removal kept a path; the table names the cause, and the path stays.
 
-`remove.py --all` can take about 18 minutes when the delete rows hold GiB of Trash and thousands of stale `/tmp` folders, longer than the 600000 ms Bash timeout. In Claude Code, start it with `run_in_background`, log its output to a file that ends with an exit line, and end the turn with one line that says it is running; the completion notice starts the turn that reads the table and runs step 4. In another harness, run it in the foreground with a timeout above that time, or poll the log with `wait-exit`.
+`remove.py --all` can take about 18 minutes when the delete rows hold GiB of Trash and thousands of stale `/tmp` folders, longer than the 600000 ms Bash timeout. In Claude Code, start it in the background, with the Bash tool's `run_in_background` or, in Code Mode, with a short `.timeout()` on the `$` command, which moves it to the background. Log its output to a file that ends with an exit line, and end the turn with one line that says it is running; the completion notice starts the turn that reads the table and runs step 4. In another harness, run it in the foreground with a timeout above that time, or poll the log with `wait-exit`.
 
 A `ghcr.io` image that remove.py keeps with `check 6` and `403` needs the steps in [references/ghcr-login.md](references/ghcr-login.md).
 
