@@ -77,6 +77,7 @@ Claude Code's Bash tool runs bash. Codex runs `zsh -lc`, and a remote login shel
 - `data | ssh <host> bash -s <<'EOF'` runs the data as code: zsh joins a pipe and a heredoc into one stdin, pipe first, so the remote bash reads the data as script lines; a `git archive` stream, for example, runs line by line until a line in it calls `exit`. Send the data and the script in separate `ssh` calls.
 - `timeout N ssh <host> '<cmd>'` stops only the local `ssh`; the remote command keeps running. Put the timeout on the remote side: `ssh <host> 'timeout -k 5 N <cmd>'`.
 - `timeout N nix fmt` can leave treefmt running past the SIGTERM. `timeout -k 5 N` sends SIGKILL if the command is still running 5 s after SIGTERM.
+- In a session of the Claude desktop app, `git fetch` and `git push` over SSH can fail with `Bad owner or permissions` on a system ssh config file, such as `20-systemd-ssh-proxy.conf`. Skip the system config: `GIT_SSH_COMMAND="ssh -F $HOME/.ssh/config -o ServerAliveInterval=30 -o ServerAliveCountMax=10" git push ...`. The variable replaces `core.sshCommand`, so the two keep-alive options have to be repeated.
 
 ## wl-copy
 
