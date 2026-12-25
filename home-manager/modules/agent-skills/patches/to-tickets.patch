@@ -1,0 +1,13 @@
+diff --git a/SKILL.md b/SKILL.md
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -10,3 +10,3 @@
+ 
+-The issue tracker and triage label vocabulary should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.
++Use the issue tracker and triage labels the repository's instructions name. If they name none, ask the user which to use.
+ 
+@@ -59,3 +59,3 @@
+ 
+-Publish the approved tickets. **How** depends on the tracker `/setup-matt-pocock-skills` configured; the tickets are the same either way, only the shape of the blocking edges changes:
++Publish the approved tickets. **How** depends on the tracker in use; the tickets are the same either way, only the shape of the blocking edges changes:
+ 

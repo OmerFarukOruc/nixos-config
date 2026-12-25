@@ -1,0 +1,26 @@
+diff --git a/SKILL.md b/SKILL.md
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -15,2 +15,15 @@
+ 
++## Skills this one calls
++
++Of the `ce-` skills, only `ce-debug`, `ce-optimize` and `ce-work` are installed. Where a step invokes another one, do this instead and keep the step's own scope rules:
++
++- `ce-simplify-code`: simplify the named files yourself, following the `ub-mode` skill.
++- `ce-code-review`: get the review `~/.claude/shared/reviews.md` requires. Its report is the review receipt. For a change that file calls small, write down your self-review and its result; that record is the receipt and satisfies the review gate here. The same file also decides when a review may be skipped or repeated, over any skip, fallback or re-review rule in this skill. If you cannot get a required review, stop before delivery.
++- `ce-commit`: commit as the repository's instructions say, and push nothing.
++- `ce-commit-push-pr`, `ce-babysit-pr`: commit, deliver and watch the checks as the repository's instructions say.
++- `ce-worktree`, and any step that creates a branch: create the branch in its own worktree, following the `worktrees` skill. Uncommitted files stay in the old checkout, so when the task depends on them, ask the user before you edit, or stop and report it in a mode that never asks.
++- `ce-plan`, `ce-brainstorm`: say what is undecided and ask the user.
++- `ce-bakeoff`: sketch the competing repairs yourself, compare them against the evidence, and say which wins or that the evidence does not settle it.
++- `ce-compound`: skip the step.
++
+ ## Mode
+diff --git a/agents/openai.yaml b/agents/openai.yaml
+new file mode 100644
+--- /dev/null
++++ b/agents/openai.yaml
+@@ -0,0 +1,2 @@
++policy:
++  allow_implicit_invocation: false

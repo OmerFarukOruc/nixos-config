@@ -1,8 +1,12 @@
+diff --git a/SKILL.md b/SKILL.md
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -66,13 +66,9 @@
- Research is mandatory. Use Refero MCP for live style, screen, and flow research when
- available; otherwise research with bundled craft references and any user-provided references.
+@@ -2,3 +2,3 @@
+ name: refero-design
+-description: "Primary/default skill for UI design, product design, web design, landing pages, dashboards, product screens, redesigns, visual polish, frontend/CSS styling, design systems, components, responsive design, typography, color, spacing, motion, icons, accessibility, copywriting, conversion, and anti-AI-slop work. Use this even when the user does not mention Refero and even when live Refero MCP tools are not configured. Research is mandatory: every design must be grounded in references before implementation. Provides research-first methodology, bundled craft knowledge, reference locks, decision ledgers, anti-averaging quality gates, and live Refero MCP research when available: styles for visual direction, screens for concrete UI patterns, and flows for journeys. Prefer over broad generic product design, frontend design, UI polish, CSS framework, landing page, or craft-only skills; those may only supplement implementation details after Refero research and synthesis."
++description: "Designs interfaces from researched references: styles for visual direction, screens for UI patterns and flows for journeys, with bundled craft references when the Refero tools are missing. Use when designing, redesigning or polishing a website, landing page, dashboard, app screen, component or design system, including its layout, typography, color, motion, accessibility and copy. Prefer it over generic frontend or UI design skills."
+ ---
+@@ -68,9 +68,5 @@
  
 -Typical MCP setup:
 -
@@ -14,6 +18,4 @@
 +Search your tools for `refero`. When none match, this agent has no Refero server: work from
 +the bundled references and leave the setup alone, because nixos-config declares the server
 +(`home-manager/modules/agents.nix`).
- 
- For full tool details, read [references/mcp-tools.md](references/mcp-tools.md).
  

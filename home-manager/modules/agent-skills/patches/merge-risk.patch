@@ -1,0 +1,30 @@
+diff --git a/SKILL.md b/SKILL.md
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -32,24 +32,4 @@
+ 
+-Generate a risk score for merging this PR on a scale of low - medium - high.
++Rate the overall merge risk low, medium or high. Impact and verification count most, then rollback cost, then error detection and alignment.
+ 
+-Verdicts:
+-
+-- ⚠️ = 3
+-- 👀 = 2
+-- ✅ = 1
+-
+-Weights:
+-
+-- Impact = 2x
+-- Verification = 2x
+-- Rollback cost = 1.5x
+-- Error detection = 1x
+-- Alignment = 1x
+-
+-Score = Σ(score × weight) / Σ(weights).
+-
+-- low: < 1.5
+-- medium: 1.5 – < 2.25
+-- high: ≥ 2.25
+-
+-Keep the numerical score and its calculations internal; do not include them in the output.
++A ⚠️ in impact or verification makes the risk at least medium. A ⚠️ in both, with a rollback cost above low, makes it high.

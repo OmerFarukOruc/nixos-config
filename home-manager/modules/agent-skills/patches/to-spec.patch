@@ -1,0 +1,18 @@
+diff --git a/SKILL.md b/SKILL.md
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -8,3 +8,3 @@
+ 
+-The issue tracker and triage label vocabulary should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.
++Use the issue tracker and triage labels the repository's instructions name. If they name none, ask the user which to use.
+ 
+@@ -32,3 +32,3 @@
+ 
+-A LONG, numbered list of user stories. Each user story should be in the format of:
++A numbered list of user stories. Each user story should be in the format of:
+ 
+@@ -40,3 +40,3 @@
+ 
+-This list of user stories should be extremely extensive and cover all aspects of the feature.
++Cover every actor and every distinct behaviour of the feature, including its error and empty states. Write one story per behaviour.
+ 

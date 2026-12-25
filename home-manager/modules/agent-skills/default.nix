@@ -38,9 +38,17 @@ let
       src = inputs.skills-improve;
       path = "skills/improve";
     };
+    ce-debug = {
+      src = inputs.skills-compound-engineering;
+      path = "skills/ce-debug";
+    };
     ce-optimize = {
       src = inputs.skills-compound-engineering;
       path = "skills/ce-optimize";
+    };
+    ce-work = {
+      src = inputs.skills-compound-engineering;
+      path = "skills/ce-work";
     };
     stop-slop.src = inputs.skills-stop-slop;
     humanizer.src = inputs.skills-humanizer;
