@@ -469,11 +469,12 @@ def subagent_line(path, base):
             blocks = content if isinstance(content, list) else [{"type": "text", "text": str(content or "")}]
             kinds = {b.get("type") for b in blocks if isinstance(b, dict)}
             if entry["type"] == "assistant":
-                # A workflow agent reports through its StructuredOutput call; a thinking-only entry changes nothing.
+                # A workflow agent reports through its StructuredOutput call, a cloud subagent through SubagentHandback; a
+                # thinking-only entry changes nothing.
                 # Claude Code writes a <synthetic> entry when a usage limit stops the agent, which is no report.
                 if isinstance(message, dict) and message.get("model") == "<synthetic>":
                     final = False
-                elif any(isinstance(b, dict) and b.get("name") == "StructuredOutput" for b in blocks):
+                elif any(isinstance(b, dict) and b.get("name") in ("StructuredOutput", "SubagentHandback") for b in blocks):
                     final = True
                 elif "tool_use" in kinds:
                     final = False

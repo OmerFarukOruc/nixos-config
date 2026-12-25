@@ -10,5 +10,5 @@ A Claude Code cloud session, such as a project thread on claude.ai, leaves no tr
 What the transcript lacks, so its absence proves nothing:
 
 - The digest prints `none recorded` for steering files. Search the transcript for the call that read a file before you say that it loaded.
-- Thinking is empty, and a subagent shows `no final message`. Its answer is in the main transcript, in the result of the `Agent` call or in a later task notification.
+- Thinking is empty. A subagent's report is the message of the `SubagentHandback` call at the end of its transcript.
 - The pages are a snapshot. For the current session, everything after the newest page is missing, this retro included, so `--since-retro` finds nothing; write the skill notes from what you saw and say so.
