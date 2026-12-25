@@ -1651,7 +1651,11 @@ What to do for each failure, as root on the server over the tailnet:
 - The GitHub App `gastrodili-runners` registers them. Its installation covers
   that repository alone, with Administration, which GitHub asks for to add a
   runner. Root mints the token before the runner's user starts, and that user
-  cannot read the App's key.
+  cannot read the App's key. nixpkgs' module would show the tokens in the
+  process list, so `nixosModules/gastrodili-runners-registration.sh` and the
+  configure step beside it take its place. When a runner fails to register
+  after an update, compare them with `ExecStartPre` in nixpkgs'
+  `github-runner/service.nix`.
 - **What the runners reach.** Each has a network namespace of its own, so this
   box's loopback, with its browsers and agent servers, is not there. They
   leave through NAT. The raw table drops their packets to the tailnet, private

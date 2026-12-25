@@ -165,6 +165,52 @@ let
     exit 1
   '';
 
+  # The registration of nixpkgs' module hands the App's token to curl, and the
+  # token of the runner to Runner.Listener, as arguments, which every account of
+  # this box can read. These steps do the same work without that.
+  registration =
+    name:
+    lib.getExe (
+      pkgs.writeShellApplication {
+        name = "gastrodili-runners-registration";
+        runtimeInputs = with pkgs; [
+          coreutils
+          curl
+          findutils
+          jq
+          openssl
+        ];
+        runtimeEnv = {
+          APP_ID = cfg.appId;
+          KEY_FILE = config.sops.secrets.gastrodili-runners-app-key.path;
+          REPOSITORY = repository;
+          RUNNER = name;
+        };
+        text = builtins.readFile ./gastrodili-runners-registration.sh;
+      }
+    );
+  # The runner takes any argument from ACTIONS_RUNNER_INPUT_<name> too and
+  # removes the variable: src/Runner.Listener/CommandSettings.cs of
+  # actions/runner. Only the runner's user and root can read its environment.
+  configure =
+    name:
+    pkgs.writeShellScript "${name}-configure.sh" ''
+      set -euo pipefail
+      state=$1 work=$2 logs=$3
+      token=$(<"$state/.new-token")
+      ACTIONS_RUNNER_INPUT_TOKEN=$token ${
+        config.services.github-runners.${name}.package
+      }/bin/Runner.Listener configure \
+        --unattended --disableupdate --ephemeral --replace --no-default-labels \
+        --url https://github.com/${repository} --name ${name} --labels ${name} --work "$work"
+      rm "$state/.new-token"
+      mkdir -p "$state/_diag"
+      cp -r "$state/_diag/." "$logs/"
+      rm -r "$state/_diag"
+      ln -s "$logs" "$work/_diag"
+      ln -s "$state"/{.credentials,.credentials_rsaparams,.runner} "$work/"
+    '';
+
   runner = name: extra: {
     enable = true;
     inherit name;
@@ -204,6 +250,11 @@ let
     }
     // extra.environment or { };
     serviceOverrides = {
+      ExecStartPre = lib.mkForce [
+        "+${registration name} register %S/github-runner/${name} ${workDir name}"
+        "${configure name} %S/github-runner/${name} ${workDir name} %L/github-runner/${name}"
+      ];
+      ExecStopPost = lib.mkForce [ "-+${registration name} remove" ];
       # A refused job kills the runner, and GitHub can be away for a while.
       Restart = lib.mkForce "always";
       RestartSec = 15;
