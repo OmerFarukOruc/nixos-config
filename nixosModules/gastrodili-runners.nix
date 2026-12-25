@@ -340,11 +340,6 @@ in
         key = "deploy-key";
         owner = publish;
       };
-      gastrodili-publish-stage-password = {
-        sopsFile = config.oruc.secretFiles."devbox-gastrodili-publish-stage-password.yaml";
-        key = "stage-password";
-        owner = publish;
-      };
     };
 
     services.github-runners = {
@@ -371,7 +366,6 @@ in
           ACTIONS_RUNNER_HOOK_JOB_STARTED = "${onlyMain}";
           GASTRODILI_BACKUPS = backups;
           GASTRODILI_SSH_CONFIG = "${sshConfig}";
-          GASTRODILI_STAGE_PASSWORD_FILE = config.sops.secrets.gastrodili-publish-stage-password.path;
         };
         service = {
           ReadWritePaths = [ backups ];

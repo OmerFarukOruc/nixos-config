@@ -667,8 +667,8 @@ reinstall:
    00:15 Istanbul time.
 3. Join the tailnet, below, before the first deploy: the deploy tool reaches
    the server by its tailnet name.
-4. The gastrodili runbook's `set-password stage`, the first `deploy`, and
-   `journalctl -u caddy` for the certificate orders of the stage host.
+4. The first `deploy` of the gastrodili runbook, and `journalctl -u caddy` for
+   the certificate orders of the stage host.
 5. Before the first night, run one upgrade by hand as root,
    `systemctl start nixos-upgrade`, which does what a night does, then
    `journalctl -u nixos-upgrade | grep 'memory peak'`. A peak near 1200 MB,

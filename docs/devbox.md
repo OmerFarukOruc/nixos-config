@@ -1691,27 +1691,39 @@ What to do for each failure, as root on the server over the tailnet:
   this box has a passphrase, which is the secret `DEPLOY_KEY_PASSPHRASE` of the
   GitHub environment `web-server`. That environment admits only `main`, so a
   job of another branch that gets past the hook holds a key it cannot open.
-  It would still read the stage password and could write to the backups
-  folder.
+  It could still write to the backups folder.
 - **The way to the web server.** `gastrodili-publish` reaches no tailnet
   address itself. `gastrodili-web-ssh.socket` gives its user, and nobody else,
   a socket that leads to port 22 of gastrodili-web, and the ssh configuration
   uses it.
+- **root on this box can publish.** root reads the App's key and every job's
+  memory, so whoever has root here could change the site or the repository.
+  DECISION, Omer's to change: he accepts this for everyone who has root here,
+  Enes included (2026-12-25), so do not ask him about it again.
 - **`main` is the trust boundary.** The passphrase and the hook admit whatever
   stands on `main`, so a job's `GITHUB_TOKEN` must not write there. The ruleset
   `main takes changes from admins` of the repository sees to that
   (`gh api repos/OmerFarukOruc/gastrodili/rulesets`).
 - Jobs of `gastrodili-publish` find these variables:
   `GASTRODILI_SSH_CONFIG`, an ssh configuration with the host
-  `gastrodili-vps`, `GASTRODILI_STAGE_PASSWORD_FILE`, and
-  `GASTRODILI_BACKUPS`, `/var/lib/gastrodili-publish/backups`, the one folder
-  that stays between jobs. It holds the archive of each release published from
-  here, about 42 MB each, and nothing deletes one.
-- The App's key, the deploy key and the stage password are the files
-  `devbox-gastrodili-*.yaml` of nixos-secrets. To replace the deploy key, make
-  a new pair with a new random passphrase, put the private half there, the
-  passphrase in the environment (`gh secret set DEPLOY_KEY_PASSPHRASE --env
-  web-server`, from stdin) and the public half in `publishKey` of
+  `gastrodili-vps`, and `GASTRODILI_BACKUPS`,
+  `/var/lib/gastrodili-publish/backups`, the one folder that stays between jobs.
+  It holds the archive of each release published from here, about 42 MB each,
+  and nothing deletes one.
+- The App's key and the deploy key are the files `devbox-gastrodili-*.yaml` of
+  nixos-secrets.
+- To replace the App's key, lost or leaked, generate a new one under Private
+  keys on the settings page of the GitHub App `gastrodili-runners`, because
+  GitHub refuses to delete an app's only key. Delete a leaked one right then:
+  until it is gone it can add runners and deploy keys and change the rulesets,
+  so look at all three in the repository afterwards. Put the new key in its
+  file of nixos-secrets, deliver it, switch devbox, restart both runners while
+  no job runs (below), and see that both register again. Delete an old key that
+  did not leak only then.
+- To replace the deploy key, make a new pair with a new random passphrase, put
+  the private half in its file of nixos-secrets, the passphrase in the
+  environment (`gh secret set DEPLOY_KEY_PASSPHRASE --env web-server`, from
+  stdin) and the public half in `publishKey` of
   `machines/gastrodili-web/configuration.nix`, and switch both hosts.
 - On 2026-12-25 a gate took 6 to 8 minutes, the 8 at a load of 30 to 68 from
   a Nix build beside it, and at most 9.2 GiB, about half of it page cache.
