@@ -62,6 +62,10 @@ A folder directly in `~/handoffs`, `~/agent-runs`, `~/agent-reports`, the worksp
 2. Which handoffs name it: `grep -rlF NAME ~/handoffs --include='*.md'`.
 3. What it holds, by top-level folder and by file type, and whether a login file or a database copy is inside. List those by name, size and mode; leave their contents unread.
 
+`group:small-work-folders` names the folders from 10 MiB up to the size that gives a folder its own row; its reason holds the evidence for each, and the same three facts apply. `remove.py` refuses them.
+
+A git bundle in such a folder that is not in `group:bundle-copies` holds a commit GitHub did not confirm, changed within 24 hours, is in use, or is named by a document or a running agent. `git bundle list-heads FILE` prints the commit of each branch in it. Say which are missing from a merged pull request, and keep the bundle unless Omer names it, because it can be the only copy.
+
 For a finished task, recommend deleting the capture output and keeping everything else, because the handoff cites the logs and reports while a rerun makes the captures again. Work in this order:
 
 1. Find the checkouts: `git -C FOLDER rev-parse --show-toplevel` prints one when FOLDER itself sits in a checkout, and `find FOLDER -name .git` lists the ones inside it. In a checkout a `.png` or `.pdf` can be a tracked source file, so its files go only through git (`git -C CHECKOUT clean -ndX` lists what git ignores), and each SUB below lies outside every checkout.

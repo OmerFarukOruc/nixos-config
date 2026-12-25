@@ -36,7 +36,12 @@ go on:
    left empty, so a file written since keeps the folder, and a symlink in a
    cache's path keeps it, since rm would follow the link. A folder named
    for a live session, or a file whose name holds the pid of a running
-   process, stays (agent_rows.owner_alive), read again here.
+   process, stays (agent_rows.owner_alive), read again here. A package store,
+   bundle or finished worktree under ~ stays while a running agent names it
+   (agent_rows.NAMED_KEEPS); GitHub is asked again when the row starts, and
+   for a worktree, with its own state, just before `wt remove` (git_rows.py).
+   A member of a group of agent_rows.py also has its age and its owner read
+   again just before it goes.
 
 A path that is already gone gets no check and shows as "already gone".
 
@@ -112,8 +117,17 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from functools import cache, partial
 
-from activity import Watch, forget, linked_part, session_mentions, worktree_use
-from agent_rows import members_now, owner_alive
+from activity import (
+    Watch,
+    approve_plan,
+    forget,
+    linked_part,
+    live_sessions,
+    recent_codex_threads,
+    session_mentions,
+    worktree_use,
+)
+from agent_rows import NAMED_KEEPS, members_now, owner_alive
 from classify import (
     bin_links,
     leave_paths,
@@ -128,11 +142,14 @@ from config import (
     RECENT,
     SURVEY_FORMAT,
     TRASH_DIR,
+    WATCH_EVERY,
     WORK_CONTAINERS,
     WORKTREE_CACHES,
 )
 from docker import ANONYMOUS, created, dangling_volumes
 from filesystems import filesystem, fs_mounts, used
+from git_rows import forget as forget_git
+from git_rows import main_checkout, worktree_stays
 from holders import HOME, Hit, inside, tilde, users
 from learn import atomic_write, load_tables, missed, record, trashed, write_trashed
 from measure import walk_tree
@@ -271,7 +288,21 @@ def worktree_rm(path: str) -> None:
         os.rmdir(top)
 
 
-MOVERS = {"rm": rm_tree, "worktree-rm": worktree_rm, "tmp-trash": tmp_trash, "trash-purge": trash_purge}
+def rmdir_tree(path: str) -> None:
+    """Remove a folder that holds only folders; a file written since stops it."""
+    for top, _, _ in os.walk(path, topdown=False):
+        os.rmdir(top)
+
+
+def worktree_finish(path: str) -> None:
+    """Remove a finished worktree with `wt remove`, unforced, and keep its branch."""
+    forget_git()
+    if why := worktree_stays(path):
+        raise OSError(why)
+    _run(["wt", "-C", main_checkout(path) or "", "remove", "--foreground", "--no-delete-branch", "--", path])
+
+
+MOVERS = {"rm": rm_tree, "rmdir-tree": rmdir_tree, "worktree-rm": worktree_rm, "worktree-finish": worktree_finish, "tmp-trash": tmp_trash, "trash-purge": trash_purge}
 NO_READING = ("trash", "tmp-trash")
 TMP_CHECKED = ("rm", "rmdir", "tmp-trash")  # a path of these rows in a temp area holds no unfinished work or agent's name
 
@@ -339,7 +370,7 @@ def path_check(path: str, row: Row, held: list[Hit], leaves: set[str], links: li
         return f"5: {why}"
     if row.how == "worktree-rm" and (why := worktree_use(path)):
         return f"5: {why}"
-    if why := owner_alive(path):
+    if why := owner_alive(path) or named.get(path):
         return f"5: {why}"
     return None
 
@@ -557,6 +588,13 @@ def current_leaves(rows: Iterable[Row]) -> set[str]:
     return leave_paths(rows, *map(scanned_engine_root, ENGINE_ROOTS.values()), table=load_tables()["leave"])
 
 
+def member_check(path: str, row: Row) -> str | None:
+    """What path_check() read once for a group of agent_rows.py, read again just before path goes."""
+    if row.window and (reason := recent(walk_tree(path).changed, row.window)):
+        return reason
+    return owner_alive(path)
+
+
 def process(row: Row | None, held: dict[str, list[Hit]], leaves: set[str], links: list[str],
             really: bool, reread: Callable[[], set[str]] | None = None) -> Outcome:
     """Check a row's paths, and remove the ones that pass when really is set.
@@ -572,7 +610,10 @@ def process(row: Row | None, held: dict[str, list[Hit]], leaves: set[str], links
     if row.how in TMP_CHECKED:
         forget()  # read the documents, sessions and TASKS.md files as they are when this row starts
     tmp = {p: e for p in present if row.how in TMP_CHECKED and (e := tmp_entry(p))}
-    watch = Watch(sorted({*tmp, *tmp.values()})) if tmp else None
+    homes = {p for p in present if (row.group or row.path) in NAMED_KEEPS and p not in tmp}
+    if homes:
+        forget()
+    watch = Watch(sorted({*tmp, *tmp.values(), *homes})) if tmp or homes else None
     named = watch.named if watch else {}
     current = members_now(row.group or row.path)  # a fresh read for each row, which also drops the cached sessions
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -584,14 +625,23 @@ def process(row: Row | None, held: dict[str, list[Hit]], leaves: set[str], links
     if really and going:
         mounts = fs_mounts([ENGINE_ROOTS[row.how.partition("-")[0]]] if row.how in OBJECTS else going)
         before = used(mounts) if row.how not in NO_READING else 0
-        fresh = users_now(row, going)
+        fresh, listed_at = users_now(row, going), float("-inf")  # the first path lists the sessions again
         for p in going:
             try:
                 if why := use_check(fresh.get(p, [])):
                     raise OSError(f"{why}, seen again just before removal")
                 if reread and row.how not in OBJECTS and (why := protected(p, reread())):
                     raise OSError(f"protected: {why}, seen again just before removal")
+                if current is not None:
+                    if time.monotonic() - listed_at >= WATCH_EVERY:
+                        live_sessions.cache_clear()
+                        recent_codex_threads.cache_clear()
+                        listed_at = time.monotonic()
+                    if why := member_check(p, row):
+                        raise OSError(f"{why}, seen again just before removal")
                 if watch and p in tmp and (why := tmp_work(p, watch.look())):
+                    raise OSError(f"{why}, seen again just before removal")
+                if watch and p in homes and (why := watch.look().get(p)):
                     raise OSError(f"{why}, seen again just before removal")
                 if p in PREPARE:
                     PREPARE[p](p)
@@ -650,7 +700,12 @@ def main() -> int:
     target.add_argument("--all", action="store_true", help="every delete row in the survey")
     target.add_argument("paths", nargs="*", default=[], metavar="PATH",
                         help="a row's path, a group such as group:stale-cache, or one path of a group")
+    parser.add_argument("--plan", metavar="FILE", help="the approved plan that names these paths; it keeps none of them")
     args = parser.parse_args()
+    try:
+        plan = approve_plan(args.plan) if args.plan else None
+    except ValueError as e:
+        parser.error(str(e))
     try:
         with open(os.path.join(OUT_DIR, "survey.json")) as f:
             survey = json.load(f)
@@ -659,6 +714,9 @@ def main() -> int:
         return 2
     if survey.get("format") != SURVEY_FORMAT:
         print("survey.json comes from another survey.py; run survey.py again.", file=sys.stderr)
+        return 2
+    if plan and plan != survey.get("plan"):
+        print("The survey did not read this version of the plan; run survey.py with the same --plan.", file=sys.stderr)
         return 2
     ENGINE_ROOTS.update(docker=survey["docker_root"], podman=survey.get("podman_root"))
     if docker_host := survey["docker_host"]:

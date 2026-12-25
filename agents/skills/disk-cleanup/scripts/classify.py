@@ -7,7 +7,7 @@ import subprocess
 import time
 from collections.abc import Iterable
 
-from activity import session_mentions, unfinished, worktree_use
+from activity import UUID, session_mentions, unfinished, worktree_use
 from config import (
     AREAS,
     BACKUP_DELETE,
@@ -15,6 +15,7 @@ from config import (
     BACKUP_TRASH,
     BUILD_OUTPUT,
     BUILD_TREES,
+    CLAUDE_TMP,
     DELETE,
     DELETE_BY_COMMAND,
     FLOOR,
@@ -42,13 +43,16 @@ from rows import Row, day, size
 def tmp_entry(path: str) -> str | None:
     """The entry of /tmp, /var/tmp, or another temp area outside ~ that holds path, or None.
 
-    An entry is the child of the area, so path itself when it sits directly in the area.
+    An entry is the child of the area, so path itself when it sits directly in the area. In a project folder of
+    CLAUDE_TMP a session's folder is one of its own, since a running session would otherwise keep every ended one.
     """
     areas = [a for a in AREAS if not inside(a, HOME) and path != a and inside(path, a)]
     if not areas:
         return None
     area = max(areas, key=len)
-    return os.path.join(area, os.path.relpath(path, area).split(os.sep)[0])
+    parts = os.path.relpath(path, area).split(os.sep)
+    session = area == CLAUDE_TMP and parts[0].startswith("-") and len(parts) > 1 and UUID.fullmatch(parts[1])
+    return os.path.join(area, *parts[:2 if session else 1])
 
 
 def tmp_work(path: str, named: dict[str, str]) -> str | None:
@@ -366,7 +370,7 @@ def trash_dev() -> int:
 
 
 def not_yours(path: str, how: str) -> str | None:
-    if not path.startswith("/") or how not in ("rm", "worktree-rm", "tmp-trash", "trash-purge"):
+    if not path.startswith("/") or how not in ("rm", "worktree-rm", "worktree-finish", "tmp-trash", "trash-purge"):
         return None
     uid, parent = os.getuid(), os.path.dirname(path)
     try:

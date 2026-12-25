@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Build a disk-reclaim **proposal** for this host: three lists (delete, look, and leave), then one question. Deleting waits for a later message that names what to delete.
 
-`scripts/survey.py` is the command; each module beside it opens with a docstring that says what it owns. `scripts/tables.json`, merged with this host's overlay `${XDG_STATE_HOME:-~/.local/state}/disk-cleanup/tables.<hostname>.json`, and `own_class` in `classify.py` are the class list, so a class change is an edit there. A person edits `tables.json`, which every host shares; only `learn.py` writes the overlay, and the overlay stays on its host. `agent_rows.py` owns the classes agents leave outside `/tmp`; their paths and name prefixes are the remaining tables of `tables.json`. [references/choices.md](references/choices.md) holds the measurements and choices behind each window and path set. `remove.py` owns the delete checks, in the order its docstring lists, and `holders.py` owns the process check both scripts use.
+`scripts/survey.py` is the command; each module beside it opens with a docstring that says what it owns. `scripts/tables.json`, merged with this host's overlay `${XDG_STATE_HOME:-~/.local/state}/disk-cleanup/tables.<hostname>.json`, and `own_class` in `classify.py` are the class list, so a class change is an edit there. A person edits `tables.json`, which every host shares; only `learn.py` writes the overlay, and the overlay stays on its host. `agent_rows.py` owns the classes agents leave behind; their paths and name prefixes are the remaining tables of `tables.json`. `git_rows.py` owns the git bundles whose commits GitHub also holds and the worktrees whose pull request is over. [references/choices.md](references/choices.md) holds the measurements and choices behind each window and path set. `remove.py` owns the delete checks, in the order its docstring lists, and `holders.py` owns the process check both scripts use.
 
 ## 1. Survey
 
@@ -20,7 +20,11 @@ python3 ~/.claude/skills/disk-cleanup/scripts/survey.py
 
 A traceback is the survey failing; quote its last line and stop.
 
-The survey removes nothing (`nix-store --gc --print-roots`, which it runs, also drops root links whose target is gone, as nix-gc does). It takes 1 to 6 minutes, longer when the delete rows hold many GiB (the estimate reads every compressed byte once) or when `/tmp/claude-<uid>` holds many agent folders. It prints the proposal draft in Markdown and writes the uncapped list, with every group's paths, to the path on its last line.
+When Omer has approved a plan that names paths to delete, add `--plan FILE` with that plan's path to this command and to every `remove.py` command. A plan in `~/.claude*/plans` otherwise counts as a handoff, and each `/tmp` path it names stays. The option leaves out that one plan only; every other plan and handoff still counts.
+
+When Omer asks for a plan first (plan mode), read `${TMPDIR:-/tmp}/disk-cleanup/survey.md` when it is from today; otherwise ask him to leave plan mode for the survey, because it writes that file. The plan then lists the rows he can approve.
+
+The survey removes nothing (`nix-store --gc --print-roots`, which it runs, also drops root links whose target is gone, as nix-gc does). It takes 1 to 6 minutes, longer when the delete rows hold many GiB (the estimate reads every compressed byte once) or when `/tmp/claude-<uid>` holds many agent folders. On a host where other agents run tests it can pass the 10 minutes, most of it `du` over the Nix store; a call that moves to the background then still finishes, so wait for its completion instead of starting it again. It asks GitHub about each bundle and idle worktree through `gh`; when `gh` is logged out or offline, those stay off the delete list. It prints the proposal draft in Markdown and writes the uncapped list, with every group's paths, to the path on its last line.
 
 Done when the survey printed its three lists.
 
@@ -60,6 +64,8 @@ The script takes its rows from the latest survey, so when this session has not r
 `remove.py --all` can take about 18 minutes when the delete rows hold GiB of Trash and thousands of stale `/tmp` folders, longer than the 600000 ms Bash timeout. In Claude Code, start it in the background, with the Bash tool's `run_in_background` or, in Code Mode, with a short `.timeout()` on the `$` command, which moves it to the background. Log its output to a file that ends with an exit line, and end the turn with one line that says it is running; the completion notice starts the turn that reads the table and runs step 4. In another harness, run it in the foreground with a timeout above that time, or poll the log with `wait-exit`.
 
 A `ghcr.io` image that remove.py keeps with `check 6` and `403` needs the steps in [references/ghcr-login.md](references/ghcr-login.md).
+
+`group:finished-worktrees` goes by `wt remove` without force, and the branch stays. To remove one path of a group, name the path.
 
 After a removal that dropped worktree folders, `.direnv` or `result` links, or system generations, run `nix-collect-garbage`: `df` shows the space only after it, and its last line prints the GiB freed.
 

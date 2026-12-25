@@ -24,6 +24,9 @@ HANDOFFS = f"{HOME}/handoffs"
 AGENT_RUNS = f"{HOME}/agent-runs"
 AGENT_REPORTS = f"{HOME}/agent-reports"
 WORK_FOLDERS = (HANDOFFS, AGENT_RUNS, AGENT_REPORTS)
+SMALL_FLOOR = 10 * 2**20
+BUNDLE_ROOTS = (*WORK_FOLDERS, f"{HOME}/.local/share/*bundles*", f"{HOME}/.local/state/*bundles*",
+                f"{HOME}/.local/share/agent-artifacts", f"{HOME}/Desktop/archive")
 GROUP_DIRS = {HOME, *TMP_DIRS} | {
     f"{HOME}/{d}"
     for d in (".cache", ".config", ".local", ".local/share", ".local/state",
@@ -125,14 +128,25 @@ JUNK = {
     "group:orphan-worktrees": Junk("delete", RECENT, "worktree-rm",
                                    "worktree folders no `git worktree list` names that hold only tool caches; "
                                    "`wt switch --create` makes the folder again"),
-    "group:agent-empty-dirs": Junk("delete", RECENT, "rmdir",
-                                   "empty folders of ended Claude Code sessions and empty worktree parents; "
+    "group:finished-worktrees": Junk("delete", 0, "worktree-finish",
+                                     "clean worktrees whose pull request is merged or closed; the branch stays, "
+                                     "`wt switch` makes the folder again, and ignored build output needs a new build"),
+    "group:bundle-copies": Junk("delete", RECENT, "rm",
+                                "git bundles whose every commit GitHub holds, in the default branch or a merged pull "
+                                "request; `git bundle create` makes one again"),
+    "group:pnpm-stores": Junk("delete", RECENT, "rm",
+                              "package stores whose projects are all gone; pnpm downloads the packages again"),
+    "group:claude-session-tmp": Junk("delete", RECENT, "rm",
+                                     "Claude Code's temporary folders of ended sessions; their task output does not "
+                                     "come back"),
+    "group:agent-empty-dirs": Junk("delete", RECENT, "rmdir-tree",
+                                   "empty folders of ended Claude Code sessions and Codex chats, and empty worktree parents; "
                                    "the tool makes each again when it needs it"),
     "group:old-versions": Junk("delete", RECENT, "rm",
                                "tool versions older than the newest 2 that no process runs"),
     "group:old-logs": Junk("delete", 7 * 86400, "rm", "log files unchanged 7+ days; they do not come back"),
-    "group:agent-leftovers": Junk("delete", 7 * 86400, "rm",
-                                  "installer copies and temp files of ended processes, unchanged 7+ days"),
+    "group:agent-leftovers": Junk("delete", RECENT, "rm",
+                                  "installer copies and temp files of ended processes, unchanged 24+ h"),
     "group:login-copies": Junk("look", 0, "rm",
                                "copies of a tool's login file in an agent's run folder; each stays valid as long as "
                                "the login does; delete it by hand once no run reads it"),
@@ -160,6 +174,11 @@ RUNTIME_PREFIXES = ("systemd-private-", ".X11-unix", "pulse-")
 NEEDS_PASSWORD = ["/var/log", "/var/cache"]
 NIX_STORE = "/nix/store"
 KEEP_GENERATIONS = 5
+STORE_PARENTS = (HOME, "/tmp", f"{WORKTREES}/*")
+# Ignored entries of a worktree that an install, a build or a test run makes again.
+WORKTREE_BUILD = {"node_modules", ".venv", ".devenv", ".direnv", ".wrangler", ".next", ".vinext", ".vite", ".turbo", ".astro",
+                  ".svelte-kit", "dist", "build", "target", "coverage", "next-env.d.ts", "__pycache__", ".pytest_cache",
+                  ".ruff_cache", ".mypy_cache", ".pre-commit-config.yaml", ".devenv.flake.nix"}
 # What git's is_git_directory() checks.
 GIT_DIR = {"HEAD", "objects", "refs"}
 

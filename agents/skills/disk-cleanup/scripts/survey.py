@@ -10,7 +10,7 @@ for remove.py, and a run record for learn.py. Reads only: du, also as the
 owner of another user's home through `sudo -n -u`, /proc, FIEMAP, which
 first writes a file's unwritten data to disk, SQLite file headers, TASKS.md
 files, the documents in ~/handoffs, ~/agent-runs, plans folders, and
-/tmp/agents, git status, rev-list, cat-file, and worktree list, docker and its socket,
+/tmp/agents, git status, rev-list, cat-file, ls-files, bundle list-heads, and worktree list, GitHub through `gh api` and git ls-remote, docker and its socket,
 Claude Code session files, the system profile links, nix-store --gc --print-roots (which also drops root links with no target) and nix path-info, /sys/fs/btrfs, stat,
 and df.
 
@@ -32,6 +32,7 @@ A group row, such as `group:stale-cache`, gathers the paths under the floor
 that one rule finds; remove.py checks and removes each of them on its own.
 """
 
+import argparse
 import dataclasses
 import json
 import os
@@ -39,7 +40,14 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from agent_rows import agent_groups, describe_work_folders, transcript_rows
+from activity import approve_plan
+from agent_rows import (
+    agent_groups,
+    claim,
+    describe_work_folders,
+    small_work_folders,
+    transcript_rows,
+)
 from classify import (
     build_rows,
     date_tmp,
@@ -49,6 +57,7 @@ from classify import (
     leave_paths,
     not_yours,
     note_sqlite,
+    protected,
     scanned_engine_root,
     split_trash,
     trash_rows,
@@ -75,6 +84,13 @@ from report import full_table, pool_line, proposal
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Measure disk use and print the disk-cleanup proposal.")
+    parser.add_argument("--plan", metavar="FILE", help="an approved plan, which keeps none of the paths it names")
+    args = parser.parse_args()
+    try:
+        plan = approve_plan(args.plan) if args.plan else None
+    except ValueError as e:
+        parser.error(str(e))
     dock, pod = docker(), podman()
     if pod.root and pod.root == dock.root:
         pod = Engine(None, None, list)
@@ -102,8 +118,9 @@ def main() -> int:
         leaves = leave_paths(rows.values(), root, pod_root)
         stale, empties = areas.result()
         orphans = worktree_rows(rows)
-        taken = [p for g in orphans for p in g.members]
-        groups = junk_rows(rows, stale, list(empties), found, leaves, taken) + trash_rows() + orphans + agent_groups()
+        agents = agent_groups()
+        taken = [p for g in orphans + agents if g.kind == "delete" for p in g.members]
+        groups = junk_rows(rows, stale, list(empties), found, leaves, taken) + trash_rows() + orphans + agents
         cands = [r for r in rows.values() if r.kind == "delete"]
         tmp = [r for r in rows.values()
                if r.kind == "look" and os.path.dirname(r.path) in TMP_DIRS]
@@ -112,13 +129,19 @@ def main() -> int:
         demote_used(cands, held, leaves)
         for g in groups:
             g.members = {p: b for p, b in g.members.items()
-                         if not held[p] and not held.get(empties.get(p), ()) and not not_yours(p, g.how)}
+                         if not held[p] and not held.get(empties.get(p), ()) and not not_yours(p, g.how)
+                         and not protected(p, leaves)}
             g.alloc = sum(g.members.values())
         groups = [g for g in groups if g.members]
+        for g in agents:
+            if g.kind == "delete":
+                claim(rows, g.members)
+        cands, tmp = ([r for r in rs if rows.get(r.path) is r] for rs in (cands, tmp))
         estimate([r for r in cands + groups if r.kind == "delete"])
         date_tmp(tmp, held)
     home_leaves, locked_homes = homes.result()
-    everything = list(rows.values()) + groups + [r for f in side for r in f.result()] + home_leaves
+    small = small_work_folders(rows)
+    everything = list(rows.values()) + groups + ([small] if small else []) + [r for f in side for r in f.result()] + home_leaves
     lists = {k: sorted((r for r in everything if r.kind == k),
                        key=lambda r: -(r.frees if k == "delete" else r.alloc))
              for k in ("delete", "look", "leave")}
@@ -132,7 +155,7 @@ def main() -> int:
         f.write("\n".join(full_table(ordered)) + "\n")
     with open(os.path.join(OUT_DIR, "survey.json"), "w") as f:
         json.dump({"format": SURVEY_FORMAT, "generated": generated, "docker_host": dock.host, "docker_root": dock.root,
-                   "podman_root": pod.root,
+                   "podman_root": pod.root, "plan": plan,
                    "rows": [dataclasses.asdict(r) for r in ordered]}, f)
     absent = [k for k in (*DELETE, *DELETE_BY_COMMAND, *LEAVE) if not os.path.lexists(os.path.expanduser(k))]
     record("survey", {"time": generated, "absent": absent,

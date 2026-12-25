@@ -3,6 +3,7 @@
 import datetime
 import functools
 import glob
+import hashlib
 import json
 import os
 import re
@@ -13,6 +14,7 @@ from typing import NamedTuple
 from config import (
     AGENT_RUNS,
     AGENTS_TMP,
+    CLAUDE_TMP,
     DOC_MAX,
     HANDOFFS,
     PLAN_NAME,
@@ -42,7 +44,8 @@ def unfinished(path: str) -> str | None:
     file. An agent names its scratch folder with its session ID or 8 of that
     ID's characters, so a folder whose name holds the ID of a running agent
     (owner_reason) belongs to that agent, and a document that names the folder
-    (naming_doc) passes it to the next one.
+    (naming_doc) passes it to the next one. A document that names one of CLAUDE_TMP's project folders itself keeps
+    each session's folder in it.
     """
     items, repos = 0, 0
     for top, dirs, files in os.walk(path):
@@ -58,7 +61,8 @@ def unfinished(path: str) -> str | None:
     name = os.path.basename(path)
     if owner := owner_reason(name):
         why.append(owner)
-    if doc := naming_doc(path):
+    project = os.path.dirname(path)
+    if doc := naming_doc(path) or (naming_doc(f"{project}/") if os.path.dirname(project) == CLAUDE_TMP else None):
         why.append(f"`{tilde(doc)}` names it")
     return "; ".join(why) or None
 
@@ -173,7 +177,7 @@ PATH_TOKEN = re.compile(r"/(?:var/)?tmp/[^\s\"\\`]+")
 
 
 def path_names(text: str) -> set[str]:
-    """Every /tmp or /var/tmp path the text names, with each folder above it.
+    """Every /tmp or /var/tmp path the text names, with each folder above it, and the path itself with a `/` at its end.
 
     A period, comma, colon, or closing bracket after a path ends the
     sentence; `/tmp/x.bak` and `/tmp/x-1` name other paths than `/tmp/x`.
@@ -181,7 +185,7 @@ def path_names(text: str) -> set[str]:
     out = set()
     for token in PATH_TOKEN.findall(text):
         token = token.rstrip(".,:;)]}>'")
-        out.add(token)
+        out |= {token, f"{token.rstrip('/')}/"}
         out.update(token[:i] for i in range(len(token)) if token[i] == "/")
     return out
 
@@ -209,14 +213,45 @@ def doc_index() -> dict[str, list[str]]:
 def doc_files() -> list[str]:
     """The documents that pass work on: every file in HANDOFFS, the Markdown in AGENT_RUNS and in
     each config home's plans folder, and the open documents in AGENTS_TMP (agent_docs). Only
-    regular files count, and outside HANDOFFS only those up to DOC_MAX."""
-    return [f for f in doc_globs() if readable_doc(f, inside(f, HANDOFFS))] + agent_docs()
+    regular files count, and outside HANDOFFS only those up to DOC_MAX, or a plan edited since Omer approved it."""
+    return [f for f in doc_globs()
+            if readable_doc(f, inside(f, HANDOFFS) or os.path.realpath(f) in APPROVED_PLANS)] + agent_docs()
+
+
+# The real path and SHA-256 of each plan Omer approved, which names what goes and hands nothing on (--plan of survey.py
+# and remove.py). A plan edited since counts as a document again.
+APPROVED_PLANS: dict[str, str] = {}
+
+
+def approve_plan(path: str) -> list[str]:
+    """Leave this one plan out of the documents, and give its real path and SHA-256.
+
+    ValueError when it is no file in a config home's plans folder.
+    """
+    real = os.path.realpath(os.path.expanduser(path))
+    folders = {os.path.realpath(f) for f in glob.glob(f"{HOME}/.claude*/plans")}
+    if os.path.dirname(real) not in folders or not real.endswith(".md") or not (digest := file_digest(real)):
+        raise ValueError(f"{path} is no plan in ~/.claude*/plans")
+    APPROVED_PLANS[real] = digest
+    return [real, digest]
+
+
+def file_digest(path: str) -> str | None:
+    try:
+        with open(path, "rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+    except OSError:
+        return None
+
+
+def approved(plan: str) -> bool:
+    return (real := os.path.realpath(plan)) in APPROVED_PLANS and APPROVED_PLANS[real] == file_digest(real)
 
 
 def doc_globs() -> list[str]:
     files = glob.glob(f"{HANDOFFS}/**", recursive=True, include_hidden=True)
     files += glob.glob(f"{AGENT_RUNS}/**/*.md", recursive=True, include_hidden=True)
-    files += glob.glob(f"{HOME}/.claude*/plans/*.md", include_hidden=True)
+    files += [f for f in glob.glob(f"{HOME}/.claude*/plans/*.md", include_hidden=True) if not approved(f)]
     return sorted(files)
 
 
@@ -335,8 +370,25 @@ def _git(top: str, *args: str) -> str | None:
         return None
 
 
+def home_names(paths: set[str]) -> dict[str, tuple[str, re.Pattern[str]]]:
+    """For each path under ~, the text that stands for it in a transcript line and what finds that text as a whole name.
+
+    An agent writes such a path in full, with `~/`, or from any folder above it, so its last two parts stand for it. A
+    path directly in ~ has one part, so what comes before it must be ~. A longer name, such as `x-1` or `x.bak` for
+    `x`, is another path. A line is raw JSON, so a `\\n` can stand before the path.
+    """
+    home, out = re.escape(HOME.strip("/")), {}
+    for p in paths:
+        tail = "/".join(p[len(HOME) + 1:].split("/")[-2:])
+        before = r"[^\w.-]" if "/" in tail else rf"[^\w./-]|~/|\$HOME/|\$\{{HOME\}}/|\./|{home}/|home/"
+        out[p] = tail, re.compile(rf"(?:^|\\[nt]|{before}){re.escape(tail)}(?![\w-]|\.\w)")
+    return out
+
+
 def session_mentions(words: list[str], read: dict[str, int] | None = None) -> dict[str, str]:
     """For each word a running agent wrote in the last RECENT seconds, which agent.
+
+    A word is a path in a temp area (path_names), a path under ~ (home_names), or any other text, such as an image ID.
 
     The agent that runs this script is left out: it names every row when it
     reads the survey, and would keep each of them. read, when given, holds how
@@ -344,8 +396,9 @@ def session_mentions(words: list[str], read: dict[str, int] | None = None) -> di
     and read moves to the end of its last whole line.
     """
     found: dict[str, str] = {}
-    paths = {w for w in words if w.startswith("/")}
-    others = [w for w in words if w not in paths]
+    homes = home_names({w for w in words if inside(w, HOME) and w != HOME})
+    paths = {w for w in words if w.startswith("/")} - set(homes)
+    others = [w for w in words if w not in paths and w not in homes]
     since = time.time() - RECENT
     cutoff = datetime.datetime.fromtimestamp(since, datetime.UTC).isoformat()
     me = {os.environ.get("CLAUDE_CODE_SESSION_ID"), os.environ.get("CODEX_THREAD_ID")} - {None}
@@ -364,6 +417,8 @@ def session_mentions(words: list[str], read: dict[str, int] | None = None) -> di
                     line = raw.decode(errors="replace")
                     hits = [w for w in path_names(line) & paths if w not in found] if paths else []
                     hits += [w for w in others if w not in found and w in line]
+                    hits += [w for w, (tail, name) in homes.items()
+                             if w not in found and tail in line and name.search(line)]
                     if hits and line_time(line) >= cutoff:
                         found |= dict.fromkeys(hits, f"{label} named it")
         except OSError:

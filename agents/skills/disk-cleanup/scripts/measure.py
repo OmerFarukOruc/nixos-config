@@ -107,7 +107,7 @@ class Walk(NamedTuple):
     """What deleting a path frees.
 
     files are the regular files, non_regular_bytes the st_blocks of the directories and symlinks, linked
-    the bytes of files with a hard link outside the path, inodes the inodes, and changed the newest ctime.
+    the bytes of files with a hard link outside the path, inodes the inodes, and changed the newest changed_at().
     """
 
     files: list[tuple[str, os.stat_result]]
@@ -117,12 +117,33 @@ class Walk(NamedTuple):
     changed: float
 
 
+def changed_at(st: os.stat_result) -> float:
+    """The ctime of an entry of a folder, or the mtime when it is a file with several hard links.
+
+    Removing a link elsewhere, such as in a package store, sets the ctime of the file that stays. A new link sets
+    the ctime of the folder that holds it, so a new install still shows. A path that is itself such a file has no
+    folder in the walk, so callers take its ctime.
+    """
+    return st.st_mtime if stat.S_ISREG(st.st_mode) and st.st_nlink > 1 else st.st_ctime
+
+
+def dead_link(path: str) -> bool:
+    """Whether path is a symlink to nothing; a target that cannot be read is no proof."""
+    try:
+        os.stat(path)
+    except FileNotFoundError:
+        return os.path.islink(path)
+    except OSError:
+        return False
+    return False
+
+
 def _inodes(path: str) -> Walk:
     changed = 0.0
     first: dict[tuple[int, int], tuple[str, os.stat_result]] = {}
     links_seen: Counter[tuple[int, int]] = Counter()
     for file, st, _ in lstat_tree(path):
-        changed = max(changed, st.st_ctime)
+        changed = max(changed, st.st_ctime if file == path else changed_at(st))
         first.setdefault((st.st_dev, st.st_ino), (file, st))
         links_seen[(st.st_dev, st.st_ino)] += 1
     files, non_regular, linked, inodes = [], 0, 0, 0
@@ -227,7 +248,7 @@ def _on_disk(fd: int, logical: int, length: int, level: int | None) -> int:
 class Tree(NamedTuple):
     """What lstat shows under a path.
 
-    changed is the newest ctime, and socket means a socket is under it, so a running program may use it.
+    changed is the newest changed_at(), and socket means a socket is under it, so a running program may use it.
     empties holds each empty directory with its ctime and its owner.
     """
 
@@ -246,7 +267,8 @@ def walk_tree(path: str) -> Tree:
     """
     changed, socket, alloc, empties, git_dirs = 0.0, False, 0, [], []
     for top, st, names in lstat_tree(path):
-        changed, alloc = max(changed, st.st_ctime), alloc + st.st_blocks * 512
+        changed = max(changed, st.st_ctime if top == path else changed_at(st))
+        alloc += st.st_blocks * 512
         socket = socket or stat.S_ISSOCK(st.st_mode)
         if names == []:
             empties.append((top, st.st_ctime, st.st_uid))
@@ -266,7 +288,8 @@ def area_walk() -> tuple[list[tuple[str, float, int]], dict[str, str]]:
     mapped to its entry, since a process that uses the entry uses it too.
     The walk skips an entry a process uses, since main() would drop both;
     /tmp/claude-1000 alone took 20 s to walk. It skips Claude Code's own
-    project folders in CLAUDE_TMP too.
+    project folders in CLAUDE_TMP and each `.pnpm-store` too, which
+    agent_rows.py decides.
     """
     uid, now = os.getuid(), time.time()
     listed = {os.path.expanduser(k) for k in (*DELETE, *DELETE_BY_COMMAND, *LEAVE)}
@@ -283,6 +306,7 @@ def area_walk() -> tuple[list[tuple[str, float, int]], dict[str, str]]:
         except OSError:
             continue
         if (stat.S_ISLNK(st.st_mode) or st.st_uid != uid or e.path in listed or e.path == OUT_DIR
+                or e.name == ".pnpm-store"
                 or e.name.startswith(RUNTIME_PREFIXES) or held[e.path]):
             continue
         tree = walk_tree(e.path)
