@@ -22,6 +22,7 @@
 # list what would go. It removes nothing, but SQLite can create an empty -wal and
 # a -shm file beside a database it reads.
 set -euo pipefail
+unset CDPATH # with it set, cd can print the folder into captured output
 
 workspace=${WORKSPACE:-$HOME/Desktop/workspace}
 plan_days=${PLAN_DAYS:-7}
@@ -214,8 +215,8 @@ remove_corrupt_cache() {
     for file in "$db" "$db-wal" "$db-shm"; do
       if [[ -e $file ]]; then files+=("$file"); fi
     done
-    # Exit 1 without output means that nothing has the files open. An error
-    # exits 1 too, but prints a message.
+    # Exit 1 without output means that fuser found no process with the files
+    # open. An error exits 1 too, but prints a message.
     users=$(fuser "${files[@]}" 2>&1) || rc=$?
     if ((rc != 1)) || [[ -n $users ]]; then exit 2; fi
     rm -f -- "${files[@]}" || exit 1

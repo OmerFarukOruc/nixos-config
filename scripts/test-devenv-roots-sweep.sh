@@ -198,6 +198,7 @@ before=$(cd "$WORKSPACE" && find . -type f -name '*.db' -exec sha256sum {} + | s
 rc=0
 "$here/devenv-roots-sweep.sh" --dry-run >"$root/dry3.out" 2>"$root/dry3.err" || rc=$?
 after=$(cd "$WORKSPACE" && find . -type f -name '*.db' -exec sha256sum {} + | sort)
+check 'a dry run fails when a cache could not be checked' test "$rc" -eq 1
 check 'a dry run leaves shell scripts and caches' test -e "$old_shell" -a "$before" = "$after"
 check 'a dry run names the old shell script' grep -q 'would remove 1 old shell script in healthy' "$root/dry3.out"
 check 'a dry run names the corrupt cache' grep -qF 'would remove the corrupt evaluation cache in broken [1] cache' "$root/dry3.out"
