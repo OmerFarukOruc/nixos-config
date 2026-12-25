@@ -524,7 +524,8 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `playwright-driver` in nixpkgs, as the
   [NixOS wiki](https://wiki.nixos.org/wiki/Playwright) says. A Chromium that
   Playwright downloads itself does not run on NixOS, so the agents must not
-  call `playwright install`.
+  call `playwright install`. The same module points Puppeteer at the nixpkgs
+  Chromium through `PUPPETEER_EXECUTABLE_PATH`.
 - The Grok Build worker's computer use drives XFCE on Xvnc, and the Amp runner
   drives labwc. The module installs both desktops with their NixOS modules, and
   the tools they call (tigervnc, xdotool, X utilities, ffmpeg, ImageMagick,
