@@ -305,11 +305,12 @@ in
           # Caddy starts under setpriv, which calls capset. The unit has no
           # capability that it could set.
           SystemCallFilter = [ "capset" ];
-          # The gate peaked at 5.2 GiB on 2026-12-25.
-          CPUQuota = "800%";
+          # docs/devbox.md has the measurements. The weight, not the quota,
+          # makes way for the other work of the box.
+          CPUQuota = "1200%";
           CPUWeight = 75;
-          MemoryHigh = "8G";
-          MemoryMax = "10G";
+          MemoryHigh = "12G";
+          MemoryMax = "16G";
           TasksMax = 8192;
         };
       };

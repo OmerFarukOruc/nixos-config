@@ -695,12 +695,13 @@ reinstall:
    night came to the 1200 MB ceiling ([Memory and disk during an
    upgrade](#access-upgrades-and-logs)).
 
-Later changes reach the server at night, or at once from a PC with
-`NIX_SSHOPTS='-o IdentitiesOnly=yes -i <key file>' nixos-rebuild switch --flake .#gastrodili-web --target-host root@<tailnet name of the server>`,
-where `<key file>` is the path of Omer's shared private key; `NIX_SSHOPTS`
-holds the options nixos-rebuild passes to ssh (its manual). `deploy.sh`
-does not serve this host: it needs a machine record
-and the installer of [Updater](workstations.md#updater).
+Later changes reach the server at night, or as soon as `validate` has passed
+for the tip of `main`, with
+`ssh -o IdentitiesOnly=yes -i <key file> root@<tailnet name of the server> systemctl start nixos-upgrade`,
+where `<key file>` is the path of Omer's shared private key. Step 5 above
+says what such a run does. The `nixos-rebuild` of the PCs refuses every host
+but its own, and `deploy.sh` does not serve this host: it needs a machine
+record and the installer of [Updater](workstations.md#updater).
 
 ### Join the tailnet
 
