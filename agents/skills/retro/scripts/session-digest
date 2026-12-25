@@ -46,8 +46,8 @@ The other modes:
                  failed or timed out with the first error, the slowest call against the timeout settings.json gives a
                  hook of that file name, and the path of the JSON Lines file of the denied commands, which it writes
                  to the retro's scratch folder, the one --out names. The kill-text check
-                 of the bash-guard.py hook, which denies a call that runs a script and names a file holding kill
-                 commands, reads JSON as data, so a script can read that file. It runs a .py hook with python3 without -I and with
+                 of the bash-guard.py hook reads JSON as data, so a script that cannot start other
+                 commands can read that file. It runs a .py hook with python3 without -I and with
                  ~/.claude/hooks on PYTHONPATH, so the hook's sibling imports work from a copy too.
   --since-retro  the error and repeated-call sections from the last retro invocation to the end of the transcript,
                  for this retro's own Skill notes.
