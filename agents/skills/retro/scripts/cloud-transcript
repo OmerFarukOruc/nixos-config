@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 PERSON = re.compile(r'<(message|cited)\b(?=[^>]*\b(?:from="human"|author="user"))[^>]*>(.*?)</\1>', re.DOTALL)
+COMPACTED = "This session is being continued from a previous conversation"
 
 
 def page_of(path):
@@ -47,7 +48,10 @@ def entry_of(event):
     entry.setdefault("timestamp", event["created_at"])
     message = entry.get("message")
     if kind == "user" and isinstance(message, dict) and message.get("content"):
-        entry["message"] = {**message, "content": words_first(message["content"])}
+        content = message["content"]
+        if (content if isinstance(content, str) else str(content[0].get("text"))).startswith(COMPACTED):
+            entry["isCompactSummary"] = True
+        entry["message"] = {**message, "content": words_first(content)}
     return entry
 
 
@@ -59,13 +63,15 @@ def main():
     for name in sys.argv[1:]:
         try:
             page = page_of(Path(name))
-        except (OSError, ValueError, KeyError) as err:
+            times = [event["created_at"] for event in page["data"]]
+            found = [entry_of(event) for event in page["data"]]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration) as err:
             print(f"cloud-transcript: {name} is no saved list_events page: {err}", file=sys.stderr)
             return 2
-        times = [event["created_at"] for event in page["data"]]
         print(f"{min(times, default='no events')} to {max(times, default='')}  {name}")
-        for event in page["data"]:
-            entry = entry_of(event)
+        if not times and page.get("has_more"):
+            print(f"  no event of these kinds; fetch the page before it with before_id {page.get('first_id')}")
+        for entry in found:
             entries[entry.get("uuid") or json.dumps(entry, sort_keys=True)] = entry
         if times and (oldest is None or min(times) < oldest[0]):
             oldest = min(times), page["first_id"], page.get("has_more", False)
@@ -81,6 +87,12 @@ def main():
     folder = Path.home() / ".claude" / "projects" / "cloud-threads"
     agents = folder / session / "subagents"
     agents.mkdir(parents=True, exist_ok=True)
+    for entry in ordered:
+        content = (entry.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if block.get("type") == "tool_use" and block.get("id") in threads:
+                meta = {"description": (block.get("input") or {}).get("description", "")}
+                (agents / f"agent-{block['id']}.meta.json").write_text(json.dumps(meta), encoding="utf-8")
     for parent, thread in threads.items():
         path = agents / f"agent-{parent}.jsonl" if parent else folder / f"{session}.jsonl"
         path.write_text("".join(json.dumps(entry) + "\n" for entry in thread), encoding="utf-8")
