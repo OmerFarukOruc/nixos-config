@@ -88,7 +88,8 @@ def main():
     agents = folder / session / "subagents"
     agents.mkdir(parents=True, exist_ok=True)
     for entry in ordered:
-        content = (entry.get("message") or {}).get("content")
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
         for block in content if isinstance(content, list) else []:
             if block.get("type") == "tool_use" and block.get("id") in threads:
                 meta = {"description": (block.get("input") or {}).get("description", "")}
