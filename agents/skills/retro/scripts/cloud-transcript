@@ -1,0 +1,93 @@
+#!/usr/bin/env -S python3 -I
+"""Turn saved list_events pages of a Claude Code cloud session into a transcript that session-digest reads.
+
+Usage: cloud-transcript PAGE...
+
+PAGE is a file with one result of the list_events tool, as Claude Code saves it when it is too long for the answer.
+Pass every page of one session in any order; an event on two pages counts once. The script writes the transcript and
+one file per subagent under ~/.claude/projects/cloud-threads/, where session-digest searches, and prints for each page
+its first and last time, then the session id for session-digest, the number of events, and either the before_id of the
+next older page to fetch or that the first event is there.
+
+A message that reached a thread inside a wake or a relay starts with the person's own words, so that the digest's
+short line shows them; the full message follows. Exit codes: 0 written, 2 no usage or a page it cannot read.
+Python 3 standard library only.
+"""
+import collections
+import html
+import json
+import re
+import sys
+from pathlib import Path
+
+PERSON = re.compile(r'<(message|cited)\b(?=[^>]*\b(?:from="human"|author="user"))[^>]*>(.*?)</\1>', re.DOTALL)
+
+
+def page_of(path):
+    text = path.read_text(encoding="utf-8")
+    if text.lstrip().startswith("["):
+        text = "".join(part.get("text", "") for part in json.loads(text))
+    return json.loads(text[text.index('{"ccr"') : text.rindex("}") + 1])["ccr"]
+
+
+def words_first(content):
+    if isinstance(content, list):
+        return [{**b, "text": words_first(b["text"])} if b.get("type") == "text" else b for b in content]
+    said = [html.unescape(html.unescape(m[2])).strip() for m in PERSON.finditer(content)]
+    return "\n\n".join([*said, content]) if said else content
+
+
+def entry_of(event):
+    kind = next(key for key in event if key != "created_at")
+    body = event[kind]
+    if kind == "internal_anthropic_catchall":
+        entry = dict(body)
+    else:
+        entry = {**(body.get("internal_anthropic_catchall") or {}), "type": kind, "uuid": body.get("uuid")}
+    entry.setdefault("timestamp", event["created_at"])
+    message = entry.get("message")
+    if kind == "user" and isinstance(message, dict) and message.get("content"):
+        entry["message"] = {**message, "content": words_first(message["content"])}
+    return entry
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return 0 if len(sys.argv) > 1 else 2
+    entries, oldest = {}, None
+    for name in sys.argv[1:]:
+        try:
+            page = page_of(Path(name))
+        except (OSError, ValueError, KeyError) as err:
+            print(f"cloud-transcript: {name} is no saved list_events page: {err}", file=sys.stderr)
+            return 2
+        times = [event["created_at"] for event in page["data"]]
+        print(f"{min(times, default='no events')} to {max(times, default='')}  {name}")
+        for event in page["data"]:
+            entry = entry_of(event)
+            entries[entry.get("uuid") or json.dumps(entry, sort_keys=True)] = entry
+        if times and (oldest is None or min(times) < oldest[0]):
+            oldest = min(times), page["first_id"], page["has_more"]
+    ordered = sorted(entries.values(), key=lambda entry: entry["timestamp"])
+    ids = collections.Counter(e["session_id"] for e in ordered if e.get("session_id") and e["type"] in ("user", "assistant"))
+    if not ids:
+        print("cloud-transcript: these pages hold no message of a session", file=sys.stderr)
+        return 2
+    session = ids.most_common(1)[0][0]
+    threads = collections.defaultdict(list)
+    for entry in ordered:
+        threads[entry.get("parent_tool_use_id")].append(entry)
+    folder = Path.home() / ".claude" / "projects" / "cloud-threads"
+    agents = folder / session / "subagents"
+    agents.mkdir(parents=True, exist_ok=True)
+    for parent, thread in threads.items():
+        path = agents / f"agent-{parent}.jsonl" if parent else folder / f"{session}.jsonl"
+        path.write_text("".join(json.dumps(entry) + "\n" for entry in thread), encoding="utf-8")
+    more = f"older events remain, before_id {oldest[1]}" if oldest and oldest[2] else "the first event is there"
+    print(f"session {session}: {len(ordered)} events, {len(threads) - (None in threads)} subagents; {more}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
