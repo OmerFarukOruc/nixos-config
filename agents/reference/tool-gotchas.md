@@ -112,4 +112,6 @@ Capture long jobs with `( command > "$log" 2>&1; ec=$?; echo "exit $ec" >> "$log
 
 Find a process with `ps -eo pid,args | grep <word>`, because the `bash-guard.py` hook refuses every `pgrep -f` and `pkill -f`, and a wait loop on a refused call never ends. Check `ps -p <pid>` before sending a signal. Avoid broad process matches that could stop a shared proxy or a different session. Use a guarded path such as `"${d:?}"/name` for cleanup. On a host with documented passwordless sudo use `sudo -n`. For devbox follow its own Sudo instructions.
 
+`claude-tools agent start` can fail with `No shell response` while a gate runs, because direnv is still loading in the new terminal. Run `direnv exec <worktree> true` first, and start workers before the gate.
+
 Run `scripts/ci-status.sh` as the only command after `cd <worktree> &&`. The command guard refuses it when the same line holds other commands.
