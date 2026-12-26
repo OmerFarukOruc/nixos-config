@@ -151,9 +151,9 @@ Three rows in `/config`:
 
 | Setting | Default | What it sets |
 | --- | --- | --- |
-| Writer model | `claude-sonnet-5-6` | The model the copy runs on |
+| Writer model | `claude-opus-5-6` | The model the copy runs on |
 | Writer effort | `medium` | The copy's effort: `low`, `medium`, `high`, `xhigh` or `max` |
-| Turn time limit (seconds) | 300 | How long one turn of the copy may take |
+| Turn time limit (seconds) | 600 | How long one turn of the copy may take |
 
 Changing a setting reloads the mod. A result that is ready is lost then.
 
