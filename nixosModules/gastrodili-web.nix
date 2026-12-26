@@ -423,8 +423,16 @@ in
 
     systemd.services.caddy = {
       after = [ "systemd-tmpfiles-setup.service" ];
+      # The Caddy module of nixpkgs gives up after 10 starts in 4 hours, and
+      # nothing else serves the site. A start that fails with exit status 1,
+      # such as a broken configuration, still gets no automatic restart.
+      startLimitIntervalSec = lib.mkForce 0;
       serviceConfig = confinement // {
         OOMScoreAdjust = -500;
+        # What the nightly upgrade's MemoryMax leaves of the 2 GB. MemoryMax
+        # counts no swap, so the swap has its own ceiling.
+        MemoryMax = "768M";
+        MemorySwapMax = "256M";
         # "-": a missing folder must not keep Caddy from starting.
         ReadWritePaths = [ "-${root}/logs" ];
         RuntimeDirectory = "caddy";
