@@ -29,7 +29,14 @@ let
   # it, without a boot loader: the VM starts the system's kernel and initrd
   # itself, the way a boot entry does.
   image = import "${inputs.nixpkgs}/nixos/lib/make-disk-image.nix" {
-    inherit lib pkgs;
+    inherit lib;
+    # The build VM of nixos-unstable at cdaea04 lacks the libz.so.1 that its
+    # insmod needs. https://github.com/NixOS/nixpkgs/pull/607347 fixes that,
+    # and nodepkgs gets it first. Use pkgs again once the nixpkgs input
+    # contains it.
+    pkgs = pkgs // {
+      vmTools = pkgs.callPackage "${inputs.nodepkgs}/pkgs/build-support/vm" { };
+    };
     inherit (fixture) config;
     format = "qcow2";
     partitionTableType = "none";
