@@ -111,3 +111,5 @@ Use `scratch-dir <task>` to get a session-specific directory. Keep worktrees out
 Capture long jobs with `( command > "$log" 2>&1; ec=$?; echo "exit $ec" >> "$log"; exit $ec )` and substitute the actual command. Run in the background when supported. Use `wait-exit "$log" <seconds>` for a bounded observation of a running job. A polling timeout says nothing about the job's success. Keep a checkout unchanged while a push hook checks it. For a command that will sever its own connection use a detached tmux session with a result file.
 
 Find a process with `ps -eo pid,args | grep <word>`, because the `bash-guard.py` hook refuses every `pgrep -f` and `pkill -f`, and a wait loop on a refused call never ends. Check `ps -p <pid>` before sending a signal. Avoid broad process matches that could stop a shared proxy or a different session. Use a guarded path such as `"${d:?}"/name` for cleanup. On a host with documented passwordless sudo use `sudo -n`. For devbox follow its own Sudo instructions.
+
+Run `scripts/ci-status.sh` as the only command after `cd <worktree> &&`. The command guard refuses it when the same line holds other commands.
