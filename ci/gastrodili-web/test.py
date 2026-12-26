@@ -958,6 +958,18 @@ with subtest("the nightly upgrade runs under a memory ceiling"):
         actual = server.succeed(f"systemctl show -P {key} nixos-upgrade.service").strip()
         assert actual == str(value), f"{key}: {actual}"
 
+with subtest("Caddy runs under a memory ceiling and always comes back"):
+    for key, value in [("MemoryMax", 768 * 2**20), ("MemorySwapMax", 256 * 2**20), ("StartLimitIntervalUSec", 0)]:
+        actual = server.succeed(f"systemctl show -P {key} caddy.service").strip()
+        assert actual == str(value), f"{key}: {actual}"
+    killed = server.succeed("systemctl show -P MainPID caddy.service").strip()
+    server.succeed("systemctl kill --signal=KILL caddy.service")
+    server.wait_until_succeeds(
+        f"pid=$(systemctl show -P MainPID caddy.service) && [ $pid != 0 ] && [ $pid != {killed} ] && systemctl is-active caddy.service",
+        timeout=60,
+    )
+    server.wait_for_open_port(80)
+
 with subtest("the out-of-memory killer takes sshd and tailscaled last and Caddy late"):
     for unit, score in [("sshd", -900), ("tailscaled", -900), ("caddy", -500)]:
         actual = server.succeed(f"systemctl show -P OOMScoreAdjust {unit}.service").strip()

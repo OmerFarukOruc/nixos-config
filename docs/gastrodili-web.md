@@ -96,6 +96,15 @@ commit. `nixosModules/gastrodili-web.nix` provides it and nothing of the site:
   binds in and keeps writable, and `logs/` (`ReadWritePaths=`), the only
   writable folder of the site root. `/etc`, `/run` and the installed
   programs stay readable.
+- **Memory and restarts.** Caddy may use 768 MB of memory (`MemoryMax=`),
+  which is what the nightly upgrade's ceiling leaves of the 2 GB, and 256 MB
+  of swap (`MemorySwapMax=`). Caddy reads the ceiling at its start and tells
+  Go to free memory harder near 90% of it. Past the ceiling the kernel stops
+  Caddy alone, and systemd starts it again after 5 seconds. These are first
+  values to revisit with `systemctl show -P MemoryPeak caddy`. The unit has
+  no start limit, where nixpkgs' module gives up after 10 starts in 4 hours.
+  Its `RestartPreventExitStatus=1` stays, so a Caddy that refuses its
+  configuration at the start waits for a new start by hand.
 - **The page-count log.** Caddy refuses to start when it cannot open
   `logs/access.log`, so `gastrodili-logs.service`, a oneshot that Caddy
   wants and that runs before it, applies the tmpfiles.d lines of `logs/` as
@@ -868,7 +877,8 @@ feature off again after `tailscale set` turned it on (logged out,
 tailscaled keeps no settings across its own restart, so the test runs the
 unit against the running daemon), sshd taking eight refused keys and ending
 the connection at the ninth, no firewall rule for the tailscale interface or
-UDP 41641, the SSH fallback (below), the upgrade's memory limits, the
+UDP 41641, the SSH fallback (below), the memory limits of the upgrade and
+of Caddy, Caddy back after a kill and without a start limit, the
 out-of-memory scores of sshd, tailscaled and Caddy, and the Nix daemon's
 idle priority and `min-free` and `max-free`. `gastrodili-web-system`
 builds the system with the server's facts.
