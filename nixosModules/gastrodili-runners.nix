@@ -165,6 +165,12 @@ let
     exit 1
   '';
 
+  # A finished job makes way for the next one at once. A failed start or a killed
+  # runner waits, so that a lasting fault does not flood GitHub with requests.
+  pauseAfterFailure = pkgs.writeShellScript "gastrodili-runners-pause-after-failure.sh" ''
+    [[ $SERVICE_RESULT == success ]] || exec ${lib.getExe' pkgs.coreutils "sleep"} 13
+  '';
+
   # The registration of nixpkgs' module hands the App's token to curl, and the
   # token of the runner to Runner.Listener, as arguments, which every account of
   # this box can read. These steps do the same work without that.
@@ -251,10 +257,14 @@ let
         "+${registration name} register %S/github-runner/${name} ${workDir name}"
         "${configure name} %S/github-runner/${name} ${workDir name} %L/github-runner/${name}"
       ];
-      ExecStopPost = lib.mkForce [ "-+${registration name} remove" ];
+      ExecStopPost = lib.mkForce [
+        "-+${registration name} remove"
+        "-+${pauseAfterFailure}"
+      ];
       # A refused job kills the runner, and GitHub can be away for a while.
+      # RestartSteps would not do: its count also grows with each finished job.
       Restart = lib.mkForce "always";
-      RestartSec = 15;
+      RestartSec = 2;
       UMask = "0022";
       LogsDirectoryMode = "0700";
       # Sockets that answer any local user. The name services answer with

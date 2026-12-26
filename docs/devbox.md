@@ -1686,7 +1686,8 @@ What to do for each failure, as root on the server over the tailnet:
   takes one job at a time. Its only label is its name. After a job the unit
   ends. Its next start empties `/var/lib/<runner>/work`, which is also its home
   folder, and registers again, so a job starts with none of the files of the
-  one before it. The runner's own logs stay 14 days in
+  one before it. The next start follows 2 seconds after a job ends, passed or
+  failed, and 15 when the runner itself failed to start or was killed. The runner's own logs stay 14 days in
   `/var/log/github-runner/<runner>`, which a job can write, and store paths
   stay until Nix's garbage collection.
 - The GitHub App `gastrodili-runners` registers them. Its installation covers
