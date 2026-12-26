@@ -5,10 +5,10 @@
 }:
 let
   pname = "openchamber";
-  version = "2.12.0";
+  version = "2.12.1";
   src = fetchurl {
     url = "https://github.com/openchamber/openchamber/releases/download/v${version}/OpenChamber-${version}-linux-x86_64.AppImage";
-    hash = "sha512-8vtei+sojopRdYTxkxlBUIgaczguvU1WGCD+bIsVNAgWjLvLbGokqJD7dyJ2iUPBCJrq7Vl4SsvJwcue2mYYeA==";
+    hash = "sha512-XjtSFop5kzvrVAO9AIRjYh0p5921xpfSayIYyX9N3g/E/E6IHhlBbcMtDh0J+wMQCsOLGUV24J8G48iPfTET7w==";
   };
   contents = appimageTools.extract { inherit pname version src; };
 in
