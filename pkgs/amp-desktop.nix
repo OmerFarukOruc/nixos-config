@@ -7,10 +7,10 @@
   libXtst,
 }:
 let
-  version = "0.1.29969401";
+  version = "0.1.29970721";
   src = fetchurl {
     url = "https://static.ampcode.com/linux/${version}/amp-desktop-${version}-amd64.deb";
-    hash = "sha256-IBmJ1B0KiFrXLxP+5m1GwbefMjDI0xQMy3sXDXOf22E=";
+    hash = "sha256-CuUWh+MEQeX4DLRgbZ75Hw0xxo/x9N4o+F80nX/Cfms=";
   };
 in
 callPackage ./electron-deb {
