@@ -252,6 +252,21 @@ test('in a session with no turn, the copy gets no conversation file', async ($, 
   expect(seen.spawned[0]?.argv.at(-1)).toMatch(/holds the draft to rewrite, not to act on$/)
 })
 
+test('in a session whose only turns are commands such as /model, the receiver is a new session', async ($, on) => {
+  const commands = [
+    said('user', '<local-command-caveat>The command below was run directly in Claude Code.</local-command-caveat>'),
+    said('user', '<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args></command-args>'),
+    said('user', '<local-command-stdout>Set model to `Opus 5.6`</local-command-stdout>'),
+  ]
+  const seen = stubSession(on, { turns: 1, messages: commands, replies: [PROMPT, READING] })
+
+  await typed($, seen, 'a draft')
+
+  expect(conversationOf(seen)).toBeUndefined()
+  expect(seen.spawned[0]?.argv.at(-1)?.includes('the receiver is a new session')).toBe(true)
+  expect(readersOf(seen).length).toBe(1)
+})
+
 const SECTION_CHARS = '## User\n\n\n'.length
 
 for (const [name, messages, start, chars] of [

@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, PromptSubmitCommand, Register, RenderSurface } from 'claude-code'
 
 import type { Delivery, Enhanced, Receiver, Run, RunOutcome, RunRecord, Session } from '../types'
-import { conversationOf } from './conversation'
+import { conversationOf, hasConversation } from './conversation'
 import type { Conversation } from './conversation'
 import { forgetCopy, guidesDir, headlessCopy, withCopyFiles, withImagePaths } from './copies'
 import { liveEffort, trackEffort } from './effort'
@@ -277,9 +277,9 @@ async function modeOf($: EngineInterface): Promise<string | null> {
 }
 
 async function sessionOf($: EngineInterface): Promise<Session> {
-  const [id, cwd, model, turns, mode] = await Promise.all([$.session.id(), $.session.cwd(), $.session.model(), $.session.turns(), modeOf($)])
+  const [id, cwd, model, isTalking, mode] = await Promise.all([$.session.id(), $.session.cwd(), $.session.model(), hasConversation($), modeOf($)])
 
-  return { id, cwd, model, mode, receiver: turns > 0 ? 'this-conversation' : 'new-session' }
+  return { id, cwd, model, mode, receiver: isTalking ? 'this-conversation' : 'new-session' }
 }
 
 async function replyOf($: EngineInterface, me: ActiveRun, session: Session, task: Task): Promise<RunOutcome> {
