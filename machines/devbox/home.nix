@@ -113,6 +113,7 @@ in
 {
   imports = [
     ./adb-phone.nix
+    ./remote-control.nix
     ./update-fixer.nix
     {
       systemd.user =

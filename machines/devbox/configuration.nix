@@ -49,6 +49,7 @@ in
     sessionIgnore = [
       "amp-orb-provider.service"
       "amp-runner.service"
+      "claude-remote-control-*.service"
       "docker.service"
       "grok-worker.service"
       "hc-hold-*.service"

@@ -705,6 +705,39 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   report, start log and `usage.json` (its result, minutes and tokens by model,
   subagents included) are in `~/.local/state/update-fixer/runs/<issue>-<hash>/`,
   and a failed timer run leaves the failure marker below.
+- `remote-control.nix` runs one `claude remote-control --spawn worktree` server
+  for each folder in its `repos` list (gastrodili and nixos-config), as the user
+  services `claude-remote-control-<repo>.service`. Through them a project on
+  claude.ai, or the Claude app, starts a thread on the box while both PCs are
+  off. The servers use omer's default Claude login (`~/.claude`, the `own-team`
+  account), and only that account reaches them. Each thread runs as `omer` in a
+  worktree of its own under `~/Desktop/workspace/worktrees/<repo>/`. The folder
+  limits where a thread starts, not what it reaches: whoever controls that
+  Claude account has omer's files and logins, so stop the servers with
+  `systemctl --user stop 'claude-remote-control-*'` when the account may be
+  compromised. To serve another folder, run `claude` in it once and trust it,
+  then add it to `repos`. The units set `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0`,
+  because Remote Control does not work in Code Mode. A deploy leaves a running
+  server alone (`X-SwitchMethod = "keep-old"`), so a new Claude Code version
+  starts at its next restart. `systemctl --user restart` sends SIGINT: the server
+  disconnects its threads, removes their clean worktrees, keeps those with
+  uncommitted changes or commits, and connects the threads again after the start,
+  each in its worktree. A crash can interrupt a thread.
+  `checkout-pull.timer` pulls `main` into the served checkouts every hour,
+  because a new thread starts from the local `main`; `agents-pull` does it for
+  nixos-config. It only fast-forwards, and a checkout on another branch or with
+  a conflicting change fails the run and leaves the failure marker below.
+  Known limits:
+  - After a network outage of several minutes a server can come back without
+    its old threads
+    ([claude-code#114050](https://github.com/anthropics/claude-code/issues/114050)).
+    New threads work.
+  - Users report that a project fails to start about a fifth thread on a
+    computer, with "The connection to your device failed"
+    ([claude-code#116679](https://github.com/anthropics/claude-code/issues/116679)).
+    Ask the project to stop remote control in finished threads.
+  - The daily `worktree-sweep` removes a thread's worktree after a day when it
+    is clean and merged. Start a new thread then.
 - `home.nix` also installs the agents' CLIs (`home-manager/modules/agent-cli.nix`,
   which brings worktrunk and the daily `worktree-sweep.timer` of
   [Claude Code and Codex setup](nixos-rog.md#claude-code-and-codex-setup),
@@ -1979,12 +2012,12 @@ off to a desktop's daemon stops as `inactive` and leaves both lists empty
   `threadsift` rolls nothing back. As root,
   `systemctl --user -M threadsift@ --failed` lists the second user's.
 - **Units that keep their old version.** OpenChamber, the Amp runner,
-  the Amp orb provider and the Grok Build worker set
-  `X-SwitchMethod = "keep-old"` in `machines/devbox/home.nix`, so a deploy
+  the Amp orb provider, the Grok Build worker and the Claude Remote Control
+  servers set `X-SwitchMethod = "keep-old"` in `machines/devbox/`, so a deploy
   does not start their new version. `openchamber-refresh.timer` restarts
   OpenChamber later, the Amp runner and the orb provider restart into Amp's
-  own update, and the Grok Build worker runs its old version until
-  it restarts.
+  own update, and the Grok Build worker and the Remote Control servers run their
+  old version until they restart.
 - **Amp's own build.** No check covers the first download of
   `~/.amp/bin/amp` or the self-update restart of the Amp runner and the orb
   provider; `journalctl --user -u amp-runner -u amp-orb-provider` shows both.
