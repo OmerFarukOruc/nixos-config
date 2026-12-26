@@ -87,7 +87,11 @@ git show HEAD:flake.lock >"$work/base.lock"
 git show HEAD:devenv.lock >"$work/base-devenv.lock"
 cp flake.nix flake.lock "$work/"
 
-cached_devenv_of_main=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#devenv)/bin/devenv
+# The nixpkgs input is at cdaea04, whose devenv does not compile
+# (https://github.com/NixOS/nixpkgs/issues/606560), so this takes devenv 2.4.0
+# from the revision before it, which cache.nixos.org has. Use the input again
+# (--inputs-from . nixpkgs#devenv) once overlays/devenv.nix is gone.
+cached_devenv=$(nix build --no-link --print-out-paths github:NixOS/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6#devenv)/bin/devenv
 
 eval_host() {
   local rc=0
@@ -483,7 +487,7 @@ mapfile -t follow < <(grep -l '^  passthru.depsBun = ' pkgs/*.nix || true)
 # cachix/devenv moves about 4 times a day (29 commits on main from 2026-10-16
 # to 2026-10-23), so it moves only with another move.
 git diff --quiet && exit 0
-if ! { "$cached_devenv_of_main" update && "$cached_devenv_of_main" build shell; } >"$work/devenv.log" 2>&1; then
+if ! { "$cached_devenv" update && "$cached_devenv" build shell; } >"$work/devenv.log" 2>&1; then
   tail -n 20 "$work/devenv.log" >&2
   git checkout -- devenv.lock
   warn held devenv.lock "devenv update or devenv build shell failed; devenv.lock stays where it is."
