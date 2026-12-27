@@ -5,6 +5,7 @@ let
   patched = {
     herdr-app = rog.callPackage ../pkgs/herdr-app.nix { };
     herdr-core = rog.callPackage ../pkgs/herdr-core.nix { };
+    devenv = (lib.findFirst (input: lib.getName input == "nix-util-c") null rog.devenv.buildInputs).src;
     graphics = nixosConfigurations.nixos-rog.config.hardware.nvidia.package.open;
     inherit (rog.kdePackages) ksystemstats;
     inherit (rog)
