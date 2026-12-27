@@ -115,3 +115,14 @@ Find a process with `ps -eo pid,args | grep <word>`, because the `bash-guard.py`
 `claude-tools agent start` can fail with `No shell response` while a gate runs, because direnv is still loading in the new terminal. Run `direnv exec <worktree> true` first, and start workers before the gate.
 
 Run `scripts/ci-status.sh` as the only command after `cd <worktree> &&`. The command guard refuses it when the same line holds other commands.
+
+## sandbox-run
+
+`sandbox-run` gives its command an empty environment, a `PATH` with only the programs of the host and the user, and no network. A dev shell's tools are missing there and Nix cannot build. Build the Nix outputs before you enter, then pass the dev shell's `PATH`:
+
+```sh
+path=$(direnv exec . printenv PATH | tail -1)
+sandbox-run --rw <scratch> -- env PATH="$path" TMPDIR=/tmp <command>
+```
+
+Keep `TMPDIR` short, such as `/tmp`, because a Unix socket path longer than 107 bytes fails with `AF_UNIX path too long`, and test databases put their socket there.
