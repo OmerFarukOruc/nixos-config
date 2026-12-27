@@ -37,6 +37,7 @@ Run `scripts/flow.py` (`--help` for the commands) with `FLOW_BROWSER` set to the
 - "This result was blocked because it may include a minor in an unsafe context": Flow refunds the take, so settle it as uncharged after reading the balance. A big-head caricature of a man seen from behind, kneeling over a victim, got it twice on 2026-12-20, also after the victim was redrawn as an adult; side views that showed both adult faces passed on their first take, so the back view is the probable trigger. Show the adults' faces in a violent shot, and ask the user before you change a shot to get past a refusal.
 - "We noticed some unusual activity" on a take: Flow refunds it. Stop generating, settle the take as uncharged, read the balance, and tell the user; two such takes in a row ended generation for the 2026-12-19 run.
 - The account panel covers the toolbar until its "Close account panel" button is clicked, and a notice at the bottom can cover a button for a few seconds.
+- When `flow.py download` stops with "no file arrived", reload the project page (`$FLOW_BROWSER reload`), wait 6 seconds and download one clip per reload. On 2026-12-27 downloads stalled after two files until each one got its own reload.
 - A file input is hidden behind the upload button; `scripts/upload-hook.js` exposes it as `#vids-upload-input`. agent-browser's `download` command fails when the browser is attached over CDP, so click the menu item.
 
 ## Without the browser

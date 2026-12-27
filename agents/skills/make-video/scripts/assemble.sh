@@ -60,8 +60,8 @@ rendered again for that format), <output base>-poster.png, a .segments file
 beside each film, and runs check-export.sh on each film into
 check-<name>/ next to it, with its log in check-<name>.log.
 
-Exit codes: 0 every build and check passed; 1 a check failed; 2 bad input
-or a failed build step.
+Exit codes: 0 every build and check passed; 1 a check failed; 2 bad input,
+a failed build step, or another build of the same <output base> still running.
 EOF
 }
 
@@ -86,6 +86,10 @@ plan=$(realpath "$1")
 cd "$(dirname "$plan")"
 base=$2
 mkdir -p "$(dirname "$base")"
+# Two builds of one film write the same files and damage them.
+lock=${XDG_RUNTIME_DIR:-/tmp}/assemble-$(realpath -m "$base" | sha256sum | cut -c1-16).lock
+exec 9>"$lock"
+flock -n 9 || die "another build of $base is still running: wait for it to end"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 sep=$'\037'

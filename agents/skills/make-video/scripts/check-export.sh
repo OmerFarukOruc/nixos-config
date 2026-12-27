@@ -52,6 +52,8 @@ Checks:
 - a true peak above -1 dBFS, which distorts on phones and after an app
   encodes the file again;
 - audio segments in a file without an audio stream;
+- a decoding error anywhere in the film, which players show as frozen or broken
+  pictures;
 - a black or silence detector that fails to run;
 - with --target instagram: H.264 or HEVC, progressive 4:2:0 in Rec.709, at most
   1920 wide, a constant 23 to 60 fps, a keyframe at least every 0.5 s, video
@@ -143,6 +145,11 @@ ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name
 dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$clean")
 has_audio=$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$clean" | head -1)
 [ -n "$has_audio" ] || echo "no audio stream"
+# The other checks can pass on a damaged film, because ffmpeg conceals decoding errors and often exits 0.
+if ! ffmpeg -nostdin -v error -i "$clean" -map 0 -f null - >"$tmp/decode.log" 2>&1 || [ -s "$tmp/decode.log" ]; then
+  failure "the film does not decode cleanly ($(wc -l <"$tmp/decode.log") error lines): build or export it again"
+  head -3 "$tmp/decode.log"
+fi
 
 levels() {
   ffmpeg -nostdin -nostats -v info -ss "$2" -to "$3" -i "$1" -vn -af volumedetect -f null - 2>&1 |
