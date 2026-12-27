@@ -51,7 +51,11 @@ kill evidence only while the call passes it as data: to a script named by a path
 output ends at the terminal. It still counts in full when it may be the program: an argument of a shell, an interpreter,
 or a runner named by its own name (`bash x.md`, `source x.md`, `python3 edit.py x.md`), a `<` target of an interpreter,
 an argument of cp, mv, ln, tee, or install, or an argument of a command whose output may reach another command or a
-file (`sed -n 4,9p x.md | sh`). `sandbox-run`
+file (`sed -n 4,9p x.md | sh`). A `.sql` file, such as a database export with mail in it, counts toward the kill
+evidence only while the call runs nothing but node or python scripts, assignments, and commands that only print, such
+as `cat` and `tail`, as in `node restore.mjs --file x.sql`. The call is then denied when a text of the call other than
+that file, such as the script, holds a construct of SCRIPT_EXECUTION; a method `.exec(` and a template string are not
+among them. `sandbox-run`
 runs a command with no host processes, so a command that starts with it adds no evidence and is not an interpreter
 run, and neither is a command named without a `/` that only parses: a shell with `-n`, such as `bash -n script.sh`,
 `node --check file`, or `python3 -I -m py_compile file`, nor a formatter or linter that a runner starts, such as
@@ -75,7 +79,7 @@ import re
 import socket
 import subprocess
 
-from bash_call import commands_of, parse
+from bash_call import LITERAL_ASSIGNMENT, MAX_PATH, commands_of, parse
 from bash_segments import Operator
 
 # Bytes read from each file (guess; the incident corpora were up to 7.5 MB) and from all files of one call.
@@ -111,17 +115,35 @@ COPIERS = {"cp", "mv", "ln", "tee", "install"}
 # Commands that pass text on without running it; a filter whose output ends in them and then in the terminal hands
 # nothing to another command. `sort -o` and the output operand of `uniq` write a file, so they are left out.
 TEXT_FILTERS = {"head", "tail", "tr", "wc", "sort", "uniq", "cut"}
+# Commands that run nothing they read, so a call may hold them beside a script that reads a `.sql` file (_sql_inputs).
+# `sort` is left out because it can start a program (`--compress-program`).
+SQL_READERS = {"cat", "grep", "ls", "sha256sum", "stat", "head", "tail", "wc", "cut", "tr", "echo", "cd", "test", "[",
+               "set"}
 SORT_OUTPUT = re.compile(r"-[A-Za-z]*o|--output")
 # Constructs that can hand on the output of a command inside a `bash -c` script although its own pipe ends at the
 # terminal. The last branch is a function definition; a `()` before a quote or a `|` is text, as in a search pattern.
 HIDDEN_FLOWS = re.compile(r"\b(?:exec|eval|function|coproc)\b|\$\(|`|[<>]\(|<<|\(\s*\)(?:\s|\\\n)*[^\s'\"|\\]")
-EXECUTION = [re.compile(p) for p in (
-    (r"\b(?:subprocess\.|Popen\(|os\.(?:system\(|popen\(|exec|spawn)|pty\.spawn|child_process"  # Python, Node
-     r"|(?:system|exec)\s*\(|eval\b|xargs\b)"),  # Perl, shells
-    r"`[^`\n]*\$[^`\n]*`",
+STARTS = r"subprocess\.|Popen\(|os\.(?:system\(|popen\(|exec|spawn)|pty\.spawn|child_process"  # Python, Node
+VALUE_RUNS = (
     r"sh[ \t]+(?:-[\w-]+[ \t]+)*[\"']?\$",  # a shell run on a variable's value
     r"(?<![^\s;&|(])(?:source|\.)[ \t]+[\"']?\$",  # a variable's value read as a script
+)
+EXECUTION = [re.compile(p) for p in (
+    rf"\b(?:{STARTS}|(?:system|exec)\s*\(|eval\b|xargs\b)",  # with Perl and shells
+    r"`[^`\n]*\$[^`\n]*`",
+    *VALUE_RUNS,
 )]
+# The same for kill text in a `.sql` file that node or python scripts read (_sql_inputs). In those languages
+# `db.exec(` is a database method and a backtick opens a template string, so a script that restores an export holds
+# both. The SQL's own text no longer counts here, so this list names more ways to start a process or evaluate text.
+SCRIPT_EXECUTION = [re.compile(p) for p in (
+    (rf"\b(?:{STARTS}|(?:system|(?<!\.)exec|popen|Function)\s*\(|eval\b|xargs\b"
+     r"|(?:exec[lv]p?e?|spawn(?:[lv]p?e?)?)\s*\(|os\.(?:system|popen)\b"
+     r"|from[ \t]+(?:os|pty)[ \t]+import\b(?:(?!\bfrom\b).)*(?:\*|\(|\b(?:system|popen|spawn|exec))"
+     r"|subprocess\b|create_subprocess|posix_spawn|builtins\.exec|runpy\b"  # Python
+     r"|runIn(?:This|New)?Context\b|compileFunction\b|execve\b|execa|shelljs\b)"),  # Node and its packages
+    *VALUE_RUNS)]
+SCRIPT_HOSTS = re.compile(r"python(?:\d+(?:\.\d+)*)?|node")
 # `kill -0` sends no signal; it only checks that a process exists. `kill -l` and `kill -L` list signal names. A word
 # after `kill` that cannot be a target, as in "kill commands", is prose.
 KILL = re.compile(r"""pkill|killall|\bkill\s+(?:%|-(?!0\b|[lL]\b)|[0-9$"'`(])""")
@@ -368,9 +390,9 @@ def _holds_kill(texts, call):
     return False
 
 
-def _holds_execution(texts, call):
+def _holds_execution(texts, call, patterns=EXECUTION):
     for text in texts:
-        for pattern in EXECUTION:
+        for pattern in patterns:
             if call.time_left() < SCAN_RESERVE or pattern.search(text):
                 return True
     return False
@@ -583,6 +605,32 @@ def _output_flows(call, to_files):
     return flows
 
 
+def _sql_inputs(rows, interpreters, flows_on, paths, call):
+    """The real paths among paths of the `.sql` files that the call only passes as data to a node or python script.
+    Empty unless every command of the call is a bare assignment, a node or python that gets its script first and no
+    `<` target, or a command of SQL_READERS whose output reaches no file and only such commands.
+    NODE_OPTIONS preloads code, so a call that names it has none either. A `.sql` file that is itself a script is left
+    out."""
+    found = {real for path in paths if (real := os.path.realpath(path)).endswith(".sql")}
+    if not found or "NODE_OPTIONS" in call.command:
+        return set()
+    for command, name in rows:
+        if command in interpreters:
+            script = (command.args_full or [""])[0]
+            files = call.existing_files(script) if len(script) <= MAX_PATH else []
+            if not SCRIPT_HOSTS.fullmatch(command.word) or not files or any(op == "<" for op, _ in command.reads):
+                return set()
+            found -= {os.path.realpath(path) for path in files}
+        elif command.word:
+            if (name not in SQL_READERS or "$" in command.word or flows_on(command, True)
+                    or any(target not in ("/dev/null", "1", "2") for target in command.written)):
+                return set()
+        elif (command.reads or command.written
+              or not all(LITERAL_ASSIGNMENT.fullmatch(word) for word in command.words)):
+            return set()  # a wrapper with no command word, such as `sudo -s`, starts a shell
+    return found
+
+
 def _kill_sources(call):
     """The files, or the call's own text, that hold a kill command next to a construct that runs commands, among the
     commands of the call; an empty list when there are none."""
@@ -640,11 +688,17 @@ def _kill_sources(call):
                 or name not in NEVER_FEEDS and (name in COPIERS or flows_on(command, True))):
             program_words += command.args
     programs = {os.path.realpath(path) for word in program_words for path in call.existing_files(word)}
-    for path in paths:
+    sql_inputs, sql_kills = _sql_inputs(rows, interpreters, flows_on, paths, call), []
+    # The script a call runs is read before the budget goes to the data it reads.
+    for path in sorted(paths, key=lambda path: os.path.realpath(path) in sql_inputs):
         if call.read(path, 4) == "\x7fELF":
             continue
         text = call.read(path, min(FILE_CAP, budget))
         budget -= len(text)
+        if os.path.realpath(path) in sql_inputs:
+            if _holds_kill([text], call):
+                sql_kills.append(path)
+            continue
         is_data = (_is_transcript(path) or _is_json_data(text)
                    or _is_markdown(path) and os.path.realpath(path) not in programs)
         (transcripts if is_data else files).append(text)
@@ -652,8 +706,9 @@ def _kill_sources(call):
             kill_files.append(path)
     texts += files
     # Kill text is the rarer of the two, so most files need no pass for the execution patterns.
-    if kill_files and _holds_execution(texts, call):
-        return kill_files
+    if (kill_files and _holds_execution(texts, call)
+            or sql_kills and _holds_execution(texts, call, SCRIPT_EXECUTION)):
+        return kill_files + sql_kills
     return []
 
 
