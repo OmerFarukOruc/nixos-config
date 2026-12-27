@@ -6,7 +6,7 @@ args=("$@")
 
 usage() {
   cat <<'EOF'
-Usage: check-export.sh [--no-music] [--allow-black <start>-<end>]... <exported.mp4> <out dir> [segments file]
+Usage: check-export.sh [--no-music] [--target instagram] [--allow-black <start>-<end>]... <exported.mp4> <out dir> [segments file]
 
 Use a check folder as <out dir>, such as cut/check-<name>/ in the project
 folder, never the delivery folder. The script writes
@@ -18,6 +18,7 @@ peak, black runs, then FAIL lines and a last line PASS or FAIL.
 
 --no-music: the film has no music, so card segments are not level-checked,
 silence within card segments is allowed, and a music segment is an error.
+--target instagram: also checks the film against Instagram's upload rules.
 --allow-black <start>-<end>: black that the plan intends, such as a dark
 scene, in seconds; repeatable; a black run counts as covered when it lies
 within the range widened by 0.1 s.
@@ -51,7 +52,11 @@ Checks:
 - a true peak above -1 dBFS, which distorts on phones and after an app
   encodes the file again;
 - audio segments in a file without an audio stream;
-- a black or silence detector that fails to run.
+- a black or silence detector that fails to run;
+- with --target instagram: H.264 or HEVC, progressive 4:2:0 in Rec.709, at most
+  1920 wide, a constant 23 to 60 fps, a keyframe at least every 0.5 s, video
+  of at most 25 Mbps, AAC at 48 kHz in mono or stereo, 3 s to 15 minutes, at
+  most 300 MB, the index at the front and no edit lists.
 
 Needs bash, ffmpeg and ffprobe; when ffmpeg or ffprobe is missing and nix is
 present, the script runs itself again under `nix shell nixpkgs#ffmpeg`.
@@ -59,6 +64,7 @@ EOF
 }
 
 no_music=0
+target=''
 allow=()
 while [ $# -gt 0 ]; do
   case $1 in
@@ -69,6 +75,14 @@ while [ $# -gt 0 ]; do
     --no-music)
       no_music=1
       shift
+      ;;
+    --target)
+      [ "${2:-}" = instagram ] || {
+        echo "--target needs instagram" >&2
+        exit 2
+      }
+      target=$2
+      shift 2
       ;;
     --allow-black)
       [ $# -ge 2 ] && [[ $2 =~ ^[0-9]+([.][0-9]+)?-[0-9]+([.][0-9]+)?$ ]] || {
@@ -117,7 +131,11 @@ failure() {
   fail=1
 }
 
-ffmpeg -nostdin -v error -y -i "$in" -map 0:v -map '0:a?' -c copy -movflags +faststart "$clean"
+mux=(-movflags +faststart)
+boxes=$(ffprobe -v trace "$in" 2>&1 | grep -oE "type:'(moov|mdat|elst)'" || true)
+# Removing an edit list would play what it hides, so only a file without one gets a copy without one.
+if [ -n "$target" ] && ! grep -q elst <<<"$boxes"; then mapfile -t mux < <(instagram_mux); fi
+ffmpeg -nostdin -v error -y -i "$in" -map 0:v -map '0:a?' -c copy "${mux[@]}" "$clean"
 echo "== streams in the export"
 ffprobe -v error -show_entries stream=index,codec_type,codec_name -of compact=p=0 "$in"
 echo "== clean copy"
@@ -268,6 +286,44 @@ if [ -n "$has_audio" ]; then
   elif [ "$peak" != -inf ] && awk -v p="$peak" 'BEGIN{exit !(p > -1)}'; then
     failure "peak at $peak dBFS is above -1 dBFS: set loudness in the plan's Build table, or turn the editor's volumes down"
   fi
+fi
+
+instagram_rules() {
+  local v a gap size
+  v=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,pix_fmt,field_order,color_space,color_transfer,color_primaries,r_frame_rate,avg_frame_rate,bit_rate -of default=nw=1 "$clean")
+  a=$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,sample_rate,channels -of default=nw=1 "$clean")
+  gap=$(ffprobe -v error -select_streams v:0 -show_entries packet=pts_time,flags -of csv=p=0 "$clean" |
+    awk -F, -v d="$dur" '$2 ~ /K/ {if (n++ && $1 - p > m) m = $1 - p; p = $1} END{if (d - p > m) m = d - p; printf "%.3f", m}')
+  size=$(stat -Lc %s "$clean")
+  printf '%s\n' "$v" "$a" | awk -F= -v d="$dur" -v gap="$gap" -v size="$size" -v audio="$has_audio" '
+    function rate(x, p, n) {n = split(x, p, "/"); return n > 1 && p[2] > 0 ? p[1] / p[2] : p[1]}
+    function bad(x) {print x}
+    $1 == "codec_name" {if (!c++) vc = $2; else ac = $2; next}
+    {k[$1] = $2}
+    END {
+      if (vc != "h264" && vc != "hevc") bad("video codec " vc ", not H.264 or HEVC")
+      if (k["width"] > 1920) bad("width " k["width"] " is above 1920")
+      if (k["pix_fmt"] != "yuv420p") bad("pixel format " k["pix_fmt"] ", not yuv420p")
+      if (k["field_order"] != "progressive") bad("scan " k["field_order"] ", not progressive")
+      if (k["color_space"] != "bt709" || k["color_transfer"] != "bt709" || k["color_primaries"] != "bt709") bad("colour is not tagged Rec.709")
+      f = rate(k["avg_frame_rate"])
+      if (f < 22.99 || f > 60.01) bad("frame rate " k["avg_frame_rate"] " is outside 23 to 60")
+      if (rate(k["r_frame_rate"]) - f > 0.01 || f - rate(k["r_frame_rate"]) > 0.01) bad("the frame rate is not constant")
+      if (gap > 0.5 + 1.5 / f) bad("keyframes are up to " gap " s apart, more than 0.5 s")
+      if (k["bit_rate"] > 25000000) bad("video bitrate " k["bit_rate"] " is above 25 Mbps")
+      if (audio != "" && (ac != "aac" || k["sample_rate"] != 48000 || k["channels"] > 2)) bad("sound is not AAC at 48 kHz in mono or stereo")
+      if (d < 3 || d > 900) bad("length " d " s is outside 3 s to 15 minutes")
+      if (size > 300000000) bad("file of " size " bytes is above 300 MB")
+    }'
+  [ "$(grep -m1 -oE 'moov|mdat' <<<"$boxes")" = moov ] || echo "the index (moov) is not at the front"
+  ! grep -q elst <<<"$boxes" || echo "the file has edit lists"
+}
+if [ "$target" = instagram ]; then
+  echo "== Instagram's upload rules"
+  broken=$(instagram_rules) || failure "instagram: the rules check did not run"
+  while IFS= read -r line; do
+    [ -z "$line" ] || failure "instagram: $line"
+  done <<<"$broken"
 fi
 
 echo "== black runs (0.1 s, pixel threshold 0.08)"

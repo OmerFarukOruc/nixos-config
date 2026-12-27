@@ -88,8 +88,9 @@ Start is seconds in the film or a scene with an offset, such as `S04+0.85`; Offs
 | captions | |
 | poster | |
 | allow-black | |
+| target | |
 
-`scripts/assemble.sh --help` describes each key. Leave a value empty to use the script's default (font: the system's sans-serif font) or to turn the key off; an empty `music` makes a film without music. `poster` is the time of the poster frame, taken from the full-size build. `loudness` is the film's LUFS, such as -14 for phones and social apps. `music` is a file, or `sounds` when the Sounds table carries the music.
+`scripts/assemble.sh --help` describes each key. Leave a value empty to use the script's default (font: the system's sans-serif font) or to turn the key off; an empty `music` makes a film without music. `poster` is the time of the poster frame, taken from the full-size build. `loudness` is the film's LUFS, such as -14 for phones and social apps. `music` is a file, or `sounds` when the Sounds table carries the music. `target` is `instagram` for a film that goes there; the skill's `references/instagram.md` gives its size and fps.
 
 ## Shot cards
 

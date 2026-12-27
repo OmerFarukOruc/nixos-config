@@ -8,6 +8,9 @@ need_ffmpeg() {
   exec nix shell nixpkgs#ffmpeg -c bash "$@"
 }
 
+# Instagram's publishing rules want the index first and no edit lists.
+instagram_mux() { printf '%s\n' -movflags +faststart+negative_cts_offsets -use_editlist 0; }
+
 is_num() { [[ $1 =~ ^[0-9]+([.][0-9]+)?$ ]]; }
 
 detect() {

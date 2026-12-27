@@ -54,7 +54,7 @@ Done when every branch has an answer or the user's "you decide", and you have re
 
 ## 2. Plan
 
-Read the reference for each tool the plan uses (listed in stages 4 and 5), then write `plan.md` in the project folder from [`assets/plan-template.md`](assets/plan-template.md). The template's headings bind; write "none" under a heading that does not apply. Give the user the full path and ask for approval. The approval covers the budget and the exact text of every text card; a later change to either asks again.
+Read the reference for each tool and channel the plan uses (listed in stages 4 and 5), then write `plan.md` in the project folder from [`assets/plan-template.md`](assets/plan-template.md). The template's headings bind; write "none" under a heading that does not apply. Give the user the full path and ask for approval. The approval covers the budget and the exact text of every text card; a later change to either asks again.
 
 Done when `plan.md` exists with every heading filled and the user's approval is recorded in its Decisions table with the date. The first generation, upload or edit comes after that line.
 
@@ -105,6 +105,8 @@ The default route is `scripts/assemble.sh`. Use Google Vids when the plan requir
 - For a clip with speech, find where the speech starts and ends with `silencedetect`, and keep at least 0.3 s of the clip before the first word and after the last, so no syllable is lost.
 - Set the music level by measurement, never by an editor's percent control: music-only parts at a mean of about −28 to −30 dB, speech parts at least 6 dB above the average of the music-only parts. `assemble.sh` does this from the Build table's `music-db` when `music` is a file.
 - For clips with their own sound, even them out with the Scenes table's Gain column, lay effects, ambience and music in parts in the Sounds table (with Build `music` set to `sounds`), and set the film's `loudness`, such as `-14` for phones; `assemble.sh --help` gives the formats and [`references/sound.md`](references/sound.md) the levels that worked.
+- For a film that goes to Instagram, set Build `target` to `instagram` and take the size and frame rate from [`references/instagram.md`](references/instagram.md), which also covers the upload.
+- To raise a clip's frame rate, run `scripts/smooth.sh` on the picked take and look at the result as [`references/instagram.md`](references/instagram.md) says; a higher Build `fps` alone only repeats frames.
 
 Done when `assemble.sh` exits 0, or on the Vids route when the editor's timeline matches the Scenes table: order, lengths, joins and music.
 

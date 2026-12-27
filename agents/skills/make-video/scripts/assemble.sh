@@ -45,7 +45,13 @@ aspect ratios, such as "9:16 1:1"), captions (pairs of "full" or a format
 and an .srt file, such as "full=subs.srt 9:16=subs.srt"), poster (s),
 loudness (LUFS of the finished film, such as -14 for phones and social apps;
 it also holds peaks below -1 dBFS; empty leaves the sound as mixed),
-allow-black (start-end ranges).
+allow-black (start-end ranges), target ("instagram": encodes every film within
+Instagram's upload rules at the highest quality they allow, from scenes kept
+lossless until then, and checks the rules; needs fps from 23 to 60 and a
+width of at most 1920).
+
+Every film is SDR Rec.709 and tagged so. An HDR or wide-gamut clip is refused:
+make a Rec.709 copy of it in clips/ first.
 
 Writes <output base>.mp4 (full-size build), <output base>-1080p.mp4
 (a preview with a short side of at most 1080),
@@ -85,6 +91,8 @@ trap 'rm -rf "$work"' EXIT
 sep=$'\037'
 # Scenes are encoded once more in the final build, so this step trades file size for speed.
 draft=(-c:v libx264 -preset ultrafast -crf 10)
+to709="out_color_matrix=bt709:out_range=tv:flags=lanczos+accurate_rnd+full_chroma_int"
+tag709="setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"
 
 table() {
   awk -v h="## $1" '
@@ -119,6 +127,23 @@ moff=${build["music-offset"]:-0}
 mdb=${build["music-db"]:--29}
 endfade=${build["end-fade"]:-0}
 poster=${build["poster"]:-}
+final=(-preset medium -crf 17)
+mux=(-movflags +faststart)
+prime=anull
+target=${build["target"]:-}
+case $target in
+  '') ;;
+  instagram)
+    gop=$(awk -v f="$fps" 'BEGIN{n = split(f, p, "/"); r = p[1] / (n > 1 ? p[2] : 1); if (r < 23 || r > 60) exit 1; printf "%d", r / 2}') || die "target instagram needs fps from 23 to 60, not $fps"
+    [ "$bw" -le 1920 ] || die "target instagram needs a width of at most 1920, not $bw"
+    draft=(-c:v libx264 -preset ultrafast -qp 0)
+    final=(-preset slow -crf 12 -g "$gop" -bf 2 -flags +cgop)
+    mapfile -t mux < <(instagram_mux)
+    # Without an edit list players do not skip the AAC encoder's 1024 priming samples, so the sound would play late.
+    prime=atrim=start_sample=1024,asetpts=PTS-STARTPTS
+    ;;
+  *) die "unknown target '$target': only instagram" ;;
+esac
 loudness=${build["loudness"]:-}
 loudness=${loudness//−/-}
 [[ $loudness =~ ^(-[0-9]+([.][0-9]+)?)?$ ]] || die "loudness must be LUFS below 0, such as -14"
@@ -185,15 +210,15 @@ card() {
     if [ "${box:-}" = box ] && [ -n "$cardbox" ]; then vf+=":box=1:boxcolor=0x$cardbox:boxborderw=$((px / 4))"; fi
     y=$(calc "$y + $px * 1.5")
   done <"$src"
-  ffmpeg -nostdin -v error -y -f lavfi -i "color=c=0x$cardbg:s=${W}x$H:r=$fps:d=$len" -f lavfi -i "anullsrc=r=48000:cl=stereo" \
-    -vf "${vf:-null},format=yuv420p,setsar=1" -t "$len" "${draft[@]}" -c:a aac -b:a 256k "$out"
+  ffmpeg -nostdin -v error -y -f lavfi -i "color=c=0x$cardbg:s=${W}x$H:r=$fps:d=$len,format=gbrp" -f lavfi -i "anullsrc=r=48000:cl=stereo" \
+    -vf "${vf:-null},scale=$to709,format=yuv420p,$tag709,setsar=1" -t "$len" "${draft[@]}" -c:a aac -b:a 256k "$out"
 }
 
 still() {
   local src=$1 W=$2 H=$3 len=$4 out=$5
-  ffmpeg -nostdin -v error -y -f lavfi -i "color=c=0x$cardbg:s=${W}x$H:r=$fps:d=$len" -loop 1 -framerate "$fps" -t "$len" -i "$src" \
+  ffmpeg -nostdin -v error -y -f lavfi -i "color=c=0x$cardbg:s=${W}x$H:r=$fps:d=$len,format=gbrp" -loop 1 -framerate "$fps" -t "$len" -i "$src" \
     -f lavfi -i "anullsrc=r=48000:cl=stereo" \
-    -filter_complex "[1:v]scale=$W:$H:force_original_aspect_ratio=decrease,format=rgba[img];[0:v][img]overlay=(W-w)/2:(H-h)/2:format=auto,setsar=1,format=yuv420p[v]" \
+    -filter_complex "[1:v]scale=$W:$H:force_original_aspect_ratio=decrease:flags=lanczos,format=gbrap[img];[0:v][img]overlay=(W-w)/2:(H-h)/2:format=gbrp,scale=$to709,format=yuv420p,$tag709,setsar=1[v]" \
     -map "[v]" -map 2:a -t "$len" "${draft[@]}" -c:a aac -b:a 256k "$out"
 }
 
@@ -202,7 +227,19 @@ clip() {
   local fd
   fd=$(awk -v l="$(calc "$b - $a")" 'BEGIN{d = l / 4; printf "%.4f", (d < 0.04 ? d : 0.04)}')
   [ -z "$gain" ] || af+=",volume=${gain}dB,alimiter=limit=0.89:level=false,afade=t=in:d=$fd,afade=t=out:st=$(calc "$b - $a - $fd"):d=$fd"
-  local vfc="scale=$W:$H:force_original_aspect_ratio=increase,crop=$W:$H,setsar=1,fps=$fps,format=yuv420p"
+  local matrix rate
+  case $(ffprobe -v error -select_streams v:0 -show_entries stream=color_space,color_transfer,color_primaries -of csv=p=0 "$src") in
+    *smpte2084* | *arib-std-b67*) die "$src is HDR: make an SDR Rec.709 copy in clips/ first" ;;
+    *bt2020* | *smpte43[12]*) die "$src is wide-gamut: make a Rec.709 copy in clips/ first (ffmpeg -vf zscale=p=bt709:t=bt709:m=bt709, with pin, tin and min for a tag the clip lacks)" ;;
+  esac
+  case $(ffprobe -v error -select_streams v:0 -show_entries stream=color_space -of csv=p=0 "$src") in
+    smpte170m* | bt470bg*) matrix=bt601 ;;
+    *) matrix=bt709 ;;
+  esac
+  rate=$(ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of csv=p=0 "$src")
+  awk -v a="${rate%%,*}" -v b="$fps" 'function r(x, p, n) {n = split(x, p, "/"); return p[1] / (n > 1 && p[2] > 0 ? p[2] : 1)} BEGIN{exit !(r(a) < r(b) - 0.01)}' &&
+    echo "note: $src has ${rate%%,*} frames a second and the film $fps, so frames repeat (scripts/smooth.sh)"
+  local vfc="scale=$W:$H:force_original_aspect_ratio=increase:in_color_matrix=$matrix:$to709,crop=$W:$H,setsar=1,fps=$fps,format=yuv420p,$tag709"
   if [ "$mute" = 0 ] && [ -n "$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$src")" ]; then
     ffmpeg -nostdin -v error -y -ss "$a" -to "$b" -i "$src" -vf "$vfc" -af "$af" \
       "${draft[@]}" -c:a aac -b:a 256k "$out"
@@ -329,20 +366,25 @@ render() {
     graph+="[${mi}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${gain}dB,afade=t=out:st=$(awk -v t="$fl" 'BEGIN{printf "%.3f", (t > 1.5 ? t - 1.5 : 0)}'):d=1.5[mus];${au}[mus]amix=inputs=2:normalize=0:duration=first[amx];"
     au="[amx]"
   fi
-  local pair cap
+  local pair srt
   for pair in ${build["captions"]:-}; do
     [ "${pair%%=*}" = "$tag" ] || continue
-    cap=${pair#*=}
-    [ -f "$cap" ] || die "no such captions file: $cap"
-    graph+="${v}subtitles=filename=${cap}[vc];"
+    srt=${pair#*=}
+    [ -f "$srt" ] || die "no such captions file: $srt"
+    graph+="${v}subtitles=filename=${srt}[vc];"
     v="[vc]"
   done
-  graph+="${v}null[vout];${au}anull[aout]"
+  graph+="${v}null[vout];${au}${prime}[aout]"
   local mix=$outf
+  local -a cap=()
+  if [ "$target" = instagram ]; then
+    # At most 25 Mbps and 300 MB, with room for the sound and for short bursts.
+    cap=(-maxrate "$(awk -v t="$fl" 'BEGIN{r = 285e6 * 8 / t - 3e5; printf "%d", (r < 20e6 ? r : 20e6)}')" -bufsize 10M)
+  fi
   local -a acodec=(-c:a aac -b:a 256k)
   if [ -n "$loudness" ]; then mix="$work/$ftag-mix.mov" acodec=(-c:a pcm_s24le); fi
   ffmpeg -nostdin -v error -y "${inputs[@]}" "${ainput[@]}" "${minput[@]}" -filter_complex "$graph" -map "[vout]" -map "[aout]" \
-    -c:v libx264 -preset medium -crf 17 -pix_fmt yuv420p "${acodec[@]}" -movflags +faststart "$mix" || die "build of $outf failed"
+    -c:v libx264 "${final[@]}" "${cap[@]}" -pix_fmt yuv420p "${acodec[@]}" "${mux[@]}" "$mix" || die "build of $outf failed"
   [ -z "$loudness" ] || master "$mix" "$outf"
 }
 
@@ -353,7 +395,7 @@ lufs() {
 encode_sound() {
   ffmpeg -nostdin -v error -y -i "$1" -map 0:v -map 0:a -c:v copy \
     -af "volume=${3}dB,aresample=192000,alimiter=limit=0.76:attack=3:release=60:level=false,aresample=48000" \
-    -c:a aac -b:a 256k -movflags +faststart "$2" || die "loudness pass of $2 failed"
+    -c:a aac -b:a 256k "${mux[@]}" "$2" || die "loudness pass of $2 failed"
 }
 
 master() {
@@ -384,6 +426,7 @@ check() {
   local -a opts=()
   name=$(basename "${film%.mp4}")
   [ "$has_music" = 1 ] || opts+=(--no-music)
+  [ -z "$target" ] || opts+=(--target "$target")
   for r in ${build["allow-black"]:-}; do opts+=(--allow-black "$r"); done
   if bash "$here/check-export.sh" "${opts[@]}" "$film" "$(dirname "$film")/check-$name" "${film%.mp4}.segments" >"$(dirname "$film")/check-$name.log" 2>&1; then
     echo "PASS $film"
