@@ -340,11 +340,11 @@
         "systems": "systems"
       },
       "locked": {
-        "lastModified": 1798349279,
-        "narHash": "sha256-TNyKzkNd0JZeUOLl+Px3PTQFvI5KKiqtlVpTT4wb0Hs=",
+        "lastModified": 1798406645,
+        "narHash": "sha256-BsEAN3wZfxZgj7udYf+6woH9yB7QxO+jRDTMPjx7TYw=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "75f416d86b997f81c08f01bfe01e7e1779dbe3a3",
+        "rev": "cd84787edc07d98f2dac4ac0e922853d86765628",
         "type": "github"
       },
       "original": {
@@ -399,11 +399,11 @@
         "nixpkgs": "nixpkgs_3"
       },
       "locked": {
-        "lastModified": 1798319614,
-        "narHash": "sha256-5ChrMda4F+86MNZNHWlOae9v7IGnIhd7OOCuOoWnmvs=",
+        "lastModified": 1798407932,
+        "narHash": "sha256-8AWWkDQ8QgF+fVvrSvClNjS6wlQJQHpHQGw8xWsfkLs=",
         "owner": "xddxdd",
         "repo": "nix-cachyos-kernel",
-        "rev": "73c09620860c58b860d58d54a8cf42c46c68ce89",
+        "rev": "dc9475a13c5e6048f1aee1675ab07c5730faf1b3",
         "type": "github"
       },
       "original": {
@@ -495,11 +495,11 @@
     },
     "nixpkgs_3": {
       "locked": {
-        "lastModified": 1798232758,
-        "narHash": "sha256-CELxWOxHg/49VR3daXxXuYTRKbwOAohwq0m7MQizS9I=",
+        "lastModified": 1798319334,
+        "narHash": "sha256-3whncYgVJ5yzKBERW7dnFlJF4hLNHFHk1kgbXEwFkIE=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "639da4827192e53f112e920158bb19041ca045b4",
+        "rev": "237243f9ec85d7912548d6419127433a1f81afc8",
         "type": "github"
       },
       "original": {
@@ -550,11 +550,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798387651,
-        "narHash": "sha256-pX990IxOHgAoSdSoQBmvnmX+eiaVS3WQ0UsfciitMF0=",
+        "lastModified": 1798392053,
+        "narHash": "sha256-ymuXf17TIk0b+JUAj6qxiD42R4ledBO60tS54ZoxWz8=",
         "owner": "NotAShelf",
         "repo": "nvf",
-        "rev": "469f8b3716c55ed4c2caccba758ccca8934a7f93",
+        "rev": "9eaf345dcd2cea0cdc7d56112d145e84427e7ac6",
         "type": "github"
       },
       "original": {
@@ -715,11 +715,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1798387699,
-        "narHash": "sha256-caUOrYNHOVPnzODsvhQAFJOJ38RKgsaCGVTS2z+8Ywk=",
+        "lastModified": 1798389455,
+        "narHash": "sha256-vagz3OvqJXLCdFx61WKm9ElCHe+7fORdLr8X2eufXKU=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "e34325a0509413d9e69b4c7a51ad7d79e6f28ab8",
+        "rev": "4bf3d33a43a7f95e8c0af6c6194eafda4fcc8c87",
         "type": "github"
       },
       "original": {
@@ -731,11 +731,11 @@
     "skills-avoid-ai-writing": {
       "flake": false,
       "locked": {
-        "lastModified": 1798171054,
-        "narHash": "sha256-aA4Ld48WBVOhtg2GotGM+fC4cdkGdYAUuhdLK7fsNqE=",
+        "lastModified": 1798398607,
+        "narHash": "sha256-6tlc4BdJyBBfP+hllN5mZu+vFPkw/ZFiKWjLY8l2nLk=",
         "owner": "conorbronsdon",
         "repo": "avoid-ai-writing",
-        "rev": "31c6a9aab87c6dcb17a42d1769d351613b4e2751",
+        "rev": "1486d6932d0b6f373031696e2203d4b62d62b5b2",
         "type": "github"
       },
       "original": {
@@ -924,11 +924,11 @@
     "skills-mattpocock": {
       "flake": false,
       "locked": {
-        "lastModified": 1798379924,
-        "narHash": "sha256-IGT0JCmz6BkzKH/Q0wk6eJq604C2dzI4tEoHjHcazJ4=",
+        "lastModified": 1798407219,
+        "narHash": "sha256-eypp4zpMWzfbE2vC3VZoNG/eOM4QcpPye50PMTPE6L4=",
         "owner": "mattpocock",
         "repo": "skills",
-        "rev": "c00d7366b32ef2322bdf338c32962d7599c189d9",
+        "rev": "a4351dd7ce7ab86cc94a183efb05abaccbae2470",
         "type": "github"
       },
       "original": {
@@ -940,11 +940,11 @@
     "skills-modern-seo": {
       "flake": false,
       "locked": {
-        "lastModified": 1798380333,
-        "narHash": "sha256-hMviUT3ky1bkEeBr64JtRIgWfvJX4VzH4Nhr2JN4lyA=",
+        "lastModified": 1798406792,
+        "narHash": "sha256-NiJXxsFSJTCPXKqhMCf9VslZQ2EPRF6bh2X0th2zL9E=",
         "owner": "KyaniteHQ",
         "repo": "modern-seo",
-        "rev": "44d5f513f135d5d4a7c96a2f495c12011dfae489",
+        "rev": "441a3491aa8fe6346b8f55fc1cb5fe5cdb66dbba",
         "type": "github"
       },
       "original": {
