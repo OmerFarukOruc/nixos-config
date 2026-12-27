@@ -28,7 +28,7 @@ Identify the observable outcome and material regression risks. Run Omer's checks
 
 ## Testing
 
-Read `~/.claude/shared/testing-discipline.md` before planning, changing, deleting or reviewing tests, handling flakiness, or proving a bug fix. Choose tests by the behavior they protect. For new behavioral tests demonstrate the intended failure before implementation and success afterward whenever possible. Expand coverage when impact is broad or uncertain. Run potentially destructive command probes under `sandbox-run`.
+Read `~/.claude/shared/testing-discipline.md` before planning, changing, deleting or reviewing tests, handling flakiness, or proving a bug fix. Choose tests by the behavior they protect. For new behavioral tests demonstrate the intended failure before implementation and success afterward whenever possible. Expand coverage when impact is broad or uncertain. Run potentially destructive command probes under `sandbox-run`. In a linked worktree also pass `--ro` with the path that `git rev-parse --git-common-dir` prints, or tests that run git fail.
 
 ## Delegation and review
 
