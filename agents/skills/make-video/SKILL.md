@@ -36,7 +36,7 @@ Interview the user before you generate, upload or edit; creating the project fol
 Cover each branch:
 
 - **Purpose**: who it is for, what the viewer should feel, private or published.
-- **Shape**: length, aspect ratio of the full-size build, resolution, deadline. The Google Vids steps in this skill were measured on a 16:9 Vid; for another aspect ratio, prove it in the pilot or assemble with `scripts/assemble.sh`.
+- **Shape**: length, aspect ratio of the full-size build, resolution, deadline. For a film that goes to Instagram, read [`references/instagram.md`](references/instagram.md) before you settle these. The Google Vids steps in this skill were measured on a 16:9 Vid; for another aspect ratio, prove it in the pilot or assemble with `scripts/assemble.sh`.
 - **Story**: the scenes in order, and the ideas the user already has. When the user has none:
   - for a product or brand video, read `~/.claude/skills/research/SKILL.md` and follow its steps (only the user can start that skill, so read the file instead of invoking it): one background agent with a fresh context works from primary sources about the product and its audience and writes one cited file, `research/report.md`. At the same time, ask two models from different families for concepts through the `model-consult` skill, answers saved in `consult/`. Cover the other branches while they run, then offer 2 or 3 concepts with their sources. Without a background agent, research inline; with one model CLI, run one consult;
   - for a personal video, offer 2 or 3 concepts without research.

@@ -42,7 +42,7 @@ card-bg, card-box (rrggbb), music (a file, or "sounds" when the Sounds table
 carries the music instead; then music-offset and music-db do not apply), music-offset (s into the music file), music-db (target mean of
 the music-only scenes, default -29), end-fade (s, default 0), formats (extra
 aspect ratios, such as "9:16 1:1"), captions (pairs of "full" or a format
-and an .srt file, such as "full=subs.srt 9:16=subs.srt"), poster (s),
+and an .srt or .ass file, such as "full=subs.srt 9:16=subs.srt"), poster (s),
 loudness (LUFS of the finished film, such as -14 for phones and social apps;
 it also holds peaks below -1 dBFS; empty leaves the sound as mixed),
 allow-black (start-end ranges), target ("instagram": encodes every film within
