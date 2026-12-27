@@ -77,8 +77,6 @@ let
   factoryRunMarker = failureMarker "statuslantern-factory-run" "journalctl --user -u statuslantern-factory-run -n 40; the run's folder is in ~/.local/state/statuslantern-factory/runs";
   triageMarker = failureMarker "statuslantern-factory-triage" "journalctl --user -u statuslantern-factory-triage -n 40; the day's starts are reserved in ~/.local/state/statuslantern-factory/starts";
   fixedMarker = failureMarker "statuslantern-factory-fixed" "journalctl --user -u statuslantern-factory-fixed -n 40";
-  warningIntakeMarker = failureMarker "statuslantern-factory-warning-intake" "journalctl --user -u statuslantern-factory-warning-intake -n 40";
-  digestMarker = failureMarker "statuslantern-tracker-digest" "journalctl --user -u statuslantern-tracker-digest -n 40";
   factoryService =
     {
       description,
@@ -135,9 +133,7 @@ in
             "statuslantern-gate-stale"
             "statuslantern-check-relay-watch"
             "statuslantern-factory-triage"
-            "statuslantern-factory-warning-intake"
             "statuslantern-factory-fixed"
-            "statuslantern-tracker-digest"
             "update-fixer"
           ] (_: guarded dispatch);
         in
@@ -581,27 +577,7 @@ in
     factoryRunMarker
     triageMarker
     fixedMarker
-    warningIntakeMarker
-    digestMarker
   ];
-  systemd.user.services.statuslantern-factory-warning-intake = factoryService {
-    description = "Collect warnings for the Status Lantern factory";
-    script = "factory-warning-intake";
-    unit.X-SwitchMethod = "keep-old";
-    service = {
-      Type = "oneshot";
-      TimeoutStartSec = "15min";
-    }
-    // warningIntakeMarker.service;
-  };
-  systemd.user.timers.statuslantern-factory-warning-intake = {
-    Unit.Description = "Collect new Status Lantern warnings every minute";
-    Timer = {
-      OnCalendar = "minutely";
-      Persistent = true;
-    };
-    Install.WantedBy = [ "timers.target" ];
-  };
   systemd.user.services.statuslantern-factory-fixed = factoryService {
     description = "Mark each merged Status Lantern factory pull request fixed and reply in its alert thread";
     script = "factory-fixed";
@@ -625,24 +601,6 @@ in
     Timer = {
       OnCalendar = "*:00/15";
       Persistent = false;
-    };
-    Install.WantedBy = [ "timers.target" ];
-  };
-  systemd.user.services.statuslantern-tracker-digest = factoryService {
-    description = "Post the daily Status Lantern tracker digest to Slack";
-    script = "check-event run tracker-digest timer -- tracker-digest";
-    unit.X-SwitchMethod = "keep-old";
-    service = {
-      Type = "oneshot";
-      TimeoutStartSec = "15min";
-    }
-    // digestMarker.service;
-  };
-  systemd.user.timers.statuslantern-tracker-digest = {
-    Unit.Description = "Post the Status Lantern tracker digest every morning, three hours after the audit";
-    Timer = {
-      OnCalendar = "*-*-* 09:00 Europe/Istanbul";
-      Persistent = true;
     };
     Install.WantedBy = [ "timers.target" ];
   };
