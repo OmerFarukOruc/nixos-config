@@ -34,6 +34,7 @@ Keep text, logos and faces out of the top 14%, the bottom 35% and 6% at each sid
 `scripts/smooth.sh <clip> <out.mp4> [fps]` draws the frames between the real ones with RIFE. It adds smoothness, never detail, and it can lose some: a drawn frame is a guess.
 
 - Tested on 2026-12-27 by removing every second frame of three generated 24 fps clips and comparing the redrawn frames with the real ones: slow movement came back nearly the same (SSIM 0.98), rain and fine ink lines came back softer (0.83), and a sudden jump gave ghosts and a cat without ears. RIFE beat ffmpeg's `minterpolate` on each clip's average.
+- For a fast take without a cut, such as a chase, set `SCENE_THRESH=100`. The default of 12 can take the movement itself for cuts; the script then repeats frames without a message, and the movement stutters.
 - Prefer 48 for a 24 fps clip: every second frame is then a real one. At 60 only one in five is.
 - Look at the result with `scripts/sheet.sh --fps 8` around the fastest movement, hands, faces and lettering. When a frame smears, use the original clip.
 
