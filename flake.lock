@@ -763,11 +763,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1798441195,
-        "narHash": "sha256-8PhNrSuqWT7kq5fBfMAKMsVThGahQW1mfzkb3KwcIfc=",
+        "lastModified": 1798475636,
+        "narHash": "sha256-EH0uq42sK/LCe98/w+y41XV7aH9ppcDud2ORZm0s0l0=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "968d5ad445a5f8d4844f3174a0834606cf334373",
+        "rev": "78e13f50f764f9ebb2d216a7520f631bb5ffc427",
         "type": "github"
       },
       "original": {
@@ -876,11 +876,11 @@
     "skills-humanizer": {
       "flake": false,
       "locked": {
-        "lastModified": 1797724065,
-        "narHash": "sha256-LkiE6+WiOdE63mXAQ8EtwQYUcwnTrd+umYNxEWCXtfU=",
+        "lastModified": 1798474885,
+        "narHash": "sha256-RgdxFWEu2kpIemjo/hmRJMZSqkeB0KaHGp9kOYAcQuw=",
         "owner": "blader",
         "repo": "humanizer",
-        "rev": "772ddef05eaca885ea74a24eb3ff56c96a200a3b",
+        "rev": "897c4c2d4ba6af94e842382c0a1df9fea419e121",
         "type": "github"
       },
       "original": {
@@ -924,11 +924,11 @@
     "skills-mattpocock": {
       "flake": false,
       "locked": {
-        "lastModified": 1798407219,
-        "narHash": "sha256-eypp4zpMWzfbE2vC3VZoNG/eOM4QcpPye50PMTPE6L4=",
+        "lastModified": 1798474392,
+        "narHash": "sha256-pMzH5b/Cli220SwAfGRBClUT2EsShgoivC1O+0XPbrA=",
         "owner": "mattpocock",
         "repo": "skills",
-        "rev": "a4351dd7ce7ab86cc94a183efb05abaccbae2470",
+        "rev": "558baad362af1352fb24c7998d758ba15ed8d581",
         "type": "github"
       },
       "original": {
@@ -940,11 +940,11 @@
     "skills-modern-seo": {
       "flake": false,
       "locked": {
-        "lastModified": 1798406792,
-        "narHash": "sha256-NiJXxsFSJTCPXKqhMCf9VslZQ2EPRF6bh2X0th2zL9E=",
+        "lastModified": 1798469956,
+        "narHash": "sha256-UNqJGky7LOqU4VpFRIP19lFgzGXVNFj1rMl3em3vrmA=",
         "owner": "KyaniteHQ",
         "repo": "modern-seo",
-        "rev": "441a3491aa8fe6346b8f55fc1cb5fe5cdb66dbba",
+        "rev": "0e43e43508d94a659f89409c924cfa374028f735",
         "type": "github"
       },
       "original": {
