@@ -340,11 +340,11 @@
         "systems": "systems"
       },
       "locked": {
-        "lastModified": 1798483104,
-        "narHash": "sha256-8VSibPmj2NJuNxsMlZMTxK58big8CmFzVxrvDWZMO6w=",
+        "lastModified": 1798485089,
+        "narHash": "sha256-BsTsnFB0bbH+8i+KBM22BT6bE0XtDzTqwv2KytXBFkk=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "84dc3243c433e906a5725087cb00a2f60f9378a7",
+        "rev": "62d69db4e44ecd9a13f10be455d20edb50cf16fc",
         "type": "github"
       },
       "original": {
@@ -731,11 +731,11 @@
     "skills-avoid-ai-writing": {
       "flake": false,
       "locked": {
-        "lastModified": 1798482686,
-        "narHash": "sha256-qahhOaxXKH/slqd4EOudCvlipStvroS6Qb+iaBDMwJE=",
+        "lastModified": 1798487544,
+        "narHash": "sha256-X4gFexeX5qEi7i5+OnJEqplhqiGfq3htSNzzZ1bVVzA=",
         "owner": "conorbronsdon",
         "repo": "avoid-ai-writing",
-        "rev": "fa655a16a2b1007c4590a7770308464e5bc5ef0e",
+        "rev": "aa18f8fcec8202fa4d8b16e368e396ced8b6923a",
         "type": "github"
       },
       "original": {
@@ -763,11 +763,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1798475636,
-        "narHash": "sha256-EH0uq42sK/LCe98/w+y41XV7aH9ppcDud2ORZm0s0l0=",
+        "lastModified": 1798483603,
+        "narHash": "sha256-I8Atj47dmPuS6b3zSheKeMvNeXvUFTUDSip7u4VtvrY=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "78e13f50f764f9ebb2d216a7520f631bb5ffc427",
+        "rev": "7528e550e570ba83e49897b8872cf934d34d1537",
         "type": "github"
       },
       "original": {
@@ -795,11 +795,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1798481716,
-        "narHash": "sha256-UBHYZAguEFG5HziooYLjEVzD+oJwglpbTRDvw+g+yG0=",
+        "lastModified": 1798486776,
+        "narHash": "sha256-wjQBqC0GYiLmBSFWdbR9InEymFrq/rLRmXRHwkx3EAg=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "001fdc8b711d5ad79f0430e3376b20e247c02e2e",
+        "rev": "917cb1c9ad547d7a30fa8be2cfbc2e94ec5c49cb",
         "type": "github"
       },
       "original": {
@@ -940,11 +940,11 @@
     "skills-modern-seo": {
       "flake": false,
       "locked": {
-        "lastModified": 1798469956,
-        "narHash": "sha256-UNqJGky7LOqU4VpFRIP19lFgzGXVNFj1rMl3em3vrmA=",
+        "lastModified": 1798487539,
+        "narHash": "sha256-elBCjpnt6fPcPOXyUsdo31ujYa/b5x1dfZY6fEpRpQg=",
         "owner": "KyaniteHQ",
         "repo": "modern-seo",
-        "rev": "0e43e43508d94a659f89409c924cfa374028f735",
+        "rev": "4dcb6b127a6cae3797ac143e51d523235ff5cb71",
         "type": "github"
       },
       "original": {
