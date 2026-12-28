@@ -177,6 +177,21 @@ Ethernet. The lower route metric wins. NetworkManager can temporarily add
 20000 to a route's metric when its connectivity check fails. Wi-Fi
 autoconnect priority only selects among candidates for the Wi-Fi device.
 
+### The netcup panel times out
+
+The netcup panel and API (`www.servercontrolpanel.de`) can fail from home while
+other sites load. On 2026-12-28 at 18:14 UTC the connection opened and the TLS
+handshake timed out on nixos-rog and nixos-desktop, while devbox reached it. At
+20:00 UTC both PCs loaded it again. The cause is unknown. While it fails, go
+through devbox, with the second command in another terminal. Its new profile
+folder makes Chromium start apart from an open window, which would ignore the
+proxy.
+
+```sh
+ssh -N -D 127.0.0.1:18080 devbox
+chromium --user-data-dir="$(mktemp -d)" --proxy-server=socks5://127.0.0.1:18080 https://www.servercontrolpanel.de/scp-ui/
+```
+
 ### DNS and Discord
 
 For a problem specific to Discord or a DNS profile, work through these steps.
