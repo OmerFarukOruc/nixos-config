@@ -527,11 +527,11 @@
     },
     "nodepkgs": {
       "locked": {
-        "lastModified": 1798319334,
-        "narHash": "sha256-3whncYgVJ5yzKBERW7dnFlJF4hLNHFHk1kgbXEwFkIE=",
+        "lastModified": 1798441761,
+        "narHash": "sha256-2pz8kQvTJ7HhmtMgaVpMsfQajFIm8A+akvIm2o84S74=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "237243f9ec85d7912548d6419127433a1f81afc8",
+        "rev": "53b2ac5d564ce2195d3db12e8a771f0e65a00fae",
         "type": "github"
       },
       "original": {
@@ -763,11 +763,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1798437471,
-        "narHash": "sha256-rzMw0cNVo/OS21K8Ii9eswhQzCn0WMsX6FbDG5UqJHg=",
+        "lastModified": 1798441195,
+        "narHash": "sha256-8PhNrSuqWT7kq5fBfMAKMsVThGahQW1mfzkb3KwcIfc=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "e9e4cf813276ba010a9c33a45ba3aabec20c4a0b",
+        "rev": "968d5ad445a5f8d4844f3174a0834606cf334373",
         "type": "github"
       },
       "original": {
@@ -972,11 +972,11 @@
     "skills-oh-my-opencode-slim": {
       "flake": false,
       "locked": {
-        "lastModified": 1798377565,
-        "narHash": "sha256-I7RaihwUpHDkTN0HgSJINFniHvGYYlyM7eTP5rTt1ZA=",
+        "lastModified": 1798446928,
+        "narHash": "sha256-RotBKeCipnVLV51JA3p8GwowxR2ZjMQJBsmNmL617d0=",
         "owner": "alvinunreal",
         "repo": "oh-my-opencode-slim",
-        "rev": "449f0414af2b892f4ab49d592fc0615554db1054",
+        "rev": "a58b9a04988d6d613bfc459bfea3c472016427d1",
         "type": "github"
       },
       "original": {
