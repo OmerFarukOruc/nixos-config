@@ -6,7 +6,8 @@
 #                                    for it, or post one; wait; print one JSON line; exit by status
 #   dudu-review --no-post PR_URL     the same without posting or waiting: "not-requested" otherwise
 #   dudu-review report PR_URL FILE   post the coordinator comment that gives each finding of the last
-#                                    review its outcome, from FILE (JSON); print the comment's URL
+#                                    review its outcome, from FILE (JSON); print the comment's URL.
+#                                    FILE's reviewed_head names another review than the last
 #   dudu-review reload               send reviewer-task.md, filled from the values file, as Dudu's
 #                                    task text and wait for Dudu to confirm its hash
 #   dudu-review stats                print per task text: reviews, minutes, outcomes, misses, rounds
@@ -42,7 +43,7 @@ poll=60
 max_reviews=3
 
 usage() {
-  sed -n '5,16p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '5,17p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -218,23 +219,25 @@ check_comment() { # COMMENT_ID
   elif [[ "$body" != "**From: dudu-review**"* ]]; then
     echo "failed: comment $1 lacks the dudu-review role line"
   else
-    h=$(grep -oE '<!-- dudu-review v[0-9]+ head=[0-9a-f]+' <<<"$body" | tail -n 1 | sed 's/.*head=//') || true
-    marker=$(grep -oE '<!-- dudu-review v2 [^>]*-->' <<<"$body" | tail -n 1) || true
+    marker=$(grep -oE '<!-- dudu-review v[0-9]+ head=[^>]*-->' <<<"$body" | tail -n 1) || true
+    h=$(grep -oE 'head=[0-9a-f]+' <<<"$marker" | head -n 1 | cut -d= -f2) || true
     if [ -z "$h" ]; then
       echo "failed: comment $1 has no dudu-review marker"
     elif [ "$h" != "$head" ]; then
       echo "other-head: comment $1 reviews ${h:0:7}, not ${head:0:7}"
-    elif [ -z "$marker" ]; then
-      echo "failed: comment $1 has a marker older than v2; read it by hand"
+    elif [[ "$marker" != "<!-- dudu-review v2 "* ]]; then
+      echo "failed: the last marker of comment $1 is not v2; read it by hand"
     # A review holds a findings table, or the line "No findings." without the short form's
     # "No review was made of".
     elif ! grep -q '^| Priority |' <<<"$body" &&
       { ! grep -qx 'No findings\.' <<<"$body" || grep -q 'No review was made of' <<<"$body"; }; then
       echo "short-form: Dudu could not review ${head:0:7}: $(grep -m1 -oE 'Not assessed\.\*\*.*' <<<"$body" || echo "short form")"
     else
-      if jq -nc --arg m "$marker" --arg url "$(jq -r '.html_url' <<<"$c")" --arg body "$body" \
+      if jq -enc --arg m "$marker" --arg url "$(jq -r '.html_url' <<<"$c")" --arg body "$body" \
+        --arg posted "$(jq -r '.created_at' <<<"$c")" \
         '$m | capture("base=(?<base>[0-9a-f]+) verdict=(?<verdict>hold|clear|not-assessed) p0=(?<p0>[0-9]+) p1=(?<p1>[0-9]+) p2=(?<p2>[0-9]+)")
-         | .p0 |= tonumber | .p1 |= tonumber | .p2 |= tonumber | . + {comment: $url, body: $body}' 2>/dev/null; then
+         | .p0 |= tonumber | .p1 |= tonumber | .p2 |= tonumber
+         | . + {comment: $url, body: $body, posted: $posted}' 2>/dev/null; then
         return 0
       fi
       echo "failed: comment $1 has a malformed v2 marker"
@@ -247,7 +250,7 @@ check_comment() { # COMMENT_ID
 # moved, saves the review, logs it and exits with "reviewed". Otherwise sets $outcome to a state
 # of check_comment, or no-link when the reply links no comment, and $why to the reason.
 accept_done() { # THREAD_JSON REUSED
-  local t=$1 reused=$2 id review file minutes th
+  local t=$1 reused=$2 id review file minutes th task
   th=$(jq -r '.ts' <<<"$t")
   id=$(jq -r '.done.text' <<<"$t" | grep -oE 'issuecomment-[0-9]+' | head -n 1 | cut -d- -f2) || true
   if [ -z "$id" ]; then
@@ -264,9 +267,12 @@ accept_done() { # THREAD_JSON REUSED
   jq -r '.body' <<<"$review" >"$file"
   minutes=$(jq -rn --argjson t "$t" '(($t.done.ts | tonumber) - ($t.ts | tonumber)) / 60 | . * 10 | round / 10')
   if ! { [ -r "$ledger" ] && jq -se --arg pr "$pr_url" --arg h "$head" \
-    'any(.[]; .type == "review" and .pr == $pr and .head == $h)' "$ledger" >/dev/null; }; then
+    'any(.[]; .type == "review" and .pr == $pr and .head == $h and .via != "chat")' "$ledger" >/dev/null; }; then
+    # An entry that report logged keeps its task text, so the review stays beside its outcomes.
+    task=$(reviews_of_pr | jq -r --arg h "$head" 'map(select(.head == $h)) | last.task // ""')
+    [ -n "$task" ] || task=$(loaded_hash)
     jq -n --arg pr "$pr_url" --arg h "$head" --arg b "$base" --argjson r "$review" \
-      --arg th "$th" --argjson m "$minutes" --arg task "$(loaded_hash)" \
+      --arg th "$th" --argjson m "$minutes" --arg task "$task" \
       '{type: "review", pr: $pr, head: $h, base: $b, verdict: $r.verdict, p0: $r.p0, p1: $r.p1,
         p2: $r.p2, comment: $r.comment, thread: $th, minutes: $m, task: $task}' | log_entry
   fi
@@ -360,12 +366,54 @@ wait_for() { # TS
   done
 }
 
+# jq: review entries in the order of their comments, because report can add an older review after a
+# newer one. A comment that report logged and Slack verified has two entries, and the verified holds.
+per_comment='def per_comment: group_by(.comment | capture("issuecomment-(?<id>[0-9]+)").id | tonumber)
+  | map((map(select(.via != "chat")) | last) // last);'
+
 reviews_of_pr() { # -> JSON array of this PR's review entries, oldest first
   if [ -r "$ledger" ]; then
-    jq -sc --arg pr "$pr_url" '[.[] | select(.type == "review" and .pr == $pr)]' "$ledger"
+    jq -sc --arg pr "$pr_url" "$per_comment"'
+      map(select(.type == "review" and .pr == $pr)) | per_comment' "$ledger"
   else
     echo '[]'
   fi
+}
+
+# Prints the ledger entry of a review this ledger lacks, such as one Omer asked for in ChatGPT,
+# from the pull request's comments: the review of HEAD, or the newest full one when HEAD is empty.
+# Without Dudu's Slack reply nothing proves who wrote the comment, so the entry carries via "chat".
+chat_review() { # HEAD
+  local comments id head review task=unknown why="no comment on it holds that review"
+  comments=$(gh api --paginate "repos/$repo/issues/$number/comments?per_page=100" |
+    jq -r --arg want "$1" '
+      .[] | select(.body | startswith("**From: dudu-review**")) | .id as $id
+      | [.body | scan("<!-- dudu-review v[0-9]+ head=([0-9a-f]+)")[0]] | last // empty
+      | select($want == "" or . == $want) | "\($id) \(.)"' | sort -rn) ||
+    die "cannot read the comments of $pr_url"
+  # check_comment compares the comment with $head, here the head the comment itself names.
+  while read -r id head; do
+    [ -n "$id" ] || continue
+    if review=$(check_comment "$id"); then
+      # A task text loaded after the comment is not the one that ran.
+      if [ -r "$loaded" ] &&
+        (($(stat -c %Y "$loaded") <= $(date -d "$(jq -r .posted <<<"$review")" +%s))); then
+        task=$(loaded_hash)
+      fi
+      jq -c --arg pr "$pr_url" --arg h "$head" --arg task "$task" \
+        '{type: "review", pr: $pr, head: $h, base, verdict, p0, p1, p2, comment, thread: null,
+          minutes: null, task: $task, via: "chat"}' <<<"$review"
+      return 0
+    fi
+    why=${review#*: }
+    # An older review must not stand in for one GitHub did not return.
+    [[ "$review" != unreadable:* ]] || break
+  done <<<"$comments"
+  die "no Dudu review${1:+ of $1} to report on for $pr_url: $why"
+}
+
+repo_of() { # PR_URL -> owner/name
+  sed -E 's#https://github.com/([^/]+/[^/]+)/pull/.*#\1#' <<<"$1"
 }
 
 # Sets the globals that describe the pull request and refuses one Dudu would refuse.
@@ -378,7 +426,7 @@ pin_pr() { # PR_URL
   head=$(jq -r .headRefOid <<<"$pr")
   base=$(jq -r .baseRefOid <<<"$pr")
   created=$(jq -r .createdAt <<<"$pr")
-  repo=$(sed -E 's#https://github.com/([^/]+/[^/]+)/pull/.*#\1#' <<<"$pr_url")
+  repo=$(repo_of "$pr_url")
   owner=${repo%%/*}
   owner_allowed "$owner" || script_refuse "$owner is not in Dudu's owner list"
   [ "$(jq -r .state <<<"$pr")" = OPEN ] || script_refuse "the pull request is $(jq -r .state <<<"$pr")"
@@ -409,10 +457,11 @@ find_existing() {
   done <<<"$reqs"
 }
 
-# A new round: at most max_reviews per PR, and after the first only once a P0 or P1 was fixed.
+# A new round: at most max_reviews per PR, and after the first only once a P0 or P1 was fixed. A
+# review from chat_review is no round, because the independent review may still be owed after it.
 check_round() {
   local reviews last report
-  reviews=$(reviews_of_pr)
+  reviews=$(reviews_of_pr | jq -c 'map(select(.via != "chat"))')
   if (($(jq length <<<"$reviews") >= max_reviews)); then
     script_refuse "cap: this pull request already had $max_reviews Dudu reviews"
   fi
@@ -454,18 +503,24 @@ cmd_review() { # PR_URL MAY_POST
 
 cmd_report() {
   pr_url=$1
-  local in=$2 pr reviewed review n body url fixed
+  local in=$2 pr reviewed review n body url fixed from_chat=false
   read_values
   [ -r "$in" ] || die "cannot read $in"
   jq -e . "$in" >/dev/null || die "$in is not JSON"
-  pr=$(gh pr view "$pr_url" --json url,headRefOid 2>/dev/null) || die "cannot read $pr_url with gh"
+  pr=$(gh pr view "$pr_url" --json url,number,headRefOid 2>/dev/null) || die "cannot read $pr_url with gh"
   pr_url=$(jq -r .url <<<"$pr")
+  number=$(jq -r .number <<<"$pr")
+  repo=$(repo_of "$pr_url")
   head=$(jq -r .headRefOid <<<"$pr")
+  gh_login=$(gh api user --jq .login) || die "gh cannot read the logged-in user"
   reviewed=$(jq -r '.reviewed_head // ""' "$in")
   [ -n "$reviewed" ] || reviewed=$(reviews_of_pr | jq -r 'last.head // ""')
-  [ -n "$reviewed" ] || die "the ledger holds no review of $pr_url; run dudu-review $pr_url first"
   review=$(reviews_of_pr | jq -c --arg h "$reviewed" '[.[] | select(.head == $h)] | last')
-  [ "$review" != null ] || die "the ledger holds no review of $reviewed for $pr_url"
+  if [ "$review" = null ]; then
+    review=$(chat_review "$reviewed")
+    reviewed=$(jq -r .head <<<"$review")
+    from_chat=true
+  fi
 
   n=$(jq -r '.p0 + .p1 + .p2' <<<"$review")
   jq -e --argjson n "$n" '
@@ -497,6 +552,7 @@ cmd_report() {
       "", "<!-- dudu-review-outcomes v1 reviewed=\($rev) head=\($head) -->"
     ] | .[]' "$in")
   url=$(gh pr comment "$pr_url" --body-file - <<<"$body") || die "posting the comment failed"
+  [ "$from_chat" = false ] || log_entry <<<"$review"
   # A fix earns a fix review by the priority the requester confirmed, Dudu's when not re-rated.
   fixed=$(jq '[.findings[] | select(.outcome == "fixed" and ((.rerated // .priority) | IN("P0", "P1")))] | length' "$in")
   jq -c --arg pr "$pr_url" --arg rev "$reviewed" --arg head "$head" --arg url "$url" \
@@ -561,15 +617,16 @@ cmd_reload() {
 
 cmd_stats() {
   [ -s "$ledger" ] || die "the ledger $ledger is empty"
-  jq -rs '
-    map(select(.type == "review" or .type == "report")) | group_by(.task)[] | . as $g
+  jq -rs "$per_comment"'
+    (map(select(.type == "review")) | per_comment) + map(select(.type == "report"))
+    | group_by(.task)[] | . as $g
     | [$g[] | select(.type == "review")] as $rv | [$g[] | select(.type == "report")] as $rp
     | ([$rp[].findings] | add // 0) as $f
     | def pct($x): if $f == 0 then "-" else ($x * 100 / $f | round | tostring) + "%" end;
     [
       ($g[0].task[0:12]),
       ($rv | length),
-      (if ($rv | length) == 0 then "-" else ([$rv[].minutes] | add / length | . * 10 | round / 10 | tostring) end),
+      ([$rv[].minutes | numbers] | if length == 0 then "-" else (add / length | . * 10 | round / 10 | tostring) end),
       $f,
       pct([$rp[].outcomes.refuted // 0] | add // 0),
       pct([$rp[].rerated] | add // 0),

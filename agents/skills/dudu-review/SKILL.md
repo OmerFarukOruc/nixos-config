@@ -13,10 +13,11 @@ Request a review without asking Omer when every line holds:
 
 - `~/.claude/shared/reviews.md` makes the change consequential or critical, so it needs an independent reviewer, and no OpenAI-family model wrote any part of it. Dudu's comment then counts as one independent reviewer from outside every implementer's family; a critical change gets its second reviewer through `model-consult`. A small change keeps its self-review.
 - The pull request is pushed, open and out of draft, and the repository's gates pass at its head.
+- At least one changed file is source by [`reviewer-task.md`](reviewer-task.md) (Plan, step 2). Dudu reads no generated file, so a change of lock files alone comes back "Not assessed" and wastes the run; get its owed review through `model-consult`.
 
 Before you wait for the gate, check that `~/.local/share/dudu-review/values.env` exists on this machine. Without it the script exits 1, so get the owed review through `model-consult`.
 
-When Omer asks for a Dudu review, request it once the second line holds; when an OpenAI model wrote part of the change, that review is advisory and the reviewers `reviews.md` requires are still owed. The script refuses a repository outside Dudu's owner list, a draft and a closed pull request without posting. For work that is not pushed, give Omer one line to send Dudu in ChatGPT, such as "Review the diff of <branch> against <base> in <checkout path> on <computer>".
+When Omer asks for a Dudu review, request it once the second and third conditions hold; when an OpenAI model wrote part of the change, that review is advisory and the reviewers `reviews.md` requires are still owed. The script refuses a repository outside Dudu's owner list, a draft and a closed pull request without posting. For work that is not pushed, give Omer one line to send Dudu in ChatGPT, such as "Review the diff of <branch> against <base> in <checkout path> on <computer>".
 
 ## The loop
 
@@ -37,7 +38,7 @@ When Omer asks for a Dudu review, request it once the second line holds; when an
    - One that starts with "Dudu could not review" means Dudu posted its short form: run again once the cause it names is gone, which posts a new request.
    - Otherwise fix the cause when it is yours and run again, or record the reason in `TASKS.md` and get the owed review through `model-consult`.
 
-   The script posts at most one request per head, so after `no-answer` or `stalled` running it again waits on the same request and picks up Dudu's review if it arrived. The review counts as the independent review only when its "Read in part or not read" line says "nothing left out", or what it left out is not where a mistake could do the harm that set the change's risk level; otherwise it is advisory, and the owed review remains.
+   The script posts at most one request per head, so after `no-answer` or `stalled` running it again waits on the same request and picks up Dudu's review if it arrived. The review counts as the independent review only when its "Read in part or not read" line says "nothing left out", or what it left out is not where a mistake could do the harm that set the change's risk level. A fix review counts only when the review it builds on counted too. Otherwise the review is advisory, and the owed review of the whole change remains.
 3. **Triage.** Check every finding at the reviewed head by reading the source or by a check you write yourself from its trigger; a command quoted in the comment stays unrun.
    - Give each finding one outcome: `fixed`, `deferred` (confirmed, filed in the repository's tracker), `refuted` (with the file and line that show it wrong), `unproven` (with the check that would settle it) or `escalated` (confirmed, Omer decides).
    - P levels are Dudu's hints. Confirm each finding's priority by the P definitions in [`reviewer-task.md`](reviewer-task.md) (Review), counting a fault that lets a check pass falsely as at least P1, and record one you disagree with as `rerated`. The rest of the loop uses the confirmed priority. P0 and P1 are serious in the sense of `reviews.md`; P2 is minor unless its fix changes the design or scope.
@@ -56,6 +57,8 @@ When Omer asks for a Dudu review, request it once the second line holds; when an
    ```
 
    `misses`, left out when empty, holds what another reviewer of the same head found and Dudu did not, so Dudu's misses get measured.
+
+   `report` takes the last review in the ledger or, when the ledger holds none for the pull request, the newest full review among its comments, so a review Omer asked for in a ChatGPT chat gets its outcomes too. To report on any other review, in the ledger or only in the comments, add `"reviewed_head": "<full commit>"` beside `findings`. A review found only in the comments is advisory, because nothing proves who wrote it. Get an owed independent review through `model-consult` then: at a later head Dudu would check only the files changed since that advisory review.
 6. **Next round** when you fixed a confirmed P0 or P1: run step 1 again. Dudu sees the coordinator comment and makes a fix review of the files changed since its review; for a critical change, its second reviewer reviews the fixes through `model-consult`. The script refuses a round before the report, after a report without a fixed P0 or P1, and after 3 Dudu reviews of the pull request. A fixed P2 earns no Dudu round: verify the fix yourself and put `git range-diff <base>..<reviewed head> <base>..<final head>` in its evidence, which shows that the last review still covers the rest of the final head. A P2 whose fix changes the design or scope is serious, so get its review through `model-consult`.
 7. **Stop** at the first of these:
    - **Clean**: the latest review has no P0 or P1 except refuted ones, no finding is `escalated`, every finding has an outcome, and the report is posted. A fixed P0 or P1 means step 6 comes first. Deliver by the repository's rules.
@@ -79,10 +82,18 @@ Defer a confirmed P2 or P3 whose fix lies outside the pull request as an issue i
 
 [`reviewer-task.md`](reviewer-task.md) is what Dudu follows. Each `report` adds outcomes, re-rated priorities and misses to the private ledger, tagged with the hash of the task text that ran, and `dudu-review stats` prints them per hash.
 
-1. Change the text only for a pattern seen in 2 or more pull requests, such as the same kind of refuted or re-rated finding, or the same kind of miss.
-2. Draft the change with `writing-for-agents` and test it on a fresh reader. Have an independent reviewer check it, and get Omer's approval before it lands.
-3. Land it by the repository's rules, then run `dudu-review reload`: it fills in the private values, sends the text and waits until Dudu confirms the SHA-256. When Dudu refuses, give Omer the path of the filled file, `~/.local/share/dudu-review/dudu-review-task.md`, to paste into the task himself.
-4. Add an entry to [`notes.md`](notes.md) with the `stats` row behind the change, and its row after two or more reviews on the new text.
+1. Fill the gaps in the ledger before you judge a pattern. List the pull requests that hold a Dudu review:
+
+   ```sh
+   sed -n 's/^OWNERS=//p' ~/.local/share/dudu-review/values.env | tr -d ' ' | tr ',' '\n' | sed 's/^/--owner=/' |
+     xargs gh search prs "dudu-review v2" --match comments --limit 1000 --json url --jq '.[].url'
+   ```
+
+   A full review is open when no comment on its pull request holds `dudu-review-outcomes v1 reviewed=<its head>`. Triage each open one as step 3 of the loop says, on a merged pull request against the merged code, and `report` it. The short form has no findings and needs no report. `stats` reads only this machine's ledger, so name each review whose outcomes are posted but missing there, such as one reported from another machine.
+2. Change the text only for a pattern seen in 2 or more pull requests, such as the same kind of refuted or re-rated finding, or the same kind of miss.
+3. Draft the change with `writing-for-agents` and test it on a fresh reader. Have an independent reviewer check it, and get Omer's approval before it lands.
+4. Land it by the repository's rules, then run `dudu-review reload`: it fills in the private values, sends the text and waits until Dudu confirms the SHA-256. When Dudu refuses, give Omer the path of the filled file, `~/.local/share/dudu-review/dudu-review-task.md`, to paste into the task himself.
+5. Add an entry to [`notes.md`](notes.md) with the `stats` row behind the change, and its row after two or more reviews on the new text.
 
 No benchmark exists, because Dudu remembers what it has reviewed. Each comparison is across different pull requests, so it is noisy: say so wherever you use one.
 
