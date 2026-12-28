@@ -340,11 +340,11 @@
         "systems": "systems"
       },
       "locked": {
-        "lastModified": 1798485089,
-        "narHash": "sha256-BsTsnFB0bbH+8i+KBM22BT6bE0XtDzTqwv2KytXBFkk=",
+        "lastModified": 1798497590,
+        "narHash": "sha256-78CqD/0iFluW9u0H6MbzxU1361Vfs9hP59iLCww3Kpc=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "62d69db4e44ecd9a13f10be455d20edb50cf16fc",
+        "rev": "2b8b63d4f224819ba53f8804fb10d90f9d10013d",
         "type": "github"
       },
       "original": {
@@ -731,11 +731,11 @@
     "skills-avoid-ai-writing": {
       "flake": false,
       "locked": {
-        "lastModified": 1798487544,
-        "narHash": "sha256-X4gFexeX5qEi7i5+OnJEqplhqiGfq3htSNzzZ1bVVzA=",
+        "lastModified": 1798494881,
+        "narHash": "sha256-s17vSDzj2flM1FELfu+zICM+xB0o8JqTVJ4ZfoCeuX4=",
         "owner": "conorbronsdon",
         "repo": "avoid-ai-writing",
-        "rev": "aa18f8fcec8202fa4d8b16e368e396ced8b6923a",
+        "rev": "d48a3b0630ea7f4f842098e95284a1ebc9e6d24e",
         "type": "github"
       },
       "original": {
@@ -763,11 +763,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1798483603,
-        "narHash": "sha256-I8Atj47dmPuS6b3zSheKeMvNeXvUFTUDSip7u4VtvrY=",
+        "lastModified": 1798496977,
+        "narHash": "sha256-06PtSVEB/WSwnEALbTRTYmGj5IJ/RioWVcYG0eNaMeE=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "7528e550e570ba83e49897b8872cf934d34d1537",
+        "rev": "90b768ebcb805077e52781cd0b22a3e88620b30b",
         "type": "github"
       },
       "original": {
