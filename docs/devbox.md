@@ -1257,6 +1257,11 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
   user but root. `linger-users.service` wants and starts after
   `home-manager-threadsift.service`, so the mask exists before the user's
   manager first starts.
+- **Keep a unit from starting.** Stop the Home Manager user unit, link
+  `/dev/null` to its name in `~/.config/systemd/user.control` and run
+  `systemctl --user daemon-reload`. To end it, unlink the name and reload
+  again. `systemctl --user mask` fails on these units, and with `--runtime` the
+  unit still starts.
 - **Fence.** `networking.firewall.extraCommands` adds the chain
   `threadsift-out` for packets of uid 1100 and of its subordinate ids, built the
   way the chain of `sl-factory` is ([Factory run user](#factory-run-user)). It
