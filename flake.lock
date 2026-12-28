@@ -763,11 +763,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1798428359,
-        "narHash": "sha256-mrzDTcQyHvO7ka9lgTVERr6ju45x61gWYq/q3Q/aboE=",
+        "lastModified": 1798437471,
+        "narHash": "sha256-rzMw0cNVo/OS21K8Ii9eswhQzCn0WMsX6FbDG5UqJHg=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "bbc893027f0763c77b1bcfc7625ce97339572ea6",
+        "rev": "e9e4cf813276ba010a9c33a45ba3aabec20c4a0b",
         "type": "github"
       },
       "original": {
