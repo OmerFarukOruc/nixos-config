@@ -763,11 +763,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1798383329,
-        "narHash": "sha256-QITTvGorghcc9uVAae5gCLMciZS1ndSAtrBwBKJMhD4=",
+        "lastModified": 1798420844,
+        "narHash": "sha256-z31LeaZVkkDm1/jUmg38x5kol46EiFvMXJx8GdnLHK8=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "3caca6887f0f81651556f5c6479b7c314343cfe7",
+        "rev": "38b9f3e2eec4bb1455f8e26f6c0d8453a9a10a3e",
         "type": "github"
       },
       "original": {
@@ -892,11 +892,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1798319965,
-        "narHash": "sha256-kaXHHQhNY+sjY7zd1jr5K4vbVfBweJr0jWoxCz0tzpI=",
+        "lastModified": 1798421520,
+        "narHash": "sha256-vcuNdfa1LUxeIxDSZ4L30siGNO8/BdQeZmBXn+0968w=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "6e7765487e0753ba4ac7fd9cd8af6b6086e7d78a",
+        "rev": "4216d6b1d942f86182a098b63badabaff4019138",
         "type": "github"
       },
       "original": {
