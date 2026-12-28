@@ -340,11 +340,11 @@
         "systems": "systems"
       },
       "locked": {
-        "lastModified": 1798431584,
-        "narHash": "sha256-J2tTnOhIxEk021mAranxNY6mC247Y0NgMwEJjRXYt94=",
+        "lastModified": 1798483104,
+        "narHash": "sha256-8VSibPmj2NJuNxsMlZMTxK58big8CmFzVxrvDWZMO6w=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "9380e09375d8979d0f10c3f59be29fc4bc6ce946",
+        "rev": "84dc3243c433e906a5725087cb00a2f60f9378a7",
         "type": "github"
       },
       "original": {
@@ -731,11 +731,11 @@
     "skills-avoid-ai-writing": {
       "flake": false,
       "locked": {
-        "lastModified": 1798398607,
-        "narHash": "sha256-6tlc4BdJyBBfP+hllN5mZu+vFPkw/ZFiKWjLY8l2nLk=",
+        "lastModified": 1798482686,
+        "narHash": "sha256-qahhOaxXKH/slqd4EOudCvlipStvroS6Qb+iaBDMwJE=",
         "owner": "conorbronsdon",
         "repo": "avoid-ai-writing",
-        "rev": "1486d6932d0b6f373031696e2203d4b62d62b5b2",
+        "rev": "fa655a16a2b1007c4590a7770308464e5bc5ef0e",
         "type": "github"
       },
       "original": {
@@ -795,11 +795,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1798313348,
-        "narHash": "sha256-5qOpmZ+tnrDzDPMrbtYDFVMCpaithdsUJeuchJpD8Cg=",
+        "lastModified": 1798481716,
+        "narHash": "sha256-UBHYZAguEFG5HziooYLjEVzD+oJwglpbTRDvw+g+yG0=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "987b52658a9dd4f1677a9fdd44c26c41d259bda4",
+        "rev": "001fdc8b711d5ad79f0430e3376b20e247c02e2e",
         "type": "github"
       },
       "original": {
@@ -892,11 +892,11 @@
     "skills-impeccable": {
       "flake": false,
       "locked": {
-        "lastModified": 1798421520,
-        "narHash": "sha256-vcuNdfa1LUxeIxDSZ4L30siGNO8/BdQeZmBXn+0968w=",
+        "lastModified": 1798479069,
+        "narHash": "sha256-IiDfvQXReAKRBu3JuUKmksfAnrQfVQqLlICxOxKfLoA=",
         "owner": "pbakaus",
         "repo": "impeccable",
-        "rev": "4216d6b1d942f86182a098b63badabaff4019138",
+        "rev": "5b8a57f563a217cdae9328ffe7adaae972be7b5c",
         "type": "github"
       },
       "original": {
@@ -972,11 +972,11 @@
     "skills-oh-my-opencode-slim": {
       "flake": false,
       "locked": {
-        "lastModified": 1798446928,
-        "narHash": "sha256-RotBKeCipnVLV51JA3p8GwowxR2ZjMQJBsmNmL617d0=",
+        "lastModified": 1798479177,
+        "narHash": "sha256-cQFmdV7pSxsLM/qH/E3r91GIMlkTuL2Mt5LawtNWpFs=",
         "owner": "alvinunreal",
         "repo": "oh-my-opencode-slim",
-        "rev": "a58b9a04988d6d613bfc459bfea3c472016427d1",
+        "rev": "1d8909aab9cc6fe4fe625d65530791bbd7f304d4",
         "type": "github"
       },
       "original": {
