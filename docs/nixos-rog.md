@@ -1120,6 +1120,19 @@ sudo nix run nixpkgs#libinput -- debug-events --show-keycodes
 - asusd logs `Failed to set pwm3_enable to 1: No such device` at start. It does
   not change the fans, because `verify-nixos-rog.sh` compares every fan's curve,
   MID included, and passes with the message in the log.
+- The laptop makes a quiet buzz in time with scrolling, heard while it is nearly
+  idle. The cause is unproven. Coil whine (parts that vibrate when the
+  processor's current jumps) fits best, and
+  [ASUS](https://www.asus.com/us/support/faq/1035838/) says it is not a defect
+  and cannot be removed completely. In listening tests on 2026-12-29 the buzz
+  stayed with the charger unplugged, with the wheel turned at the end of a page,
+  with the mouse receiver unplugged and the touchpad used instead, in
+  power-saver, with the C3 idle state disabled, and at 60 Hz. No sound output
+  was open. Turning C3 off raised the mean chip power from 22 to 33 W over 10 s,
+  so do not keep it off for this. The part that buzzes was not located. A
+  Framework 16 owner reports
+  [a similar noise](https://community.frame.work/t/annoying-sound-scratch-when-scrolling-with-mouse/78610)
+  without a fix.
 
 ## VS Code settings
 
