@@ -354,7 +354,14 @@ in
 
     services.github-runners = {
       ${ci} = runner ci {
+        # The home folder is emptied before each job. Without this folder each job
+        # downloads and unpacks the inputs of its devenv shell again. The other
+        # runner does without, because what a job leaves there could change a
+        # later job that has the passphrase of the deploy key.
+        environment.NIX_CACHE_HOME = "/var/cache/${ci}/nix";
         service = {
+          CacheDirectory = ci;
+          CacheDirectoryMode = "0700";
           # Caddy starts under setpriv, which calls capset. The unit has no
           # capability that it could set.
           SystemCallFilter = [ "capset" ];

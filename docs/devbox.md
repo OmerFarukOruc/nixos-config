@@ -1685,10 +1685,24 @@ What to do for each failure, as root on the server over the tailnet:
   takes one job at a time. Its only label is its name. After a job the unit
   ends. Its next start empties `/var/lib/<runner>/work`, which is also its home
   folder, and registers again, so a job starts with none of the files of the
-  one before it. The next start follows 2 seconds after a job ends, passed or
-  failed, and 15 when the runner itself failed to start or was killed. The runner's own logs stay 14 days in
+  one before it, except Nix's cache of `gastrodili-ci`. The next start follows
+  2 seconds after a job ends, passed or failed, and 15 when the runner itself
+  failed to start or was killed. The runner's own logs stay 14 days in
   `/var/log/github-runner/<runner>`, which a job can write, and store paths
   stay until Nix's garbage collection.
+- **`gastrodili-ci` keeps Nix's cache between jobs** in
+  `/var/cache/gastrodili-ci/nix`, which `NIX_CACHE_HOME` names. Without it each
+  job fetched the inputs of its devenv shell again: the first shell of a job
+  took 17.2 s, with 33.8 s of CPU time, and 4.2 s and 3.7 s with it (simulated
+  on this box, 2026-12-29). A job can write this folder, so a branch could
+  change what a later gate runs, and make it pass. Nix 2.35.6 takes a changed
+  entry for a locked input whose store path is gone, without an error. So the
+  build of a release, which runs here too, gets an empty cache from
+  `publish.yml`, and `gastrodili-publish` keeps none, because its jobs hold the
+  passphrase of the deploy key. To empty the cache while no job runs:
+  `ssh root@devbox 'systemctl stop github-runner-gastrodili-ci; systemctl clean
+  --what=cache github-runner-gastrodili-ci; systemctl start
+  github-runner-gastrodili-ci'`.
 - The GitHub App `gastrodili-runners` registers them. Its installation covers
   that repository alone, with Administration, which GitHub asks for to add a
   runner. Root mints the token before the runner's user starts, and that user
@@ -1740,9 +1754,9 @@ What to do for each failure, as root on the server over the tailnet:
 - Jobs of `gastrodili-publish` find these variables:
   `GASTRODILI_SSH_CONFIG`, an ssh configuration with the host
   `gastrodili-vps`, and `GASTRODILI_BACKUPS`,
-  `/var/lib/gastrodili-publish/backups`, the one folder that stays between jobs.
-  It holds the archive of each release published from here, about 42 MB each,
-  and nothing deletes one.
+  `/var/lib/gastrodili-publish/backups`, which stays between jobs. It holds
+  the archive of each release published from here, about 42 MB each, and
+  nothing deletes one.
 - The App's key and the deploy key are the files `devbox-gastrodili-*.yaml` of
   nixos-secrets.
 - To replace the App's key, lost or leaked, generate a new one under Private
