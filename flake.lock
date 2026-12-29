@@ -340,11 +340,11 @@
         "systems": "systems"
       },
       "locked": {
-        "lastModified": 1798497590,
-        "narHash": "sha256-78CqD/0iFluW9u0H6MbzxU1361Vfs9hP59iLCww3Kpc=",
+        "lastModified": 1798505675,
+        "narHash": "sha256-p5II5iK0ZJWFVazLHG/fEnJfARDxyOoCJ7Resxu32RQ=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "2b8b63d4f224819ba53f8804fb10d90f9d10013d",
+        "rev": "4c663a30ff5d5b44be3fe78b9b73054f078a3db1",
         "type": "github"
       },
       "original": {
@@ -763,11 +763,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1798496977,
-        "narHash": "sha256-06PtSVEB/WSwnEALbTRTYmGj5IJ/RioWVcYG0eNaMeE=",
+        "lastModified": 1798498182,
+        "narHash": "sha256-EvpnLDvJBxJ1uc7xVHoDxB2bsDeGkfj+PY9R0vfL15w=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "90b768ebcb805077e52781cd0b22a3e88620b30b",
+        "rev": "5b5293dfa0af8976ec5e649de36803c66e28e9fa",
         "type": "github"
       },
       "original": {
