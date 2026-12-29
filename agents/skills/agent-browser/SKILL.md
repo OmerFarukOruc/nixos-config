@@ -33,6 +33,8 @@ Every session of a box browser shares one cookie jar, so `cookies clear` signs O
 
 The throwaway browser stops at Cloudflare's `Just a moment...` check, which store.kde.org shows. Open such a page with the box browser, or use the site's API.
 
+Give a throwaway `agent-browser` session a different name from your `box-browser` session. With the same name, later `agent-browser` commands drive the signed-in browser.
+
 A box browser comes first because it never waits for Omer, while each new Brave session waits for his Allow click (below), so a Brave call while he is away fails. Chromium offers only the on-or-off policy `RemoteDebuggingAllowed` (chromeenterprise.google/policies/remote-debugging-allowed), and the request to remember an approval, ChromeDevTools/chrome-devtools-mcp#825, was open with no fix on 2026-11-04 (`gh issue view 825 -R ChromeDevTools/chrome-devtools-mcp`).
 
 With `--on devbox`, `box-browser` sends the command to devbox over SSH with each argument quoted, so a URL with `?` or spaces needs only the local shell's quotes, and stdin reaches the remote command. A file the box browser writes, such as a screenshot, stays on devbox; copy it back with `scp devbox:<path> <local scratch path>`.
