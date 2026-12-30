@@ -668,7 +668,7 @@ with subtest("sshd takes eight refused keys before the right one and ends the co
         "Too many authentication failures",
     )
 
-with subtest("the kernel hides its pointers, takes and sends no redirects and reboots after a panic"):
+with subtest("the kernel hides its pointers, takes and sends no redirects, reboots after a panic and keeps a connection's window after a pause"):
     for key, value in [
         ("kernel.kptr_restrict", "2"),
         ("net.ipv4.conf.all.accept_redirects", "0"),
@@ -678,6 +678,7 @@ with subtest("the kernel hides its pointers, takes and sends no redirects and re
         ("net.ipv4.conf.all.send_redirects", "0"),
         ("net.ipv4.conf.default.send_redirects", "0"),
         ("kernel.panic", "10"),
+        ("net.ipv4.tcp_slow_start_after_idle", "0"),
     ]:
         actual = server.succeed(f"sysctl -n {key}").strip()
         assert actual == value, f"{key}: {actual}"

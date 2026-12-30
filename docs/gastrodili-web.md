@@ -295,6 +295,10 @@ stay readable.
   is set: `lockKernelModules` would stop the firewall and tailscaled from
   loading modules after a switch, and `protectKernelImage` would block
   nixos-anywhere's kexec.
+  `net.ipv4.tcp_slow_start_after_idle` 0 lets an open connection keep its
+  congestion window while a reader pauses between two pages, which can save
+  the next page a round trip or more; the price is that the first answer
+  after a pause can leave in one large burst.
 - **Certificates.** DECISION, Omer's to change: the global option
   `acme_ca https://acme-v02.api.letsencrypt.org/directory` pins every
   site's certificates to Let's Encrypt. Without it Caddy falls back to
