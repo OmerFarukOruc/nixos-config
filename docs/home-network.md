@@ -501,9 +501,9 @@ name:
   devbox's Tailscale address, and the Allowlist holds `<tailnet-name>.ts.net`
   so the rebinding protection lets the `100.x` answer through. Another
   tailnet host the iPhone should open needs its own Rewrite; the Allowlist
-  entry already covers it. Two more Rewrites, `stage.gastrodili.com` and
-  `preview.gastrodili.com`, name the Tailscale address of `gastrodili-web`,
-  and `gastrodili.com` is on the Allowlist for them
+  entry already covers it. One more Rewrite, `preview.gastrodili.com`,
+  names the Tailscale address of `gastrodili-web`, and `gastrodili.com` is
+  on the Allowlist for it
   ([gastrodili-web](gastrodili-web.md)). The profile's ID never changes, so the copy needs
   no upkeep unless the profile itself is replaced.
 

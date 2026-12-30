@@ -328,7 +328,7 @@ in
       ) cfg.monitorKeys;
     };
 
-    # Caddy reads auth/*, mode 640, through the deploy user's group.
+    # Caddy reads the site root, mode 750, through the deploy user's group.
     users.users.${caddy.user}.extraGroups = [ deployUser ];
 
     # No user but root may become another user.
@@ -348,7 +348,6 @@ in
       in
       {
         ${root}.d = owned "0750";
-        "${root}/auth".d = owned "0750";
         # An import of a missing file fails Caddy's whole load, so host.caddy
         # exists, empty, before Caddy first starts. f leaves an existing file.
         "${root}/host.caddy".f = owned "0644";

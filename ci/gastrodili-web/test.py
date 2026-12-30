@@ -2,7 +2,6 @@ import json
 import shlex
 
 root = "/srv/gastrodili"
-password = "rehearsal-password"
 
 
 # A login shell, as over SSH, so PATH holds the user's packages.
@@ -37,9 +36,8 @@ def owners(path):
     return server.succeed(f"stat -c '%U %G %a' {path}").strip()
 
 
-def stage(path="/", auth=True):
-    user = f"-u gastrodili:{password} " if auth else ""
-    return client.succeed(f"curl -s -D - {user}-H 'Host: stage.localhost' http://gastrodili-web{path}")
+def trial(path="/"):
+    return client.succeed(f"curl -s -D - -H 'Host: release.preview.localhost' http://gastrodili-web{path}")
 
 
 def write_host(text):
@@ -53,10 +51,10 @@ def site(release, body):
     )
 
 
-def stage_host(release):
+def trial_host(release):
     return (
-        "http://stage.localhost {\n\theader X-Robots-Tag noindex\n"
-        f"\tbasic_auth {{\n\t\timport {root}/auth/stage\n\t}}\n\timport {root}/releases/{release}/site.caddy\n}}\n"
+        "http://release.preview.localhost {\n\theader X-Robots-Tag noindex\n"
+        f"\timport {root}/releases/{release}/site.caddy\n}}\n"
     )
 
 
@@ -132,7 +130,6 @@ client.wait_for_unit("multi-user.target")
 with subtest("the site root and its files have the contract's owners and modes"):
     for path, expected in [
         (root, "gastrodili-deploy gastrodili-deploy 750 directory"),
-        (f"{root}/auth", "gastrodili-deploy gastrodili-deploy 750 directory"),
         (f"{root}/releases", "gastrodili-deploy gastrodili-deploy 755 directory"),
         (f"{root}/incoming", "gastrodili-deploy gastrodili-deploy 755 directory"),
         (f"{root}/host.caddy", "gastrodili-deploy gastrodili-deploy 644 regular empty file"),
@@ -146,36 +143,34 @@ with subtest("the site root and its files have the contract's owners and modes")
     server.succeed("id -nG caddy | tr ' ' '\\n' | grep -qx gastrodili-deploy")
 
 with subtest("a request is answered only after Caddy loaded the new host.caddy"):
-    as_deploy(f"umask 027 && printf 'gastrodili %s\\n' \"$(printf '%s\\n' {password} | caddy hash-password)\" > auth/stage")
     site("one", "first")
-    write_host(stage_host("one"))
+    write_host(trial_host("one"))
     request("id-one")
     answered("id-one")
-    response = stage()
+    response = trial()
     assert "first" in response and "X-Robots-Tag: noindex" in response, response
-    assert " 401" in stage(auth=False).splitlines()[0]
 
 with subtest("a host.caddy that fails validation is not loaded and gets no answer"):
-    write_host("http://stage.localhost {\n\tno_such_directive\n}\n")
+    write_host("http://release.preview.localhost {\n\tno_such_directive\n}\n")
     request("id-bad")
     refused("id-bad", "unrecognized directive: no_such_directive")
     server.succeed(f"grep -qx id-one {root}/reload-done")
-    assert "first" in stage()
+    assert "first" in trial()
 
 with subtest("a request after a refused one is answered"):
     site("two", "second")
-    write_host(stage_host("two"))
+    write_host(trial_host("two"))
     request("id-two")
     answered("id-two")
-    assert "second" in stage()
+    assert "second" in trial()
 
 with subtest("Caddy binds no port besides 80 and 443"):
-    write_host(stage_host("two") + "http://:8081 {\n\trespond other\n}\n")
+    write_host(trial_host("two") + "http://:8081 {\n\trespond other\n}\n")
     request("id-port")
     refused("id-port", "8081")
     server.succeed(f"grep -qx id-two {root}/reload-done")
     server.fail("ss -Hltn 'sport = :8081' | grep -q .")
-    write_host(stage_host("two"))
+    write_host(trial_host("two"))
     request("id-back")
     answered("id-back")
 
@@ -184,7 +179,6 @@ with subtest("Caddy sees nothing outside the site root and its own state"):
     for path in ["/var/lib/nixos", "/var/log/journal", "/srv/other/file", "/home/someone/file", "/root"]:
         server.fail(in_caddy(f"ls {path}"))
     server.succeed(in_caddy(f"cat {root}/releases/two/site/index.html"))
-    server.succeed(in_caddy(f"cat {root}/auth/stage"))
     server.fail(in_caddy(f"touch {root}/x"))
     server.fail(in_caddy("touch /etc/x"))
     server.succeed(in_caddy("ls /var/lib/caddy"))
@@ -193,11 +187,11 @@ with subtest("Caddy sees nothing outside the site root and its own state"):
 
 with subtest("a site whose rules reach outside the site root serves nothing from there"):
     as_deploy("mkdir -p releases/three && printf 'root * /var/lib/nixos\\nfile_server browse\\n' > releases/three/site.caddy")
-    write_host(stage_host("three"))
+    write_host(trial_host("three"))
     request("id-three")
     answered("id-three")
-    assert " 404" in stage("/uid-map").splitlines()[0]
-    write_host(stage_host("two"))
+    assert " 404" in trial("/uid-map").splitlines()[0]
+    write_host(trial_host("two"))
     request("id-four")
     answered("id-four")
 
@@ -208,7 +202,7 @@ with subtest("Caddy writes the page-count log, and the deploy user reads and del
         "\t\t\tmode 0640\n\t\t\troll_interval 1s\n\t\t\troll_uncompressed\n\t\t}\n\t}\n"
         "\trespond counted\n}\n"
     )
-    write_host(stage_host("two") + count_host)
+    write_host(trial_host("two") + count_host)
     request("id-count")
     answered("id-count")
     rolled = f"find {root}/logs -name 'access-*.log' -size +0 -printf '%f\\n'"
@@ -223,7 +217,7 @@ with subtest("Caddy writes the page-count log, and the deploy user reads and del
     assert owners(f"{root}/logs/access.log") == "caddy gastrodili-deploy 640"
     as_deploy(f"grep -q count.localhost logs/{first} && rm -f logs/{first}")
     server.fail(f"test -e {root}/logs/{first}")
-    write_host(stage_host("two"))
+    write_host(trial_host("two"))
     request("id-uncount")
     answered("id-uncount")
 
@@ -264,9 +258,9 @@ with subtest("Caddy restores the log folder and file before it starts"):
     server.wait_for_unit("caddy.service")
     assert owners(f"{root}/logs") == "gastrodili-deploy gastrodili-deploy 2770"
     assert owners(f"{root}/logs/access.log") == "caddy gastrodili-deploy 640"
-    assert "second" in stage()
+    assert "second" in trial()
     # Caddy writes the log it restored.
-    write_host(stage_host("two") + count_host)
+    write_host(trial_host("two") + count_host)
     request("id-recount")
     answered("id-recount")
     client.succeed("curl -sf -H 'Host: count.localhost' http://gastrodili-web/")
@@ -275,7 +269,7 @@ with subtest("Caddy restores the log folder and file before it starts"):
     # tool does before a reload: the reload passes, but Caddy keeps writing
     # the deleted file until a restart binds the new folder writable.
     as_deploy("rm -rf logs && mkdir -p -m 2770 logs")
-    write_host(stage_host("two") + count_host.replace("respond counted", "respond recounted"))
+    write_host(trial_host("two") + count_host.replace("respond counted", "respond recounted"))
     request("id-deleted")
     answered("id-deleted")
     client.succeed("curl -sf -H 'Host: count.localhost' http://gastrodili-web/ | grep -qx recounted")
@@ -285,12 +279,12 @@ with subtest("Caddy restores the log folder and file before it starts"):
     server.wait_for_unit("caddy.service")
     client.succeed("curl -sf -H 'Host: count.localhost' http://gastrodili-web/")
     server.wait_until_succeeds(f"grep -q count.localhost {root}/logs/access*.log", timeout=30)
-    write_host(stage_host("two"))
+    write_host(trial_host("two"))
     request("id-unrecount")
     answered("id-unrecount")
 
 with subtest("Caddy's error lines hold no client address, header or TLS detail"):
-    write_host(stage_host("two") + 'https://error.localhost {\n\ttls internal\n\terror gastrodili-test-error 500\n}\n')
+    write_host(trial_host("two") + 'https://error.localhost {\n\ttls internal\n\terror gastrodili-test-error 500\n}\n')
     request("id-error")
     answered("id-error")
     client_ip = client.succeed("ip -4 -br addr show dev eth1").split()[2].split("/")[0]
@@ -306,43 +300,38 @@ with subtest("Caddy's error lines hold no client address, header or TLS detail")
     assert '"status":500' in lines, lines
     for secret in ["remote_ip", "remote_port", "client_ip", '"headers"', '"tls"', client_ip, "agent-secret", "cookie-secret", "referrer-secret"]:
         assert secret not in lines, f"{secret} in {lines}"
-    write_host(stage_host("two"))
+    write_host(trial_host("two"))
     request("id-noerror")
     answered("id-noerror")
 
 with subtest("unknown names get the catch-all's 404 and served names keep their redirect"):
     site("pv", "preview")
-    as_deploy("cp auth/stage auth/preview")
 
-    def hidden(name, auth, release):
-        return (
-            f"{name} {{\n\theader X-Robots-Tag noindex\n\tbasic_auth {{\n\t\timport {root}/auth/{auth}\n\t}}\n"
-            f"\timport {root}/releases/{release}/site.caddy\n}}\n"
-        )
+    def hidden(name, release):
+        return f"{name} {{\n\theader X-Robots-Tag noindex\n\timport {root}/releases/{release}/site.caddy\n}}\n"
 
     # The form the deploy tool writes for production: names without a scheme,
     # so Caddy serves them over HTTPS (its local CA for .localhost) and
     # redirects HTTP, and a catch-all for every other name over HTTP.
     catch_all = "http:// {\n\theader X-Robots-Tag noindex\n\trespond 404\n}\n"
-    write_host(hidden("stage.localhost", "stage", "two") + hidden("pv.preview.localhost", "preview", "pv") + catch_all)
+    write_host(hidden("release.preview.localhost", "two") + hidden("pv.preview.localhost", "pv") + catch_all)
     request("id-https")
     answered("id-https")
 
     def over_http(name):
         return client.succeed(f"curl -s -D - -o /tmp/body -H 'Host: {name}' http://gastrodili-web/")
 
-    for name in ["stage.localhost", "pv.preview.localhost"]:
+    for name in ["release.preview.localhost", "pv.preview.localhost"]:
         head = over_http(name)
         assert head.startswith("HTTP/1.1 308") and f"Location: https://{name}/" in head, head
-    basic = f"-u gastrodili:{password}"
-    https = f"curl -sk {basic} --connect-to ::gastrodili-web:443"
-    client.wait_until_succeeds(f"{https} https://stage.localhost/ | grep -qx second", timeout=60)
+    https = "curl -sk --connect-to ::gastrodili-web:443"
+    client.wait_until_succeeds(f"{https} https://release.preview.localhost/ | grep -qx second", timeout=60)
     client.wait_until_succeeds(f"{https} https://pv.preview.localhost/ | grep -qx preview", timeout=60)
     head = over_http("unknown.localhost")
     assert head.startswith("HTTP/1.1 404") and "X-Robots-Tag: noindex" in head, head
     client.succeed("test ! -s /tmp/body")
     # A removed Preview is an unknown name.
-    write_host(hidden("stage.localhost", "stage", "two") + catch_all)
+    write_host(hidden("release.preview.localhost", "two") + catch_all)
     request("id-unpreview")
     answered("id-unpreview")
     head = over_http("pv.preview.localhost")
@@ -352,7 +341,7 @@ with subtest("unknown names get the catch-all's 404 and served names keep their 
     client.execute("curl -sk --connect-to ::gastrodili-web:443 https://unknown.localhost/")
     client_ip = client.succeed("ip -4 -br addr show dev eth1").split()[2].split("/")[0]
     server.fail(f"journalctl -u caddy.service -o cat --no-pager | grep -F {client_ip}")
-    write_host(stage_host("two"))
+    write_host(trial_host("two"))
     request("id-plain")
     answered("id-plain")
 
@@ -435,7 +424,7 @@ with subtest("root's restore of the log folder follows no link the deploy user p
     server.wait_for_unit("caddy.service")
     assert owners(f"{root}/logs") == "gastrodili-deploy gastrodili-deploy 2770"
     assert owners(f"{root}/logs/access.log") == "caddy gastrodili-deploy 640"
-    assert "second" in stage()
+    assert "second" in trial()
 
 with subtest("public TCP 22 opens at the fallback timer's first run while Tailscale needs a login"):
     timers = server.succeed("systemctl show -P TimersMonotonic public-ssh-fallback.timer")
@@ -683,11 +672,11 @@ with subtest("the kernel hides its pointers, takes and sends no redirects and re
         assert actual == value, f"{key}: {actual}"
 
 with subtest("Caddy takes a release's certificates only from Let's Encrypt's production CA"):
-    write_host("www.example.com {\n" f"\timport {root}/releases/two/site.caddy\n}}\n" + hidden("stage.example.com", "stage", "two") + catch_all)
+    write_host("www.example.com {\n" f"\timport {root}/releases/two/site.caddy\n}}\n" + hidden("release.preview.example.com", "two") + catch_all)
     adapted = json.loads(as_deploy("caddy adapt --config /etc/caddy/caddy_config --adapter caddyfile"))
-    write_host(stage_host("two"))
+    write_host(trial_host("two"))
     policies = adapted.get("apps", {}).get("tls", {}).get("automation", {}).get("policies", [])
-    for name in ["www.example.com", "stage.example.com"]:
+    for name in ["www.example.com", "release.preview.example.com"]:
         assert any(name in policy.get("subjects", [name]) for policy in policies), f"{name}: {policies}"
     issuers = [policy.get("issuers") for policy in policies]
     letsencrypt = [{"module": "acme", "ca": "https://acme-v02.api.letsencrypt.org/directory"}]

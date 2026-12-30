@@ -44,13 +44,12 @@ commit. `nixosModules/gastrodili-web.nix` provides it and nothing of the site:
 
 - **Site root.** `oruc.gastrodiliWeb.siteRoot`, `/srv/gastrodili` by default.
   tmpfiles.d makes it (0750) and its folders `releases`, `previews`,
-  `preview-builds`, `incoming`, `host-files` (0755), `auth` (0750) and
-  `logs` (2770), all owned by `gastrodili-deploy`. It also makes, before
-  Caddy first starts, an empty `host.caddy` owned by the deploy user,
-  empty `reload-done` and `reload-failed` owned by `caddy` (mode 644), and
-  an empty `logs/access.log` owned by `caddy` with the group
-  `gastrodili-deploy` (mode 640). An `f` line leaves an existing file's
-  content alone. The daily job makes `counts/` itself.
+  `preview-builds`, `incoming`, `host-files` (0755) and `logs` (2770), all
+  owned by `gastrodili-deploy`. It also makes, before Caddy first starts,
+  an empty `host.caddy` owned by the deploy user, empty `reload-done` and
+  `reload-failed` owned by `caddy` (mode 644), and an empty
+  `logs/access.log` owned by `caddy` with the group `gastrodili-deploy`
+  (mode 640). An `f` line leaves an existing file's content alone. The daily job makes `counts/` itself.
 - **Deploy user.** `gastrodili-deploy`, a system user with its own group, logs
   in with the keys in `oruc.gastrodiliWeb.deployKeys` (Omer's shared key,
   the key of `omer` on devbox and the key of the runner that publishes) and no password. sshd gives it no terminal, no forwarding of any kind and no
@@ -677,7 +676,7 @@ reinstall:
 3. Join the tailnet, below, before the first deploy: the deploy tool reaches
    the server by its tailnet name.
 4. The first `deploy` of the gastrodili runbook, and `journalctl -u caddy` for
-   the certificate orders of the stage host.
+   the certificate orders of `release.preview.gastrodili.com`.
 5. Before the first night, run one upgrade by hand as root,
    `systemctl start nixos-upgrade`, which does what a night does, then
    `journalctl -u nixos-upgrade | grep 'memory peak'`. A peak near 1200 MB,
@@ -766,11 +765,11 @@ minutes run from the login, so sign it at once.
    so dropping the grant stops those deploys. Since 2026-12-20 the policy
    also lets nixos-desktop's tag reach `tag:gastrodili-web` on TCP 22,
    because that PC joins the tailnet with a tag and not as Omer's login.
-   TCP 443 carries the stage host and the Previews, which Caddy serves only
-   to tailnet addresses since 2026-12-25. devbox stays out, because Enes has
-   an account there. Omer's NextDNS profile rewrites both names to the
-   server's tailnet address ([home network](home-network.md)), so a node that
-   gets a new address needs both rewrites changed.
+   TCP 443 carries the Previews, which Caddy serves only to tailnet addresses
+   since 2026-12-25. devbox stays out, because Enes has an account there.
+   Omer's NextDNS profile rewrites `preview.gastrodili.com` to the server's
+   tailnet address ([home network](home-network.md)), so a node that gets a
+   new address needs that rewrite changed.
 3. On the server, as root:
 
    ```sh
@@ -842,7 +841,7 @@ written again only after a restart, a Caddy error line with no client
 address, header or TLS detail, a WARN line of a failed ACME challenge
 lookup, provoked with a file in place of Caddy's ACME storage folder as the
 gastrodili rehearsal does, with no requester address or user agent, a
-`host.caddy` of the production form (stage
+`host.caddy` of the production form (the trial host
 and a Preview over HTTPS with Caddy's local CA, the `http://` catch-all)
 redirecting served names and answering unknown and removed names with 404 and
 noindex, no client address in Caddy's journal after a failed TLS handshake,
