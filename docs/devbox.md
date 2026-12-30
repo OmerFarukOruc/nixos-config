@@ -1286,8 +1286,7 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
   managed, with two public hostnames of the zone `threadsift.app`, both with the
   ingress `http://threadsift:8080`: `my.threadsift.app`, and
   `my-api.threadsift.app` with the origin setting HTTP Host Header
-  `my.threadsift.app`, because the app refuses an MCP request whose `Host` is
-  not the host of its public origin. A proxied CNAME for each points at
+  `my.threadsift.app`. A proxied CNAME for each points at
   `<tunnel id>.cfargotunnel.com`. They live in Cloudflare, so no file here
   creates them. To rebuild the tunnel, first make the Access application and
   the three rules of the Addresses bullet below, then make the tunnel with that
@@ -1329,13 +1328,15 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
   anywhere else in the image fails.
 - **Secrets.** The connector token, `THREADSIFT_SECRET_KEY` (the 64-character hex
   key that seals stored provider secrets), `SETUP_CODE` (the one-time code the
-  first owner setup asks for) and `CLAUDE_CODE_OAUTH_TOKEN` are in the
-  `devbox-threadsift-*.yaml` files. sops-nix renders them into the environment
+  first owner setup asks for), `CLAUDE_CODE_OAUTH_TOKEN` and the endpoint and
+  key pair of the backup bucket are in the `devbox-threadsift-*.yaml` files.
+  sops-nix renders them into the environment
   file `threadsift.env`, which belongs to `threadsift` and which the unit
   reads. `env.public` holds the public
-  values: the image to pull, the public origin and the two loopback ports. A
+  values: the image to pull, the public origin, the two loopback ports and the
+  name of the backup bucket. A
   changed value reaches the app in three steps: land the change on `main`
-  (`env.public` for the image, the public origin or a port; for a secret, the
+  (`env.public` for a public value; for a secret, the
   lock that a delivery of the sops file writes,
   [Delivery](../secrets-snapshot/README.md#delivery)),
   activate it on the box with `./deploy.sh devbox switch` (or wait for the box's
@@ -1357,6 +1358,12 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
   `/data`: the SQLite database, the stored files and the CLI logins. The
   container runs as uid 1000 with `keep-id`, so the files belong to
   `threadsift` on the host.
+- **Backup.** The app itself puts a daily Export of the library in the private R2
+  bucket that `env.public` names, in the Cloudflare account `Threadsift`. The key
+  reads and writes that bucket only. The Infisical folder `/threadsift` holds
+  the same values as `THREADSIFT_BACKUP_*`, so a copy can be read when the box
+  is gone. A rebuilt box uploads an Export of its empty library as soon as it
+  starts, so restore the newest zip made before that start.
 - **Owner key.** The owner signs in with an owner key, which the Infisical
   record `/threadsift` `THREADSIFT_HOME_OWNER_KEY` holds. `compose.yml` passes no
   `OWNER_RESET_CODE`, so the running app has key reset off and its reset route

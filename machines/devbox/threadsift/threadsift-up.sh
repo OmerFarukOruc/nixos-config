@@ -13,7 +13,10 @@ if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -d "${XDG_RUNTIME_DIR:-}" ]; then
   echo "threadsift-up: XDG_RUNTIME_DIR is unset or not a directory" >&2
   exit 78
 fi
-SECRETS=(THREADSIFT_SECRET_KEY SETUP_CODE TUNNEL_TOKEN CLAUDE_CODE_OAUTH_TOKEN)
+SECRETS=(
+  THREADSIFT_SECRET_KEY SETUP_CODE TUNNEL_TOKEN CLAUDE_CODE_OAUTH_TOKEN
+  THREADSIFT_BACKUP_ENDPOINT THREADSIFT_BACKUP_ACCESS_KEY_ID THREADSIFT_BACKUP_SECRET_ACCESS_KEY
+)
 for secret in "${SECRETS[@]}"; do
   if [ -z "${!secret:-}" ]; then
     if [ "${1:-}" != stop ]; then

@@ -40,6 +40,9 @@ in
       threadsift-secret-key = threadsiftSecret "secret-key";
       threadsift-setup-code = threadsiftSecret "setup-code";
       threadsift-claude-code-oauth-token = threadsiftSecret "claude-code-oauth-token";
+      threadsift-backup-endpoint = threadsiftSecret "backup-endpoint";
+      threadsift-backup-access-key-id = threadsiftSecret "backup-access-key-id";
+      threadsift-backup-secret-access-key = threadsiftSecret "backup-secret-access-key";
       infisical-client-id = userSetting;
       infisical-client-secret = userSecret "infisical-client-secret";
       infisical-project-id = userSetting;
@@ -76,6 +79,9 @@ in
         THREADSIFT_SECRET_KEY=${placeholder.threadsift-secret-key}
         SETUP_CODE=${placeholder.threadsift-setup-code}
         CLAUDE_CODE_OAUTH_TOKEN=${placeholder.threadsift-claude-code-oauth-token}
+        THREADSIFT_BACKUP_ENDPOINT=${placeholder.threadsift-backup-endpoint}
+        THREADSIFT_BACKUP_ACCESS_KEY_ID=${placeholder.threadsift-backup-access-key-id}
+        THREADSIFT_BACKUP_SECRET_ACCESS_KEY=${placeholder.threadsift-backup-secret-access-key}
       '';
     };
     templates."openchamber.env" = {

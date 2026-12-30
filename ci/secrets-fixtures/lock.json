@@ -1,9 +1,9 @@
 {
   "hosts": {
-    "devbox": "796f1d80b13ac0d830dca30185a8205dac3d3d79be55b4380fcf10b91be91997",
-    "nixos-desktop": "d731cfacacd9ea3e1586bfb2594e62bafae4eb2fbd2ecd7e325abb6531ee71a2",
-    "nixos-latitude": "b9643797c2d6abff1624943b4b4c9487119e3b977fdb50f6768cfe8ee7db30b9",
-    "nixos-rog": "9853a7c103f7b58bf50047f974267857c889bfa06d08b1774ac425b5436b69b5"
+    "devbox": "c20e35da81cb838c9369c54beb8101155ae1f9269e61db3e53e18db0c1663e95",
+    "nixos-desktop": "546a05053547428a38d887dad0eb9ae4a7bb3fd21aa059929731688a49e2ee35",
+    "nixos-latitude": "bb88fa61599b6c42df7f54e8fb46836c4eeda222b95bc4ca2ddf9db68c03f566",
+    "nixos-rog": "41e8dfd680fd5c2d86af2948943e41bdf5b5eefd2451ff35cb3078a0853962dc"
   },
   "kind": "fixture",
   "schema": 1
