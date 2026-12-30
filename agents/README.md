@@ -142,7 +142,7 @@ The chord of the keybinding action `app:cycleDiffBase` (`ctrl+x b` by default) s
 
 Claude Code asks to add the marketplace (`y`), then for a scope (the user scope, Enter). `claude plugin update enhance@oruc` fetches a later version. The mod carries the `enhance-prompt` skill as `skills/enhance-prompt`, a link to `agents/skills/enhance-prompt`, so the install brings the skill and `/enhance-prompt` works without a copy in `~/.claude/skills`.
 
-The mod needs Linux or macOS, an account that can run the writer model (Opus 5.6 unless the Writer model setting names another), and a network path to `platform.claude.com` and `code.claude.com`, where the skill reads the prompting guide and the Claude Code best-practices page. Linux also needs `bubblewrap` and `socat` on `PATH`; without them every run fails, because the copy's sandbox cannot start. Each `/enhance` starts a `claude -p` copy in bypass permissions mode, as the `enhance` entry above describes.
+The mod needs Linux or macOS, an account that can run the writer model (Opus 5.6 unless the Writer model setting names another), and a network path to `platform.claude.com` and `code.claude.com`, where the skill reads the prompting guide and the Claude Code best-practices page. A prompt for a GPT or Gemini model also reads that vendor's guide, from `developers.openai.com` or `aistudio.google.com`. Linux also needs `bubblewrap` and `socat` on `PATH`; without them every run fails, because the copy's sandbox cannot start. Each `/enhance` starts a `claude -p` copy in bypass permissions mode, as the `enhance` entry above describes.
 
 ## Edit loop
 

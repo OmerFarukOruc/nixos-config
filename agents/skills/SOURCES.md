@@ -56,6 +56,8 @@ These are our own text in this folder. Each row names the upstream file and the 
 | enhance-prompt | https://code.claude.com/docs/en/model-config | fetched 2026-11-23 | Claude Code's default effort per model and the `/effort` command, for the `Effort:` bullet |
 | enhance-prompt | https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6 | fetched 2026-12-21 | A request for the model's reasoning in the response can be refused, so the prompt asks for a short explanation instead |
 | enhance-prompt | https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6 | fetched 2026-12-21 | The same refusal for a request for the model's reasoning in the response |
+| enhance-prompt | https://developers.openai.com/api/docs/guides/latest-model/gpt-6.3-astra.md | fetched 2026-12-30 | The model page for a GPT target; each run reads it again |
+| enhance-prompt | https://aistudio.google.com/docs/prompting-strategies.md | fetched 2026-12-30 | The model page for a Gemini target; each run reads it again |
 | enhance-prompt | anthropics/skills:skills/claude-api/shared/prompt-audit.md | e4bb5d960d87126ff3b3a8af1a104b7db67560ba | Strike each sentence the model could already know |
 | enhance-prompt | openai/skills:skills/.curated/define-goal/SKILL.md | 49f948faa9258a0c61caceaf225e179651397431 | Bug criterion as reproduction, fix, then a run that passes, when possible; activity goals turned into outcomes |
 | enhance-prompt | suyunian/prompt-enhancer-codex:SKILL.md | 08a530ba5720df6d9bb3550769d93050fe209019 | State what the session may do: inspect, plan, or change; a likely cause stays a lead to check |
