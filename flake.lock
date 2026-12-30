@@ -527,11 +527,11 @@
     },
     "nodepkgs": {
       "locked": {
-        "lastModified": 1798585877,
-        "narHash": "sha256-BYu8RkY4Y2VHTNChgMsNYgmCdGK+0fwoUjAEggstdAA=",
+        "lastModified": 1798613536,
+        "narHash": "sha256-rI7bDbY2rfK1YowuoHYtnbwXe7WD2nwa+HBCUgoArbw=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "acf3676283b53f55f06441b698be32346e6bfe8c",
+        "rev": "c844c734907996d0ba3628f9b4815934b41e6248",
         "type": "github"
       },
       "original": {
@@ -763,11 +763,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1798601947,
-        "narHash": "sha256-BTKJbrnnojVC5zrL+Vr5mVk4hj723XD3Giw5Ccyr17U=",
+        "lastModified": 1798612731,
+        "narHash": "sha256-ubkGVLaKIP6EWjMHXR0ldAQ1tLGaB30XEJumhmyz8Io=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "30b81344b42ba59e26dee1076ed852e482707c1b",
+        "rev": "0352f7cf2ca479365503629f964d7b67432e6375",
         "type": "github"
       },
       "original": {
