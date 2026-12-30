@@ -7,7 +7,7 @@
 }:
 buildNpmPackage {
   pname = "a11y-mcp";
-  version = "1.1.1";
+  version = "1.1.3";
 
   src = lib.fileset.toSource {
     root = ./a11y-mcp;
@@ -18,7 +18,7 @@ buildNpmPackage {
   };
 
   nodejs = nodejs_26;
-  npmDepsHash = "sha256-246Ugxhig5JfygBzDXiUOb0B2bOUvUZpccExf5iFPC4=";
+  npmDepsHash = "sha256-jpMB5Hp0cfu44qVrEMPKx1eN2cWMNfpQtBtUaBcAOUI=";
   dontNpmBuild = true;
   env.PUPPETEER_SKIP_DOWNLOAD = "true";
 
