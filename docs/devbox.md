@@ -1328,7 +1328,7 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
   anywhere else in the image fails.
 - **Secrets.** The connector token, `THREADSIFT_SECRET_KEY` (the 64-character hex
   key that seals stored provider secrets), `SETUP_CODE` (the one-time code the
-  first owner setup asks for), `CLAUDE_CODE_OAUTH_TOKEN` and the endpoint and
+  first owner setup asks for), `ANTHROPIC_API_KEY` and the endpoint and
   key pair of the backup bucket are in the `devbox-threadsift-*.yaml` files.
   sops-nix renders them into the environment
   file `threadsift.env`, which belongs to `threadsift` and which the unit
@@ -1408,13 +1408,20 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
      when a step failed. From omer's shell, put the `key` of
      `/run/user/1100/key.json` into the Infisical record, then delete the file.
 - **Provider.** The Instance's Provider is "Claude Code on this server", signed in
-  with `CLAUDE_CODE_OAUTH_TOKEN`, a `claude setup-token` token of the own-team
-  Claude account. The Infisical record `/threadsift` `CLAUDE_CODE_OAUTH_TOKEN` is
-  its source: a new token goes there first, then into the sops file as
-  `claude-code-oauth-token`, applied as the Secrets bullet says, and then the
-  Provider's Verify in the Instance's Settings shows whether Claude Code accepts
-  it. Claude Code lives in the `/data` volume, so a new image keeps it. To install
-  it, as the Threadsift README's "Use Claude Code on the container" says, run
+  with `ANTHROPIC_API_KEY`, the API key `threadsift-home-server` of the owner's
+  Claude Console organization, whose credit its calls spend. The Infisical record
+  `/threadsift` `ANTHROPIC_API_KEY` is its source: a new key goes there first,
+  then into `devbox-threadsift-anthropic-api-key.yaml` as `anthropic-api-key`,
+  applied as the Secrets bullet says, and then the Provider's Verify in the
+  Instance's Settings shows whether Claude Code accepts it. After Verify
+  succeeds, delete the old key in the Console. To go back to the token of the
+  Claude subscription, revert the commit "sign Threadsift's Claude Code in with
+  an API key" here and "give Threadsift an API key in place of the subscription
+  token" in the private folder, put the token of the Infisical record `/threadsift`
+  `CLAUDE_CODE_OAUTH_TOKEN` into the file that comes back when it has changed
+  since, and apply it as the Secrets bullet says. Claude Code lives in the `/data`
+  volume, so a new image keeps it. To install it, as the Threadsift README's "Use
+  Claude Code on the container" says, run
   `podman exec threadsift npm install --global @anthropic-ai/claude-code`, then
   `systemctl --user restart threadsift.service` so the app finds it, then in
   Settings choose "Claude Code on this server", press Save, and press Verify.

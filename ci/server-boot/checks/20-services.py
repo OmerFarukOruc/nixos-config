@@ -245,7 +245,7 @@ svc_user(
 
 machine.succeed(f"test \"$(stat -c '%U %a' /run/secrets/rendered/threadsift.env)\" = '{BOX_THREADSIFT_USER} 400'")
 machine.succeed(
-    f"runuser -u {BOX_THREADSIFT_USER} -- grep -Fx CLAUDE_CODE_OAUTH_TOKEN=test-claude-code-oauth-token /run/secrets/rendered/threadsift.env"
+    f"runuser -u {BOX_THREADSIFT_USER} -- grep -Fx ANTHROPIC_API_KEY=test-anthropic-api-key /run/secrets/rendered/threadsift.env"
 )
 
 svc_upgrade_timer = machine.succeed("systemctl show -P ActiveState nixos-upgrade.timer").strip()

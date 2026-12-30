@@ -39,7 +39,7 @@ in
       threadsift-connector-token = threadsiftSecret "connector-token";
       threadsift-secret-key = threadsiftSecret "secret-key";
       threadsift-setup-code = threadsiftSecret "setup-code";
-      threadsift-claude-code-oauth-token = threadsiftSecret "claude-code-oauth-token";
+      threadsift-anthropic-api-key = threadsiftSecret "anthropic-api-key";
       threadsift-backup-endpoint = threadsiftSecret "backup-endpoint";
       threadsift-backup-access-key-id = threadsiftSecret "backup-access-key-id";
       threadsift-backup-secret-access-key = threadsiftSecret "backup-secret-access-key";
@@ -78,7 +78,7 @@ in
         TUNNEL_TOKEN=${placeholder.threadsift-connector-token}
         THREADSIFT_SECRET_KEY=${placeholder.threadsift-secret-key}
         SETUP_CODE=${placeholder.threadsift-setup-code}
-        CLAUDE_CODE_OAUTH_TOKEN=${placeholder.threadsift-claude-code-oauth-token}
+        ANTHROPIC_API_KEY=${placeholder.threadsift-anthropic-api-key}
         THREADSIFT_BACKUP_ENDPOINT=${placeholder.threadsift-backup-endpoint}
         THREADSIFT_BACKUP_ACCESS_KEY_ID=${placeholder.threadsift-backup-access-key-id}
         THREADSIFT_BACKUP_SECRET_ACCESS_KEY=${placeholder.threadsift-backup-secret-access-key}
