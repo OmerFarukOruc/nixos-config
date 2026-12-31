@@ -199,18 +199,22 @@ def connection_work(path):
     return False
 
 
+def endpoint(folder, name):
+    return folder.parent / "herdr-core" / (name + ".sock")
+
+
 def selector(folder):
     text = (folder / "environment").read_text()
-    if re.search(r"^HC_SOCKET=", text, re.M):
-        raise LeftAlone("custom endpoint")
-    names = re.findall(r"^HC_SESSION=(.*)$", text, re.M)
-    if not names:
-        return "default"
+    names = re.findall(r"^HC_SESSION=(.*)$", text, re.M) or ['"default"']
     if len(names) != 1 or not re.fullmatch(r'"[\w.-]+"', names[0]):
         raise LeftAlone("ambiguous selector")
     name = names[0][1:-1]
     if name in (".", ".."):
         raise LeftAlone("invalid selector")
+    # A client such as Ovis sets HC_SOCKET to the session's own socket.
+    sockets = re.findall(r"^HC_SOCKET=(.*)$", text, re.M)
+    if any(s not in ('""', f'"{endpoint(folder, name)}"') for s in sockets):
+        raise LeftAlone("custom endpoint")
     return name
 
 
@@ -357,7 +361,7 @@ def patiently(deadline, step, *args):
 
 def reconcile(folder, binary, target, check, wait=0):
     name = selector(folder)
-    path = folder.parent / "herdr-core" / (name + ".sock")
+    path = endpoint(folder, name)
     if path.is_symlink() or not path.is_socket():
         raise Deferred("missing standard endpoint")
     before = patiently(time.monotonic() + wait, restart_owner, path, folder,

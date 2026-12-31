@@ -521,10 +521,10 @@ restart covers those. The reboot probe also checks job scopes for running
 execs. The check before writing settings also refuses a session it cannot
 inspect, such as one whose socket is missing, or any session while the user
 manager is unavailable, because the step after the switch might reach it. That
-step skips such a session. Custom endpoints are left alone. It asks an
-eligible server to restart, then reconnects with the packaged client and
-checks the version, executable and the PID and start time of every program
-the restart was given.
+step skips such a session. A session whose `HC_SOCKET` names another socket
+than its own is left alone. It asks an eligible server to restart, then
+reconnects with the packaged client and checks the version, executable and the
+PID and start time of every program the restart was given.
 Review skips in the Home Manager journal. After work ends, repeat activation
 and verify the running executable. Leave the holders running. Avoid using
 `hc server restart` for discovery because it starts stopped sessions.

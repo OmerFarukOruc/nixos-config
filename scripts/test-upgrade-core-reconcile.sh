@@ -346,6 +346,21 @@ params_check "with the terminals the scan saw and the pid of each program" serve
   "{\"programs\": {\"t1\": $program}}"
 sent_check "and never with the unconditional restart" server.restart no
 
+# Core stores the environment of the client that started it. Ovis sets HC_SOCKET
+# to the session's own socket for the hc it runs.
+own_socket="HC_SOCKET=\"$sock\""
+echo "$own_socket" >"$work/run/$unit/environment"
+run_case "a Core that a client with HC_SOCKET started on the session's own socket is restarted" \
+  restart 0.1.22 "$remote,$local_idle" "$local_idle" 0 "$unit: Core updated, 1 programs preserved"
+run_case "and its work is seen in the check" \
+  check 0.1.22 "$remote,$(row t1 starting null "$program")" "" 1 \
+  "error: $unit: cannot verify managed session (Deferred: unresolved program)"
+echo "HC_SOCKET=\"$work/run/herdr-core/other.sock\"" >"$work/run/$unit/environment"
+run_case "a Core on another session's socket is left alone" \
+  restart 0.1.22 "$remote,$local_idle" "" 1 "error: custom endpoint"
+sent_check "and is sent nothing" hello no
+: >"$work/run/$unit/environment"
+
 # One-time migration: a Core from before the guarded method, with no work the scan
 # sees, is restarted with the unconditional restart, in the check too (allowed).
 echo old >"$work/fakemode"
@@ -376,6 +391,10 @@ sent_check "the Core that took the socket was restarted through the guarded meth
 params_check "with the terminals of the first Core" server.restart_if_idle \
   "{\"programs\": {\"t1\": $program}}" "$work/interloper/sent"
 sent_check "and never unconditionally" server.restart no "$work/interloper/sent"
+start_race "$remote,$local_idle"
+echo "$own_socket" >"$work/run/${interlopers[-1]}/environment"
+run_case "a Core that a client with HC_SOCKET started in that moment is restarted too" \
+  restart 0.1.22 "$remote,$local_idle" "$local_idle" 0 "$unit: Core updated, 1 programs preserved"
 start_race "$remote,$local_idle,$(row t2 live '{"state":"idle"}' "$program")"
 run_case "a Core that took the socket and holds another program is not restarted" \
   restart 0.1.22 "$remote,$local_idle" "" 1 \
