@@ -52,6 +52,64 @@ response "$main" success
 bash condition
 grep -qx "$main" candidate
 test ! -e validation-wait
+# A tip that awaits validation gives way to the newest validated commit after the
+# running one, and never to the running commit or an older one.
+commit() {
+  git -C local -c user.name=test -c user.email=test@example.invalid commit -qm "$1" --allow-empty
+  git -C local rev-parse HEAD
+}
+cp revision revision-kept
+validated=$(commit validated)
+tip=$(commit tip)
+echo "running_revision() { echo '$main false switch main'; }; install_skip_cause() { return 1; }" >revision
+unlink candidate
+blocked
+response "$validated" success
+bash condition
+grep -qx "$validated" candidate
+grep -qx "$validated" eligible
+test -e validation-wait
+# Taking a new commit starts the wait again, which the dashboard flags after
+# three hours. Taking the same commit again does not.
+touch -d "-4 hours" validation-wait
+bash condition
+test -z "$(find validation-wait -mmin -60)"
+rm eligible
+bash condition
+test -n "$(find validation-wait -mmin -60)"
+echo "$main" >eligible
+touch -d "-4 hours" validation-wait
+bash condition
+test -n "$(find validation-wait -mmin -60)"
+rm validation-wait
+bash condition
+test -e validation-wait
+unlink candidate
+# A newer system staged for the next boot is not replaced by an older commit, and
+# a staged revision that main lacks waits for the tip.
+for staged in "$tip" 0123456789012345678901234567890123456789 ""; do
+  printf 'version=1\nsystem=/nix/store/0123456789abcdfghijklmnpqrsvwxyz-staged\nrevision=%s\nboot_id=now\naccepted=\n' "$staged" >pending
+  echo now >boot-id-now
+  out=$(bash condition) && exit 1
+  [[ $out == "Waiting for successful validation of "* ]]
+  test ! -e candidate
+done
+printf 'version=1\nsystem=/nix/store/0123456789abcdfghijklmnpqrsvwxyz-staged\nrevision=%s\nboot_id=now\naccepted=\n' "$main" >pending
+bash condition
+grep -qx "$validated" candidate
+unlink candidate
+unlink pending
+revert=$(commit 'Revert "validated"')
+blocked
+git -C local reset -q --hard "$tip"
+echo "running_revision() { echo '$validated false switch main'; }; install_skip_cause() { return 1; }" >revision
+blocked
+response "$tip" success
+bash condition
+grep -qx "$tip" candidate
+test ! -e validation-wait
+main=$tip
+mv revision-kept revision
 # A failure report reads the files of the run that failed, so it holds the next
 # run back, a recovery included, until it ends.
 unlink candidate

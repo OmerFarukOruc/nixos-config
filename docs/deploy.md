@@ -52,8 +52,9 @@ A change reaches `main` only through the git hooks of `devenv.nix`, which
 direnv installs when it loads the devenv shell. GitHub does not block a push.
 The `validate` workflow (`.github/workflows/validate.yml`) then checks the tip
 of the push on a runner; the other commits of a multi-commit push get no run of
-their own. A host's hourly install of `main` waits for a successful run on that
-exact commit, and a manual `upgrade` does not wait ([Updater](workstations.md#updater)).
+their own. A host's hourly install takes the newest commit of `main` with a
+successful run, and a manual `upgrade` takes the tip without waiting
+([Updater](workstations.md#updater)).
 
 | Hook | Runs | Took |
 | --- | --- | --- |
@@ -417,7 +418,8 @@ host that is behind only by commits that another session or the `update`
 workflow pushed is left to its timer: report it and leave it. When Omer asked
 for what such a commit brings to a host, such as a newer app, run `upgrade` on
 that host, in any session, once the tip of `main` has a successful `validate`
-run: the timer can be an hour away and can skip.
+run, unless `scripts/affected-hosts.sh --running` reports the host as `skips`:
+the timer can be an hour away and can skip.
 
 For each affected host, run this block from the main checkout as one
 background task, with nothing after it. It makes the deploy worktree unless it
@@ -486,7 +488,7 @@ default and the host keeps running the test deploy
 
 ## Upgrade a host to main
 
-Every host installs the newest `main` by itself every hour with NixOS's
+Every host installs the newest validated `main` by itself every hour with NixOS's
 `system.autoUpgrade` ([Updater](workstations.md#updater)). Run `upgrade` on a host
 to do it now. On devbox run it as root (`ssh root@devbox upgrade`), because
 omer's sudo needs a password there. From devbox itself that SSH login is refused, so follow Sudo in

@@ -70,25 +70,48 @@ free=$(df --output=avail -k /boot | tail -n 1)
 git -c maintenance.autoDetach=false -c core.fsync=committed -C "$repo" fetch --quiet origin +main:main || skip "Fetching main failed, so this run skips; the next run tries again."
 main=$(git -C "$repo" rev-parse main)
 
-# A manual upgrade remains a recovery path during a GitHub Actions outage.
+# shellcheck source=/dev/null
+. "${RUNNING_REVISION_LIB:?}"
+read -r revision dirty action branch <<<"$(HOME=$home running_revision)" || true
+# A manual upgrade remains a recovery path during a GitHub Actions outage. When
+# the tip has no successful run yet, the hour takes the newest commit that has and
+# that neither the running system nor one staged for the next boot holds, so a
+# push during a validation costs no hour and no host goes back.
+awaits=false
 if ! $now && [[ ! -f $state/eligible || $(<"$state/eligible") != "$main" ]]; then
-  if ! curl -fsS --max-time 20 "https://api.github.com/repos/OmerFarukOruc/nixos-config/actions/workflows/validate.yml/runs?head_sha=$main&branch=main&status=success" |
-    jq -e --arg sha "$main" 'any(.workflow_runs[];
-      .head_sha == $sha and .head_branch == "main" and .conclusion == "success" and
+  validated=$(curl -fsS --compressed --max-time 20 "https://api.github.com/repos/OmerFarukOruc/nixos-config/actions/workflows/validate.yml/runs?branch=main&status=success&per_page=100" |
+    jq -r '.workflow_runs[] | select(.head_branch == "main" and .conclusion == "success" and
       .path == ".github/workflows/validate.yml" and
-      (.event == "push" or .event == "workflow_run" or .event == "workflow_dispatch"))' >/dev/null; then
-    if [[ ! -e $state/validation-wait ]]; then touch "$state/validation-wait"; fi
-    reason=skipped-validation
-    skip "Waiting for successful validation of ${main:0:12}."
+      (.event == "push" or .event == "workflow_run" or .event == "workflow_dispatch")) | .head_sha') || validated=
+  if ! grep -qxF "$main" <<<"$validated"; then
+    awaits=true
+    newest=""
+    held=("$revision")
+    [[ ! -e $state/pending ]] || held+=("$(sed -n 's/^revision=//p' "$state/pending")")
+    for held_revision in "${held[@]}"; do
+      git -C "$repo" merge-base --is-ancestor "$held_revision" main 2>/dev/null || held=()
+    done
+    if ((${#held[@]})); then
+      newest=$(git -C "$repo" rev-list --first-parent main --not "${held[@]}" | grep -xFf <(printf '%s\n' "$validated") | sed -n 1p) || newest=
+    fi
+    # A revert that awaits validation holds the hosts, so none installs what it undoes.
+    # grep reads the whole log: with -q it could end git early and hide a match under pipefail.
+    if [[ -z $newest ]] || git -C "$repo" log --format=%s "$newest..main" | grep -iE '^revert\b' >/dev/null; then
+      if [[ ! -e $state/validation-wait ]]; then touch "$state/validation-wait"; fi
+      reason=skipped-validation
+      skip "Waiting for successful validation of ${main:0:12}."
+    fi
+    echo "main at ${main:0:12} awaits validation, so this run takes ${newest:0:12}, the newest validated commit."
+    main=$newest
+    # The dashboard flags a wait of three hours. Taking a new commit starts it again; taking the
+    # same one again does not, as when it changes nothing on this host and the tip keeps failing.
+    [[ -e $state/validation-wait && -f $state/eligible && $(<"$state/eligible") == "$newest" ]] || touch "$state/validation-wait"
   fi
   echo "$main" >"$state/eligible"
 fi
 
-rm -f "$state/validation-wait"
+$awaits || rm -f "$state/validation-wait"
 
-# shellcheck source=/dev/null
-. "${RUNNING_REVISION_LIB:?}"
-read -r revision dirty action branch <<<"$(HOME=$home running_revision)" || true
 if ! $now && cause=$(install_skip_cause "$repo" main "$revision" "$dirty" "$action" "$branch"); then
   skip "This host runs $cause, so this run skips. Run upgrade to replace it with main."
 fi

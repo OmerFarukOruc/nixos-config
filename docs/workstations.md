@@ -15,7 +15,7 @@ day. Repeat the measurement before you rely on it.
 
 ## Updater
 
-Every host installs the newest `main` with NixOS's
+Every host installs the newest validated `main` with NixOS's
 `system.autoUpgrade` (`nixosModules/auto-upgrade.nix`, turned on by
 `oruc.autoUpgrade.enable`). `nixos-upgrade.timer` starts `nixos-upgrade.service`
 every hour, with up to 10 minutes of random delay, and `Persistent=true` runs a
@@ -24,8 +24,14 @@ fetches `main` into `/var/lib/nixos-upgrade/repo.git` over git, which needs no
 GitHub token. The fetch runs git's automatic maintenance of that repository
 before it exits (`maintenance.autoDetach=false`), because a detached
 maintenance process outlives the check and systemd logs it as a left-over
-process when the next step starts. The timer waits for a successful `validate.yml` run on
-the exact SHA. The host caches the last validated SHA in `eligible`. The
+process when the next step starts. The timer installs the tip once that exact SHA
+has a successful `validate.yml` run. Until then it takes the newest commit with a
+successful run that neither the running system nor one staged for the next boot
+holds, so a push during a validation does not cost an hour. It waits when there
+is no such commit, when `main` lacks the running or the staged revision or the
+host cannot tell it, or when a commit after it has a subject that starts with
+`Revert`, so no host installs what a revert undoes. A bad commit that an ordinary commit repairs can still install in that
+time. The host caches the SHA it took in `eligible`. The
 workflow checks the tip of each push, and checks the default branch after the update
 workflow because a push with its repository token does not start push jobs.
 A run for a SHA that already has a successful run ends without repeating the
@@ -106,7 +112,9 @@ The service skips a run, without a failure, when:
 - the host runs a `test` deploy, a deploy from a dirty tree, or a commit that
   `main` lacks, such as a branch deployed for a proof, so the hour does not
   undo it;
-- this revision of `main` reached the failure limit less than six hours ago, or awaits validation;
+- the commit it would take reached the failure limit less than six hours ago;
+- the tip awaits validation and the run finds no older commit to take, as the
+  start of this section says;
 - `main` builds the accepted system, which runs and is the boot default
   already (phase `unchanged`); this keeps the `failed`, `rejected` and
   `installed` records as they were, and `upgrade` takes the full install path
@@ -276,8 +284,8 @@ The thresholds come from these observations:
   follows a `main` whose second install fails: the run can take up to its
   3-hour `TimeoutStartSec` after the evaluation, the host then skips that
   `main` for six hours, and the next timer run starts up to 70 minutes later,
-  about 10 hours 10 minutes in all. 12 hours is above that. When `main` has
-  no successful validation for that long, every host stops evaluating, and the
+  about 10 hours 10 minutes in all. 12 hours is above that. When no
+  new commit of `main` passes validation for that long, every host stops evaluating, and the
   dashboard's `validation` flag names that cause. Until its first
   successful evaluation of a validated `main`, a host counts from its
   enrollment, which no failed evaluation or skip moves, so a host that never
