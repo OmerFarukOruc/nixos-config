@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Cleans up what devenv leaves in project folders. devenv and direnv pin each
 # shell and each machine plan with a symlink into /nix/store, and nothing removes
-# those links, so the daily nix-gc cannot reclaim the paths. devenv also leaves
-# shell scripts behind and keeps using a corrupt evaluation cache.
+# those links, so the daily nix-gc cannot reclaim the paths.
 #
 #   1. A machine plan under .devenv/machine-plans goes when it is at least
 #      PLAN_DAYS old and, for each machine it holds, a newer plan exists.
@@ -10,25 +9,16 @@
 #      and that no running process works in, loses its store links under
 #      .devenv (except .devenv/state) and .direnv. The next shell entry
 #      evaluates again, which can rebuild or download.
-#   3. A .devenv/shell-<hash>.sh older than SHELL_MINUTES goes, in active projects
-#      too. Each `devenv shell -- COMMAND` writes one under a new name and never
-#      reads an old one.
-#   4. A corrupt .devenv/nix-eval-cache.db goes, in active projects too. devenv
-#      2.4.0 replaces only a database that it cannot open or migrate, so with
-#      other damage every shell start evaluates from scratch and saves nothing.
 #
 # Anything the script cannot read counts as unknown, and unknown keeps the
 # project or plan: a failed check never leads to a deletion. Pass --dry-run to
-# list what would go. It removes nothing, but SQLite can create an empty -wal and
-# a -shm file beside a database it reads.
+# list what would go.
 set -euo pipefail
 unset CDPATH # with it set, cd can print the folder into captured output
 
 workspace=${WORKSPACE:-$HOME/Desktop/workspace}
 plan_days=${PLAN_DAYS:-7}
 idle_days=${IDLE_DAYS:-30}
-shell_minutes=${SHELL_MINUTES:-60}
-cache_wait=${CACHE_WAIT:-30} # seconds to wait for a cache that is in use
 report_dir=${REPORT_DIR:-/tmp/agents/devenv-roots-sweep}
 draft=$report_dir/.report.draft
 dry_run=0
@@ -36,8 +26,6 @@ dry_run=0
 now=$(date +%s)
 removed_plans=0
 cleared_projects=0
-removed_scripts=0
-removed_caches=0
 failed=0
 declare -A seen=()
 
@@ -174,87 +162,6 @@ sweep_project() {
   cleared_projects=$((cleared_projects + 1))
 }
 
-# Old shell scripts directly inside a .devenv folder.
-sweep_shell_scripts() {
-  local dotfile=$1 label=$2 count action=(-delete) verb=removed
-  if ((dry_run)); then action=() verb='would remove'; fi
-  if ! count=$(cd -- "$dotfile" && find . -maxdepth 1 -type f -regextype posix-extended \
-    -regex '\./shell-[0-9a-f]{16}\.sh' -mmin "+$shell_minutes" "${action[@]}" -printf x | wc -c); then
-    note "could not remove every old shell script in $label"
-    return 1
-  fi
-  ((count > 0)) || return 0
-  note "$verb $count old shell script$( ((count == 1)) || echo s) in $label"
-  removed_scripts=$((removed_scripts + count))
-}
-
-# Prints ok, corrupt or unknown for the cache in a .devenv folder. Only SQLite's
-# own verdict counts as corrupt; a locked or unreadable database is unknown.
-# SQLite quotes the path in some errors, so it gets the bare file name.
-cache_state() {
-  local out
-  if out=$(cd -- "$1" && sqlite3 -init /dev/null -readonly -cmd ".timeout $((cache_wait * 1000))" \
-    nix-eval-cache.db 'pragma quick_check(1)' 2>&1 </dev/null); then
-    if [[ $out == ok ]]; then echo ok; else echo corrupt; fi
-  elif [[ $out == *'database disk image is malformed'* || $out == *'file is not a database'* ]]; then
-    echo corrupt
-  else
-    echo unknown
-  fi
-}
-
-# Removes a corrupt cache under the lock devenv takes to open one. The lock does
-# not cover a devenv that already has the cache open, and removing the files
-# under it can corrupt the next database, so any open file handle keeps it.
-# Returns 2 when the cache is in use.
-remove_corrupt_cache() {
-  local dotfile=$1 db=$1/nix-eval-cache.db file files=() users rc=0
-  (
-    flock -n 9 || exit 2
-    [[ $(cache_state "$dotfile") == corrupt ]] || exit 1
-    for file in "$db" "$db-wal" "$db-shm"; do
-      if [[ -e $file ]]; then files+=("$file"); fi
-    done
-    # Exit 1 without output means that fuser found no process with the files
-    # open. An error exits 1 too, but prints a message.
-    users=$(fuser "${files[@]}" 2>&1) || rc=$?
-    if ((rc != 1)) || [[ -n $users ]]; then exit 2; fi
-    rm -f -- "${files[@]}" || exit 1
-  ) 9>>"$db.init.lock"
-}
-
-sweep_cache() {
-  local db=$1/nix-eval-cache.db label=$2 deadline rc
-  [[ -f $db && ! -L $db ]] || return 0
-  case $(cache_state "$1") in
-    ok) return 0 ;;
-    unknown)
-      note "could not check the evaluation cache in $label: it is locked or unreadable"
-      return 1
-      ;;
-  esac
-  if ((dry_run)); then
-    note "would remove the corrupt evaluation cache in $label, unless a process uses it"
-  else
-    deadline=$((SECONDS + cache_wait))
-    while :; do
-      rc=0
-      remove_corrupt_cache "$1" || rc=$?
-      if ((rc != 2 || SECONDS >= deadline)); then break; fi
-      sleep 0.5
-    done
-    if ((rc == 2)); then
-      note "kept the corrupt evaluation cache in $label: a process uses it"
-      return 1
-    elif ((rc)); then
-      note "could not remove the corrupt evaluation cache in $label"
-      return 1
-    fi
-    note "removed the corrupt evaluation cache in $label"
-  fi
-  removed_caches=$((removed_caches + 1))
-}
-
 [[ -d $workspace ]] || exit 0
 mkdir -p "$report_dir"
 found=$(mktemp)
@@ -283,10 +190,6 @@ printf '# devenv roots sweep on %s at %s%s\n\n' "$(uname -n)" "$(date -u +%FT%TZ
   fi
   while IFS= read -r -d '' dir; do
     project=${dir%/*}
-    if [[ ${dir##*/} == .devenv ]]; then
-      sweep_shell_scripts "$dir" "${project#"$workspace"/}" || failed=1
-      sweep_cache "$dir" "${project#"$workspace"/}" || failed=1
-    fi
     if [[ -n ${seen[$project]:-} ]]; then continue; fi
     seen[$project]=1
     sweep_project "$project" || failed=1
@@ -294,8 +197,6 @@ printf '# devenv roots sweep on %s at %s%s\n\n' "$(uname -n)" "$(date -u +%FT%TZ
 
   printf '\n%s machine plans and %s projects %s.\n' "$removed_plans" "$cleared_projects" \
     "$( ((dry_run)) && echo 'would change' || echo 'changed')"
-  printf '%s shell scripts and %s evaluation caches %s.\n' "$removed_scripts" "$removed_caches" \
-    "$( ((dry_run)) && echo 'would go' || echo 'removed')"
 } >>"$draft"
 
 mv "$draft" "$report_dir/report.md"

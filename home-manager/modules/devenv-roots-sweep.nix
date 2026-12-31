@@ -13,9 +13,6 @@ let
       pkgs.coreutils
       pkgs.findutils
       pkgs.git
-      pkgs.psmisc
-      pkgs.sqlite
-      pkgs.util-linux
     ];
     runtimeEnv.REPORT_DIR = reportDir;
     text = builtins.readFile ./devenv-roots-sweep.sh;
@@ -27,7 +24,7 @@ in
     { home.packages = [ sweep ]; }
     (scheduledUnit {
       name = "devenv-roots-sweep";
-      description = "Drop stale Nix store links, old shell scripts and corrupt evaluation caches that devenv leaves in projects";
+      description = "Drop stale Nix store links that devenv leaves in projects";
       timerDescription = "Daily sweep of what devenv leaves in projects";
       execStart = "${sweep}/bin/devenv-roots-sweep";
       timeout = "30min";

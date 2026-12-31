@@ -306,16 +306,6 @@ again, which can rebuild or download packages. A project that is only entered, w
 no file change, looks idle after 30 days. A folder the sweep cannot read counts as
 active, and the run fails so the marker shows it.
 
-In every project, active ones too, the sweep removes two more things under
-`.devenv`. Each `devenv shell -- COMMAND` leaves a `shell-<hash>.sh` of about
-130 KB under a new name, and those older than 60 minutes go; one checkout on
-devbox held 38,000 of them in December 2026. A `nix-eval-cache.db` that fails
-SQLite's `quick_check` goes too. devenv 2.4.0 replaces only a database that it
-cannot open or migrate, so with other damage each shell start evaluates from
-scratch and saves nothing: 18 s instead of 2 s in that checkout. The next start
-creates a new database. A corrupt database that a process still has open after
-30 seconds stays, as does one that is locked or unreadable, and the run fails.
-
 The report is
 `/tmp/agents/devenv-roots-sweep/report.md`; `devenv-roots-sweep --dry-run`
 lists what a run would do, and `bash scripts/test-devenv-roots-sweep.sh` runs
