@@ -105,7 +105,7 @@ for svc_site in svc_backends:
     )
 for svc_site in svc_backends:
     machine.succeed(
-        f"echo | openssl s_client -connect 127.0.0.1:443 -servername {svc_site}.risoluto.dev 2>/dev/null"
+        f"echo | timeout -k 10 60 openssl s_client -connect 127.0.0.1:443 -servername {svc_site}.risoluto.dev 2>/dev/null"
         f" | openssl x509 -noout -subject | grep -F {svc_site}.risoluto.dev"
     )
 
@@ -206,7 +206,7 @@ for box_port in (5920, 9344):
 
 
 def svc_box_pages():
-    targets = svc_json.loads(machine.succeed("curl -s http://127.0.0.1:9344/json/list"))
+    targets = svc_json.loads(machine.succeed("curl -s --max-time 10 http://127.0.0.1:9344/json/list"))
     return [t for t in targets if t["type"] == "page"]
 
 
@@ -217,7 +217,7 @@ def svc_box_open(url):
     return pinned[0]
 
 
-machine.succeed("curl -s -X PUT 'http://127.0.0.1:9344/json/new?about:blank'")
+machine.succeed("curl -s --max-time 10 -X PUT 'http://127.0.0.1:9344/json/new?about:blank'")
 box_pinned = svc_box_open("data:text/plain,boot-test-a")
 box_before = {t["id"] for t in svc_box_pages()}
 machine.succeed(f"{box_browser} --session boot-test close")
@@ -227,7 +227,7 @@ assert box_after == box_before - {box_pinned}, f"close did not close only the se
 box_pinned = svc_box_open("data:text/plain,boot-test-b")
 for box_page in svc_box_pages():
     if box_page["id"] != box_pinned:
-        machine.succeed(f"curl -s http://127.0.0.1:9344/json/close/{box_page['id']}")
+        machine.succeed(f"curl -s --max-time 10 http://127.0.0.1:9344/json/close/{box_page['id']}")
 for _ in range(50):
     if len(svc_box_pages()) == 1:
         break

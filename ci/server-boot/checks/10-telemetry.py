@@ -4,6 +4,10 @@ import re
 import shlex as tel_shlex
 
 tel_dir = "/var/lib/telemetry-sink"
+# Seconds after which a request or a login that hangs fails its check, instead
+# of holding the test until the driver's one-hour limit.
+tel_limit = 120
+tel_curl = f"curl --max-time {tel_limit}"
 
 for unit in ["opentelemetry-collector", "telemetry-sink", "auditd", "audit-rules-nixos"]:
     machine.wait_for_unit(f"{unit}.service")
@@ -31,7 +35,7 @@ assert "key=sudo-exec" in machine.succeed("auditctl -l"), "recreating /run/wrapp
 
 machine.succeed(f"sshd -T -C user={BOX_USER},host=x,addr=127.0.0.1 | grep -Fix 'loglevel verbose'")
 
-machine.wait_until_succeeds("curl -sf http://127.0.0.1:13133")
+machine.wait_until_succeeds(f"{tel_curl} -sf http://127.0.0.1:13133")
 tel_log = "journalctl -u opentelemetry-collector.service -b --no-pager -o cat"
 machine.succeed(f"{tel_log} | grep -F 'Everything is ready'")
 tel_levelled_lines = r"grep -P '^\S+\t(debug|info|warn)\t'"
@@ -42,13 +46,13 @@ machine.fail(f"{tel_log} | {tel_failure_lines}")
 machine.succeed(r"ss -Htln | grep -E '127\.0\.0\.1:4318 '")
 machine.fail(r"ss -Htln | grep -E '(0\.0\.0\.0|\*|\[::\]):4318 '")
 tel_status_code = machine.succeed(
-    "curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "
+    f"{tel_curl} -s -o /dev/null -w '%{{http_code}}' -X POST -H 'Content-Type: application/json' "
     "-d '{}' http://127.0.0.1:4318/v1/metrics"
 )
 assert tel_status_code == "200", f"the local OTLP HTTP port answered {tel_status_code}"
 for tel_signal in ["traces", "logs"]:
     tel_status_code = machine.succeed(
-        "curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "
+        f"{tel_curl} -s -o /dev/null -w '%{{http_code}}' -X POST -H 'Content-Type: application/json' "
         f"-d '{{}}' http://127.0.0.1:4318/v1/{tel_signal}"
     )
     assert tel_status_code == "404", f"the local OTLP HTTP port answered {tel_status_code} for {tel_signal}"
@@ -169,7 +173,7 @@ def tel_box_records(key, comm):
 
 tel_probe_seen = {probe: len(tel_box_records(*probe)) for probe in tel_probes}
 machine.succeed(
-    "printf test | ssh -p 2222 -i /tmp/probe_key -o StrictHostKeyChecking=no "
+    f"printf test | timeout -k 10 {tel_limit} ssh -o ConnectTimeout=60 -p 2222 -i /tmp/probe_key -o StrictHostKeyChecking=no "
     f"-o UserKnownHostsFile=/dev/null -o BatchMode=yes -o LogLevel=ERROR {BOX_USER}@127.0.0.1 "
     "'/run/wrappers/bin/sudo -S -p sudo: touch /etc/telemetry-probe'"
 )

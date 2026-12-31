@@ -36,8 +36,12 @@ def owners(path):
     return server.succeed(f"stat -c '%U %G %a' {path}").strip()
 
 
+# A request that hangs ends its subtest, as a login does (ssh, below).
+curl = "curl --max-time 120"
+
+
 def trial(path="/"):
-    return client.succeed(f"curl -s -D - -H 'Host: release.preview.localhost' http://gastrodili-web{path}")
+    return client.succeed(f"{curl} -s -D - -H 'Host: release.preview.localhost' http://gastrodili-web{path}")
 
 
 def write_host(text):
@@ -209,7 +213,7 @@ with subtest("Caddy writes the page-count log, and the deploy user reads and del
     # A write after the interval rolls the file, so three rounds leave two
     # rolled files with lines.
     for _ in range(3):
-        client.succeed("for i in $(seq 5); do curl -sf -H 'Host: count.localhost' http://gastrodili-web/; done")
+        client.succeed(f"for i in $(seq 5); do {curl} -sf -H 'Host: count.localhost' http://gastrodili-web/; done")
         server.sleep(2)
     server.wait_until_succeeds(f"[ $({rolled} | wc -l) -ge 2 ]", timeout=30)
     first = server.succeed(f"{rolled} | sort | head -n 1").strip()
@@ -263,7 +267,7 @@ with subtest("Caddy restores the log folder and file before it starts"):
     write_host(trial_host("two") + count_host)
     request("id-recount")
     answered("id-recount")
-    client.succeed("curl -sf -H 'Host: count.localhost' http://gastrodili-web/")
+    client.succeed(f"{curl} -sf -H 'Host: count.localhost' http://gastrodili-web/")
     server.wait_until_succeeds(f"grep -q count.localhost {root}/logs/access*.log", timeout=30)
     # A folder the deploy user deletes while Caddy runs, made again as the
     # tool does before a reload: the reload passes, but Caddy keeps writing
@@ -272,12 +276,12 @@ with subtest("Caddy restores the log folder and file before it starts"):
     write_host(trial_host("two") + count_host.replace("respond counted", "respond recounted"))
     request("id-deleted")
     answered("id-deleted")
-    client.succeed("curl -sf -H 'Host: count.localhost' http://gastrodili-web/ | grep -qx recounted")
+    client.succeed(f"{curl} -sf -H 'Host: count.localhost' http://gastrodili-web/ | grep -qx recounted")
     server.sleep(2)
     server.fail(f"grep -q count.localhost {root}/logs/access*.log")
     server.succeed("systemctl restart caddy.service")
     server.wait_for_unit("caddy.service")
-    client.succeed("curl -sf -H 'Host: count.localhost' http://gastrodili-web/")
+    client.succeed(f"{curl} -sf -H 'Host: count.localhost' http://gastrodili-web/")
     server.wait_until_succeeds(f"grep -q count.localhost {root}/logs/access*.log", timeout=30)
     write_host(trial_host("two"))
     request("id-unrecount")
@@ -291,7 +295,7 @@ with subtest("Caddy's error lines hold no client address, header or TLS detail")
     # Caddy issues the site's certificate after the reload, so the first
     # handshakes can fail.
     client.wait_until_succeeds(
-        "curl -sk -o /dev/null -w '%{http_code}' --connect-to error.localhost:443:gastrodili-web:443"
+        f"{curl} -sk -o /dev/null -w '%{{http_code}}' --connect-to error.localhost:443:gastrodili-web:443"
         " -H 'User-Agent: agent-secret' -H 'Cookie: c=cookie-secret' -H 'Referer: http://referrer-secret.test/'"
         " 'https://error.localhost/path?query=query-secret' | grep -qx 500",
         timeout=60,
@@ -319,12 +323,12 @@ with subtest("unknown names get the catch-all's 404 and served names keep their 
     answered("id-https")
 
     def over_http(name):
-        return client.succeed(f"curl -s -D - -o /tmp/body -H 'Host: {name}' http://gastrodili-web/")
+        return client.succeed(f"{curl} -s -D - -o /tmp/body -H 'Host: {name}' http://gastrodili-web/")
 
     for name in ["release.preview.localhost", "pv.preview.localhost"]:
         head = over_http(name)
         assert head.startswith("HTTP/1.1 308") and f"Location: https://{name}/" in head, head
-    https = "curl -sk --connect-to ::gastrodili-web:443"
+    https = f"{curl} -sk --connect-to ::gastrodili-web:443"
     client.wait_until_succeeds(f"{https} https://release.preview.localhost/ | grep -qx second", timeout=60)
     client.wait_until_succeeds(f"{https} https://pv.preview.localhost/ | grep -qx preview", timeout=60)
     head = over_http("unknown.localhost")
@@ -338,7 +342,8 @@ with subtest("unknown names get the catch-all's 404 and served names keep their 
     assert head.startswith("HTTP/1.1 404") and "X-Robots-Tag: noindex" in head, head
     # Go's HTTP server logs a failed TLS handshake with the client's address,
     # which the global log's exclude keeps out.
-    client.execute("curl -sk --connect-to ::gastrodili-web:443 https://unknown.localhost/")
+    status, _ = client.execute(f"{https} https://unknown.localhost/")
+    assert status not in (0, 28), f"the TLS handshake for an unknown name must fail and not time out: curl exit {status}"
     client_ip = client.succeed("ip -4 -br addr show dev eth1").split()[2].split("/")[0]
     server.fail(f"journalctl -u caddy.service -o cat --no-pager | grep -F {client_ip}")
     write_host(trial_host("two"))
@@ -354,7 +359,7 @@ with subtest("Caddy's lookup of an ACME challenge logs no requester address or u
     assert storage.count("\n") == 0 and storage.startswith("/var/lib/caddy/"), storage
     server.succeed(f"test ! -e {storage}/acme && touch {storage}/acme")
     client.succeed(
-        "curl -s -o /dev/null -H 'Host: probe.gastrodili.test' -H 'User-Agent: agent-secret-acme'"
+        f"{curl} -s -o /dev/null -H 'Host: probe.gastrodili.test' -H 'User-Agent: agent-secret-acme'"
         " http://gastrodili-web/.well-known/acme-challenge/probe-token"
     )
     lines = server.wait_until_succeeds(
