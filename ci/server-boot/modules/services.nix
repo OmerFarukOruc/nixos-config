@@ -88,6 +88,7 @@ in
         [
           "claude-tools-limit-switch"
           "stay-green"
+          "update-fixer"
         ]
         (_: {
           Install.WantedBy = lib.mkForce [ ];

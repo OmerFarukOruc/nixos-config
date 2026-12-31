@@ -20,6 +20,22 @@ machine.succeed(f"{fixer_sudo} mkdir {fixer_home}/runs/{fixer_run} {fixer_home}/
 for fixer_link in (fixer_run, "other"):
     machine.succeed(f"{fixer_sudo} ln -s {fixer_home}/.config/claude-tokens/test {fixer_home}/run-tokens/{fixer_link}")
 machine.succeed(f"{fixer_sudo} bash -c 'echo secret | tee {fixer_home}/runs/other/probe >/dev/shm/probe'")
+
+# The real service of omer reads the tokens of the agent's user, so its PATH and
+# its folder count. No Claude account has room here, so it then wants to say so
+# on GitHub, and fails for lack of a login.
+fixer_state = f"/home/{BOX_USER}/.local/state/update-fixer/runs/{fixer_run}"
+machine.succeed(f"{fixer_as_omer} mkdir -p {fixer_state}")
+for fixer_file, fixer_text in {
+    "agent-user": "update-fixer", "branch": "fix/probe", "issue": "1", "issue.md": "probe", "item": "probe",
+    "kind": "patch", "phase": "starting",
+}.items():
+    machine.succeed(f"echo {fixer_text} | {fixer_as_omer} tee {fixer_state}/{fixer_file}")
+machine.execute(f"systemctl --user -M {BOX_USER}@ start update-fixer.service")
+fixer_log = machine.succeed("journalctl -t update-fixer --no-pager")
+assert "gh auth login" in fixer_log and "cannot read" not in fixer_log, f"the update-fixer service of omer cannot act as the agent's user: {fixer_log}"
+machine.succeed(f"rm -r {fixer_state}")
+
 machine.succeed(f"{fixer_systemctl} start {fixer_unit}")
 machine.wait_until_succeeds(f"test -e {fixer_home}/runs/{fixer_run}/probe")
 fixer_probe = machine.succeed(f"{fixer_sudo} cat {fixer_home}/runs/{fixer_run}/probe")

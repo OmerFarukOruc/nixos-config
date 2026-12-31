@@ -42,7 +42,9 @@ retry_backoff=$((30 * 60))
 errors=0
 mkdir -p "$runs"
 
-as_agent() { sudo -n -u update-fixer -- "$@"; }
+# as_agent COMMAND...: from /, because the agent's user cannot open the folder this
+# script starts in, and find fails when it cannot go back there.
+as_agent() { (cd / && exec sudo -n -u update-fixer -- "$@"); }
 unit_of() { echo "update-fixer-agent@$(basename "$1").service"; }
 agent_folder() { echo "$agent_home/runs/$(basename "$1")"; }
 gate_folder() { echo "$agent_home/gates/$(basename "$1")"; }

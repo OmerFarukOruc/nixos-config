@@ -179,7 +179,8 @@ exit "$rc"
 EOF
   cat >"$T/bin/sudo" <<'EOF'
 #!/usr/bin/env bash
-[[ "$1 $2 $3 $4" == '-n -u update-fixer --' && ! -e $STUB/sudo-fails ]] || exit 1
+# Some programs, such as find, fail in a folder that their user cannot open.
+[[ "$1 $2 $3 $4" == '-n -u update-fixer --' && $PWD == / && ! -e $STUB/sudo-fails ]] || exit 1
 exec agent-home "${@:5}"
 EOF
   # A unit is active while its agent works, inactive once it ended, and stuck

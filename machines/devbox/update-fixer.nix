@@ -27,7 +27,8 @@ let
     ];
     runtimeEnv.AGENT_HOME = osConfig.users.users.update-fixer.home;
     text = ''
-      PATH=$PATH:/run/wrappers/bin
+      # The unit's PATH holds a sudo without the setuid bit.
+      PATH=/run/wrappers/bin:$PATH
       ${builtins.readFile ./update-fixer.sh}
     '';
   };
