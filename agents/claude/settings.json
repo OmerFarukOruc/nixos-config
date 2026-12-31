@@ -127,6 +127,16 @@
         ]
       },
       {
+        "matcher": "REPL",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${HOME}/.claude/hooks/repl-guard.py",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "matcher": "Edit|Write|NotebookEdit",
         "hooks": [
           {
