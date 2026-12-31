@@ -27,12 +27,22 @@ pinned=$(jq -r --arg version "$version" '.nodes as $n | $n.root.inputs | to_entr
   | "\(.key) \($o.owner)/\($o.repo) \($o.ref)"' flake.lock)
 [[ -n $pinned ]] || exit 0
 
+# latest_release REPO: gh needs a login, which the agent of update-fixer lacks.
+latest_release() {
+  local tag
+  if tag=$(gh api "repos/$1/releases/latest" --jq .tag_name 2>/dev/null); then
+    echo "$tag"
+  else
+    curl -fsS --max-time 30 "https://api.github.com/repos/$1/releases/latest" | jq -er .tag_name
+  fi
+}
+
 while read -r input repo tag; do
   if (($#)); then
     [[ $named == *" $input "* ]] && listed=true || listed=false
     [[ $listed != "$except" ]] || continue
   fi
-  latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name) || continue
+  latest=$(latest_release "$repo") || continue
   # releases/latest can be a backport older than the pin, or an unversioned tag.
   [[ $latest =~ $version && $latest != "$tag" ]] || continue
   [[ $(printf '%s\n' "$tag" "$latest" | sort -V | tail -n 1) == "$latest" ]] || continue

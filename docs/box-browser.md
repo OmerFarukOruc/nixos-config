@@ -318,9 +318,9 @@ loopback only, so who can drive a box browser is who runs on its host.
   tailnet device among them ([devbox](devbox.md#access)), and Ovis on the
   tailnet. Other local users cannot: the `owner-loopback-out` chain
   rejects their connections to ports 5920 and 9344, and the firewall rejects
-  `sl-factory`'s loopback packets other than DNS
-  ([Factory run user](devbox.md#factory-run-user)), and the X cookie keeps it
-  off the display.
+  the loopback packets of `sl-factory` and `update-fixer` other than DNS
+  ([Factory run user](devbox.md#factory-run-user)), and the X cookie keeps
+  them off the display.
 - **What devbox's holds.** Saved passwords: Omer saves the passwords of the
   sites agents use there, so Chromium can fill them on the sign-in page. They
   sit under the same fixed key as the cookies (devbox's profile at rest,

@@ -19,6 +19,7 @@ in
     ./rex.nix
     ./services.nix
     ./threadsift.nix
+    ./update-fixer-agent.nix
     ../../nixosModules/agent-runtime.nix
     ../../nixosModules/agents.nix
     ../../nixosModules/install-reports.nix
@@ -197,33 +198,9 @@ in
   boot.kernel.sysctl."dev.tty.legacy_tiocsti" = 0;
   # 100.127.140.73 is observability-1's tailnet address, where
   # signoz.statuslantern.com serves the SigNoz API on 443.
-  networking.firewall.extraCommands = ''
-    iptables -w -N sl-factory-out 2>/dev/null || true
-    ip6tables -w -N sl-factory-out 2>/dev/null || true
-    iptables-restore -w --noflush <<'RULES'
-    *filter
-    -F sl-factory-out
-    -A sl-factory-out -o lo -d 127.0.0.53 -p udp --dport 53 -j RETURN
-    -A sl-factory-out -o lo -d 127.0.0.53 -p tcp --dport 53 -j RETURN
-    -A sl-factory-out -o lo -d 127.0.0.54 -p udp --dport 53 -j RETURN
-    -A sl-factory-out -o lo -d 127.0.0.54 -p tcp --dport 53 -j RETURN
-    -A sl-factory-out -o lo -j REJECT
-    -A sl-factory-out -o tailscale0 -d 100.127.140.73 -p tcp --dport 443 -j RETURN
-    -A sl-factory-out -o tailscale0 -j REJECT
-    COMMIT
-    RULES
-    ip6tables-restore -w --noflush <<'RULES'
-    *filter
-    -F sl-factory-out
-    -A sl-factory-out -o lo -j REJECT
-    -A sl-factory-out -o tailscale0 -j REJECT
-    COMMIT
-    RULES
-    iptables -w -C OUTPUT -m owner --uid-owner sl-factory -j sl-factory-out 2>/dev/null ||
-      iptables -w -I OUTPUT -m owner --uid-owner sl-factory -j sl-factory-out
-    ip6tables -w -C OUTPUT -m owner --uid-owner sl-factory -j sl-factory-out 2>/dev/null ||
-      ip6tables -w -I OUTPUT -m owner --uid-owner sl-factory -j sl-factory-out
-  '';
+  networking.firewall.extraCommands = import ./run-user-fence.nix "sl-factory" [
+    "-o tailscale0 -d 100.127.140.73 -p tcp --dport 443 -j RETURN"
+  ];
   environment.systemPackages = [
     (pkgs.writeShellApplication {
       name = "factory-pane";

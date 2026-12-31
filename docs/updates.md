@@ -49,7 +49,7 @@ not be prepared, and, for an input, a run in which every input stays where it
 is, because that run does not check the patches. On devbox, `update-fixer.timer` starts an agent that
 fixes the patch of a `patch` issue, or the Nix code that reads the input of
 an `eval` issue, and `update-fixer` checks and lands the fix
-([Agent runtime](devbox.md#agent-runtime)). When the run opens a new
+([Update fixer](devbox.md#update-fixer)). When the run opens a new
 `patch` or `eval` issue, `ci/triage.sh` first runs a read-only Claude Code
 session on Opus 5.6, with at most $2 and 8 minutes, on the warning, a copy of
 the pushed commit and the input's old and new upstream source, and the issue
@@ -647,10 +647,11 @@ repository, which holds `canary.txt` and an empty
 input. It tests the `update-held` loop from end to end: a commit to the branch
 that changes the line above `value:` breaks the patch, so the next `update`
 run holds the input back and opens an `update-held` issue of kind `patch`,
-with the triage when the key is there. The fixing agent on devbox then writes
-the patch again and never deletes it, and `update-fixer` lands it with the
-moved input and starts the workflow, which closes the issue because `main` holds
-the input at the new revision.
+with the triage when the key is there. The fixing agent, as the user
+`update-fixer` of devbox, then writes the patch again and never deletes it, and
+the script `update-fixer`, as omer, lands it with the moved input and starts the
+workflow, which closes the issue because `main` holds the input at the new
+revision ([Update fixer](devbox.md#update-fixer)).
 
 Run the test from a checkout of this repository. Its pre-push hook runs the
 gate on the push and refuses a commit without a common history with `main`, so

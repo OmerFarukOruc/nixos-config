@@ -558,10 +558,10 @@ installed ledger. An unchanged commit can still require a reboot. Check
 **What a reboot cuts off.** Automatic and manual upgrades use
 `scripts/reboot-decision.sh` after the build. The window runs from 03:00
 until 07:00 Europe/Istanbul. Core work, blocked agents, unresolved holders,
-active factory scopes, shell commands, activating services, user jobs,
-shutdown inhibitors and failed probes defer the reboot. The final check
-locks out managed starts and verifies the work, window and boot generation
-again. Check `journalctl -u nixos-upgrade -g reboot-check` for the reason.
+active factory scopes, the agent of `update-fixer`, shell commands,
+activating services, user jobs, shutdown inhibitors and failed probes defer
+the reboot. The final check locks out managed starts and verifies the work,
+window and boot generation again. Check `journalctl -u nixos-upgrade -g reboot-check` for the reason.
 
 Each eligible date counts once in `postponed-nights`. After two nights the
 host reports the episode through the install issue channel. Work continues

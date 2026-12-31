@@ -2,9 +2,10 @@
 # usage: update-fix-check KIND INPUT ISSUE BASE TIP
 # Run in a checkout of nixos-config. Prints one line for each change between
 # the commits BASE and TIP that a run of update-fixer for the flake input INPUT
-# may not make, and exits 1 when there is one, else 0. KIND is patch or eval,
-# and ISSUE is the file with the warning that started the run. Every allowed
-# path is read from BASE and ISSUE, so TIP cannot widen its own limits.
+# may not make, and exits 1 when there is one, 0 when there is none, and 2 when
+# it cannot tell. KIND is patch or eval, and ISSUE is the file with the warning
+# that started the run. Every allowed path is read from BASE and ISSUE, so TIP
+# cannot widen its own limits.
 set -euo pipefail
 
 usage='usage: update-fix-check KIND INPUT ISSUE BASE TIP'
@@ -17,6 +18,15 @@ case $kind in
     ;;
 esac
 
+# What the checks read goes through files, because a command that fails inside
+# <(...) looks like one that has less to say.
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+unreadable() {
+  echo "update-fix-check: cannot read $1" >&2
+  exit 2
+}
+
 refused=0
 refuse() {
   refused=1
@@ -26,48 +36,58 @@ refuse() {
 # names PATH TEXT: whether PATH holds TEXT in BASE.
 names() { git grep -qF -e "$2" "$base" -- ":(literal)$1"; }
 
-lock_of() { git show "$1:flake.lock"; }
-
 # Each root input whose lock differs, with everything below it, as its name, old
-# and new source, old and new revision, and old and new ref, separated by the
-# byte 1f. A source leaves out the ref, the revision and the version number in
-# the resolved url of a tarball. Fails when TIP's lock has nodes of another
-# shape.
+# and new source, old and new revision, old and new ref, and the paths of the
+# inputs below it that are new or have another source or ref, separated by the
+# byte 1f. A source is all that names one but the ref, the revision and the
+# version number in the resolved url of a tarball. Each input is walked by its
+# path, so a cycle or a node with many references ends at the limit. Fails then,
+# and when TIP's lock has nodes of another shape.
 moved_inputs() {
-  jq -nr --slurpfile old <(lock_of "$base") --slurpfile new <(lock_of "$tip") '
-    def tree($nodes): if type == "string" then
-        $nodes[.] as $n | {locked: $n.locked, original: $n.original, flake: $n.flake,
-          inputs: (($n.inputs // {}) | map_values(tree($nodes)))}
-      else . end;
-    def roots: .nodes as $nodes | $nodes[.root].inputs | map_values(tree($nodes));
+  jq -nr --slurpfile old "$work/old.lock" --slurpfile new "$work/new.lock" '
+    def walk_from($nodes; $at): if type == "string" then
+        $nodes[.] as $n | {key: $at, value: ($n | {locked, original, flake})},
+          ($n.inputs // {} | to_entries[] | .key as $name | .value | walk_from($nodes; $at + "/" + $name))
+      else {key: $at, value: .} end;
+    def inputs_of: .nodes as $nodes
+      | if any($nodes[].inputs // {} | keys[]; any(explode[]; . < 33 or . == 47)) then error("a name with a space, a slash or a control character") else . end
+      | [limit(2001; $nodes[.root].inputs | to_entries[] | .key as $name | .value | walk_from($nodes; $name))]
+      | if length > 2000 then error("too many inputs") else from_entries end;
+    def of($root): with_entries(select(.key == $root or (.key | startswith($root + "/"))));
     def source: if type != "object" then tojson else
-        [(.original | {type, host, owner, repo, url, path, dir}),
-          (.locked | {type, host, owner, repo, path, dir, url: (.type as $type | .url // ""
-            | if $type == "tarball" then sub("[0-9]+(\\.[0-9]+)+(-[a-z]+(\\.[0-9]+)*)?"; "VERSION") else . end)})] | tojson end;
+        [(.original | del(.ref, .rev)), (.locked | del(.rev, .narHash, .lastModified, .revCount)
+          | if .type == "tarball" then .url |= sub("[0-9]+(\\.[0-9]+)+(-[a-z]+(\\.[0-9]+)*)?"; "VERSION") else . end), .flake] | tojson end;
     def revision: if type != "object" then "" else .locked | .rev // .narHash // "" end;
     def ref: if type != "object" then "" else .original | .ref // .rev // "" end;
     if ($new | length) != 1 then error("not one value") else . end
-    | ($old[0] | roots) as $a | ($new[0] | roots) as $b
-    | ($a + $b | keys[]) | select($a[.] != $b[.])
-    | [., ($a[.] | source), ($b[.] | source), ($a[.] | revision), ($b[.] | revision), ($a[.] | ref), ($b[.] | ref)] | join("\u001f")'
+    | ($old[0] | inputs_of) as $a | ($new[0] | inputs_of) as $b
+    | ($a + $b | keys | map(split("/")[0]) | unique[]) as $root
+    | ($a | of($root)) as $from | ($b | of($root)) as $to | select($from != $to)
+    | [$root, ($a[$root] | source), ($b[$root] | source), ($a[$root] | revision), ($b[$root] | revision), ($a[$root] | ref), ($b[$root] | ref),
+        ([$to | keys[] | select(. != $root and ($from[.] | [source, ref]) != ($to[.] | [source, ref]))] | join(" "))] | join("\u001f")'
 }
 
+git diff --no-renames --name-status -z "$base" "$tip" >"$work/changes" || unreadable "the changes"
+git show "$base:flake.lock" >"$work/old.lock" || unreadable "the lock file of main"
 declare -A status=()
 while IFS= read -r -d '' how && IFS= read -r -d '' path; do
   status[$path]=$how
-done < <(git diff --no-renames --name-status -z "$base" "$tip")
+done <"$work/changes"
 
 moved=
 release='^v[0-9]+(\.[0-9]+)*$'
 if [[ ${status["flake.lock"]:-} != M ]]; then
   refuse "flake.lock: the commit does not move the input"
+elif ! git show "$tip:flake.lock" >"$work/new.lock"; then
+  unreadable "the lock file of the commit"
 elif ! moves=$(moved_inputs 2>/dev/null); then
   refuse "flake.lock: the commit holds no valid lock file"
 elif [[ -z $moves || $moves == *$'\n'* ]]; then
   refuse "flake.lock: the commit must move one input, and it moves $(cut -d $'\x1f' -f1 <<<"$moves" | paste -sd ' ')"
 else
-  IFS=$'\x1f' read -r moved old_source new_source old_revision new_revision old_ref new_ref <<<"$moves"
+  IFS=$'\x1f' read -r moved old_source new_source old_revision new_revision old_ref new_ref strayed <<<"$moves"
   [[ $old_source == "$new_source" ]] || refuse "flake.lock: the source of $moved changed"
+  [[ -z $strayed ]] || refuse "flake.lock: these inputs of $moved are new or have another source or ref: $strayed"
   [[ $old_revision != "$new_revision" ]] || refuse "flake.lock: $moved stays at its revision"
   [[ $kind != eval || $moved == "$input" ]] || refuse "flake.lock: the commit moves $moved instead of $input"
   # Only scripts/update-release-tags.sh changes a ref, from one release to a newer one.
@@ -82,7 +102,7 @@ fi
 # "url = " inside "NAME = {".
 url_change() {
   local hunk line old new owner
-  hunk=$(git diff --no-ext-diff --no-textconv -U0 "$base" "$tip" -- flake.nix | sed -n '/^@@/,$p')
+  hunk=$(git diff --no-ext-diff --no-textconv -U0 "$base" "$tip" -- flake.nix | sed -n '/^@@/,$p') || return 1
   [[ $(wc -l <<<"$hunk") == 3 && $hunk =~ ^@@\ -([0-9]+)\ \+([0-9]+)\ @@ && ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]] || return 1
   line=${BASH_REMATCH[1]}
   old=$(sed -n 's/^-//p' <<<"$hunk")
@@ -101,9 +121,9 @@ url_change() {
 }
 
 if [[ -n ${status["flake.nix"]:-} ]]; then
-  locked=$(lock_of "$tip" 2>/dev/null | jq -r --arg name "$moved" '
+  locked=$(jq -r --arg name "$moved" '
     .nodes[.nodes[.root].inputs[$name] | strings].original | select(.type == "github")
-    | "github:\(.owner)/\(.repo)" + ((.ref // .rev) | if . then "/" + . else "" end)' 2>/dev/null) || locked=
+    | "github:\(.owner)/\(.repo)" + ((.ref // .rev) | if . then "/" + . else "" end)' "$work/new.lock" 2>/dev/null) || locked=
   if ! url=$(url_change) || [[ -z $locked || $url != "$locked" ]]; then
     refuse "flake.nix: only the url of the moved input may change, to the one flake.lock holds"
   fi
@@ -165,7 +185,8 @@ drops_only() {
 sources_without() {
   local path=agents/skills/SOURCES.md
   (($# > 0)) || return 1
-  cmp -s <(git show "$base:$path" | awk -v names="$(printf '%s\n' "$@")" '
+  git show "$base:$path" >"$work/sources.old" && git show "$tip:$path" >"$work/sources.new" || return 1
+  awk -v names="$(printf '%s\n' "$@")" '
     BEGIN { count = split(names, name, "\n"); for (i = 1; i <= count; i++) gone[name[i]] = 1 }
     /^- [^:]*:/ {
       head = substr($0, 3, index($0, ":") - 3)
@@ -175,19 +196,21 @@ sources_without() {
       if (kept != "") print "- " kept substr($0, index($0, ":"))
       next
     }
-    { print }') <(git show "$tip:$path")
+    { print }' "$work/sources.old" >"$work/sources.wanted" || return 1
+  cmp -s "$work/sources.wanted" "$work/sources.new"
 }
 
 # The patch at which each build log of the warning ends: a build stops at the
 # first patch that fails. The triage section is a model's text and does not count.
 declare -A broken=()
-while IFS= read -r name; do
-  broken[$name]=1
-done < <(awk '
+awk '
   /^## Triage/ { exit }
   /^Log of / { if (last != "") print last; last = "" }
   match($0, /^applying patch \/nix\/store\/[0-9a-z]+-[^\/ ]+\.patch$/) { last = $3; sub(/^\/nix\/store\/[0-9a-z]+-/, "", last) }
-  END { if (last != "") print last }' "$issue" | sort -u)
+  END { if (last != "") print last }' "$issue" >"$work/broken" || unreadable "$issue"
+while IFS= read -r name; do
+  broken[$name]=1
+done <"$work/broken"
 
 # What the commit removes: the broken patches it deletes, those that a .nix file
 # fetches, and the overlays that name one. Other files may change only where
@@ -243,7 +266,7 @@ allowed() {
     esac
   fi
   case $path in
-    ci/* | scripts/* | .github/* | agents/* | .claude/* | machines/devbox/update-fix* | devenv.* | .envrc | */.envrc) return 1 ;;
+    ci/* | scripts/* | .github/* | agents/* | .claude/* | machines/devbox/update-fix* | tooling.nix | devenv.* | .envrc | */.envrc) return 1 ;;
   esac
   if [[ $kind == eval ]]; then
     [[ $how == M && $path == *.nix ]] && names "$path" "$input"
@@ -258,11 +281,14 @@ allowed() {
   esac
 }
 
-while IFS= read -r -d '' path; do
-  case $path in
-    flake.lock | flake.nix) continue ;;
-  esac
-  allowed "$path" "${status[$path]}" || refuse "$path: this run may not change it"
-done < <(((${#status[@]} == 0)) || printf '%s\0' "${!status[@]}" | sort -z)
+if ((${#status[@]})); then
+  printf '%s\0' "${!status[@]}" | sort -z >"$work/paths" || unreadable "the changed paths"
+  while IFS= read -r -d '' path; do
+    case $path in
+      flake.lock | flake.nix) continue ;;
+    esac
+    allowed "$path" "${status[$path]}" || refuse "$path: this run may not change it"
+  done <"$work/paths"
+fi
 
 exit "$refused"

@@ -85,7 +85,7 @@ in
   options.oruc.agents.claudeSettings = lib.mkOption {
     type = lib.types.attrsOf lib.types.anything;
     readOnly = true;
-    description = "The Claude Code settings this module writes to ~/.claude/settings.json; machines/devbox/factory-agent-files.nix derives the factory run user's settings from them.";
+    description = "The Claude Code settings this module writes to ~/.claude/settings.json; machines/devbox/run-user-agent-files.nix derives the settings of devbox's run users from them.";
   };
 
   options.oruc.agents.checkout = lib.mkOption {

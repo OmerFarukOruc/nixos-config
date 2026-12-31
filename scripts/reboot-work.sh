@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # usage: reboot-work [live]
 # Prints what a reboot would cut off, one line each; nothing when idle. With
-# live, for a switch without a reboot, it leaves out the Core activity probe
-# and the agent process list: a live switch leaves Core's terminals, their
-# programs and job scopes running, the new system's Core check guards a
-# replacement of Core itself, and agents that never stop must not hold the
-# switch forever.
+# live, for a switch without a reboot, it leaves out the Core activity probe,
+# the agent process list and the agent of update-fixer: a live switch leaves
+# that agent's unit, Core's terminals, their programs and job scopes running,
+# the new system's Core check guards a replacement of Core itself, and agents
+# that never stop must not hold the switch forever.
 set -euo pipefail
 scope=${1:-reboot}
 
@@ -31,6 +31,7 @@ running_work() {
   for account in "${homes[@]}"; do
     agent_work "${account%%:*}" "${account#*:}"
   done
+  [[ $scope == live ]] || fixing_agent
   if ! has_manager sl-factory; then
     :
   elif ! out=$(timeout 10 systemctl --user -M sl-factory@ list-units --type=scope --state=active,activating,deactivating --plain --no-legend 'factory-*.scope'); then
@@ -52,6 +53,17 @@ running_work() {
     fi
   done
   shutdown_locks
+}
+
+# The agent of machines/devbox/update-fixer.sh runs in a system unit of its own
+# user, which has no Core.
+fixing_agent() {
+  local out
+  if ! out=$(timeout 10 systemctl list-units --state=active,activating,deactivating --plain --no-legend 'update-fixer-*@*.service'); then
+    echo "unchecked: the agent of update-fixer"
+  elif [[ -n $out ]]; then
+    echo "the agent of update-fixer is running"
+  fi
 }
 
 # The Core terminals and the agent processes of one user.

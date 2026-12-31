@@ -197,7 +197,7 @@ in
   options.oruc.agents.claudeSkills = lib.mkOption {
     type = lib.types.package;
     readOnly = true;
-    description = "Every skill that ~/.claude/skills links, own ones included, as store paths, for a user that cannot read the checkout (machines/devbox/factory-agent-files.nix).";
+    description = "Every skill that ~/.claude/skills links, own ones included, as store paths, for a user that cannot read the checkout (machines/devbox/run-user-agent-files.nix).";
   };
 
   options.oruc.agents.upstreamSkills = lib.mkOption {

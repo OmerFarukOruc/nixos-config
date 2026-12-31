@@ -68,7 +68,6 @@ in
         templates = map harnessEnvFile [
           "openrouter-guardrail"
           "openchamber"
-          "update-fixer"
         ];
       };
     };

@@ -14,6 +14,7 @@
 - [Agent runtime](#agent-runtime)
 - [Enes's account](#eness-account)
 - [Factory run user](#factory-run-user)
+- [Update fixer](#update-fixer)
 - [Threadsift](#threadsift)
 - [Android phone](#android-phone)
 - [gastrodili uptime check](#gastrodili-uptime-check)
@@ -32,9 +33,10 @@ It is the first host with `kind = "server"` in `machines/inventory.nix`: no
 login session, no workstation module, and the kernel from nixpkgs. Its files are
 `machines/devbox/` (`account.nix`, `configuration.nix`, `disk.nix`,
 `enes.nix`, `hardware-configuration.nix`, `home.nix`, `openchamber.nix`,
-`rex.nix`, `services.nix`, `threadsift.nix`, the `enes/` folder of
-[Enes's account](#eness-account) and the `threadsift/` folder of Omer's
-Threadsift containers) and `nixosModules/server-access.nix`.
+`rex.nix`, `services.nix`, `threadsift.nix`, the files of
+[Factory run user](#factory-run-user) and [Update fixer](#update-fixer), the
+`enes/` folder of [Enes's account](#eness-account) and the `threadsift/` folder
+of Omer's Threadsift containers) and `nixosModules/server-access.nix`.
 The host imports four more modules for its services: `tailnet-web.nix`,
 `rootless-containers.nix`, `agent-runtime.nix` and `envfs.nix`. Its record sets
 `features.streamedDesktop`, which turns on `nixosModules/streamed-desktop.nix`
@@ -586,125 +588,9 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   [managed recovery rules](../pkgs/claude-tools/README.md#limit-switch).
   Read `journalctl --user -u claude-tools-limit-switch.service` and
   `~/.local/state/claude-tools/limit-switch/default/events.log`.
-- `update-fixer.timer` runs `update-fixer` (`machines/devbox/update-fixer.nix`)
-  every 15 minutes. It reads the open `update-held` issues of nixos-config
-  ([Update inputs](updates.md)) and takes the last
-  `<!-- update-held <kind> <input> <hash> -->` line of each, which
-  `ci/update.sh` writes, only from the body or comments of the workflow's
-  account or the repository's owner, only when the kind is `patch` (a patch
-  no longer applies to the new input) or `eval` (a host does not evaluate
-  with the new input), and only when the input is a root input of
-  `flake.lock` and the hash has 16 hex digits.
-  For the first such warning without a run, it makes a worktree from
-  `origin/main`, opens the Core space `fixer` in the default session
-  without focus when it is missing, and starts the agent
-  `update-fix-<issue>-<hash>` there with `claude-tools agent start`, on
-  Sonnet 5.6 (`claude-sonnet-5-6`) at `high` effort, with a brief made of
-  `<kind>.md` and `land.md` from `machines/devbox/update-fixer-briefs/`.
-  The agent reads the issue from `issue.md` in the run's folder, the post
-  that holds the warning, because anyone can comment on the public issue.
-  That post can end with the `## Triage` section of the `update` workflow
-  ([Update inputs](updates.md)), which the briefs tell the agent to check
-  before it acts on it.
-  The `patch` brief lets the agent write the patch again or delete it. When
-  the named input moves cleanly but a move of every input still breaks the
-  patch, the agent searches for the one input whose move alone breaks it and
-  fixes that input's move instead, or ends with `RESULT: refused` when no
-  single move breaks it. The `eval` brief lets it change only `flake.lock`, the input's `url` line in
-  `flake.nix`, and the other `.nix` files that name the input outside
-  `ci/`, `scripts/`, `.github/`, `agents/` and
-  `machines/devbox/update-fix*`, so the code that reads the input matches
-  the new upstream; any other file, holding or pinning the input, an overlay
-  or patch that brings back the old upstream, and removing a feature end with
-  a report instead. After one `code-reviewer` review on Opus 5.6 at `medium`
-  effort, the agent commits the fix with the moved input in one commit, runs
-  `devenv test` and reports `RESULT: ready`. It pushes nothing: its brief says
-  so, and the `bash-guard.py` hook refuses a `git push` from a
-  `fix/update-held-*` branch. The timer run then stops the agent, rebases the
-  commit onto `main` and runs `update-fix-check`
-  (`machines/devbox/update-fix-check.sh`), which reads from `main` and the
-  issue what the run may change: one root input that moves to another revision
-  of the same source, its `url` when it moves to a newer release tag, and the
-  files of the kind above. A `patch` run may rewrite only the patch at which
-  the issue's build log ends. When it deletes that patch, or `main` holds no
-  copy of it because a `.nix` file fetches it, its overlay, the lines that name
-  it in other `.nix` files, the entry of a deleted overlay in `ci/patches.nix`,
-  the line of a skill patch in `SOURCES.md` and the guides in `docs/` that name
-  a changed file may change too. A commit that changes anything else, more than one commit, uncommitted
-  changes and a conflict end the run without a push, and the branch stays.
-  Otherwise the timer run pushes to `main` with omer's SSH key through the
-  pre-push hook, up to 3 times when `main` moves meanwhile or the timer run is
-  cut off (`push.log` in the run's folder), posts the result and starts the `update` workflow. A workflow
-  that does not start fails the timer run and is tried again at the next one,
-  while another issue can start. The agent runs as omer and could reach the same
-  key, so the check stops a mistake or a misled agent, not one that works
-  around the hook. Any other fix ends with a report and no push. One agent runs at a time, and
-  each warning gets one run: one logical repair with up to 3 attempts. An issue with a run that ended without a push or
-  a `nothing to fix` result in the last 24 hours gets no new run, because
-  each new upstream revision of the held input makes a new warning. While
-  `claude-tools usage --order` names no account with room for Sonnet 5.6, a
-  run starts on the Anthropic API key when `update-fixer.env` (below) holds
-  `ANTHROPIC_API_KEY`: it writes `api-settings.json` in the run's folder,
-  whose `apiKeyHelper` reads the key from that file, passes it to
-  `claude-tools agent start --api-key-settings`, and says so in its start
-  comment. The key draws on the prepaid credit of the Anthropic organization
-  it belongs to, which sets no spend limit, so only this fallback uses it and
-  the 120-minute deadline below bounds each run; once the credit is used up,
-  the agent's requests fail and the run ends at that deadline. Without
-  the key, the run waits and tries the start again at each timer run for up
-  to 24 hours, because an agent started without room does no work and uses up
-  an attempt; a wait that runs out counts as one attempt and starts the next
-  24-hour wait. The agent on the key counts
-  as no session of an account in the start order, and `limit-switch` leaves
-  it where it is. When the usage reading or the order cannot be read, the run
-  starts anyway, on the account `claude-tools agent start` picks. Only an
-  infrastructure failure uses up an attempt: a start that fails, a wait for
-  an account that runs out, or an agent that ends without a report, which means
-  Core no longer knows the agent or its terminal stays open with no program in
-  front of the shell. The next attempt waits 30 minutes after the first failure
-  and 60 minutes after the second (`retry-at` in the run's folder, also after
-  a wait for an account), and a third failure ends the run. `RESULT: refused`, `RESULT: nothing to fix`, `RESULT: failed` and
-  `RESULT: pushed`, a report that cannot be read and the 120-minute
-  deadline end the run for good, also when the agent is gone by then. Before
-  an attempt after the first, and before the run ends without a report, it
-  runs `git fetch` and `git ls-remote` and checks whether a commit made on
-  its branch (a reflog entry of a commit, or of a rebase that kept commits)
-  is on `main`, either as that commit or as one with the same patch, as after
-  the rebase before the push. A branch reset back to `main` or rebased with no
-  commit of its own does not count, and after a rebase that dropped every
-  commit only a commit that `main` itself contains counts. A terminal that
-  stays open with a leftover process, which `claude-tools agent stop` cannot
-  close, makes the timer run exit with status 1 and keeps the run's slot. When git cannot tell, the run waits for
-  the next timer run, which exits with status 1, and uses no attempt. When a
-  commit is found, the run ends
-  with `RESULT: pushed <sha>` and starts no agent, so a push made just
-  before the agent vanished is not repeated. Otherwise the new agent is
-  named `update-fix-<issue>-<hash>-r2` or `-r3`, works in the same branch
-  and worktree with the earlier commits and changes, and the earlier
-  launch's receipt moves to `attempt-<n>/` in the run's folder. The runs comment on the issue: a wait for
-  an account, the report's `RESULT:` line with at most 15 more lines in a
-  code block, a question the agent waits at, an agent that ended without a
-  report, a start that failed 3 times, an agent that ended without a report on
-  every attempt, no account in 3 waits of 24 hours,
-  or a run without a report after 120 minutes, which they stop. A run whose
-  agent Core cannot report, or whose Core server is down, still ends at
-  those 120 minutes. A finished run stops the agent; after the deadline it forces the stop,
-  because `claude-tools agent stop` otherwise refuses an agent that works or
-  waits at a question, and a forced stop that fails makes the timer run exit
-  with status 1. A run holds the one agent slot, so no other
-  issue starts, while it waits for an attempt, while its agent runs, while its
-  commit lands and while a stop is unconfirmed, for example when Core does not answer or
-  `claude-tools agent stop` fails; the run stays in `finishing`. Once the
-  agent is confirmed gone (the `stopped` file in the run's folder), the
-  final comment and the worktree removal hold nothing: a failure there is
-  tried again at the next timer run, which exits with status 1, and the next
-  issue starts. If uncommitted
-  changes remain, it keeps the worktree and logs its path in the journal.
-  Otherwise `wt remove --reap --foreground` removes the worktree and keeps
-  the local branch when its changes have not landed. Each run's state, brief,
-  report, start log and `usage.json` (its result, minutes and tokens by model,
-  subagents included) are in `~/.local/state/update-fixer/runs/<issue>-<hash>/`,
-  and a failed timer run leaves the failure marker below.
+- `update-fixer.timer` starts an agent that fixes what holds back an input of
+  the `update` workflow, as a user of its own, and lands its commit
+  ([Update fixer](#update-fixer)).
 - `remote-control.nix` runs one `claude remote-control --spawn worktree` server
   for each folder in its `repos` list (gastrodili and nixos-config), as the user
   services `claude-remote-control-<repo>.service`. Through them a project on
@@ -956,20 +842,18 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `machines/devbox/services.nix` renders, so the project id stays out of this
   repository. It logs in with the machine identity's universal-auth client id
   and secret, keeps the access token in `$XDG_RUNTIME_DIR/infisical-agent/token`,
-  and writes three folders as env files next to it,
-  `/harness/openrouter-guardrail` as `openrouter-guardrail.env`,
-  `/harness/openchamber` as `openchamber.env` and `/harness/update-fixer`
-  as `update-fixer.env` (`harnessEnvFile` in `services.nix`), checking for
-  changes every 5 minutes (the agent's default).
+  and writes two folders as env files next to it,
+  `/harness/openrouter-guardrail` as `openrouter-guardrail.env` and
+  `/harness/openchamber` as `openchamber.env` (`harnessEnvFile` in
+  `services.nix`), checking for changes every 5 minutes (the agent's default).
   The unit runs nixpkgs' `infisical` instead of `pkgs/infisical.nix`, so a new
   CLI release does not restart it.
   An empty folder gives an empty file. The config names these files relative
   to the unit's `WorkingDirectory`, which is that folder. The unit counts as
   started only once `openrouter-guardrail.env` holds a record
   (`ExecStartPost`, at most 60 s), so a unit ordered after it finds that
-  file; `openchamber.env` and `update-fixer.env` are not part of that check,
-  so a fault in their folders leaves the agent and the guardrail's file
-  alone. The folder is mode 0700 and the files 0600
+  file; `openchamber.env` is not part of that check, so a fault in its
+  folder leaves the agent and the guardrail's file alone. The folder is mode 0700 and the files 0600
   (`RuntimeDirectoryMode`, `UMask`), and systemd deletes them when the unit
   stops. A change to the config restarts the unit (`X-Restart-Triggers`); a
   rotated client secret in sops needs `systemctl --user restart infisical-agent`.
@@ -1092,7 +976,8 @@ declarative node sharing works.
   second and last (`oruc.ownerLoopbackPorts`). Unlike omer, enes is no trusted
   user of Nix, because that gives root without a password.
 - **Updates.** A night reboot waits for the agents of both accounts:
-  `reboot-work` probes each user of `oruc.autoUpgrade.agentUsers`. An install
+  `reboot-work` probes each user of `oruc.autoUpgrade.agentUsers`, and the unit
+  of [Update fixer](#update-fixer). An install
   without a reboot leaves the agents of both running, and the Core check, which
   runs once per user, refuses it while it would replace a Core that has work.
 
@@ -1131,8 +1016,8 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
   scope and closes its verified terminal when a run ends (Statuslantern
   `docs/agents/factory.md`, Run user). The boot check asserts the sysctl and the
   sudoers line.
-- Claude Code configuration: `machines/devbox/factory-agent-files.nix` gives the
-  user omer's Claude Code setup from the same sources as omer's Home Manager
+- Claude Code configuration: `machines/devbox/factory-agent-files.nix`, with
+  `run-user-agent-files.nix`, gives the user omer's Claude Code setup from the same sources as omer's Home Manager
   configuration. It links `settings.json`, `CLAUDE.md`, `rules`, `agents` and
   `skills` into `~/.claude` and into each account folder in its `accounts`
   list, and `shared`, `reference`, `hooks` and `infisical.md` into
@@ -1180,7 +1065,7 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
   `sl-factory` and behind the same network fence. Statuslantern's
   `docs/agents/factory.md`, Run user, records that residual. The boot check
   asserts `/var/lib/systemd/linger/sl-factory`.
-- Network: `networking.firewall.extraCommands` adds the chain `sl-factory-out`
+- Network: `machines/devbox/run-user-fence.nix` adds the chain `sl-factory-out`
   for packets of `sl-factory`. It allows the resolvers `127.0.0.53` and
   `127.0.0.54` on port 53 and observability-1's tailnet address
   `100.127.140.73` on tcp 443, where `signoz.statuslantern.com` serves the
@@ -1224,6 +1109,182 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
   fails with `ENOTCONN` once the switch has restarted that mount.
 - The tokens, the clone and the SigNoz key of `sl-factory` are state, not
   configuration. Statuslantern's `docs/agents/factory.md`, Run user, lists them.
+
+## Update fixer
+
+`update-fixer.timer`, a user timer of omer, runs `update-fixer`
+(`machines/devbox/update-fixer.sh`) every 15 minutes. It reads the open
+`update-held` issues of nixos-config ([Update inputs](updates.md)) and starts one
+agent for the first new warning. The agent runs as the user `update-fixer`
+(`machines/devbox/update-fixer-agent.nix`) and only commits. The script, as omer,
+checks the commit and pushes it.
+
+- **Which warning.** `ci/update.sh` writes the line
+  `<!-- update-held <kind> <input> <hash> -->`. The script takes the last one of an
+  issue, only from the body or comments of the workflow's account or the
+  repository's owner, only when the kind is `patch` (a patch no longer applies to
+  the new input) or `eval` (a host does not evaluate with the new input), and only
+  when the input is a root input of `flake.lock` and the hash has 16 hex digits.
+  Each warning gets one run, `<issue>-<hash>`. An issue with a run that ended
+  without a push or a `nothing to fix` result in the last 24 hours gets no new run,
+  because each new upstream revision of the held input makes a new warning.
+- **Brief.** It is made of `<kind>.md` and `land.md` from
+  `machines/devbox/update-fixer-briefs/`. The agent reads the issue from
+  `issue.md` in its folder, the post that holds the warning, because anyone can
+  comment on the public issue. That post can end with the `## Triage` section of the
+  `update` workflow, which the briefs tell the agent to check before it acts on it.
+  The `patch` brief lets the agent write the patch again or delete it. When the
+  named input moves cleanly but a move of every input still breaks the patch, the
+  agent searches for the one input whose move alone breaks it and fixes that
+  input's move instead, or ends with `RESULT: refused` when no single move breaks
+  it. The `eval` brief lets it change only `flake.lock`, the input's `url` line in
+  `flake.nix`, and the other `.nix` files that name the input outside `ci/`,
+  `scripts/`, `.github/`, `agents/`, `tooling.nix` and
+  `machines/devbox/update-fix*`. After one
+  `code-reviewer` review on Opus 5.6 at `medium` effort, the agent commits the fix
+  with the moved input in one commit, runs `devenv test` and reports
+  `RESULT: ready`. Any other fix ends with a report and no push.
+- **The agent's user.** It has no SSH key, no GitHub login, no Linux password and
+  no `sudo`, and cannot read omer's home. Each run has the folder
+  `/var/lib/update-fixer/runs/<issue>-<hash>/`, which is the agent's `HOME`: the
+  brief, a clone of the public repository in `nixos-config`, the Claude Code files
+  that `sl-factory` gets too (`run-user-agent-files.nix`), without plugins, and the
+  output of Claude Code in `claude.log`.
+- **Its unit.** The system unit `update-fixer-agent@<issue>-<hash>.service` runs
+  `update-fixer-agent.sh`, which runs `claude -p` on Sonnet 5.6
+  (`claude-sonnet-5-6`) at `high` effort in the devenv shell of the clone. Of the
+  disk, only the run's folder and private `/tmp`, `/var/tmp` and `/dev/shm` are
+  writable. `/home`, the rest of `/var/lib/update-fixer`, which holds the other
+  runs and the tokens of every account, and all of `/run` except `current-system`
+  and the resolver's files are hidden: the socket of `tailscaled` there connects
+  any local user to the tailnet past the firewall, and the D-Bus socket would let
+  the agent start a user manager outside its unit. `/dev`, `/proc` and `/sys` keep
+  their normal file permissions, and the unit sees no process but its own. The
+  limits are those of a factory agent (32 GiB of memory, 8 GiB of swap, 4096
+  tasks). The chain `update-fixer-out` keeps the user off loopback and the tailnet,
+  except DNS, like `sl-factory-out` ([Factory run user](#factory-run-user));
+  `run-user-fence.nix` writes both. A Nix build that uses the network runs as a Nix
+  build user instead, and the chain `nix-build-out` of
+  `nixosModules/gastrodili-runners.nix` keeps those off loopback and private
+  networks, so an assertion refuses a devbox without `oruc.gastrodiliRunners`. A
+  polkit rule lets omer start and stop this unit and `update-fixer-gate@` below
+  without a password, and nothing else. A deploy leaves a running agent alone. A
+  night reboot waits for it (`scripts/reboot-work.sh`), and no agent starts while a
+  reboot or an update is under way.
+- **What passes between the users.** omer may run any command as `update-fixer`
+  without a password. The script uses that to write the brief and to read
+  `report.md` (at most 8 KiB) and `commit.bundle` (at most 2 MiB), which
+  `update-fixer-bundle.sh` makes when the unit stops, also at the deadline. A link,
+  a folder or a file without read permission in their place counts as missing. The
+  script never runs git in the clone: it fetches the bundle into omer's checkout,
+  after a look at the bundle's first line and with git's object checks on, and
+  refuses more than 16 MiB of new objects. Git, `update-fix-check` and the count of
+  the tokens read what the agent wrote within 5 minutes and 2 GiB of memory each.
+  So hooks and settings of the clone run as the agent alone.
+- **Landing.** The script reads the report only after it stopped the unit and found
+  no process of `update-fixer` left. It puts the one commit onto `main` without a
+  checkout and runs `update-fix-check` (`machines/devbox/update-fix-check.sh`) on
+  it, which reads from `main` and the issue what the run may change: one root input
+  that moves to another revision of the same source, while the inputs below it keep
+  their sources and refs and none is added, its `url` when it moves to a newer
+  release tag, and the files of the kind above. A `patch` run may rewrite only
+  the patch at which the issue's build log ends. When it deletes that patch, or
+  `main` holds no copy of it because a `.nix` file fetches it, its overlay, the
+  lines that name it in other `.nix` files, the entry of a deleted overlay in
+  `ci/patches.nix`, the line of a skill patch in `SOURCES.md` and the guides in
+  `docs/` that name a changed file may change too. A commit that changes anything
+  else, more than one commit and a conflict end the run without a push, and the
+  branch `fix/update-held-<issue>-<hash>` in omer's checkout holds the commit.
+  Otherwise the script gives the checked commit to the unit
+  `update-fixer-gate@<issue>-<hash>.service` (`update-fixer-gate.sh`), which runs
+  `ci/gate.sh` on it in a new clone under `/var/lib/update-fixer/gates/`, as
+  `update-fixer` in the same sandbox, without a Claude token. That runs whatever
+  the commit can change of the checks: the dev shell, the formatter, the
+  evaluation of every host and the tools their systems name. When it passes, the
+  script pushes the commit with omer's SSH key from a worktree of `main`, so the
+  pre-push hook runs the code of `main`: it scans the pushed commit for private
+  values and encrypted files, with omer's real list, and runs the other checks on
+  `main`. So omer's user never checks out, evaluates or runs the commit. The script
+  then posts the result and starts the `update` workflow. A workflow that does not
+  start fails the timer run and is tried again at the next one, while another issue
+  can start.
+- **Tries to land.** Each timer run makes one try, so it stays within the
+  150 minutes of `update-fixer.service`: the checks unit may take 60 of them. The
+  counts are files in the script's folder of the run, and `push.log` there says what
+  happened.
+
+  | What happens | What follows |
+  | --- | --- |
+  | The checks reject the commit, or run into the 60 minutes | The run ends: the same commit would most likely do so again |
+  | The checks did not begin (`checks-began` is missing), as when GitHub does not answer the clone, or the commit could not be checked | Another try after 30 and 60 minutes, 3 in all |
+  | `main` moved meanwhile | Another try at the next timer run, 10 in all |
+  | The timer run is cut off during the checks or the push | Another try at the next timer run, 3 in all |
+  | The hook of `main` or the push fails, and `main` did not move | The run ends |
+- **What stays open.** Every host installs the commit once it is on `main`, and
+  every later dev shell runs it. `update-fix-check` limits which files a commit
+  changes, not what their lines say: an `eval` fix can write any Nix code into a
+  file that names the input. An input moves to whatever revision the commit names,
+  and nothing checks that the revision is on the upstream's branch: GitHub also
+  serves a commit of a fork under the name of the repository. The code of the
+  commit runs during its own checks, so a hostile commit can make them pass; the
+  `validate` workflow checks `main` again on GitHub, and each host's hourly install
+  takes only a commit that passed it. The agent can read the Claude token of its
+  run and has internet access, so a misled agent can leak the token; revoke it on
+  claude.ai then.
+- **Claude login.** The agent signs in with a token from `claude setup-token`,
+  which lasts a year, as the factory's accounts do. It is the file
+  `/var/lib/update-fixer/.config/claude-tokens/<account>` (mode 600), named after
+  the account in `claude-tools`. The script starts an agent on the first account
+  that `claude-tools usage --order` lists for Sonnet 5.6 and that has a token here,
+  or on any account with a token when the order cannot be read. The unit gets that
+  one token as a systemd credential, through a link in
+  `/var/lib/update-fixer/run-tokens/`. To add or renew a
+  token, run `claude setup-token` with that account, then as omer on devbox run the
+  command below, paste the token, and press Enter and Ctrl-D:
+
+  ```sh
+  sudo -n -u update-fixer bash -c 'umask 077; cat >/var/lib/update-fixer/.config/claude-tokens/work1'
+  ```
+
+  Without any token no agent starts: the issue says so, and each timer run fails
+  until there is one. An expired token shows as an authentication error in
+  `claude.log` and as runs that end without a report.
+- **Attempts.** Without an account that has room, the run waits and tries the start
+  again at each timer run for up to 24 hours, because an agent started without room
+  does no work. Only an infrastructure failure uses up one of 3 attempts: a start
+  that fails, a wait for an account that runs out, or an agent that ends without a
+  report the script can read. The next attempt waits 30 minutes after the first
+  failure and 60 minutes after the second (`retry-at`), and works in the same clone
+  with the earlier commits and changes. These end the run for good:
+  `RESULT: refused`, `RESULT: nothing to fix`, `RESULT: failed` and
+  `RESULT: pushed`, a report whose first line is none of the results in the brief,
+  and the 120-minute deadline. At the deadline the script stops the agent, and
+  still lands a commit whose report says `RESULT: ready`; when the timer is off, the
+  unit ends itself after 150 minutes.
+- **The post on the issue.** The script writes the first `RESULT:` line itself and
+  keeps it in `result` in its folder of the run, which alone decides whether the
+  clone goes and whether the issue gets a new run within 24 hours. It posts the
+  report below that line only when it holds no Claude token and `public-text-check`
+  finds no other token and no private value in it. Otherwise, or when the list of
+  private values is missing or empty, it posts the result alone, and `withheld.md`
+  in its folder of the run holds the text.
+- **One run at a time.** A run holds the one agent slot while it waits for an
+  attempt, while its agent runs, while its commit lands and while a stop is
+  unconfirmed. A stop that systemd refuses, a process of `update-fixer` that stays,
+  or a failure of `sudo` makes the timer run exit with status 1 and is tried again
+  at the next one. So does a failed final comment or worktree removal, but that
+  holds back no other issue. A run's folder without a known `phase` also fails each
+  timer run, until a person removes the folder, and holds back no other issue. An
+  open run that the earlier update-fixer made, which started its agents in omer's
+  Core, is not resumed and holds the slot: stop its agent and remove the folder.
+- **Read a run.** The script's state, brief, copied report, logs and `usage.json`
+  (result, minutes and tokens by model, subagents included) are in
+  `~/.local/state/update-fixer/runs/<issue>-<hash>/` of omer. Read the agent's side
+  with `sudo -n -u update-fixer cat`, such as `claude.log` or the transcripts under
+  `.claude/projects/` in its folder of the run; a process of that user that stays
+  open, such as a pager, holds back the next step of a run. The clone goes after a
+  push or a `nothing to fix` result, and tmpfiles removes everything else in a run's
+  folder after 30 days.
 
 ## Threadsift
 
@@ -2003,7 +2064,9 @@ client. `box-browser status` passes, and the Chromium of
 nixpkgs' Playwright, found through omer's session variables, loads a local page
 headless. `ci/server-boot/checks/30-enes.py` covers enes's login settings, sudo
 password, web passwords, instructions and the owner rule of both Ovis ports; it
-starts no Core, Ovis or OpenChamber.
+starts no Core, Ovis or OpenChamber. `ci/server-boot/checks/35-update-fixer.py`
+starts and stops the units of [Update fixer](#update-fixer) as omer, with probes
+in place of the agent and the checks that try what those must not reach.
 
 The test shows that the layout installs, that Limine boots from it under BIOS,
 that the units start, and that the template and the user

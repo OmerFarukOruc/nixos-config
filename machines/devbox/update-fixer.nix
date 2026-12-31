@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  osConfig,
   pkgs,
   ...
 }:
@@ -10,15 +11,25 @@ let
     runtimeInputs = [
       check
       config.programs.worktrunk.package
+      (pkgs.callPackage ../../pkgs/agent-tools.nix { }) # public-text-check
       pkgs.coreutils
       pkgs.direnv
-      pkgs.findutils
+      pkgs.gawk
       pkgs.gh
       pkgs.git
+      pkgs.gnugrep
       pkgs.gnused
+      pkgs.gnutar
       pkgs.jq
+      pkgs.procps
+      pkgs.systemd
+      pkgs.util-linux
     ];
-    text = builtins.readFile ./update-fixer.sh;
+    runtimeEnv.AGENT_HOME = osConfig.users.users.update-fixer.home;
+    text = ''
+      PATH=$PATH:/run/wrappers/bin
+      ${builtins.readFile ./update-fixer.sh}
+    '';
   };
   check = pkgs.writeShellApplication {
     name = "update-fix-check";
@@ -38,8 +49,9 @@ scheduledUnit {
   description = "Start a fixing agent for a patch or Nix code that holds back an input of the update workflow";
   timerDescription = "Look for update-held issues of a broken patch or evaluation every 15 minutes";
   execStart = "${lib.getExe fixer} ${./update-fixer-briefs}";
-  # The push of a fix runs the pre-push gate inside this unit.
-  timeout = "90min";
+  # A push runs the pre-push checks twice: update-fixer-gate@ on the commit, and
+  # the hook inside this unit.
+  timeout = "150min";
   hint = "journalctl --user -u update-fixer -n 40; each run's folder is in ~/.local/state/update-fixer/runs";
   onCalendar = "*:07/15";
   randomizedDelay = "0";

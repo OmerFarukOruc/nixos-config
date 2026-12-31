@@ -204,6 +204,7 @@ cat >systemctl <<'SH'
 case "$1" in
   list-jobs|--user) ;;
   is-system-running) echo running ;;
+  list-units) [[ ! -e fixing ]] || echo 'update-fixer-agent@1-0.service loaded active running' ;;
   reboot) echo "$*" >>scheduled ;;
   *) exit 1 ;;
 esac
@@ -245,6 +246,11 @@ agent_probe() {
 test "$(agent_probe)" = "$(printf 'Core agent is working\nclaude pid 4242 runs 2 shell commands')"
 out=$(agent_probe live)
 test -z "$out"
+touch fixing
+test "$(bash probe)" = "the agent of update-fixer is running"
+out=$(bash probe live)
+test -z "$out"
+unlink fixing
 # Each listed user is probed under their own name, home and uid, and a probe
 # that fails for one of them counts.
 mkdir two-fakes
