@@ -122,11 +122,10 @@ To sign in, run `box-view`, or open Box browser from the menu, sign in to the
 site in the Chromium window, click Save when Chromium offers to save the
 password, then close the viewer. The session and the saved password stay in
 the host's profile. With no argument the viewer opens the host's own box
-browser; `box-view devbox` opens devbox's. Agents sign in by themselves when
-Chromium fills a saved password or a secret store holds it, as the
-agent-browser skill says, so Omer signs in only to what neither holds or what
-needs a passkey or a captcha. When a site sends a sign-in code, the agent asks
-Omer for it and enters it.
+browser; `box-view devbox` opens devbox's. Agents use the authorized sign-in
+methods described in the agent-browser skill. When a required credential or
+verification step needs Omer's participation, the agent identifies the
+remaining step and continues its other work.
 
 `box-browser close` closes the session's own tab, or blanks it when it is the
 browser's last, before it ends the session; the agent closes any other tab it
