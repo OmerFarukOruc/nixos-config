@@ -106,9 +106,8 @@ This is my own setup, not a framework. Read it and copy the parts you need.
 - **🔄 Updates without anyone at a keyboard.** Every 2 hours a GitHub workflow
   moves the apps and inputs, keeps the coding agents where they are until a
   cache holds their builds, keeps an app only when it builds, and pushes to
-  `main` what passes the checks. Every hour each host checks the latest
-  commit on `main` for a successful validation before trying a guarded
-  install; gastrodili-web checks once a night. Manual `upgrade` bypasses that
+  `main` what passes the checks. Every hour each host tries a guarded
+  install of the newest commit on `main` with a successful validation; gastrodili-web checks once a night. Manual `upgrade` bypasses that
   validation gate.
   [`.github/workflows/update.yml`](.github/workflows/update.yml),
   [`ci/update.sh`](ci/update.sh),

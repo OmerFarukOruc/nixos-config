@@ -307,8 +307,8 @@ stay readable.
   to 30 minutes later, and installs only what the other hosts would install:
   its `ExecCondition` fetches `main` into
   `/var/lib/gastrodili-upgrade/repo.git` and asks GitHub's API whether the
-  `validate` workflow succeeded for the commit at its tip, the rule
-  `scripts/upgrade-condition.sh` applies on the other hosts. Only then does it
+  `validate` workflow succeeded for the commit at its tip. The other hosts fall back to an older
+  validated commit (`scripts/upgrade-condition.sh`); this one waits. Only then does it
   move the local branch `validated` to the commit, which the run builds as
   `git+file:///var/lib/gastrodili-upgrade/repo.git?ref=validated#gastrodili-web`
   and switches to. A run whose `ExecStart=` succeeded writes its time in

@@ -96,8 +96,9 @@ let
   };
 
   # The nightly upgrade installs main only after the validate workflow passed
-  # for the commit at its tip, the rule scripts/upgrade-condition.sh applies on
-  # the other hosts; a night whose tip has not passed yet installs nothing. It
+  # for the commit at its tip. The other hosts fall back to an older validated
+  # commit (scripts/upgrade-condition.sh); here a night whose tip has not passed
+  # yet installs nothing. It
   # moves the local branch validated to that commit, which system.autoUpgrade
   # then builds. The clone is only a cache: whatever a killed or stalled git
   # left in it, the run clones main again, so no night blocks the next one.
