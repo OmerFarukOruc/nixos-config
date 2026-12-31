@@ -43,6 +43,37 @@ in
         '';
       };
 
+  # Claude Code's commands from the Ghostty tabs of a PC share the RAM and swap
+  # that one tab has. When several grow at once, the kernel kills the biggest
+  # process in this slice. Jobs, tabs and Core terminals come on top, so the
+  # machine can still run out.
+  systemd.user.slices.app-jobs-agents = lib.mkIf (sessions.hasAnyDesktop config.oruc.machine) {
+    sliceConfig = {
+      MemoryMax = "20G";
+      MemorySwapMax = "6G";
+    };
+  };
+
+  # agent-shell (pkgs/work-scopes.nix) puts Claude Code's commands from one Core
+  # terminal in a slice named after its scope. The slice gets the limits of a
+  # terminal, and app-jobs-core.slice above it gets none, because Core terminals
+  # share no limit.
+  systemd.user.units."app-jobs-core-.slice" = {
+    overrideStrategy = "asDropin";
+    text =
+      let
+        server = config.oruc.machine.kind == "server";
+      in
+      ''
+        [Unit]
+        StopWhenUnneeded=yes
+
+        [Slice]
+        MemoryMax=${if server then "32G" else "20G"}
+        MemorySwapMax=${if server then "8G" else "6G"}
+      '';
+  };
+
   systemd.user.services.memory-pressure-snapshot = {
     description = "Write a process snapshot when memory pressure rises";
     wantedBy = [ "default.target" ];

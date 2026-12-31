@@ -23,8 +23,61 @@ let
   laptop = policy nixosConfigurations.nixos-rog;
   box = policy nixosConfigurations.devbox;
   devbox = nixosConfigurations.devbox.config;
+  rog = nixosConfigurations.nixos-rog.config;
+  boxLimits = pkgs.writeText "overrides.conf" devbox.systemd.user.units."app-jobs-core-.slice".text;
 in
 {
+  agent-scopes =
+    assert !(devbox.systemd.user.units ? "app-jobs-agents.slice");
+    pkgs.testers.runNixOSTest {
+      name = "agent-scopes";
+      nodes.machine = {
+        virtualisation.memorySize = 2048;
+        boot.kernel.sysctl = {
+          "vm.panic_on_oom" = 0;
+          "kernel.dmesg_restrict" = 0;
+        };
+        environment.systemPackages = [ pkgs.python3 ];
+        systemd.user = {
+          units = {
+            inherit (rog.systemd.user.units)
+              "app-ghostty-surface-transient-.scope"
+              "app-jobs-agents.slice"
+              "app-jobs-core-.slice"
+              ;
+          };
+          settings.Manager = { inherit (rog.systemd.user.settings.Manager) DefaultOOMPolicy; };
+        };
+        users.users.operator = {
+          isNormalUser = true;
+          linger = true;
+          uid = 1003;
+        };
+      };
+      testScript = ''
+        import shlex
+        machine.wait_for_unit("multi-user.target")
+        machine.wait_for_unit("user@1003.service")
+
+        def run(command: str) -> str:
+            return machine.succeed("su - operator -c " + shlex.quote(
+                "export XDG_RUNTIME_DIR=/run/user/1003; systemd-run --user --scope --quiet --collect " + command
+            ), timeout=900).strip()
+
+        # The operator's own drop-in stands in for devbox's, then goes away.
+        dropin = "/home/operator/.config/systemd/user/app-jobs-core-.slice.d"
+        run(f"install -D ${boxLimits} {dropin}/overrides.conf")
+        run("systemctl --user daemon-reload")
+        print(run("python3 ${./agent-scopes.py} ${box.scopes}/bin/agent-shell ${box.scopes}/bin/heavy "
+                  "'${box.scopes.terminalArgs}' 24 8 32 8 32"))
+        run(f"rm {dropin}/overrides.conf")
+        run("systemctl --user daemon-reload")
+        print(run("--unit=app-ghostty-surface-transient-1.scope --slice=app.slice "
+                  "python3 ${./agent-scopes.py} ${laptop.scopes}/bin/agent-shell ${laptop.scopes}/bin/heavy "
+                  "'${laptop.scopes.terminalArgs}' 12 4 20 6 18"))
+      '';
+    };
+
   work-scopes =
     assert desktop == laptop;
     assert desktop.core != box.core;
