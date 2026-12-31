@@ -28,7 +28,6 @@
     enable = true;
     # A laptop often boots away from any network.
     offlineBoots = true;
-    rebootScript = ./upgrade-reboot.sh;
   };
 
   home-manager.users.oruc.imports = [ ./home.nix ];

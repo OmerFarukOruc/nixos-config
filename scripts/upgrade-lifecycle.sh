@@ -1306,9 +1306,6 @@ install() {
   fi
   if [[ -e $state/pending ]]; then
     record awaiting-reboot
-    if $stage && [[ ${REBOOTS:-false} == true && -n ${REBOOT_SCRIPT:-} ]]; then
-      "$BASH" "$REBOOT_SCRIPT"
-    fi
   else
     record healthy
   fi

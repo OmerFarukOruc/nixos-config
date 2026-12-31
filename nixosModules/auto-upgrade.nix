@@ -45,7 +45,6 @@ let
       environment =
         hostEnvironment
         // lib.optionalAttrs cfg.reboot { REBOOT_DECISION = lib.getExe decide; }
-        // lib.optionalAttrs (cfg.rebootScript != null) { REBOOT_SCRIPT = "${cfg.rebootScript}"; }
         // lib.optionalAttrs bootCounting {
           BLESS_BOOT = "${config.systemd.package}/lib/systemd/systemd-bless-boot";
         };
@@ -177,11 +176,6 @@ in
       default = [ ];
       description = "The users whose Herdr Core terminals, agents and user units a night reboot waits for. The machine's user is always one.";
     };
-    rebootScript = lib.mkOption {
-      type = lib.types.nullOr lib.types.path;
-      default = null;
-      description = "A script the hourly install runs after it staged a new kernel, initrd or kernel modules on a host with oruc.autoUpgrade.reboot, after the boot entries are written.";
-    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -225,11 +219,6 @@ in
       unitConfig.ConditionPathExists = maintenance;
       unitConfig.ConditionACPower = true;
       script = lib.mkForce ''
-        ${lib.optionalString cfg.reboot ''
-          lower="${rebootWindow.lower}"
-          upper="${rebootWindow.upper}"
-          export REBOOT_WINDOW_LOWER=$lower REBOOT_WINDOW_UPPER=$upper
-        ''}
         exec ${lifecycle} install
       '';
       onFailure = [ "nixos-upgrade-failed.service" ];
