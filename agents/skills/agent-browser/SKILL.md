@@ -31,8 +31,6 @@ Each session drives its own **session**, pinned to its own tab, so sessions neve
 
 Every session of a box browser shares one cookie jar, so `cookies clear` signs Omer out of every site in it, Google and Cloudflare included. To start a site's test signed out, call that site's own sign-out route from a page on its origin, or open the site in a throwaway browser.
 
-Give a throwaway session another name than your `box-browser` session. With the same name, later `agent-browser` commands drive the signed-in box browser.
-
 The throwaway browser stops at Cloudflare's `Just a moment...` check, which store.kde.org shows. Open such a page with the box browser, or use the site's API.
 
 Give a throwaway `agent-browser` session a different name from your `box-browser` session. With the same name, later `agent-browser` commands drive the signed-in browser.
