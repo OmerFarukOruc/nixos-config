@@ -6,7 +6,7 @@ Follow the coordinator and context rules in `~/.claude/shared/core.md` and revie
 
 When implementation goes to a model on another machine that works from a GitHub issue, such as GPT-6.2 Astra in ChatGPT, use `outside-model` for the briefing, the watch, the review and the landing. To have Dudu, Omer's GPT reviewer in ChatGPT, review a pull request, use `dudu-review`.
 
-When an agent implements a change, its prompt names the supported way you found (a docs page, a nixpkgs attribute, an existing helper) and any pin, patch, or workaround it must not add, because a brief that omits the method gets a pin.
+Give an implementer the supported method and its evidence. Identify any required method or prohibited workaround and the established constraint behind it. Leave equivalent implementation choices open when the assignment permits them.
 
 ### Running agents
 

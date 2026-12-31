@@ -107,7 +107,7 @@ Agents drive browsers with agent-browser; the agent-browser skill says which bro
   - Inside that command, put the code in a shell variable with `printf %s "$GITHUB_STATUSLANTERN_TAILSCALE_TOTP_SEED" | nix shell nixpkgs#oath-toolkit -c oathtool --totp -b -`. Write the script for `box-browser --session <name> eval --stdin` with the `printf` builtin, so the code stays off every command line and out of the output. The script follows the agent-browser skill (Signed-in work): it returns false unless `location.origin` is `https://github.com`, sets the field through the input's value setter, submits the form, and returns only a boolean. The code changes every 30 s, so compute and submit it in one call.
   - A new sign-in also needs the password, which Chromium fills when Omer saved it in this browser (previous bullet).
   - After a new enrolment, update both records, because nothing copies one to the other.
-- No agent here reaches Omer's Brave or the PCs' box browsers. Sign devbox's box browser in yourself as the agent-browser skill's Signed-in work section says, and ask Omer only for an emailed or texted code, or to sign in with `box-view devbox` when the site wants a passkey or a captcha.
+- No agent here reaches Omer's Brave or the PCs' box browsers. Follow the agent-browser skill's Signed-in work section. Only a PC can retrieve forwarded codes with `login-code`. If no authorized route supplies a code, ask Omer for it, naming the site and destination. When sign-in requires Omer's participation, name the remaining step. If it must occur in this box's browser, ask him to run `box-view devbox` on his PC.
 - A public page needs no signed-in browser: `agent-browser --session <name> open <url>` starts a throwaway headless Chrome.
 
 ## Accounts and logins
