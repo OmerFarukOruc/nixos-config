@@ -189,6 +189,7 @@ niri/                  niri config shared by every niri session, with one file p
 pkgs/  overlays/       apps that nixpkgs lacks, and fixes to nixpkgs packages
 ci/                    the checks of the git hooks, the update workflow's script, and the VM tests of devbox's boot, of deploy.sh and of gastrodili-web
 devenv.nix             the dev shell, its linters and the git hooks
+devenv/                dev shell modules that other repositories import
 scripts/               checks and builds, scripts that act on nixos-rog, update scripts and the post-deploy check
 tooling.nix            the formatter (nix fmt) and its linters
 deploy.sh              the deploy with build, confirm and rollback
