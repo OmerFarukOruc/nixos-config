@@ -87,11 +87,7 @@ git show HEAD:flake.lock >"$work/base.lock"
 git show HEAD:devenv.lock >"$work/base-devenv.lock"
 cp flake.nix flake.lock "$work/"
 
-# The nixpkgs input is at cdaea04, whose devenv does not compile
-# (https://github.com/NixOS/nixpkgs/issues/606560), so this takes devenv 2.4.0
-# from the revision before it, which cache.nixos.org has. Use the input again
-# (--inputs-from . nixpkgs#devenv) once overlays/devenv.nix is gone.
-cached_devenv=$(nix build --no-link --print-out-paths github:NixOS/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6#devenv)/bin/devenv
+cached_devenv=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#devenv)/bin/devenv
 
 eval_host() {
   local rc=0

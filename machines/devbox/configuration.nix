@@ -30,10 +30,6 @@ in
     ../../nixosModules/tailnet-web.nix
   ];
 
-  # With Nix's default of 1 MiB, devenv 2.4.0 hangs for ever while it downloads
-  # the nixpkgs archive into an empty cache.
-  nix.settings.download-buffer-size = 1024 * 1024 * 1024;
-
   boot.loader.efi.canTouchEfiVariables = false;
 
   services.qemuGuest.enable = true;

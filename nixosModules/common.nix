@@ -13,7 +13,6 @@ in
     nixpkgs.config.allowUnfree = true;
     nixpkgs.overlays = [
       (import ../overlays/deskflow.nix)
-      (import ../overlays/devenv.nix)
       (import ../overlays/fastmcp.nix)
       (import ../overlays/python314.nix)
       (import ../overlays/pywalfox-native.nix)
