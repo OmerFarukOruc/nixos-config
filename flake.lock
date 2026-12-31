@@ -340,11 +340,11 @@
         "systems": "systems"
       },
       "locked": {
-        "lastModified": 1798744791,
-        "narHash": "sha256-pUZrRu5XXlzrbaMy7pj47J10VEsgbP374POQPfXY8wo=",
+        "lastModified": 1798756005,
+        "narHash": "sha256-dOnnF9zFZwUPXu1m3u3LK5srdTVCfGj+Q31r5ARXgxs=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "5cab84837bbe27d9b88f10c19511ba8479690e66",
+        "rev": "205c40d3d0e52a875bf64bfa625d8f27bc3c6274",
         "type": "github"
       },
       "original": {
@@ -795,11 +795,11 @@
     "skills-diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1798670921,
-        "narHash": "sha256-uJbjjUBKjHo9NMZIXt1kq//U72viFv7FNnJl6HOFnVM=",
+        "lastModified": 1798750653,
+        "narHash": "sha256-2xy972VABTmGeFjThzwAdQZGW98guR7iVm+5ow3BZHg=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "faa9d4fdd6a57736fa5061c33e97e0e6ce86b16f",
+        "rev": "d11bed3ec1e1da14d7c35999b493090a4f28f69a",
         "type": "github"
       },
       "original": {
@@ -972,11 +972,11 @@
     "skills-oh-my-opencode-slim": {
       "flake": false,
       "locked": {
-        "lastModified": 1798706401,
-        "narHash": "sha256-B9ytzBBJ3++av9DohnZsVyrHRaBAWZfcMTO2hN5J4Vc=",
+        "lastModified": 1798751851,
+        "narHash": "sha256-QI/du+SIP4akiuH/UTWqMkPppWtblfuZvZgmQDYWL+U=",
         "owner": "alvinunreal",
         "repo": "oh-my-opencode-slim",
-        "rev": "7b3d01642c70aa9c8c485c07c12b7c675e1ee279",
+        "rev": "3eb44d081b96df78b7c43b89ef8a6fff9e70d202",
         "type": "github"
       },
       "original": {
