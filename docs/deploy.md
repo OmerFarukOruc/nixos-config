@@ -403,7 +403,8 @@ Every host installs `main` by itself every hour, the PCs only on AC power
 ([Updater](workstations.md#updater)), and devbox reboots at night for a new kernel
 ([Deploy to a server](#deploy-to-a-server)). Leave an affected
 host to its timer, and deploy it by hand only when the change needs proof on
-that host now, such as a new systemd unit or a change on screen. A hand deploy
+that host now, such as a new systemd unit or a change on screen, or when Omer
+asked for it there. A hand deploy
 exits 77 while the timer's run installs `main`, and the timer skips its run
 while a hand deploy holds the lock
 ([One deploy at a time](#one-deploy-at-a-time)).
@@ -413,7 +414,10 @@ differs from `main` (with a lock: whose revision or secrets digest does), such a
 host whose hourly install skips because of the release it runs, so run it
 before you end a session that deployed. For a host that is behind, it lists the commits the host lacks. A
 host that is behind only by commits that another session or the `update`
-workflow pushed is left to its timer: report it and leave it.
+workflow pushed is left to its timer: report it and leave it. When Omer asked
+for what such a commit brings to a host, such as a newer app, run `upgrade` on
+that host, in any session, once the tip of `main` has a successful `validate`
+run: the timer can be an hour away and can skip.
 
 For each affected host, run this block from the main checkout as one
 background task, with nothing after it. It makes the deploy worktree unless it
