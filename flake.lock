@@ -1193,11 +1193,11 @@
     "update-canary": {
       "flake": false,
       "locked": {
-        "lastModified": 1798035071,
-        "narHash": "sha256-EhzcDmmouhf4b2ppBnlEvenYBSjkSX4aM9qFSo/x1qs=",
+        "lastModified": 1798742903,
+        "narHash": "sha256-J6mrrafgn+HLEfSOYjBOc+0olMl8io4RWKPSq0CA9Mw=",
         "owner": "OmerFarukOruc",
         "repo": "nixos-config",
-        "rev": "92b76283a2768817c680720501ef5785892506e9",
+        "rev": "341cc96fc7eddad57ebd55fc5950810a7316833b",
         "type": "github"
       },
       "original": {
