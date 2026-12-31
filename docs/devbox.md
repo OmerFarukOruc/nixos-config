@@ -1425,6 +1425,30 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
   `podman exec threadsift npm install --global @anthropic-ai/claude-code`, then
   `systemctl --user restart threadsift.service` so the app finds it, then in
   Settings choose "Claude Code on this server", press Save, and press Verify.
+- **Claude Code and Codex.** Both live in the `/data` volume (`data/cli`), so a
+  new image keeps them, and Codex keeps its login in `data/codex`. Once a day,
+  at the first update run after 04:00 that finds the app well,
+  `threadsift-up.sh update` compares both with the newest release on npm. When one is behind, it does this:
+
+  1. It installs both into `data/cli.next` while the app runs. There
+     `claude --version` must answer, and the app's own
+     `src/targets/node/codex-check.ts` must accept the new Codex, because a
+     Codex that lists a tool the app does not switch off gets no work. Neither
+     calls a model.
+  2. It stops the app, moves `data/cli` to `data/cli.old` and the new folder to
+     `data/cli`, and starts the app, because the app reads Codex only at its
+     start. The app must pass the check below, and then `cli.old` goes.
+  3. When that check fails, it puts `cli.old` back and starts the app again. A
+     `cli.old` that a power cut left does the same at the next start or update
+     run.
+
+  A failure is in `journalctl --user -u threadsift.service`, and the next day
+  tries again. Versions that failed step 3 are in
+  `~/.local/state/threadsift/rejected-clis` and wait for a newer release, so the
+  app does not stop for them each night. To try at once, delete that file and
+  `cli-day` beside it; the next update run then starts, when it is past 04:00.
+  Whether a new Claude Code still writes Digests shows only in the app, because
+  a trial would spend the API credit.
 - **Check.** An image passes when `GET /api/session` answers 200 on
   `127.0.0.1:8088` and the connector's `/ready` answers 200 on `127.0.0.1:8089`
   within 120 s, and both still answer 3 times, 10 s apart, with no container

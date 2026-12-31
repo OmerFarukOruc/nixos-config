@@ -43,6 +43,14 @@ BACKUPS="$STATE/backups"
 GOOD="$STATE/good-image"
 REJECTED="$STATE/rejected-image"
 
+CLI_PACKAGES=(@anthropic-ai/claude-code @openai/codex)
+CLI_HOUR=4
+CLI_LIVE="$STATE/data/cli"
+CLI_STAGED="$STATE/data/cli.next"
+CLI_OLD="$STATE/data/cli.old"
+CLI_DAY="$STATE/cli-day"
+CLI_REJECTED="$STATE/rejected-clis"
+
 image_id() {
   docker image inspect --format '{{.Id}}' "$1"
 }
@@ -109,7 +117,7 @@ wait_ready() {
 
 hold_window() {
   local restarts probe
-  restarts=$(restart_count)
+  restarts=$(restart_count) || return 1
   for ((probe = 0; probe < HOLD_PROBES; probe++)); do
     sleep "$HOLD_SECONDS"
     if ! ready || [ "$(restart_count)" != "$restarts" ]; then
@@ -129,7 +137,19 @@ recreate_app() {
   docker compose up -d --force-recreate --no-deps threadsift
 }
 
+settle_clis() {
+  if [ -d "$CLI_OLD" ]; then
+    echo "threadsift-up: putting the earlier Claude Code and Codex back" >&2
+    if [ -d "$CLI_LIVE" ]; then
+      rm -rf -- "$CLI_STAGED" && mv -T -- "$CLI_LIVE" "$CLI_STAGED" || return 1
+    fi
+    mv -T -- "$CLI_OLD" "$CLI_LIVE" || return 1
+  fi
+  rm -rf -- "$CLI_STAGED" || true
+}
+
 start_stack() {
+  settle_clis || echo "threadsift-up: putting the earlier Claude Code and Codex back failed" >&2
   if ! up_stack || ! wait_ready || ! hold_window; then
     return 1
   fi
@@ -225,9 +245,102 @@ update_app() {
   return 1
 }
 
+in_app() {
+  docker exec threadsift "$@"
+}
+
+clis_due() {
+  [ "$(date +%-H)" -ge "$CLI_HOUR" ] && [ "$(cat "$CLI_DAY" 2>/dev/null || true)" != "$(date +%F)" ]
+}
+
+stage_clis() {
+  in_app timeout 300 npm install --global --no-fund --no-audit --no-update-notifier --loglevel=error \
+    --prefix /data/cli.next --cache /data/cli.next/.npm "$@" &&
+    rm -rf -- "$CLI_STAGED/.npm"
+}
+
+staged_clis_pass() {
+  # shellcheck disable=SC2016
+  in_app timeout 120 sh -c '
+    scratch=$(mktemp -d) || exit
+    trap "rm -rf \"$scratch\"" EXIT
+    export PATH="/data/cli.next/bin:$PATH" HOME="$scratch"
+    export CLAUDE_CONFIG_DIR="$scratch/claude" CODEX_HOME="$scratch/codex"
+    [ -x /data/cli.next/bin/claude ] && [ -x /data/cli.next/bin/codex ] &&
+      claude --version && node src/targets/node/codex-check.ts
+  '
+}
+
+start_app() {
+  docker compose up -d --no-deps threadsift && wait_ready
+}
+
+go_back_clis() {
+  use_image "$(docker inspect --format '{{.Image}}' threadsift)" &&
+    docker compose stop threadsift && settle_clis && start_app
+}
+
+update_clis() {
+  local package have want wanted=() moves=""
+  date +%F >"$CLI_DAY"
+  use_image "$(running_image_id)"
+  rm -rf -- "$CLI_STAGED"
+  for package in "${CLI_PACKAGES[@]}"; do
+    if ! have=$(in_app node -p "require('/data/cli/lib/node_modules/$package/package.json').version") ||
+      ! want=$(in_app timeout 30 npm view --no-update-notifier "$package" version) || [ -z "$want" ]; then
+      echo "threadsift-up: reading the versions of $package failed, nothing changes" >&2
+      return 1
+    fi
+    wanted+=("$package@$want")
+    if [ "$have" != "$want" ]; then
+      moves+=" $package $have to $want;"
+    fi
+  done
+  if [ -z "$moves" ]; then
+    echo "threadsift-up: ${wanted[*]} are the newest"
+    return
+  fi
+  if [ "${wanted[*]}" = "$(cat "$CLI_REJECTED" 2>/dev/null || true)" ]; then
+    echo "threadsift-up: ${wanted[*]} stopped the app from answering earlier; waiting for newer ones" >&2
+    return 1
+  fi
+  echo "threadsift-up: moving$moves"
+  if ! stage_clis "${wanted[@]}"; then
+    rm -rf -- "$CLI_STAGED"
+    echo "threadsift-up: installing ${wanted[*]} beside the running ones failed, nothing changes" >&2
+    return 1
+  fi
+  if ! staged_clis_pass; then
+    rm -rf -- "$CLI_STAGED"
+    echo "threadsift-up: ${wanted[*]} do not pass the check of the app, nothing changes" >&2
+    return 1
+  fi
+  if docker compose stop threadsift && mv -T -- "$CLI_LIVE" "$CLI_OLD" && mv -T -- "$CLI_STAGED" "$CLI_LIVE" &&
+    start_app && hold_window && mv -T -- "$CLI_OLD" "$CLI_STAGED"; then
+    rm -rf -- "$CLI_STAGED"
+    rm -f "$CLI_REJECTED"
+    echo "threadsift-up: the app answers with ${wanted[*]}"
+    return
+  fi
+  echo "threadsift-up: the app does not answer with ${wanted[*]}" >&2
+  if [ -d "$CLI_OLD" ]; then
+    echo "${wanted[*]}" >"$CLI_REJECTED" || true
+  fi
+  go_back_clis || echo "threadsift-up: going back failed; the next run tries again" >&2
+  return 1
+}
+
 case "${1:-}" in
   start | "") start_stack ;;
-  update) update_app ;;
+  update)
+    if [ -d "$CLI_OLD" ]; then
+      go_back_clis
+    fi
+    update_app
+    if clis_due; then
+      update_clis
+    fi
+    ;;
   stop) exec docker compose stop ;;
   *)
     echo "usage: threadsift-up.sh [start|update|stop]" >&2

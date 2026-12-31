@@ -187,7 +187,7 @@ in
             EnvironmentFile = config.sops.templates."threadsift.env".path;
             Restart = "on-failure";
             RestartSec = 30;
-            TimeoutStartSec = "15min";
+            TimeoutStartSec = "25min";
           };
           Install.WantedBy = [ "default.target" ];
         };
