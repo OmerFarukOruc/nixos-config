@@ -198,6 +198,8 @@ The package build runs `tests/recovery.py` and `tests/watch_events.py`. The end-
 
 `agent-e2e.sh` and `limit-switch-e2e.sh` first ask `codex exec` for a one-word reply (`tests/codex-answers.sh`). When codex is missing or does not answer, for example while its plan's usage limit lasts, they skip their Codex steps and print why, so the other steps still run.
 
+The session hooks of Claude Code, Codex and opencode call the installed claude-tools by its store path, so a test that is given another folder than the installed one still reports sessions through the installed one. To try a change to the Claude part on devbox before a deploy, add a `SessionStart` hook that runs the changed `claude-tools core-session claude` to the `.claude/settings.json` that `tests/without-impeccable.sh` writes. The Codex and opencode steps need the deploy. `nix copy` to devbox refuses a package that no trusted key signed.
+
 The limit-switch test starts a private Ovis instance. Put the binary from the deployed service on the test shell’s PATH before running the suite.
 
 ```sh
