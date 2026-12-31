@@ -9,6 +9,12 @@
 }:
 let
   llmAgents = pkgs.llm-agents // {
+    # Compiled from source, and `box-browser --brave` needs it only on a PC.
+    agent-browser =
+      if config.oruc.machine.kind == "server" then
+        pkgs.llm-agents.agent-browser
+      else
+        pkgs.callPackage ../pkgs/agent-browser.nix { };
     herdr-app =
       if config.oruc.machine.name == "nixos-latitude" then
         pkgs.llm-agents.herdr-app

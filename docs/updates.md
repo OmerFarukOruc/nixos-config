@@ -373,7 +373,11 @@ come from the llm-agents input and move with it. Claude Code
 version and binary that Anthropic's release pointer names, so it moves even
 when llm-agents lags. Codex (`pkgs/codex.nix`) is llm-agents' package behind a
 `codex` script that adds `--no-daemon` inside Core. Latitude retains its
-own wrapper until its switch.
+own wrapper until its switch. agent-browser on nixos-desktop and nixos-rog
+(`pkgs/agent-browser.nix`) is llm-agents' package with a patch
+([Omer's Brave](box-browser.md#omers-brave)), so those two hosts compile it
+when llm-agents moves it: 3 minutes and at most 5.4 GiB of memory on nixos-rog
+on 2026-12-31, then a test of 45 seconds. devbox takes the build of cache.numtide.com.
 
 The Stripe CLI is the one app here that Nix does not pin. Stripe recommends its
 install script over a package because only a script install updates itself

@@ -61,8 +61,8 @@ over SSH without `XDG_RUNTIME_DIR` gets `/run/user/<uid>` for its
 writes, such as a screenshot, stays on the host that runs it. With `--brave`,
 it drives this host's Brave Origin; it refuses `--on`, and it fails on a host
 with no desktop session, such as devbox. The first `--brave` call of a session
-needs Omer's Allow click within 5 seconds, because agent-browser 0.45.1 gives
-up on the connection after that. The command was written to wait 10 minutes.
+waits up to 10 minutes for Omer to click Allow, then fails with "Timed out
+connecting" ([Omer's Brave](#omers-brave)).
 
 With `--app ACCOUNT`, the command drives the Grok Bot app that is signed in to
 that account. It finds the app as it finds the box browser: this host's when
@@ -77,7 +77,9 @@ same way and also waits for its chat or its sign-in screen ([Grok Bot
 app](#grok-bot-app)). `--app` with `--brave` exits 2.
 
 The command runs the first `agent-browser` on `PATH`, which Home Manager
-installs from llm-agents.nix (`home-manager/modules/agent-cli.nix`).
+installs from llm-agents.nix (`home-manager/modules/agent-cli.nix`). On
+nixos-desktop and nixos-rog that is `pkgs/agent-browser.nix`, the same package
+with the patch that `--brave` needs.
 
 ## Box browser
 
@@ -221,6 +223,41 @@ writes its port and path to
 `~/.config/BraveSoftware/Brave-Origin/DevToolsActivePort`, which the command
 reads, because its `/json` answers 404.
 
+Brave holds each new DevTools connection open and shows one "Allow remote
+debugging?" dialog for it. Unpatched, agent-browser gives up on a connection
+after 5 seconds while its dialog stays open in Brave, so a retry would add a
+second one. `pkgs/agent-browser/connect-timeout.patch` therefore lets
+`AGENT_BROWSER_CONNECT_TIMEOUT` (milliseconds) set how long it waits, and
+`box-browser --brave` sets it to 600000 unless the caller did. The whole wait
+is one connection and one dialog. The command exits 2 on a value that is not a
+whole number above 0.
+
+A call that is stopped during the wait leaves the connection open in the
+session's daemon. A repeat joins that wait and opens no connection of its own:
+it asks the daemon for `stream status`, which the daemon answers once the wait
+is over. It must not send a second attach instead, because the daemon queues
+requests, also those of stopped callers, and would open a new connection, with
+a new dialog, for each one after the first wait failed. When the wait ends
+without a click, the call that made it fails with "Timed out connecting". A
+call that joined it, or that was started during the wait and queued behind it,
+fails with "the earlier call's wait ended without a click". The old dialog is then still open and its Allow does nothing, so click Cancel in it
+before the next call.
+
+A `close` while another call of the session waits is held until that call ends.
+When that call was stopped, `close` fails after 30 seconds with `os error 11`,
+and the daemon runs it as soon as the wait ends.
+
+Only the calls that attach get the variable, so later commands give up on a
+daemon that hangs as fast as without the patch. Before each command,
+`box-browser --brave` asks the daemon whether its connection still lives. When
+it does not, the call attaches again with the full wait and one new dialog.
+
+The patch is a part of an open pull request
+(https://github.com/vercel-labs/agent-browser/pull/3013) that uses the same
+variable. Once llm-agents.nix ships a release with it, delete
+`pkgs/agent-browser.nix`, `pkgs/agent-browser/` and their entries in
+`nixosModules/home-manager.nix` and `ci/patches.nix`.
+
 ## Login codes
 
 By default an agent asks Omer for a code a site sends, because the
@@ -351,6 +388,21 @@ loopback only, so who can drive a box browser is who runs on its host.
   viewer's SSH tunnel carries the VNC traffic, and SSH encrypts it.
 
 ## Check
+
+The build of `pkgs/agent-browser.nix` runs
+`pkgs/agent-browser/late-allow-test.py`: one stand-in DevTools server answers
+after 45 seconds and another never, and agent-browser must open one connection
+to each and wait as long as it was told. That is longer than an unpatched
+daemon waits for Brave and than an unpatched client waits for the daemon. After
+a change to `--brave`, run the same test on the command, with the patched
+`agent-browser` first on `PATH`, once more with two callers that are
+stopped during the wait, and once with a caller that still waits:
+
+```sh
+python3 pkgs/agent-browser/late-allow-test.py pkgs/agent-tools/bin/box-browser --brave get url
+python3 pkgs/agent-browser/late-allow-test.py --stopped 2 pkgs/agent-tools/bin/box-browser --brave get url
+python3 pkgs/agent-browser/late-allow-test.py --queued pkgs/agent-tools/bin/box-browser --brave get url
+```
 
 `ci/checks.sh` reads the systems of devbox, nixos-rog and nixos-desktop
 through `ci/box-browser.nix`. It fails when a unit is missing, when the display

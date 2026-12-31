@@ -3,6 +3,7 @@ let
   rog = nixosConfigurations.nixos-rog.pkgs;
   inherit (rog) lib;
   patched = {
+    agent-browser = rog.callPackage ../pkgs/agent-browser.nix { };
     herdr-app = rog.callPackage ../pkgs/herdr-app.nix { };
     herdr-core = rog.callPackage ../pkgs/herdr-core.nix { };
     graphics = nixosConfigurations.nixos-rog.config.hardware.nvidia.package.open;

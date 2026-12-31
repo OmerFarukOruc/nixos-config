@@ -11,11 +11,12 @@
 #   box-browser [--on HOST] --app ACCOUNT start
 # The session is NAME, else AGENT_BROWSER_SESSION, else the id that session-id prints.
 # On the box browser, `close` closes the session's tab, then ends the session.
-# The first --brave call of a session waits up to 10 min for Omer to click Allow in Brave. Write `close` as the first
-# word of COMMAND, so it skips that wait.
+# The first --brave call of a session waits up to 10 min for Omer to click Allow in Brave, and a repeat of a call that
+# was stopped joins that wait. AGENT_BROWSER_CONNECT_TIMEOUT sets another length, in milliseconds. Write `close` as the
+# first word of COMMAND, so it does not ask for Allow.
 set -euo pipefail
 
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^set /{/^#/p;}' "$0" | sed 's/^# \{0,1\}//'; }
 fail_usage() {
   usage >&2
   exit 2
@@ -311,11 +312,19 @@ systemctl --user --quiet is-active graphical-session.target || {
 need_session
 session=brave_$session
 export AGENT_BROWSER_SESSION=$session
+connect_timeout=${AGENT_BROWSER_CONNECT_TIMEOUT:-600000}
+unset AGENT_BROWSER_CONNECT_TIMEOUT
+[[ $connect_timeout =~ ^[1-9][0-9]*$ ]] || {
+  echo "box-browser: AGENT_BROWSER_CONNECT_TIMEOUT takes a whole number of milliseconds above 0, not '$connect_timeout'" >&2
+  exit 2
+}
 state=${XDG_RUNTIME_DIR:?}/box-browser
 mkdir -p "$state"
 attached=$state/$session.attached
 exec 9> "$state/$session.lock"
+queued=false
 if ! flock -n 9; then
+  queued=true
   echo "box-browser: waiting for another call of session $session" >&2
   flock 9
 fi
@@ -324,32 +333,69 @@ fi
 if [[ $(command_name "$@" 9>&-) == close ]]; then
   status=0
   agent-browser "$@" 9>&- || status=$?
-  rm -f "$attached"
+  if ((status == 0)); then rm -f "$attached"; fi
   exit "$status"
 fi
 
+# Two calls that wait for the click at the same time share its outcome, so the second one adds no new dialog.
+wait_ended() {
+  echo "box-browser: the earlier call's wait ended without a click on Allow; click Cancel in its dialog if one is open, then repeat this call" >&2
+  exit 1
+}
+if $queued && [[ -e $attached && $(< "$attached") == failed ]]; then wait_ended; fi
+
 ws=$(brave_ws)
 
-# Every other call passes --cdp: a session whose attach failed would otherwise launch a local browser on its next
-# command. agent-browser lists a session as soon as its daemon starts, before Allow. Brave holds the CDP connection
-# open until Allow, and agent-browser's client stops reading after 30 s with "os error 11" while its daemon keeps
-# waiting on that connection. A repeat call joins the pending connection instead of opening a new one, so retrying
-# gives the 10 min wait without a second Allow dialog. Each agent-browser call closes fd 9, so a daemon it starts does
-# not hold the lock.
-if [[ ! -e $attached || $(< "$attached") != "$ws" ]] || ! session_running 9>&-; then
-  rm -f "$attached"
-  echo "box-browser: waiting for Allow in Brave on $(uname -n)" >&2
-  deadline=$((SECONDS + 600))
-  until err=$(agent-browser --pin-tab --cdp "$ws" wait --fn true 2>&1 > /dev/null 9>&-); do
-    if [[ $err == *tab_gone* && -z ${new_tab-} ]]; then
-      new_tab=1
-      reopen_pinned_tab --cdp "$ws" 9>&-
-      continue
+# Runs an agent-browser command that may start the session's daemon, which keeps the timeout it is started with
+# (nixos-config pkgs/agent-browser/connect-timeout.patch). The other calls run without the variable, because the client
+# would wait as long for a daemon that hangs.
+attach_env() { AGENT_BROWSER_CONNECT_TIMEOUT=$connect_timeout "$@" 9>&-; }
+
+# Succeeds when the session's daemon has a live connection to Brave. The daemon answers one request at a time, so during
+# a wait for Allow the answer comes when that wait ends. `stream status` opens no connection, unlike a second attach,
+# which the daemon would run after the first one failed. $1 is how many seconds to keep asking a silent daemon.
+daemon_connected() {
+  local reply deadline=$((SECONDS + $1))
+  until reply=$(attach_env agent-browser --json stream status); do
+    if [[ $reply != *"(os error 11)"* ]] || ((SECONDS >= deadline)); then
+      printf 'box-browser: the daemon of session %s does not answer: %s\n' "$session" "$reply" >&2
+      exit 1
     fi
-    if [[ $err != *"(os error 11)"* ]] || ((SECONDS >= deadline)); then
+  done
+  jq -e .data.connected <<< "$reply" > /dev/null
+}
+
+# Every other call passes --cdp: a session whose attach failed would otherwise launch a local browser on its next
+# command. Brave holds each CDP connection open until Allow and shows one dialog for it, so a failed attach is not
+# retried here. $attached holds "waiting" during the attach and then Brave's address, or "failed". A call that finds
+# "waiting" has the lock, so the script that wrote it was stopped, and its daemon may still wait on the open connection.
+# Each agent-browser call closes fd 9, so a daemon it starts does not hold the lock.
+ready=false
+joined=false
+if [[ -e $attached ]] && session_running 9>&-; then
+  case $(< "$attached") in
+    "$ws") if daemon_connected 0; then ready=true; fi ;;
+    waiting)
+      echo "box-browser: joining an earlier call's wait for Allow in Brave on $(uname -n)" >&2
+      daemon_connected $((connect_timeout / 1000)) || {
+        echo failed > "$attached"
+        wait_ended
+      }
+      joined=true
+      ;;
+  esac
+fi
+if ! $ready; then
+  echo waiting > "$attached"
+  $joined || echo "box-browser: waiting for Allow in Brave on $(uname -n)" >&2
+  until err=$(attach_env agent-browser --pin-tab --cdp "$ws" wait --fn true 2>&1 > /dev/null); do
+    if [[ $err != *tab_gone* || -n ${new_tab-} ]]; then
+      echo failed > "$attached"
       printf '%s\n' "$err" >&2
       exit 1
     fi
+    new_tab=1
+    attach_env reopen_pinned_tab --cdp "$ws"
   done
   # Brave leaves a background tab that CDP created without a working page, so the attach brings it to the front.
   tab=$(agent-browser --cdp "$ws" --json tab list 9>&- | jq -r '.data.tabs[] | select(.active) | .targetId')
