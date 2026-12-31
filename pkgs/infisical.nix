@@ -7,13 +7,13 @@
 # Nixpkgs packages the release binary about one to two weeks after its release.
 buildGoLatestModule (finalAttrs: {
   pname = "infisical";
-  version = "0.46.4";
+  version = "0.46.5";
 
   src = fetchFromGitHub {
     owner = "Infisical";
     repo = "cli";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-GZWS+sxW6eIJUl7XfUZ6jl0ld6NdkANlm9UcgMH6hfA=";
+    hash = "sha256-rUY3KQwHkudJU3WE7SMwQB/Ui/AR6pbbgHboUFEH0Hg=";
   };
 
   vendorHash = "sha256-taTqczUj18h0YIOwWw5+ORA4E3j18FmgrtX2dtyptCU=";
