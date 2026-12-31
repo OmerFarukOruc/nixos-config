@@ -47,6 +47,10 @@ class Refused(unittest.TestCase):
         for command in ("git reset --hard", "git reset --hard HEAD", "git reset --hard origin/main", "git reset -q --hard"):
             self.assert_refused(command)
 
+    def test_after_a_subshell_that_moved(self):
+        for command in ("git reset --hard", "git restore .", "git stash"):
+            self.assert_refused(f"(cd {WORKTREE} && true); {command}")
+
     def test_clean(self):
         for command in ("git clean -fd", "git clean -fdx .", "git clean -f -- :/", "git clean --force -d",
                         "git clean -f -e keep.txt"):
@@ -178,7 +182,8 @@ class EndToEnd(unittest.TestCase):
     """bash-guard.py with hook JSON on stdin, as Claude Code runs it."""
 
     def test_refused(self):
-        for command, cwd in (("git restore .", MAIN), (f"cd {MAIN} && git stash", "/"), (f"git -C {MAIN} clean -fd", "/")):
+        for command, cwd in (("git restore .", MAIN), (f"cd {MAIN} && git stash", "/"), (f"git -C {MAIN} clean -fd", "/"),
+                             (f"(cd {WORKTREE} && true); git reset --hard", MAIN)):
             with self.subTest(command=command):
                 code, answer, _ = hook_run.run_guard(command, cwd)
                 self.assertEqual(code, 0)

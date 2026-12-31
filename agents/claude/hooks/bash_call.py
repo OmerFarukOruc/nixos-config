@@ -66,6 +66,8 @@ PLACERS = re.compile(r"(?:.*/)?(?:xargs|find)|-[CD].*|--(?:chdir|directory|worki
 CREATORS = {"mkdir", "cp", "mv", "rsync", "install", "ln", "tar"}
 # Global options that take a value before the git subcommand. `--exec-path` takes its value only as `--exec-path=X`.
 GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"}
+PARENTHESIS = re.compile(r"[()]")
+COMMENT = re.compile(r"(?:^|(?<=\s))#[^\n]*")
 AND_GAP = re.compile(r"(?:\s|\\\n)*&&(?:\s|\\\n)*")
 SEQUENCE_GAP = re.compile(r"(?:[ \t]|\\\n)*(?:&&|;(?!;)|\n)")
 PIPE_GAP = re.compile(r"(?:\s|\\\n)*\|(?:\s|\\\n)*")
@@ -201,8 +203,8 @@ class _Group(list):
     and a `cd` to a directory that does not exist, and that no earlier mkdir, cp, mv, `git worktree add`, or `git
     clone` names, fails: the shell skips the commands up to the next separator other than `&&` and runs the ones after
     it in the directory it was in. Without it, as for the commands inside `$(...)`, backticks, and `bash -c`, only
-    literal paths resolve and every `cd` is taken to work. An unknown directory is None. Known limit: an assignment or
-    `cd` inside `( ... )` counts after the group too."""
+    literal paths resolve and every `cd` is taken to work. An unknown directory is None. With resolve, an assignment or
+    `cd` inside `( ... )` ends with it. Known limit: without resolve, it counts after the group too."""
 
     def __init__(self, call, resolve):
         super().__init__()
@@ -254,6 +256,17 @@ class _Group(list):
             return None
         return os.path.join(here or "", target)
 
+    def _subshells(self, commands):
+        """For each command, the parentheses in the text between the one before it and itself, in order. Comments and
+        heredoc bodies, whose parentheses open and close nothing, are left out."""
+        end = 0
+        for command in commands:
+            gap = self.call.command[end:command._span[0]]
+            for body in self.call.heredoc_bodies:
+                gap = gap.replace(body, "")
+            yield PARENTHESIS.findall(COMMENT.sub("", gap))
+            end = max(end, command._span[1])
+
     def track(self):
         if self.tracked:
             return
@@ -263,8 +276,13 @@ class _Group(list):
         chained = [i + 1 < len(kept) and text[kept[i]._span[1]:].lstrip(" \t").startswith("&&")
                    for i in range(len(kept))] if resolve else None
         known = {} if resolve else None
-        here, seen, skipping = self.call.cwd, set(), False
-        for index, command in enumerate(kept):
+        here, seen, skipping, outer = self.call.cwd, set(), False, []
+        for index, (command, parentheses) in enumerate(zip(kept, self._subshells(kept) if resolve else itertools.repeat(()))):
+            for parenthesis in parentheses:
+                if parenthesis == "(":
+                    outer.append((here, dict(known)))
+                elif outer:
+                    here, known = outer.pop()
             if skipping:
                 skipping = bool(chained and chained[index])
                 continue

@@ -88,6 +88,19 @@ class Index(unittest.TestCase):
             self.assert_refused(command, WORKTREE)
             self.assert_refused(command, SCRATCH)
 
+    def test_directory_after_a_subshell(self):
+        """A `cd` inside `( ... )` ends with it, so the command after it works in the folder before it."""
+        for command in ("git add -u", "git commit --amend --no-edit"):
+            for before in (f"(cd {WORKTREE} && true); ", f"( cd {WORKTREE}; ls ) && ", f"(cd {WORKTREE})\n",
+                           f"if (cd {WORKTREE}); then true; fi; ", f"(cd {WORKTREE} && (cd / && ls); ls) | cat; ",
+                           f"(cd {WORKTREE} # a note)\nls); ", f"T={MAIN}; (T={WORKTREE}); cd $T; "):
+                self.assert_refused(before + command, MAIN)
+            self.assert_allowed(f"(cd {MAIN} && true); {command}", WORKTREE)
+            self.assert_allowed(f"(cd / && ls); cd {WORKTREE} && {command}", MAIN)
+            self.assert_allowed(f"(cd {WORKTREE} && {command})", MAIN)
+            self.assert_allowed(f"{{ cd {WORKTREE}; ls; }}; {command}", MAIN)
+            self.assert_allowed(f"cd {WORKTREE}; cat <<'E'\n(\nE\n(cd / && ls); {command}", MAIN)
+
     def test_directory_that_may_not_hold_at_the_commit(self):
         for command in (f"(cd {SCRATCH} && ls); git add -A && git commit -m msg",
                         f"(cd {WORKTREE} && git log -1); git commit -m msg",
