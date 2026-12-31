@@ -320,6 +320,26 @@ state
 publish
 check "a stranger's comment names no version" open+1 "$(held)"
 
+. scripts/lib/build-error.sh
+cat >"$work/log" <<'EOF'
+       >  42/127 pkg:Tests.test_first     FAIL            1.46s   exit status 1
+       > Summary of Failures:
+       >
+       >  42/127 pkg:Tests.test_first     FAIL            1.46s   exit status 1
+       > Summary of Failures:
+       >
+       >  1/1 pkg:Tests.test_again        FAIL            1.46s   exit status 1
+       >
+       > Ok:                0
+       > Full log written to /build/source/build/meson-logs/testlog.txt
+EOF
+check "a failed meson test names itself without the run's duration" "pkg:Tests.test_again FAIL" "$(build_error "$work/log")"
+cp "$work/log" "$work/later"
+printf '       > %s\n' "Running phase: installPhase" "install: no such file" >>"$work/later"
+check "a failure after the tests passed names no test" "install: no such file" "$(build_error "$work/later")"
+sed -i '/Summary of Failures/d' "$work/log"
+check "a log without a summary gives its last line" "Full log written to /build/source/build/meson-logs/testlog.txt" "$(build_error "$work/log")"
+
 if ((failures)); then
   echo "$failures checks failed" >&2
   exit 1

@@ -608,7 +608,7 @@ that devbox runs. `pkgs/openchamber.nix` is the OpenChamber desktop app. The
 
 `prepare-update.sh apps` builds each moved app on its own first. A version
 that does not build stays where it is, and the script prints a warning that
-quotes the build's last error line. The other apps still move. The apps land
+quotes the build's last error line or its failed test. The other apps still move. The apps land
 as their own commit, so a failing input move does not hold them back
 ([Update by hand](#update-by-hand)).
 
