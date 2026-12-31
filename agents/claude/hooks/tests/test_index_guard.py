@@ -99,7 +99,20 @@ class Index(unittest.TestCase):
             self.assert_allowed(f"(cd / && ls); cd {WORKTREE} && {command}", MAIN)
             self.assert_allowed(f"(cd {WORKTREE} && {command})", MAIN)
             self.assert_allowed(f"{{ cd {WORKTREE}; ls; }}; {command}", MAIN)
-            self.assert_allowed(f"cd {WORKTREE}; cat <<'E'\n(\nE\n(cd / && ls); {command}", MAIN)
+
+    def test_parenthesis_that_closes_no_subshell(self):
+        """The `)` of a `case` pattern, and one in a comment, a here-doc or a quoted word, leave the `cd` in force."""
+        for command in ("git add -u", "git commit --amend --no-edit"):
+            for closing in ("case x in x) true;; esac; ", "case x in (x) true;; y) (ls);; esac; ", ";# )\n", " # )\n",
+                            "; cat <<'E'\n)\nE\n", "; gh pr comment 1 -F - <<'E'\n1) one\nE\n", "; >'a)'; ", "; echo ')'; "):
+                closing = closing if closing[0] in "; " else "; " + closing
+                self.assert_refused(f"(cd {MAIN}{closing}{command})", WORKTREE)
+                self.assert_allowed(f"(cd {WORKTREE}{closing}{command})", MAIN)
+            self.assert_refused(f"(cd {MAIN}; case x in x) {command};; esac)", WORKTREE)
+            for opening in ("cat <<E\n(\nE\n", "gh pr comment 1 -F - <<E\nsee (\nE\n", "true;# (\n"):
+                self.assert_refused(f"(cd {WORKTREE}; {opening}); {command}", MAIN)
+                self.assert_refused(f"{opening}(cd {WORKTREE}); {command}", MAIN)
+                self.assert_allowed(f"cd {WORKTREE}; {opening}(cd {MAIN} && ls); {command}", MAIN)
 
     def test_directory_that_may_not_hold_at_the_commit(self):
         for command in (f"(cd {SCRATCH} && ls); git add -A && git commit -m msg",

@@ -789,6 +789,7 @@ class _Text:
         self.bodies = bodies if bodies is not None else [0]
         self.extras = []  # (text, span, depth) of each _env_reading
         self.top = top  # keep only the commands the string itself runs, not those inside them
+        self.parentheses = []  # with top, the (offset, character) of each parenthesis that opens or closes a `( ... )`
         self._ends, self._ticks, self._parens = {}, None, None
         self.pipe_reach = None
 
@@ -858,8 +859,10 @@ def _scan(t, i, depth, stop, flat=False):
     current, words, word, pending, heredocs = [], [], None, [], None
     # Inside a `$(...)`: open parens, and open `case` commands, whose patterns end in a `)` of their own.
     start, last, parens, cases = None, i, 0, 0
-    # Only a `$(` body needs to know where the command is, to tell the `)` of a `case` pattern from its own.
-    position = Position() if stop else None
+    # A `$(` body and a top read need to know where the command is, to tell the `)` of a `case` pattern from the one
+    # that closes a `(`. opened holds the `(` and `case` a top read is inside of.
+    placed, opened = stop or t.top, []
+    position = Position() if placed else None
     # What a `|` sends to the next command, as a list of texts and here-doc entries a shell could run, and the
     # same for the command or group that ended last. groups holds such a list per open `( ... )` or `{ ...; }`.
     # A group's list holds the lists of its commands without copying them, so deep nesting stays linear; only a
@@ -896,9 +899,13 @@ def _scan(t, i, depth, stop, flat=False):
         nonlocal word, cases
         if word is not None:
             token = word.text()
-            if stop:
+            if placed:
                 if token in ("case", "esac") and position.at_command():
                     cases += 1 if token == "case" else -(cases > 0)
+                    if token == "case":
+                        opened.append(token)
+                    elif opened and opened[-1] == "case":
+                        opened.pop()
                 position.feed(token)
             current.append(token)
             # Strings only: a list of a million word objects keeps the garbage collector busy.
@@ -908,9 +915,18 @@ def _scan(t, i, depth, stop, flat=False):
     def operator(token, fd="", kind=None):
         kind = kind or Operator
         current.append(kind(fd + token))
-        if stop:
+        if placed:
             position.feed(kind(token))
         words.append(None)
+
+    def parenthesis(c, at):
+        if c == ")" and opened and opened[-1] == "case":
+            return  # it ends a pattern
+        if c == "(":
+            opened.append(c)
+        elif opened:
+            opened.pop()
+        t.parentheses.append((at, c))
 
     def end_command(end):
         nonlocal start, unread_span, ended
@@ -1242,8 +1258,10 @@ def _scan(t, i, depth, stop, flat=False):
             end_command(i)
             if not flat and not t.top:
                 track_pipe(c, i)
+            if t.top and not depth and c in "()":
+                parenthesis(c, i)
             current, words, cmd_position = [], [], None
-            position = Position() if stop else None
+            position = Position() if placed else None
             i += 1
             if c == "\n" and pending:
                 # Here-doc bodies start on the next line; bash reads them in order.
@@ -1670,15 +1688,18 @@ class _UnreadHeredoc(Operator):
     target, and the lines after it are read as commands."""
 
 
-def top_level(command, spans=None):
+def top_level(command, spans=None, parentheses=None):
     """(words, piped) for each command the string itself runs, in one linear read: commands inside
     `$(...)`, backticks, and `bash -c` scripts are not included. Words are uncut. An operator is an Operator,
     with the file descriptor written right before it, as in `2>`. piped is True when the command's output
     goes into a `|` pipe, or may, because it ends a `( ... )` group. A list passed as spans gets the (start, end)
-    offsets of each command."""
+    offsets of each command, and one passed as parentheses the (offset, character) of each parenthesis that opens or
+    closes a `( ... )`, which the `)` of a `case` pattern does not."""
     spans = [] if spans is None else spans
     t = _Text(command, spans, [0], top=True)
     _scan(t, 0, 0, False)
+    if parentheses is not None:
+        parentheses.extend(t.parentheses)
     return [(tokens, PIPE_AFTER.match(command, last) is not None) for tokens, (_, last) in zip(t.out, spans)]
 
 

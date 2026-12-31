@@ -13,6 +13,7 @@ plain text, such as a here-doc body, as commands.
 it at its timeout; a check that cannot finish by then gives up its look, and the dispatcher still prints the reasons it
 holds.
 """
+import collections
 import copy
 import functools
 import glob
@@ -66,8 +67,6 @@ PLACERS = re.compile(r"(?:.*/)?(?:xargs|find)|-[CD].*|--(?:chdir|directory|worki
 CREATORS = {"mkdir", "cp", "mv", "rsync", "install", "ln", "tar"}
 # Global options that take a value before the git subcommand. `--exec-path` takes its value only as `--exec-path=X`.
 GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"}
-PARENTHESIS = re.compile(r"[()]")
-COMMENT = re.compile(r"(?:^|(?<=\s))#[^\n]*")
 AND_GAP = re.compile(r"(?:\s|\\\n)*&&(?:\s|\\\n)*")
 SEQUENCE_GAP = re.compile(r"(?:[ \t]|\\\n)*(?:&&|;(?!;)|\n)")
 PIPE_GAP = re.compile(r"(?:\s|\\\n)*\|(?:\s|\\\n)*")
@@ -204,11 +203,13 @@ class _Group(list):
     clone` names, fails: the shell skips the commands up to the next separator other than `&&` and runs the ones after
     it in the directory it was in. Without it, as for the commands inside `$(...)`, backticks, and `bash -c`, only
     literal paths resolve and every `cd` is taken to work. An unknown directory is None. With resolve, an assignment or
-    `cd` inside `( ... )` ends with it. Known limit: without resolve, it counts after the group too."""
+    `cd` inside `( ... )` ends with it. Known limits: without resolve, it counts after the group too, and the `)` of
+    `${NAME:-)}` ends the group early."""
 
-    def __init__(self, call, resolve):
+    def __init__(self, call, resolve, parentheses=()):
         super().__init__()
         self.call, self.resolve, self.tracked, self.connected = call, resolve, False, False
+        self.parentheses = parentheses
 
     def connect(self):
         """Give each command that has tokens the connector between it and the next one that has, in one pass."""
@@ -256,17 +257,6 @@ class _Group(list):
             return None
         return os.path.join(here or "", target)
 
-    def _subshells(self, commands):
-        """For each command, the parentheses in the text between the one before it and itself, in order. Comments and
-        heredoc bodies, whose parentheses open and close nothing, are left out."""
-        end = 0
-        for command in commands:
-            gap = self.call.command[end:command._span[0]]
-            for body in self.call.heredoc_bodies:
-                gap = gap.replace(body, "")
-            yield PARENTHESIS.findall(COMMENT.sub("", gap))
-            end = max(end, command._span[1])
-
     def track(self):
         if self.tracked:
             return
@@ -276,10 +266,10 @@ class _Group(list):
         chained = [i + 1 < len(kept) and text[kept[i]._span[1]:].lstrip(" \t").startswith("&&")
                    for i in range(len(kept))] if resolve else None
         known = {} if resolve else None
-        here, seen, skipping, outer = self.call.cwd, set(), False, []
-        for index, (command, parentheses) in enumerate(zip(kept, self._subshells(kept) if resolve else itertools.repeat(()))):
-            for parenthesis in parentheses:
-                if parenthesis == "(":
+        here, seen, skipping, outer, parentheses = self.call.cwd, set(), False, [], collections.deque(self.parentheses)
+        for index, command in enumerate(kept):
+            while parentheses and parentheses[0][0] < command._span[0]:
+                if parentheses.popleft()[1] == "(":
                     outer.append((here, dict(known)))
                 elif outer:
                     here, known = outer.pop()
@@ -536,9 +526,9 @@ class Call:
 
     @functools.cached_property
     def top_level(self):
-        spans = []
-        entries = top_level(self.command, spans)
-        group = _Group(self, resolve=True)
+        spans, parentheses = [], []
+        entries = top_level(self.command, spans, parentheses)
+        group = _Group(self, resolve=True, parentheses=parentheses)
         group.extend(Command(self, group, tokens, [None if isinstance(t, Operator) else t for t in tokens], span, piped)
                      for (tokens, piped), span in zip(entries, spans))
         return group
