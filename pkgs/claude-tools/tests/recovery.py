@@ -637,6 +637,27 @@ with TemporaryDirectory() as folder:
     codex_start(Path(folder))
     codex_binding(Path(folder))
 
+def core_endpoint(state):
+    from claude_tools.settings import Settings
+
+    own = str(state / "herdr-core/trial.sock")
+    base = {"XDG_RUNTIME_DIR": str(state), "HC_SESSION": "trial", "HC_TERMINAL_SOCKET": own}
+    with patch.dict("os.environ", XDG_CONFIG_HOME=str(state)):
+        # A Core that a client with HC_SOCKET started passes the variable on to its terminals.
+        for env in (base, base | {"HC_SOCKET": ""}, base | {"HC_SOCKET": own}):
+            with patch.dict("os.environ", env):
+                core = Core(Settings.from_env(env))
+            assert str(core.socket) == own
+            assert "HC_SOCKET" not in core.env
+        for other in ({"HC_SOCKET": str(state / "other.sock")}, {"HC_TERMINAL_SOCKET": str(state / "other.sock")}):
+            env = base | other
+            with patch.dict("os.environ", env), TestCase().assertRaisesRegex(Failed, "Ambiguous Core endpoint"):
+                Core(Settings.from_env(env))
+
+
+with TemporaryDirectory() as folder:
+    core_endpoint(Path(folder))
+
 def codex_hook_conflict(state):
     from claude_tools.agents import report_session
 

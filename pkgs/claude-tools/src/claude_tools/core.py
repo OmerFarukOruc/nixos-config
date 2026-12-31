@@ -260,7 +260,10 @@ class Core:
             override = None
         except (OSError, ValueError) as e:
             raise Failed("Cannot verify the Core configuration") from e
-        if override is not None or settings.core_socket or os.getenv("HC_TERMINAL_SOCKET", str(self.socket)) != str(self.socket):
+        own = str(self.socket)
+        # Ovis starts a lost Core with HC_SOCKET set to this path, and Core passes it on to every terminal.
+        if (override is not None or settings.core_socket not in ("", own)
+                or os.getenv("HC_TERMINAL_SOCKET", own) != own):
             raise Failed("Ambiguous Core endpoint. Clear socket overrides and select HC_SESSION.")
         self.env = dict(os.environ, HC_SESSION=self.session)
         for key in ("HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "HC_SOCKET"):
