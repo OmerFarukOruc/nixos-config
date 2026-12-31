@@ -484,6 +484,11 @@ ask systemd-oomd to prefer other candidates under pressure.
 | --- | ---: | ---: | ---: |
 | One desktop or laptop terminal | 20 GiB | 6 GiB | 4096 |
 | One desktop or laptop job | 18 GiB | 4 GiB | 4096 |
+| One command of Claude Code on a desktop or laptop | 12 GiB | 4 GiB | 4096 |
+| All those commands from the Ghostty tabs of a PC together | 20 GiB | 6 GiB | none |
+| All those commands from one Core terminal on a desktop or laptop | 20 GiB | 6 GiB | none |
+| One command of Claude Code on devbox | 24 GiB | 8 GiB | 4096 |
+| All those commands from one Core terminal on devbox | 32 GiB | 8 GiB | none |
 | One devbox terminal or job | 32 GiB | 8 GiB | 4096 |
 | One devbox factory agent or warmup scope | 32 GiB | 8 GiB | 4096 |
 | All work in the devbox factory user slice | 48 GiB | 10 GiB | 16384 |
@@ -501,6 +506,54 @@ The calling shell evaluates `$(...)` before it starts a command, so
 `heavy consumer "$(producer)"` can still fill the terminal's memory.
 Stream large output directly or write it to a file. This applies in
 Ghostty as well as Core.
+
+Claude Code runs each command of its Bash and Monitor tools through
+`agent-shell` (`CLAUDE_CODE_SHELL_PREFIX`, set in
+`home-manager/modules/heavy.nix`). In a Ghostty tab or a Core terminal,
+`agent-shell` moves itself into a new scope below `app-jobs.slice` and then
+becomes the shell of the command. From a Ghostty tab the scope is in
+`app-jobs-agents.slice`, which all tabs share. From a Core terminal it is in a
+slice of that terminal, `app-jobs-core-<name of its scope>.slice` with `_` for
+each `-`, which stops when its last command ends. So
+whatever the command expands or starts counts against its own scope and not
+against the tab with the agent. Process ID, folder, streams, priority and exit
+code stay as they are without the prefix. In every other place, such as a
+`heavy` job, a service, an SSH login or a sandbox, and when the scope cannot
+start, the command runs where the agent runs. Hooks, status lines and stdio
+MCP servers pass through the prefix too. They stay with the agent, because
+they are short or live as long as it does.
+
+A kernel kill in such a scope uses `continue`: the biggest process dies and
+the shell lives on to report `Killed` and exit code 137. When the shell itself
+grew, as in `x=$(producer)`, Claude Code shows `Exit code 1` and no output;
+`oom-report` names the kill.
+
+Two jobs of 18 GiB do not fit in the 30 GiB of a PC, so a command gets less
+than a job, and the commands of all Ghostty tabs share the 20 GiB and 6 GiB
+that one tab has (`nixosModules/memory.nix`). One command at its limit leaves
+8 GiB for the others and 10 GiB for the desktop. When several grow at once, the
+kernel kills the biggest process among them. The commands of one Core terminal
+together get the limits of that terminal, beside what its own scope holds. Core
+terminals share no limit. A command that needs more than 12 GiB belongs under
+`heavy`, which leaves these budgets and gets the budget of a job. Commands,
+terminals and jobs together can still exhaust a machine.
+
+Claude Code's own cap, `CLAUDE_CODE_TOOL_MEMORY_LIMIT`, is not used: it leaves
+swap unlimited, sets one limit for the commands of all sessions together instead
+of one for each command, and creates no systemd unit. When it is on, `agent-shell` still moves the
+command to its scope.
+
+Claude Code quotes the command line once more for the prefix, so a very long
+command with thousands of single quotes can fail with `E2BIG`. Write such text
+with the Write tool.
+
+Codex 0.180.0 has no setting for such a prefix: its
+[config schema](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/config.schema.json)
+sets only the environment, the login shell and the sandbox of a command. A
+[`PreToolUse` hook](https://developers.openai.com/codex/hooks) can rewrite a
+command, but Codex takes the rewrite only with the decision `allow`. So the
+commands of Codex, and Codex itself, stay in the scope of their tab, or of the
+Claude Code command that started them.
 
 The factory has a separate user manager. Its launchers already create
 named scopes. `machines/devbox/factory-resources.nix` matches both prefixes
@@ -548,6 +601,10 @@ new work. Changing generations cannot move an existing process.
 
 Run `scripts/build.sh .#checks.x86_64-linux.work-scopes` to check both
 budgets, nesting and factory isolation in a disposable VM.
+`scripts/build.sh .#checks.x86_64-linux.agent-scopes` runs `agent-shell`,
+`heavy` jobs and growing shells in a VM with 2 GiB of RAM. The growing commands
+reach first their own limit, then the shared budget, then the RAM of the
+machine, and everything else in the VM has to survive.
 
 On 2026-10-24, measurements under `heavy` used each scope's `memory.peak`.
 With the combined `nix flake check`, `ci/checks.sh` peaked at 10.0 GiB.

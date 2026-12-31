@@ -24,10 +24,17 @@ let
   box = policy nixosConfigurations.devbox;
   devbox = nixosConfigurations.devbox.config;
   rog = nixosConfigurations.nixos-rog.config;
+  prefix =
+    c:
+    c.home-manager.users.${c.oruc.machine.user}.programs.claude-code.settings.env.CLAUDE_CODE_SHELL_PREFIX;
   boxLimits = pkgs.writeText "overrides.conf" devbox.systemd.user.units."app-jobs-core-.slice".text;
 in
 {
   agent-scopes =
+    assert lib.all (c: prefix c == "/etc/profiles/per-user/${c.oruc.machine.user}/bin/agent-shell") [
+      rog
+      devbox
+    ];
     assert !(devbox.systemd.user.units ? "app-jobs-agents.slice");
     pkgs.testers.runNixOSTest {
       name = "agent-scopes";

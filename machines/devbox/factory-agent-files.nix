@@ -39,7 +39,8 @@ let
     // {
       theme = "dark";
       hooks = factoryHooks;
-      env = omer.claudeSettings.env // {
+      # The factory's launchers already give each agent a scope of its own.
+      env = removeAttrs omer.claudeSettings.env [ "CLAUDE_CODE_SHELL_PREFIX" ] // {
         # Unattended workers cannot answer the per-profile Code Mode prompt.
         CLAUDE_CODE_EXPERIMENTAL_CODE_MODE = "0";
         CLAUDE_CODE_PLUGIN_DIRS = "${../../agents/claude/mods}";

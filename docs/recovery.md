@@ -359,7 +359,27 @@ after the server exits. Leave those processes running. If the default socket
 belongs to an unmanaged server, let the owner finish the work before cutover.
 See [terminal and job limits](workstations.md#heavy-commands).
 
+Each command that Claude Code starts in a tab or a Core terminal has a scope of
+its own. The commands of all Ghostty tabs share the 20 GiB of RAM and 6 GiB of
+swap of `app-jobs-agents.slice`, and the commands of each Core terminal have a
+slice with the limits of one terminal
+([Heavy commands](workstations.md#heavy-commands)). At the limit of a slice, the
+kernel kills the biggest process in it. systemd-oomd does not decide this case:
+the commands of the tabs can hold at most 6 GiB of the 30 GiB of swap, far from
+its 90%. It still kills one leaf cgroup when pressure in a slice stays above 80%
+for 30 seconds. `oom-report` names the killed processes and their scopes.
+
+A running Claude Code session keeps `CLAUDE_CODE_SHELL_PREFIX` until it ends,
+also after a switch that removes it. To turn the scopes off, remove that
+line in `home-manager/modules/heavy.nix` and its assertion in
+`ci/work-scopes.nix`, and keep `bin/agent-shell` in
+`pkgs/work-scopes.nix` until every session that started with it has ended. After
+a rollback to a generation without `agent-shell`, each command and hook of such
+a session fails with exit code 127, and the guard hooks then block its commands
+and edits. End those sessions and resume them with `claude --resume`.
+
 Each Ghostty tab has its own 20 GiB RAM, 6 GiB swap and 4096 task limits.
+It holds the shell, the agent, Codex and what Codex starts.
 On 2026-10-24 a runaway tab reached 18.9 GiB of RAM and 23.8 GiB of swap,
 so a memory limit alone would have missed it.
 
