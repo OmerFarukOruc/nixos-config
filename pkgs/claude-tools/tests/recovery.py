@@ -16,10 +16,10 @@ scanner.log = Mock()
 scanner.load_tries = Mock(return_value={})
 scanner.save_tries = Mock()
 scanner.start_recorded = Mock()
-child = SimpleNamespace(owner="child", api_key=False, kind="claude", action="active",
+child = SimpleNamespace(owner="child", kind="claude", action="active",
                         last_state="working", role="reviewer", parent="parent", parent_id="original",
                         pane="t1", created_ms=3, run_id="r", shell="existing")
-parent = SimpleNamespace(owner="original", api_key=True, kind="codex", action="active", last_state="working")
+parent = SimpleNamespace(owner="original", kind="opencode", action="active", last_state="working")
 state = SimpleNamespace(agents={"child": child, "parent": parent})
 row = dict(address="t1", created_ms=3, pid=1, labels={"claude-tools.owner": "child"})
 scanner.core.agents.return_value = [row]

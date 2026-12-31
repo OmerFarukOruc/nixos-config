@@ -114,8 +114,7 @@ requires reconciliation. The factory owns its workers.
 
 Limits come from the Claude transcript. Account holds and the selected model
 govern moves. The scanner distinguishes confirmed limits from unavailable
-readings. API-key sessions stay put. A custom `resume/NAME` supplies the
-continuation prompt.
+readings. A custom `resume/NAME` supplies the continuation prompt.
 
 ## Agents and the orchestrator
 

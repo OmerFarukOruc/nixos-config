@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from claude_tools.accounts import API_KEY_VAR, normalize
+from claude_tools.accounts import normalize
 from claude_tools.composer import opencode_footer_agent
 from claude_tools.core import (
     ADDRESS,
@@ -74,8 +74,6 @@ def sessions(home: Path) -> dict[str, int]:
             if not os.readlink(p / "fd/0").startswith("/dev/pts/"):
                 continue
         except OSError:
-            continue
-        if API_KEY_VAR in env:
             continue
         d = normalize(env.get("CLAUDE_CONFIG_DIR", ""), home)
         count[d] = count.get(d, 0) + 1
@@ -368,10 +366,10 @@ class Agents:
         if result.get("turn") != baseline or result.get("started") is not True:
             raise Failed(f"Delivery to {address} is uncertain, inspect it before sending again")
 
-    def start_claude(self, pane: str, name: str, config_dir: str, args: list[str], api_key: bool = False) -> None:
+    def start_claude(self, pane: str, name: str, config_dir: str, args: list[str]) -> None:
         env = "export CLAUDE_TOOLS_PLAIN=1; " + (
             f"export CLAUDE_CONFIG_DIR={shlex.quote(config_dir)}" if config_dir else "unset CLAUDE_CONFIG_DIR"
-        ) + (f"; export {API_KEY_VAR}=1" if api_key else f"; unset {API_KEY_VAR}")
+        )
         self.start_in_pane(pane, name, "claude", env, args)
 
     def start_rotated(self, pane: str, name: str, account: str, args: list[str]) -> None:

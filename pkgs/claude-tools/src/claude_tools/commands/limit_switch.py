@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime
 from pathlib import Path
 
-from claude_tools.accounts import API_KEY_VAR, ROTATE_ID, account_of, manual_accounts, read_accounts
+from claude_tools.accounts import ROTATE_ID, account_of, manual_accounts, read_accounts
 from claude_tools.agents import SKIP_PERMISSIONS, UNNAMED, Agents, PromptRefused, opencode_agent_of, opencode_config
 from claude_tools.commands.rotate import (
     carried_args,
@@ -52,7 +52,6 @@ class Record:
     named: bool = True
     config_dir: str = ""
     rotate: bool = False
-    api_key: bool = False
     model: str | None = None
     opencode_config: dict[str, str] = field(default_factory=dict)
     codex_home: str = ""
@@ -374,8 +373,6 @@ class Switcher:
         pid, argv, config_dir = self.agents.claude_process(pane)
         if self.core.bind_agent(agent, pid) != session:
             raise Failed("Claude identity changed")
-        if API_KEY_VAR in self.agents.process("claude", pane)[2]:
-            raise Failed("API-key sessions cannot rotate")
         found = read_accounts(self.settings.accounts_file)
         dirs = found.usable
         current = account_of(config_dir, found.local, self.settings.home)
@@ -432,8 +429,7 @@ class Switcher:
             account = account_of(r.config_dir, found.local, self.settings.home)
             self.agents.start_rotated(pane, name, account, self.resume_args(r.args, r.session, r.model))
         else:
-            self.agents.start_claude(pane, name, r.config_dir, self.resume_args(r.args, r.session, r.model),
-                                     r.api_key)
+            self.agents.start_claude(pane, name, r.config_dir, self.resume_args(r.args, r.session, r.model))
 
     def verify_session(self, pane: str, session: str) -> None:
         deadline = time.monotonic() + 30
@@ -540,7 +536,7 @@ class Switcher:
         failed, tries, live = [], self.load_tries(), self.core.agents()
         for name, r in state.agents.items():
             waiting = r.kind == "claude" and r.action in ("limited", "availability-unknown")
-            if (not r.owner or r.api_key or r.kind == "opencode" or
+            if (not r.owner or r.kind == "opencode" or
                     not (waiting or r.action in ("retry", "question") or (r.action == "active" and r.last_state == "working"))):
                 continue
             if r.role == "reviewer":
@@ -629,7 +625,6 @@ class Switcher:
             r = replace(r, parent_id=launch["parent"], action=launch["action"], run_id=launch["run"])
         if kind == "claude":
             return replace(r, config_dir=env.get("CLAUDE_CONFIG_DIR", ""), rotate=ROTATE_ID in env,
-                           api_key=API_KEY_VAR in env,
                            model=last_model(self.settings.home / ".claude/projects", sid))
         if kind == "opencode":
             config = {k: v for k, v in opencode_config(env).items() if not k.endswith("_CONTENT")}
@@ -672,9 +667,6 @@ class Switcher:
     def move_limited(self, a: dict, hit: tuple[str, int], local: dict[str, str]) -> None:
         name, (text, said) = a["name"], hit
         _, _, env = self.agents.process("claude", a["address"])
-        if API_KEY_VAR in env:
-            self.log(f"{name}: runs on an API key, so its limit {text!r} holds no account and it stays")
-            return
         current = account_of(env.get("CLAUDE_CONFIG_DIR", ""), local, self.settings.home)
         try:
             held = hold_limit(self.settings, current, text, said)
