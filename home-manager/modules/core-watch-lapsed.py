@@ -65,11 +65,11 @@ def watched(hook_input):
 
 def listed_agents():
     session = os.getenv("HC_SESSION", "").strip() or "default"
-    if session in (".", "..") or "/" in session or os.getenv("HC_SOCKET"):
+    if session in (".", "..") or "/" in session:
         return {}
     runtime = Path(os.getenv("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
     path = runtime / "herdr-core" / f"{session}.sock"
-    if os.getenv("HC_TERMINAL_SOCKET", str(path)) != str(path):
+    if os.getenv("HC_SOCKET") not in (None, "", str(path)) or os.getenv("HC_TERMINAL_SOCKET", str(path)) != str(path):
         return {}
     with socket.socket(socket.AF_UNIX) as conn:
         conn.settimeout(5)
