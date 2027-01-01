@@ -22,11 +22,11 @@
     "base16-schemes": {
       "flake": false,
       "locked": {
-        "lastModified": 1796070747,
-        "narHash": "sha256-aN2/dKjE+lLJN/2z+igmUU17+df9ayfnqeqQqQsw80E=",
+        "lastModified": 1798828880,
+        "narHash": "sha256-A+8QMcdKzS17IA6FwcvgzlzEozbzOfSF2T88CiZFuOw=",
         "owner": "tinted-theming",
         "repo": "schemes",
-        "rev": "6f92e2d42f1ecff784a7a7b2e1dc9da00a97b8b6",
+        "rev": "712cbf377a077228b8f21c25a3a42495c705f7ee",
         "type": "github"
       },
       "original": {
@@ -340,11 +340,11 @@
         "systems": "systems"
       },
       "locked": {
-        "lastModified": 1798827442,
-        "narHash": "sha256-M/89+/pcw28jRpbABY8vkwuNGON5QdCKX/MSNhsbmJQ=",
+        "lastModified": 1798840148,
+        "narHash": "sha256-vRC2t+Bg9JycuppFTO3DqtgfBmtdxNljniE20EI+JY8=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "5b308e08674ada849d1b10ad5e97713ab12e4d08",
+        "rev": "b749202ac991e2d78d764e75c983f5154a69d631",
         "type": "github"
       },
       "original": {
@@ -715,11 +715,11 @@
     "skills-archify": {
       "flake": false,
       "locked": {
-        "lastModified": 1798807103,
-        "narHash": "sha256-YxvDcEFWz6so1MIW3lz7axXp62WTkPVMJj08Gep591Y=",
+        "lastModified": 1798836650,
+        "narHash": "sha256-QDTiHiIWPP3BBnTvoOp8dF4ufgixHiw+x4qcYUJVcDY=",
         "owner": "tt-a1i",
         "repo": "archify",
-        "rev": "8eac8a23ad43c1747da7ded807f40b9cecac1c3a",
+        "rev": "faace4a9443c8550326b4b101224db7cfcfc6c0c",
         "type": "github"
       },
       "original": {
@@ -731,11 +731,11 @@
     "skills-avoid-ai-writing": {
       "flake": false,
       "locked": {
-        "lastModified": 1798740590,
-        "narHash": "sha256-Fvyc/J8wzT8YNHxOtENxDlOoMyykYAR9buWpTiSGG5E=",
+        "lastModified": 1798829549,
+        "narHash": "sha256-TgVmL6P20pgsmKT7OcIhqMT2mIi6QsjaGZ9SJlCrxis=",
         "owner": "conorbronsdon",
         "repo": "avoid-ai-writing",
-        "rev": "7ded79e6398af85b2fe4e8d6e81cbb5969cf7dcd",
+        "rev": "48cd2aa4a556f3d28b497bc25f3b7a5579e7abe4",
         "type": "github"
       },
       "original": {
@@ -763,11 +763,11 @@
     "skills-compound-engineering": {
       "flake": false,
       "locked": {
-        "lastModified": 1798770848,
-        "narHash": "sha256-5mCS0rjQDzfx4eBBBOXhCq15aTE1d3n4c8nmQ4RjWRI=",
+        "lastModified": 1798838051,
+        "narHash": "sha256-mQ5/Ao8bkRfzMDHAvW/UuNfBoCXAEBJnWp6nAUX1xZk=",
         "owner": "EveryInc",
         "repo": "compound-engineering-plugin",
-        "rev": "8a3dd33352e844d03bb2059e27fa23cf552313f6",
+        "rev": "501009baf5be492820705af475ade19fd6813029",
         "type": "github"
       },
       "original": {
@@ -1210,16 +1210,16 @@
     "vscode-vibrancy": {
       "flake": false,
       "locked": {
-        "lastModified": 1796811924,
-        "narHash": "sha256-nZK6xjdsz8YokDG4VQUQdgYBL36pm4HHJ+/Omcq9f3g=",
+        "lastModified": 1798837253,
+        "narHash": "sha256-/hNydE/kUzSLwC+nJHaiUE0gNx7gV4tIIRpy9FTQ4uU=",
         "owner": "illixion",
         "repo": "vscode-vibrancy-continued",
-        "rev": "dd06c4b0725c574b4e2271972379072daa970590",
+        "rev": "76d493f96bffb6ab3d6c8258799d00b08cee6933",
         "type": "github"
       },
       "original": {
         "owner": "illixion",
-        "ref": "v1.7.1",
+        "ref": "v1.7.2",
         "repo": "vscode-vibrancy-continued",
         "type": "github"
       }

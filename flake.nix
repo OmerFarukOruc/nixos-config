@@ -111,7 +111,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     vscode-vibrancy = {
-      url = "github:illixion/vscode-vibrancy-continued/v1.7.1";
+      url = "github:illixion/vscode-vibrancy-continued/v1.7.2";
       flake = false;
     };
     stay-green = {
