@@ -17,6 +17,7 @@ fail() {
 
 # Built at run time, because the push hook's gitleaks refuses a file that holds a whole token.
 token="ghp_$(printf '%s' a1B2c3D4e5F6 g7H8i9J0k1L2 m3N4o5P6q7R8)"
+claude_token="sk-ant-oat01-$(printf '%s' a1B2c3D4e5F6 g7H8i9J0k1L2 m3N4o5P6q7R8 _s9T0-u1V2w3)"
 printf '\r\n  \n  Invented-Tailnet.example  \r\n\nsecond.value+x@example.invalid\n' >"$dir/values"
 export AGENTS_PRIVATE_VALUES="$dir/values"
 cd "$dir"
@@ -28,7 +29,7 @@ run() {
   "$script" "$@" >"$dir/out" 2>"$dir/err" || got=$?
   out=$(<"$dir/out") err=$(<"$dir/err")
   [[ $got == "$want" ]] || fail "$case: exit $got, want $want; stdout: $out; stderr: $err"
-  if grep -qiF -e invented-tailnet -e second.value -e "$token" "$dir/out" "$dir/err"; then
+  if grep -qiF -e invented-tailnet -e second.value -e "$token" -e "$claude_token" "$dir/out" "$dir/err"; then
     fail "$case: the output holds the value"
   fi
 }
@@ -59,6 +60,11 @@ case="token, with a comment that tells gitleaks to skip it"
 printf 'one\nuse %s # gitleaks:allow\n' "$token" >token.md
 run 1 token.md
 says "public-text-check: token (github-pat) in token.md, line 2"
+
+case="Claude login token, which the default rules of gitleaks miss"
+run 1 < <(printf 'one\nCLAUDE_CODE_OAUTH_TOKEN=%s\n' "$claude_token")
+says "public-text-check: token (claude-oauth-token) in stdin, line 2"
+run 0 < <(printf 'a token starts with sk-ant-oat01-\n')
 
 case="a .gitleaks.toml in the working folder does not turn the token rules off"
 printf '[allowlist]\nregexes = [".*"]\n' >.gitleaks.toml

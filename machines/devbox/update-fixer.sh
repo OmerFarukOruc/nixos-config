@@ -211,7 +211,8 @@ record_usage() {
 }
 
 # may_post TEXT: whether TEXT may go on the public issue. public-text-check knows
-# no Claude login token, and passes without its list of private values.
+# a Claude login token only as a whole, and passes without its list of private
+# values.
 may_post() {
   [[ $1 != *sk-ant-* && -r $private_values && -s $private_values ]] && public-text-check <<<"$1" >&2
 }
