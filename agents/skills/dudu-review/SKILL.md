@@ -15,7 +15,7 @@ Request a review without asking Omer when every line holds:
 - The pull request is pushed, open and out of draft, and the repository's gates pass at its head.
 - At least one changed file is source by [`reviewer-task.md`](reviewer-task.md) (Plan, step 2). Dudu reads no generated file, so a change of lock files alone comes back "Not assessed" and wastes the run; get its owed review through `model-consult`.
 
-Before you wait for the gate, check that `~/.local/share/dudu-review/values.env` exists on this machine. Without it the script exits 1, so get the owed review through `model-consult`.
+Check that `~/.local/share/dudu-review/values.env` exists on this machine in a call of its own, and read the answer before you start any wait, such as the wait for the gate. Without the file the script exits 1, so get the owed review through `model-consult` at once; that review needs no green gate to start.
 
 When Omer asks for a Dudu review, request it once the second and third conditions hold; when an OpenAI model wrote part of the change, that review is advisory and the reviewers `reviews.md` requires are still owed. The script refuses a repository outside Dudu's owner list, a draft and a closed pull request without posting. For work that is not pushed, give Omer one line to send Dudu in ChatGPT, such as "Review the diff of <branch> against <base> in <checkout path> on <computer>".
 
