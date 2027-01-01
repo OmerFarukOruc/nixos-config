@@ -137,7 +137,8 @@ lock() {
       lib: node("o"; "lib"; "d"; "main"),
       compat: {flake: false, original: {type: "tarball", url: "https://git.example/compat/archive/main.tar.gz"},
         locked: ({type: "git", ref: "refs/heads/main", revCount: 9, url: "https://git.example/compat.git"} + at("c"))},
-      flat: {original: {type: "indirect", id: "nixpkgs"}, locked: ({type: "github", owner: "o", repo: "nixpkgs"} + at("f"))}, other: node("o"; "other"; $b; ref($b)),
+      flat: {original: {type: "indirect", id: "nixpkgs"}, locked: ({type: "tarball", url: "https://releases.nixos.org/nixpkgs/nixpkgs-26.11pre1092129.319e4cebef10/nixexprs.tar.zst"} + at("f"))},
+      other: node("o"; "other"; $b; ref($b)),
       twin: node("O"; "nixpkgs"; "e"; "small"),
       pinned: (node("o"; "pinned"; "e"; "v1") | .original |= (del(.ref) | .rev = "e" * 40)),
       app: {original: {type: "tarball", url: "https://example.com/app.tar.gz"},
@@ -952,6 +953,9 @@ for case in "two inputs move|lock b b|must move one input" "the source of the in
   "an input below it is pinned elsewhere|below .nodes.compat.original.rev=\"a\"|another source or ref: nixpkgs/compat" \
   "an input below it has another resolved ref|below .nodes.compat.locked.ref=\"refs/heads/evil\"|another source or ref: nixpkgs/compat" \
   "an input below it has another registry name|below .nodes.flat.original.id=\"evil\"|another source or ref: nixpkgs/flat" \
+  "a snapshot below it leaves its site|below .nodes.flat.locked.url=\"https://evil.example/nixpkgs/nixpkgs-26.11pre1093000.0123456789ab/nixexprs.tar.zst\"|another source or ref: nixpkgs/flat" \
+  "a snapshot below it leaves its path|below .nodes.flat.locked.url=\"https://releases.nixos.org/other/nixpkgs-26.11pre1093000.0123456789ab/nixexprs.tar.zst\"|another source or ref: nixpkgs/flat" \
+  "a snapshot below it names another file|below .nodes.flat.locked.url=\"https://releases.nixos.org/nixpkgs/nixpkgs-26.11pre1093000.0123456789ab/other.tar.zst\"|another source or ref: nixpkgs/flat" \
   "an input below it follows another|below .nodes.nixpkgs.inputs.same=[\"twin\"]|another source or ref: nixpkgs/same" \
   "the inputs form a cycle|below .nodes.lib.inputs.again=\"nixpkgs\"|no valid lock file" \
   "a small lock file unfolds without end|many_references|no valid lock file" \
@@ -981,7 +985,9 @@ run_fixer
 fetch_main
 check "the commit is on main" main_has 519 1
 
-for case in "move|$(moves lib a)" "go away|del(.nodes.nixpkgs.inputs, .nodes.lib, .nodes.compat, .nodes.flat)"; do
+for case in "move|$(moves lib a)" \
+  'go to a newer nixpkgs snapshot|.nodes.flat.locked |= (.url = "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1093000.0123456789ab/nixexprs.tar.zst" | .rev = "a" * 40 | .narHash = "sha256-" + .url)' \
+  "go away|del(.nodes.nixpkgs.inputs, .nodes.lib, .nodes.compat, .nodes.flat)"; do
   new_env "the inputs below the moved one may ${case%%|*}"
   issue 523
   run_fixer
