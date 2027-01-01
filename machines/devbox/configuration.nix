@@ -18,6 +18,7 @@ in
     ./factory-agent-files.nix
     ./rex.nix
     ./services.nix
+    ./tailscale-socket.nix
     ./threadsift.nix
     ./update-fixer-agent.nix
     ../../nixosModules/agent-runtime.nix
