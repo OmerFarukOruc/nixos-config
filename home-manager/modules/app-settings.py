@@ -118,7 +118,9 @@ def merge_json(data, values):
     if isinstance(values, list):
         return merge_list(data if isinstance(data, list) else [], values)
     if not isinstance(data, dict):
-        raise ValueError(f"holds a JSON {type(data).__name__}, not an object")
+        kind = type(data).__name__
+        # The caller reports a ValueError as a broken settings file.
+        raise ValueError(f"holds a JSON {kind}, not an object")  # noqa: TRY004
     for key, value in values.items():
         if isinstance(value, dict) and isinstance(data.get(key), dict):
             merge_json(data[key], value)

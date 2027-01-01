@@ -1,4 +1,5 @@
 import argparse
+import itertools
 import json
 import math
 import os
@@ -101,7 +102,7 @@ def read_celsius(path, valid):
 def interp(points, x):
     if x <= points[0][0]:
         return points[0][1]
-    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+    for (x0, y0), (x1, y1) in itertools.pairwise(points):
         if x <= x1:
             return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
     return points[-1][1]
@@ -472,7 +473,7 @@ def calibrate(number):
     table.sort()
     if not table:
         raise FanError(f"channel {number} never turned")
-    for low, high in zip(table, table[1:]):
+    for low, high in itertools.pairwise(table):
         if high[1] < low[1]:
             raise FanError(
                 f"channel {number}: PWM {high[0]} read {high[1]} rpm, "

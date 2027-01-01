@@ -92,9 +92,9 @@ def svc_site_headers(name):
     ).lower()
 
 
-for svc_site in svc_backends:
+for svc_site, svc_port in svc_backends.items():
     svc_headers = svc_site_headers(svc_site)
-    assert f"x-backend-port: {svc_backends[svc_site]}\n" in svc_headers, (
+    assert f"x-backend-port: {svc_port}\n" in svc_headers, (
         f"{svc_site} reached another backend: {svc_headers!r}"
     )
     assert "x-forwarded-for:" in svc_headers, (
@@ -115,9 +115,11 @@ def svc_tls_handshake():
     context.check_hostname = False
     context.verify_mode = svc_ssl.CERT_NONE
     try:
-        with svc_socket.create_connection(("127.0.0.1", 12443), timeout=5) as conn:
-            with context.wrap_socket(conn, server_hostname="openchamber.risoluto.dev"):
-                return True
+        with (
+            svc_socket.create_connection(("127.0.0.1", 12443), timeout=5) as conn,
+            context.wrap_socket(conn, server_hostname="openchamber.risoluto.dev"),
+        ):
+            return True
     except OSError:
         return False
 
@@ -131,7 +133,7 @@ machine.succeed("iptables -D nixos-fw -p tcp --dport 443 -j nixos-fw-accept")
 svc_tmpfiles = machine.succeed("systemd-tmpfiles --cat-config")
 for svc_path in ["/tmp/tmux-*", "/tmp/.X11-unix", "/tmp/.ICE-unix"]:
     assert svc_re.search(
-        rf"^'?x'? '?{svc_re.escape(svc_path)}'? ", svc_tmpfiles, svc_re.M
+        rf"^'?x'? '?{svc_re.escape(svc_path)}'? ", svc_tmpfiles, svc_re.MULTILINE
     ), f"systemd-tmpfiles has no x rule for {svc_path}"
 
 machine.wait_until_succeeds(f"test -S {svc_rt}/docker.sock")

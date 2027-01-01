@@ -14,8 +14,8 @@ for unit in ["opentelemetry-collector", "telemetry-sink", "auditd", "audit-rules
 
 machine.fail("systemctl is-active --quiet systemd-journald-audit.socket")
 tel_status = machine.succeed("auditctl -s")
-assert re.search(r"^enabled 1$", tel_status, re.M), "the kernel does not audit"
-assert re.search(r"^backlog_limit 8192$", tel_status, re.M), "the audit backlog is not 8192"
+assert re.search(r"^enabled 1$", tel_status, re.MULTILINE), "the kernel does not audit"
+assert re.search(r"^backlog_limit 8192$", tel_status, re.MULTILINE), "the audit backlog is not 8192"
 
 tel_rules = machine.succeed("auditctl -l")
 for tel_key in [
@@ -181,7 +181,7 @@ machine.succeed("rm -f /etc/telemetry-probe")
 for tel_key, tel_comm in tel_probes:
     tel_expect(
         f"the ssh probe wrote no {tel_key} record of {tel_comm} with the auid {tel_box_uid} of {BOX_USER}",
-        lambda: len(tel_box_records(tel_key, tel_comm)) > tel_probe_seen[(tel_key, tel_comm)],
+        lambda key=tel_key, comm=tel_comm: len(tel_box_records(key, comm)) > tel_probe_seen[(key, comm)],
     )
 
 

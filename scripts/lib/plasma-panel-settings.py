@@ -32,7 +32,7 @@ import math
 import os
 import re
 import sys
-import xml.etree.ElementTree as ElementTree
+from xml.etree import ElementTree
 
 LOCATIONS = {"floating": "0", "top": "3", "bottom": "4", "left": "5", "right": "6"}
 UNESCAPES = {"\\": "\\", "n": "\n", "t": "\t", "r": "\r", "s": " "}
@@ -335,7 +335,7 @@ def main():
         return 2
     try:
         problems = compare(panels, groups, defaults)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - exit 1 means a difference, so every error must exit 2
         print(f"cannot compare: {error!r}", file=sys.stderr)
         return 2
     for problem in problems:

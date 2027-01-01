@@ -3,10 +3,11 @@
 # snapshot's marker, by where they carry it), snapshots (ci/live-snapshots.nix)
 # and locked_flake (ci/locked-flake.nix).
 import json
+from pathlib import Path
 
 install = f"cd /mnt/etc/nixos && scripts/install-host.sh {HOST} --no-root-passwd --no-channel-copy 2>&1"
 digests = {
-    version: json.loads(open(f"{snapshots}/{version}/bundles/lock.json").read())["hosts"][HOST]
+    version: json.loads(Path(f"{snapshots}/{version}/bundles/lock.json").read_text())["hosts"][HOST]
     for version in ("one", "own")
 }
 SSH_KEY = "/etc/ssh/ssh_host_ed25519_key"
@@ -104,7 +105,7 @@ with subtest("no option replaces the checked system or its disk"):
 
 with subtest("the installed disk boots with its secrets"):
     installs("one", system)
-    key = open(f"{snapshots}/keys/{HOST}.pub").read().split()[1]
+    key = Path(f"{snapshots}/keys/{HOST}.pub").read_text().split()[1]
     assert key in target.succeed("ssh-keyscan -t ed25519 localhost"), "the host made another SSH host key"
 
 with subtest("the installed host stages the same snapshot for its next update"):

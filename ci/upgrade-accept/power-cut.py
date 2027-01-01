@@ -6,9 +6,9 @@ assert status == 0 and running() == loader_default() == systems["accepted"], "th
 
 def assert_held(reason):
     before = snapshot()
-    status, out = upgrade()
+    status, _ = upgrade()
     assert status != 0, f"upgrade ran after {reason}"
-    status, out = deploy("test")
+    status, _ = deploy("test")
     assert status == 83, f"a deploy after {reason} gave exit {status}, not 83"
     assert snapshot() == before, f"a refused run after {reason} changed the host"
 

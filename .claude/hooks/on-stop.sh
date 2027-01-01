@@ -17,50 +17,64 @@ shared_main_checkout=true
 # Prints the folder that holds a checkout's check programs: its devenv profile, which direnv builds.
 tools_dir() { printf '%s/.devenv/profile/bin\n' "$1"; }
 
+# The files with the rules of a check, whose change makes an earlier pass void in the shared main checkout.
+rule_files=(ruff.toml pkgs/claude-tools/ruff.toml)
+
 missing_tools_hint='its devenv shell is not built; run direnv allow <checkout> and direnv exec <checkout> true'
+
+# Sets kind to the kind of file whose checks file $1 gets, or to nothing.
+set_kind() {
+  case $1 in
+    *.sh) kind=shell ;;
+    *.py) kind=python ;;
+    # The Python programs without an extension that the ruff entry in tooling.nix lists.
+    pkgs/agent-tools/bin/agent-watch | pkgs/agent-tools/bin/cc-setting | pkgs/agent-tools/bin/cdp-eval | \
+      pkgs/agent-tools/bin/login-code | pkgs/agent-tools/bin/oom-report | pkgs/agent-tools/bin/removed-defs)
+      kind=python
+      ;;
+    *.json) kind=json ;;
+    *.toml) kind=toml ;;
+    *.nix) kind=nix ;;
+    *) kind='' ;;
+  esac
+}
 
 # Prints the programs that the checks of the given files need, one per line.
 programs_for() {
-  local file
+  local file kind
   for file; do
-    case $file in
-      *.sh) echo shellcheck ;;
-      *.py) echo ruff ;;
-      *.json) echo jq ;;
-      *.toml) echo python3 ;;
-      *.nix) echo nixfmt ;;
+    set_kind "$file"
+    case $kind in
+      shell) echo shellcheck ;;
+      python) echo ruff ;;
+      json) echo jq ;;
+      toml) echo python3 ;;
+      nix) echo nixfmt ;;
     esac
   done | sort -u
 }
 
 # Runs the checks on the given files, relative to the checkout, which is the working directory. Each check goes
 # through run_check LABEL PROGRAM ARGUMENTS...; $tools is the checkout's program folder. The invocations match
-# ci/agents-checks.sh and the formatter in tooling.nix, whose ruff entry gives its Python files the claude-tools
-# rules.
+# ci/agents-checks.sh and the formatter in tooling.nix; all three give ruff the ruff.toml at the root.
 run_checks() {
-  local file
-  local -a shell=() python=() python_tools=() json=() toml=() nix=()
+  local file kind
+  local -a shell=() python=() json=() toml=() nix=()
   for file; do
-    case $file in
-      *.sh) shell+=("$file") ;;
-      pkgs/claude-tools/src/*.py | pkgs/recovery-kit/src/*.py | ci/recovery-kit/entry.py | ci/recovery-kit/test.py | ci/recovery-kit/terminal.py)
-        python_tools+=("$file")
-        ;;
-      *.py) python+=("$file") ;;
-      *.json) json+=("$file") ;;
-      *.toml) toml+=("$file") ;;
-      *.nix) nix+=("$file") ;;
+    set_kind "$file"
+    case $kind in
+      shell) shell+=("$file") ;;
+      python) python+=("$file") ;;
+      json) json+=("$file") ;;
+      toml) toml+=("$file") ;;
+      nix) nix+=("$file") ;;
     esac
   done
   if ((${#shell[@]})); then
     run_check shellcheck "$tools/shellcheck" --format=gcc -- "${shell[@]}"
   fi
   if ((${#python[@]})); then
-    run_check ruff "$tools/ruff" check --no-cache --quiet --output-format=concise -- "${python[@]}"
-  fi
-  if ((${#python_tools[@]})); then
-    run_check ruff "$tools/ruff" check --no-cache --quiet --output-format=concise \
-      --config pkgs/claude-tools/ruff.toml -- "${python_tools[@]}"
+    run_check ruff "$tools/ruff" check --no-cache --quiet --output-format=concise --config ruff.toml -- "${python[@]}"
   fi
   # Exactly one JSON value: an empty file or two values in one file fail.
   for file in "${json[@]}"; do
@@ -262,6 +276,11 @@ while IFS=$'\t' read -r kind path; do
   if [[ $kind == file && $path == "$top"/* ]]; then named_files[$top]+=${path#"$top"/}$'\n'; fi
 done <"$scratch/tool-paths"
 
+# Prints the name, the mode, whose executable bits ruff checks too, and the hash of file $2 in checkout $1.
+fingerprint_file() {
+  printf '%s\0' "$2" && budget stat -L -c %a -- "$1/$2" && budget sha256sum <"$1/$2"
+}
+
 # Sets files (relative to the checkout) and fingerprint for checkout $1; $2 is true for a shared main checkout, where
 # only the named files count. Each listing runs in the foreground into a file, so a failed one is never read as
 # an empty list, and under the budget. On failure it returns 1 with the reason in why, which each step sets before
@@ -285,10 +304,14 @@ inspect_checkout() {
         return 1
       fi
       files+=("$file")
-      printf '%s\0' "$file" >>"$input" || return 1
       why="could not read $file"
-      budget sha256sum <"$top/$file" >>"$input" || return 1
+      fingerprint_file "$top" "$file" >>"$input" || return 1
     done <<<"${named_files[$top]:-}"
+    for file in "${rule_files[@]}"; do
+      [[ -f $top/$file ]] || continue
+      why="could not read $file"
+      fingerprint_file "$top" "$file" >>"$input" || return 1
+    done
   else
     why="it has no merge base with $default_ref"
     budget git -C "$top" merge-base HEAD "$default_ref" >"$scratch/base" 2>/dev/null || return 1
@@ -304,10 +327,11 @@ inspect_checkout() {
     budget git -C "$top" ls-files --others --exclude-standard -z >"$scratch/untracked" || return 1
     mapfile -d '' -t untracked <"$scratch/untracked" || return 1
     for file in "${untracked[@]}"; do
-      printf '%s\0' "$file" >>"$input" || return 1
       if [[ -f $top/$file ]]; then
         why="could not read $file"
-        budget sha256sum <"$top/$file" >>"$input" || return 1
+        fingerprint_file "$top" "$file" >>"$input" || return 1
+      else
+        printf '%s\0' "$file" >>"$input" || return 1
       fi
     done
     why="git diff --name-only failed"

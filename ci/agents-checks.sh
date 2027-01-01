@@ -11,6 +11,7 @@ head=${1:?usage: ci/agents-checks.sh HEAD PATH...}
 shift
 failed=0
 mods=false
+python=()
 
 fail() {
   echo "agents-checks: $*" >&2
@@ -22,8 +23,7 @@ for path in "$@"; do
   git cat-file -e "$head:$path" 2>/dev/null || continue
   case $path in
     *.sh) git show "$head:$path" | shellcheck --format=gcc - || fail "shellcheck reported $path" ;;
-    *.py) git show "$head:$path" | ruff check --quiet --output-format=concise --stdin-filename="$path" - ||
-      fail "ruff reported $path" ;;
+    *.py) python+=("$path") ;;
     *.json) git show "$head:$path" | jq empty 2>/dev/null || fail "$path is not valid JSON" ;;
     *.toml) git show "$head:$path" | python3 -c 'import sys, tomllib; tomllib.load(sys.stdin.buffer)' 2>/dev/null ||
       fail "$path is not valid TOML" ;;
@@ -32,6 +32,14 @@ done
 
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
+
+# Ruff reads the executable bit from the file, so it gets the files of HEAD instead of their text.
+if ((${#python[@]})); then
+  mkdir "$scratch/python"
+  git archive "$head" -- ruff.toml pkgs/claude-tools/ruff.toml "${python[@]}" | tar -x -C "$scratch/python"
+  (cd "$scratch/python" && ruff check --no-cache --quiet --output-format=concise --config ruff.toml -- "${python[@]}") ||
+    fail "ruff reported one of: ${python[*]}"
+fi
 
 # A git hook exports GIT_DIR and its kin, and the test fixtures' git commands would then act on this repository.
 if ! git cat-file -e "$head:agents/claude/hooks" 2>/dev/null; then

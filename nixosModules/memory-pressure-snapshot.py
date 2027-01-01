@@ -105,16 +105,20 @@ def snapshot():
         " ".join(f"{k} {v} kB" for k, v in meminfo.items()),
         f"{len(procs)} processes",
         "",
-        "Names by count: count, RSS+swap MiB, name (RSS counts shared pages"
-        " once per process)",
+        (
+            "Names by count: count, RSS+swap MiB, name (RSS counts shared"
+            " pages once per process)"
+        ),
     ]
     by_count = sorted(names.items(), key=lambda n: n[1], reverse=True)
     for name, (count, total) in by_count[:TOP_NAMES]:
         lines.append(f"{count} {total >> 10} {name!r}")
     lines += [
         "",
-        "Groups by parent: parent pid, count, RSS+swap MiB, child name,"
-        " parent command line",
+        (
+            "Groups by parent: parent pid, count, RSS+swap MiB, child name,"
+            " parent command line"
+        ),
     ]
     ranked = sorted(groups.items(), key=lambda g: g[1][1], reverse=True)
     for (ppid, name), (count, total) in ranked[:TOP_GROUPS]:
@@ -122,8 +126,10 @@ def snapshot():
         lines.append(f"{ppid} {count} {total >> 10} {name!r} {parent}")
     lines += [
         "",
-        "Leaf user cgroups: current+swap MiB, current, swap, peak MiB, tasks,"
-        " path under the user slice",
+        (
+            "Leaf user cgroups: current+swap MiB, current, swap, peak MiB,"
+            " tasks, path under the user slice"
+        ),
     ]
     for total, path, cur, swap, peak, tasks in leaf_cgroups():
         lines.append(

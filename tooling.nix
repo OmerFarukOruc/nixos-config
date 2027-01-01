@@ -92,14 +92,10 @@ in
             "check"
             "--no-cache"
             "--config"
-            "pkgs/claude-tools/ruff.toml"
+            "ruff.toml"
           ];
           includes = [
-            "pkgs/claude-tools/src/**/*.py"
-            "pkgs/recovery-kit/src/*.py"
-            "ci/recovery-kit/entry.py"
-            "ci/recovery-kit/test.py"
-            "ci/recovery-kit/terminal.py"
+            "*.py"
             "pkgs/agent-tools/bin/agent-watch"
             "pkgs/agent-tools/bin/cc-setting"
             "pkgs/agent-tools/bin/cdp-eval"

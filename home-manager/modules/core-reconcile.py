@@ -205,14 +205,15 @@ def endpoint(folder, name):
 
 def selector(folder):
     text = (folder / "environment").read_text()
-    names = re.findall(r"^HC_SESSION=(.*)$", text, re.M) or ['"default"']
+    names = re.findall(r"^HC_SESSION=(.*)$", text, re.MULTILINE)
+    names = names or ['"default"']
     if len(names) != 1 or not re.fullmatch(r'"[\w.-]+"', names[0]):
         raise LeftAlone("ambiguous selector")
     name = names[0][1:-1]
     if name in (".", ".."):
         raise LeftAlone("invalid selector")
     # A client such as Ovis sets HC_SOCKET to the session's own socket.
-    sockets = re.findall(r"^HC_SOCKET=(.*)$", text, re.M)
+    sockets = re.findall(r"^HC_SOCKET=(.*)$", text, re.MULTILINE)
     if any(s not in ('""', f'"{endpoint(folder, name)}"') for s in sockets):
         raise LeftAlone("custom endpoint")
     return name

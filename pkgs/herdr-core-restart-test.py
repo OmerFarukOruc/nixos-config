@@ -41,7 +41,6 @@ import ast
 import base64
 import json
 import os
-import re
 import select
 import signal
 import socket
@@ -479,7 +478,7 @@ def refused_start_not_read():
         body = json.dumps(dict(id="x" * 4000000, jsonrpc="2.0", method="terminal.run",
                                params=dict(on=on, argv=argv))).encode()
         c.s.sendall(body + b"\n")
-        waitfor(lambda: select.select([c.s], [], [], 0)[0])
+        waitfor(lambda c=c: select.select([c.s], [], [], 0)[0])
         assert c.s.recv(1, socket.MSG_PEEK), "the reply is being written and nobody reads it"
         rows = s.ctl.call("terminal.list")["terminals"]
         if local:
@@ -674,7 +673,7 @@ class Reconciler:
 
         self.FakePath = FakePath
         self.names = {"__name__": "core_reconcile"}
-        exec(compile(tree, RECONCILE, "exec"), self.names)
+        exec(compile(tree, RECONCILE, "exec"), self.names)  # noqa: S102 - runs the shipped reconciler itself
         self.names["Path"] = FakePath
         self.target = self.names["version"]("0.1.23")
 
@@ -695,7 +694,7 @@ class Reconciler:
                 if before_ls:
                     before_ls(len(codes))
                 try:
-                    result = subprocess.run(argv, **kwargs)
+                    result = subprocess.run(argv, **kwargs)  # noqa: PLW1510 - the reconciler passes check itself
                 except subprocess.CalledProcessError as exc:
                     codes.append(exc.returncode)
                     raise
@@ -711,7 +710,7 @@ class Reconciler:
             with self.contextlib.redirect_stdout(shown):
                 self.names["reconcile"](self.FakePath(folder), self.FakePath(binary), self.target, check)
             return None, shown.getvalue(), codes
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - any refusal is the result the case compares
             return f"{type(exc).__name__}: {exc}", shown.getvalue(), codes
         finally:
             os.environ.clear()
@@ -848,7 +847,7 @@ def start_interloper(s, program=False, binary=None):
 def stop_all(s):
     try:
         Client(s).call("server.stop")
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - the Core may be gone already
         pass
 
 
@@ -963,7 +962,7 @@ def inject_into_interlopers(s, first, attempts, stop):
                     continue
                 reply = json.loads(c.makefile("rb").readline())
                 attempt["outcome"] = "accepted" if "result" in reply else "refused" if proves_nothing_started(reply) else None
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - a lost connection leaves the attempt without an outcome
             pass
         finally:
             time.sleep(0.002)
@@ -981,7 +980,7 @@ def resolve_injections(s, attempts, wait=15):
     while True:
         owner = Client(s).call("server.status")["pid"]
         rows = Client(s).call("terminal.list")["terminals"]
-        row = lambda a: next((r for r in rows if a["marker"] in " ".join(r["argv"]) and r["state"] == "live"), None)
+        row = lambda a, rows=rows: next((r for r in rows if a["marker"] in " ".join(r["argv"]) and r["state"] == "live"), None)
         pending = [a for a in attempts if row(a) and not row(a)["pid"]]
         if not pending or time.monotonic() > deadline:
             break
@@ -1032,7 +1031,7 @@ def race_loop(rounds, program, wanted=0):
         if program:
             thread.start()
         try:
-            refusal, shown, codes = rec.run(s, MANAGED, False)
+            refusal, _, codes = rec.run(s, MANAGED, False)
         finally:
             stop.set()
             loop.kill()
@@ -1252,7 +1251,7 @@ for title, case in CASES:
     try:
         case()
         print("PASS", title, flush=True)
-    except BaseException as exc:
+    except BaseException as exc:  # noqa: BLE001 - each failed case is counted and the next one runs
         failed += 1
         print("FAIL", title, "->", type(exc).__name__, str(exc)[:300], flush=True)
         if os.environ.get("TRACE"):
@@ -1260,7 +1259,7 @@ for title, case in CASES:
     for s in SESSIONS[started:]:
         try:
             s.server.kill()
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - the Core may be gone already
             pass
 print(f"{ran - failed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

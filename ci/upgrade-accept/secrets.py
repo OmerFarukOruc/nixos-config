@@ -77,7 +77,7 @@ def lock_to(version, name):
     """Delivers a snapshot to every host and pushes a main whose lock names it."""
     private_folder(version)
     as_user(f"cd {private} && git add -A && git commit -q -m {version}")
-    status, hosts, out = deliver()
+    status, hosts, _ = deliver()
     assert status == 0 and set(hosts.values()) <= {"delivered", "already there"}, f"exit {status}, hosts {hosts}"
     push(name)
 

@@ -13,7 +13,7 @@ from pathlib import Path
 
 pack = Path(sys.argv[1])
 system_pack = Path(sys.argv[2])
-color = re.compile(r'^\s*"([^"]+)": "#([0-9a-fA-F]+)"', re.M)
+color = re.compile(r'^\s*"([^"]+)": "#([0-9a-fA-F]+)"', re.MULTILINE)
 
 
 def luminance(hex6):
@@ -82,7 +82,7 @@ def background(key):
 
 
 def token(text, name):
-    found = re.search(rf'"name": "{re.escape(name)}",.*?"foreground": "#([0-9a-fA-F]+)"', text, re.S)
+    found = re.search(rf'"name": "{re.escape(name)}",.*?"foreground": "#([0-9a-fA-F]+)"', text, re.DOTALL)
     return found[1] if found else ""
 
 
@@ -154,7 +154,7 @@ def statusline_failures(slug):
     found = []
     for name, slot in {**text_segments, **bar_segments}.items():
         segment = data.get("segments", {}).get(name, {})
-        scheme = re.search(rf'^\s+{slot}:\s*"#([0-9a-fA-F]{{6}})"', yaml, re.M)
+        scheme = re.search(rf'^\s+{slot}:\s*"#([0-9a-fA-F]{{6}})"', yaml, re.MULTILINE)
         if "bg" not in segment:
             found.append(f"{slug}: the {name} segment has no bg")
             continue
@@ -176,8 +176,8 @@ def statusline_failures(slug):
     return found
 
 
-obs_var = re.compile(r"^\s*--([a-z_0-9]+): #([0-9a-fA-F]{6});", re.M)
-telegram_var = re.compile(r"^([A-Za-z0-9_]+): #([0-9a-f]{6});", re.M)
+obs_var = re.compile(r"^\s*--([a-z_0-9]+): #([0-9a-fA-F]{6});", re.MULTILINE)
+telegram_var = re.compile(r"^([A-Za-z0-9_]+): #([0-9a-f]{6});", re.MULTILINE)
 
 
 def telegram_pairs(colors):
@@ -197,7 +197,7 @@ def telegram_pairs(colors):
     return pairs
 
 
-vesktop_var = re.compile(r"^\s*--([a-z0-9-]+): #([0-9a-f]{6}) !important;", re.M)
+vesktop_var = re.compile(r"^\s*--([a-z0-9-]+): #([0-9a-f]{6}) !important;", re.MULTILINE)
 vesktop_pairs = [
     ("control-primary-text-default", "control-primary-background-default"),
     ("control-primary-text-hover", "control-primary-background-hover"),
@@ -252,15 +252,15 @@ def app_failures(slug):
     return found
 
 
-gtk_var = re.compile(r"^@define-color ([a-z_]+_color) #([0-9a-fA-F]{6});", re.M)
+gtk_var = re.compile(r"^@define-color ([a-z_]+_color) #([0-9a-fA-F]{6});", re.MULTILINE)
 gtk_fills = ("accent", "destructive", "success", "warning", "error")
-kde_group = re.compile(r"^(\[Colors:[^\n]*)\n(.*?)(?=^\[|\Z)", re.M | re.S)
-kde_key = re.compile(r"^([A-Za-z]+)=(\d+),(\d+),(\d+)(?:,\d+)?$", re.M)
+kde_group = re.compile(r"^(\[Colors:[^\n]*)\n(.*?)(?=^\[|\Z)", re.MULTILINE | re.DOTALL)
+kde_key = re.compile(r"^([A-Za-z]+)=(\d+),(\d+),(\d+)(?:,\d+)?$", re.MULTILINE)
 kde_selection_text = ("ForegroundNormal", "ForegroundActive", "ForegroundLink", "ForegroundVisited")
 kde_required = ("[Colors:Button]", "[Colors:Selection]", "[Colors:Window]")
 kde_schemes = (".local/share/oruc/kde/OrucBase16.colors", ".local/share/oruc/kde/OrucBase16Glass.colors")
 kde_globals = ".config/kdeglobals"
-tmux_style = re.compile(r'^set -g ([a-z-]+) "fg=#([0-9a-fA-F]{6}),bg=#([0-9a-fA-F]{6})', re.M)
+tmux_style = re.compile(r'^set -g ([a-z-]+) "fg=#([0-9a-fA-F]{6}),bg=#([0-9a-fA-F]{6})', re.MULTILINE)
 noctalia_fills = ("Primary", "Secondary", "Tertiary", "Error")
 sddm_pairs = (("LoginButtonTextColor", "LoginButtonBackgroundColor"), ("HighlightTextColor", "HighlightBackgroundColor"))
 
@@ -326,7 +326,7 @@ def desktop_failures(slug):
         found += weak(slug, "DMS", "primaryText", "primary", dms["primaryText"][1:], dms["primary"][1:])
     sddm_file = system_pack / slug / "sddm.conf.user"
     if sddm_file.exists():
-        sddm = dict(re.findall(r'^([A-Za-z]+)="#([0-9a-fA-F]{6})"$', sddm_file.read_text(), re.M))
+        sddm = dict(re.findall(r'^([A-Za-z]+)="#([0-9a-fA-F]{6})"$', sddm_file.read_text(), re.MULTILINE))
         for text, background in sddm_pairs:
             found += weak(slug, "SDDM", text, background, sddm[text], sddm[background])
     return found

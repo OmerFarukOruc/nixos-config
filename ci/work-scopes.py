@@ -3,13 +3,13 @@ import base64
 import hashlib
 import json
 import os
-from pathlib import Path
 import shlex
 import shutil
 import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 
 def resume_fixture():
@@ -41,7 +41,7 @@ groups = set()
 
 
 def call(*args, code=0):
-    result = subprocess.run(args, capture_output=True, text=True, timeout=40)
+    result = subprocess.run(args, capture_output=True, text=True, timeout=40, check=False)
     assert result.returncode == code, (args, result.returncode, result.stderr)
     return result.stdout.strip()
 
@@ -118,16 +118,16 @@ endpoint.parent.mkdir(exist_ok=True, mode=0o700)
 with socket.socket(socket.AF_UNIX) as listener:
     listener.bind(str(endpoint))
     listener.listen()
-    result = subprocess.run([hc, "ls", "--json"], capture_output=True, timeout=5)
+    result = subprocess.run([hc, "ls", "--json"], capture_output=True, timeout=5, check=False)
     assert result.returncode and b"unmanaged" in result.stderr, result.stderr
     endpoint.unlink()
-result = subprocess.run([hc, "serve"], capture_output=True, timeout=5)
+result = subprocess.run([hc, "serve"], capture_output=True, timeout=5, check=False)
 assert result.returncode and b"unmanaged" in result.stderr, result.stderr
 
 # A missing manager must never produce a detached default server.
 private = root / "no-manager"
 private.mkdir(mode=0o700)
-result = subprocess.run([hc, "ls", "--json"], capture_output=True, timeout=5,
+result = subprocess.run([hc, "ls", "--json"], capture_output=True, timeout=5, check=False,
                         env=dict(os.environ, XDG_RUNTIME_DIR=str(private)))
 assert result.returncode and b"systemd" in result.stderr, result.stderr
 assert not (private / "herdr-core/default.sock").exists()
@@ -160,7 +160,7 @@ assert call(hc, "exec", "--cwd", str(root), "--env", "SCOPE_TEST=two words", "--
 assert "/app-jobs.slice/" in call(hc, "exec", "--", "cat", "/proc/self/cgroup")
 assert call("nice", "-n", "4", heavy, "bash", "-c", "ps -o ni= -p $$") == "4"
 echo = subprocess.run([heavy, "bash", "-c", 'read -r line; echo "$1:$line"; exit 23', "bash", "$literal"],
-                      input="two words\n", text=True, capture_output=True, timeout=10)
+                      input="two words\n", text=True, capture_output=True, timeout=10, check=False)
 assert echo.returncode == 23 and echo.stdout == "$literal:two words\n", echo
 
 # A status change between inspection and paste must leave the PTY untouched.
@@ -179,7 +179,7 @@ def guard_state():
 
 wait(lambda: guard_state() == "working")
 refusal = subprocess.run([hc, "--json", "send", "guard", "--if", "settled", "--", "wrong"],
-                         capture_output=True, timeout=10)
+                         capture_output=True, timeout=10, check=False)
 assert refusal.returncode and b"status_mismatch" in refusal.stderr, refusal.stderr
 Path("allow").touch()
 wait(lambda: guard_state() == "done")

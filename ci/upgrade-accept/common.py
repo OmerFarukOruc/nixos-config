@@ -43,8 +43,8 @@ def init_of(entry):
 
 def entry_rank(text):
     """Newer generations first, and a generation before its specialisations."""
-    generation = re.search(r"^version (?:Generation )?(\d+)", text, re.M)
-    title = re.search(r"^title (.*)$", text, re.M)
+    generation = re.search(r"^version (?:Generation )?(\d+)", text, re.MULTILINE)
+    title = re.search(r"^title (.*)$", text, re.MULTILINE)
     group = re.match(r"\S+(?: \[[^\]]*\])? \((?!Generation )", title.group(1)) if title else None
     return (int(generation.group(1)) if generation else -1, group is None)
 
@@ -81,7 +81,7 @@ def loader_default():
     from the lifecycle's own reading, which the tests check."""
     if machine.execute("test -e /boot/limine/limine.conf")[0] == 0:
         conf = sh("cat /boot/limine/limine.conf")
-        assert not re.search(r"^\s*(default_entry:[ \t]*(?![ \t]|1[ \t]*$)|remember_last_entry:[ \t]*(yes|1))", conf, re.M | re.I), \
+        assert not re.search(r"^\s*(default_entry:[ \t]*(?![ \t]|1[ \t]*$)|remember_last_entry:[ \t]*(yes|1))", conf, re.MULTILINE | re.IGNORECASE), \
             "Limine starts another entry than its first"
         return init_of(conf)
     entries = []
@@ -109,9 +109,8 @@ def loader_default():
             continue
         pattern = pattern.lower()
         for _, entry_id, spent, text in entries:
-            if fnmatch.fnmatchcase(entry_id, pattern):
-                if not (needs_tries and spent):
-                    return init_of(text)
+            if fnmatch.fnmatchcase(entry_id, pattern) and not (needs_tries and spent):
+                return init_of(text)
     if entries:
         return init_of(entries[0][3])
     raise AssertionError("no boot entry is the default")

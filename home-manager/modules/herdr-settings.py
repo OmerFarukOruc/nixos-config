@@ -14,4 +14,5 @@ except ValueError as error:
     sys.exit(f"herdr-settings: {path}: {error}")
 if new != text:
     replace(path, new)
-    subprocess.run([herdr, "server", "reload-config"], capture_output=True)
+    reload = [herdr, "server", "reload-config"]
+    subprocess.run(reload, capture_output=True, check=False)
