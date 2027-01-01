@@ -10,6 +10,7 @@ let
     name = "update-fixer";
     runtimeInputs = [
       check
+      source
       config.programs.worktrunk.package
       (pkgs.callPackage ../../pkgs/agent-tools.nix { }) # public-text-check
       pkgs.coreutils
@@ -42,6 +43,18 @@ let
       pkgs.jq
     ];
     text = builtins.readFile ./update-fix-check.sh;
+  };
+  source = pkgs.writeShellApplication {
+    name = "update-fix-source";
+    runtimeInputs = [
+      osConfig.nix.package
+      pkgs.coreutils
+      pkgs.gh
+      pkgs.git
+      pkgs.gnugrep
+      pkgs.jq
+    ];
+    text = builtins.readFile ./update-fix-source.sh;
   };
   scheduledUnit = import ../../home-manager/modules/scheduled-unit.nix { inherit config lib pkgs; };
 in

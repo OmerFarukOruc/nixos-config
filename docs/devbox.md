@@ -1192,9 +1192,18 @@ checks the commit and pushes it.
   `main` holds no copy of it because a `.nix` file fetches it, its overlay, the
   lines that name it in other `.nix` files, the entry of a deleted overlay in
   `ci/patches.nix`, the line of a skill patch in `SOURCES.md` and the guides in
-  `docs/` that name a changed file may change too. A commit that changes anything
-  else, more than one commit and a conflict end the run without a push, and the
-  branch `fix/update-held-<issue>-<hash>` in omer's checkout holds the commit.
+  `docs/` that name a changed file may change too. Then `update-fix-source`
+  (`machines/devbox/update-fix-source.sh`) checks each entry of `flake.lock` that
+  `main` does not hold, those below the moved input too. GitHub must say that the
+  revision is on the branch the input follows, or is its release, because GitHub
+  serves a commit of a fork under the name of the repository too. A fresh download
+  must have the content hash that the entry claims. An input pinned to a commit keeps
+  it, and an entry that no input leads to is refused before any download. This also refuses an honest move
+  when an input below the moved one names a commit that its upstream later took off
+  the branch; the issue then says so, and Omer decides. A commit that changes
+  anything else or fails that check, more than one commit and a conflict end the run
+  without a push, and the branch `fix/update-held-<issue>-<hash>` in omer's checkout
+  holds the commit.
   Otherwise the script gives the checked commit to the unit
   `update-fixer-gate@<issue>-<hash>.service` (`update-fixer-gate.sh`), which runs
   `ci/gate.sh` on it in a new clone under `/var/lib/update-fixer/gates/`, as
@@ -1216,16 +1225,17 @@ checks the commit and pushes it.
   | What happens | What follows |
   | --- | --- |
   | The checks reject the commit, or run into the 60 minutes | The run ends: the same commit would most likely do so again |
-  | The checks did not begin (`checks-began` is missing), as when GitHub does not answer the clone, or the commit could not be checked | Another try after 30 and 60 minutes, 3 in all |
+  | The checks did not begin (`checks-began` is missing), as when GitHub does not answer the clone, or the commit could not be checked, as when GitHub or a download does not answer | Another try after 30 and 60 minutes, 3 in all |
   | `main` moved meanwhile | Another try at the next timer run, 10 in all |
-  | The timer run is cut off during the checks or the push | Another try at the next timer run, 3 in all |
+  | The timer run is cut off during these checks, the download included, or the push | Another try at the next timer run, 3 in all |
   | The hook of `main` or the push fails, and `main` did not move | The run ends |
 - **What stays open.** Every host installs the commit once it is on `main`, and
   every later dev shell runs it. `update-fix-check` limits which files a commit
   changes, not what their lines say: an `eval` fix can write any Nix code into a
-  file that names the input. An input moves to whatever revision the commit names,
-  and nothing checks that the revision is on the upstream's branch: GitHub also
-  serves a commit of a fork under the name of the repository. The code of the
+  file that names the input. `update-fix-source` proves that a moved input comes
+  from its upstream, not that the upstream is honest, and for a tarball only that the
+  address serves the claimed content now. It lets an input go back to an older
+  commit of its branch, such as one with a known flaw. The code of the
   commit runs during its own checks, so a hostile commit can make them pass; the
   `validate` workflow checks `main` again on GitHub, and each host's hourly install
   takes only a commit that passed it. The agent can read the Claude token of its

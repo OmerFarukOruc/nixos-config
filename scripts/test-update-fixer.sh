@@ -129,24 +129,28 @@ EOF
 # shapes that flake.lock holds: a release, a Git ref, a registry name and a follow.
 lock() {
   jq -n --arg a "$1" --arg b "$2" --arg owner "${3:-o}" --arg ref "${4:-v1}" '
+    def at($rev): {rev: ($rev * 40), narHash: "sha256-\($rev * 40)", lastModified: 1};
     def node($owner; $repo; $rev; $ref): {original: {type: "github", owner: $owner, repo: $repo, ref: $ref},
-      locked: {type: "github", owner: $owner, repo: $repo, rev: $rev, lastModified: 1}};
+      locked: ({type: "github", owner: $owner, repo: $repo} + at($rev))};
     def ref($rev): if $rev == "a" then "v1" else $ref end;
     {nodes: {nixpkgs: (node($owner; "nixpkgs"; $a; ref($a)) + {inputs: {lib: "lib", compat: "compat", flat: "flat", same: ["other"]}}),
-      lib: node("o"; "lib"; "l"; "v1"),
+      lib: node("o"; "lib"; "d"; "main"),
       compat: {flake: false, original: {type: "tarball", url: "https://git.example/compat/archive/main.tar.gz"},
-        locked: {type: "git", ref: "refs/heads/main", rev: "c", revCount: 9, narHash: "c", lastModified: 1, url: "https://git.example/compat.git"}},
-      flat: {original: {type: "indirect", id: "nixpkgs"}, locked: {type: "github", owner: "o", repo: "nixpkgs", rev: "f", lastModified: 1}}, other: node("o"; "other"; $b; ref($b)),
-      twin: node("O"; "nixpkgs"; "t"; "small"),
+        locked: ({type: "git", ref: "refs/heads/main", revCount: 9, url: "https://git.example/compat.git"} + at("c"))},
+      flat: {original: {type: "indirect", id: "nixpkgs"}, locked: ({type: "github", owner: "o", repo: "nixpkgs"} + at("f"))}, other: node("o"; "other"; $b; ref($b)),
+      twin: node("O"; "nixpkgs"; "e"; "small"),
+      pinned: (node("o"; "pinned"; "e"; "v1") | .original |= (del(.ref) | .rev = "e" * 40)),
       app: {original: {type: "tarball", url: "https://example.com/app.tar.gz"},
         locked: {type: "tarball", narHash: "a", url: "https://example.com/app/1.1.0-preview.3.tar.gz"}},
-      root: {inputs: {nixpkgs: "nixpkgs", other: "other", twin: "twin", app: "app"}}}, root: "root", version: 7}'
+      root: {inputs: {nixpkgs: "nixpkgs", other: "other", twin: "twin", pinned: "pinned", app: "app"}}}, root: "root", version: 7}'
 }
 # lock_with FILTER: the first flake.lock changed by the jq FILTER.
 lock_with() { lock a a | jq "$1"; }
-app_lock() { lock_with ".nodes.app.locked |= (.narHash = \"b\" | .url = \"$1\")"; }
+app_lock() { lock_with ".nodes.app.locked |= (.narHash = \"sha256-$1\" | .url = \"$1\")"; }
+# moves NODE DIGIT: a jq filter that moves NODE to the revision of DIGITs.
+moves() { printf '.nodes["%s"].locked |= (.rev = "%s" * 40 | .narHash = "sha256-" + .rev)' "$1" "$2"; }
 # below FILTER: nixpkgs moves, and FILTER changes what is below it.
-below() { lock_with ".nodes.nixpkgs.locked.rev = \"b\" | $1"; }
+below() { lock_with "$(moves nixpkgs b) | $1"; }
 # many_references: a small lock file whose inputs unfold to 2^40 paths.
 many_references() {
   below '.nodes += ([range(40)] | map({key: "n\(.)", value: {original: {}, locked: {}, inputs: (if . == 39 then {} else {a: "n\(. + 1)", b: "n\(. + 1)"} end)}}) | from_entries) | .nodes.lib.inputs.a = "n0"'
@@ -166,6 +170,14 @@ case "$1 $2" in
   'workflow run')
     [[ ! -e $STUB/workflow-fails ]] || exit 1
     echo "$3" >>"$STUB/workflows" ;;
+  # GitHub's answer for the revision in the path is in compare-DIGIT, or "identical".
+  'api repos/'*)
+    echo "$2" >>"$STUB/compared"
+    cat >/dev/null
+    [[ "$3 $4" == '--jq .status' && $2 =~ ^repos/[^/]+/[^/]+/compare/[^/]+\.\.\.([0-9a-f])[0-9a-f]{39}\?per_page=1$ ]] || exit 2
+    answer=$(cat "$STUB/compare-${BASH_REMATCH[1]}" 2>/dev/null || echo identical)
+    [[ $answer != [0-9]* ]] || { echo "gh: no (HTTP $answer)" >&2; exit 1; }
+    echo "$answer" ;;
   *) exit 2 ;;
 esac
 EOF
@@ -298,6 +310,26 @@ EOF
 [[ ! -e $S/check-hangs ]] || exec sleep 60
 exec bash "$root/machines/devbox/update-fix-check.sh" "\$@"
 EOF
+  cat >"$T/bin/update-fix-source" <<EOF
+#!/usr/bin/env bash
+[[ ! -e $S/source-hangs ]] || exec sleep 60
+exec bash "$root/machines/devbox/update-fix-source.sh" "\$@"
+EOF
+  # A download has the hash of its revision or address, unless the script offers a hash or a used cache.
+  cat >"$T/bin/nix" <<'EOF'
+#!/usr/bin/env bash
+source=${*: -1}
+echo "$source" >>"$STUB/downloads"
+[[ "$*" == *' flake prefetch --json '* && $source != *narHash* && -n $XDG_CACHE_HOME && ! -e $XDG_CACHE_HOME && ! -e $STUB/download-fails ]] || exit 1
+mkdir -p "$XDG_CACHE_HOME"
+case $source in
+  github:*) hash=${source##*/} ;;
+  git+https://*) hash=${source##*rev=} ;;
+  tarball+https://*) hash=${source#tarball+} ;;
+  *) exit 1 ;;
+esac
+jq -n --arg hash "sha256-$hash" '{hash: $hash}'
+EOF
   cat >"$T/bin/git" <<EOF
 #!/usr/bin/env bash
 if [[ -e \$STUB/fetch-fails && ! \${AS_AGENT:-} ]]; then for arg; do [[ \$arg != fetch ]] || exit 128; done; fi
@@ -305,7 +337,7 @@ if [[ -e \$STUB/diff-fails && "\$*" == 'diff --no-renames --name-status '* ]]; t
   printf 'M\\0flake.lock\\0'
   exit 128
 fi
-exec $real_git "\$@"
+exec $real_git -c "url.\$STUB/.insteadOf=https://git.example/" "\$@"
 EOF
   chmod +x "$T/bin/"*
 }
@@ -917,6 +949,7 @@ for case in "two inputs move|lock b b|must move one input" "the source of the in
   "a resolved url leaves its site|app_lock https://evil.example/app/1.1.0-preview.4.tar.gz|the source of app changed" \
   "an input below it has another owner|below .nodes.lib.locked.owner=\"evil\"|another source or ref: nixpkgs/lib" \
   "an input below it has another ref|below .nodes.lib.original.ref=\"v2\"|another source or ref: nixpkgs/lib" \
+  "an input below it is pinned elsewhere|below .nodes.compat.original.rev=\"a\"|another source or ref: nixpkgs/compat" \
   "an input below it has another resolved ref|below .nodes.compat.locked.ref=\"refs/heads/evil\"|another source or ref: nixpkgs/compat" \
   "an input below it has another registry name|below .nodes.flat.original.id=\"evil\"|another source or ref: nixpkgs/flat" \
   "an input below it follows another|below .nodes.nixpkgs.inputs.same=[\"twin\"]|another source or ref: nixpkgs/same" \
@@ -948,7 +981,7 @@ run_fixer
 fetch_main
 check "the commit is on main" main_has 519 1
 
-for case in "move|.nodes.lib.locked.rev=\"m\"" "go away|del(.nodes.nixpkgs.inputs)"; do
+for case in "move|$(moves lib a)" "go away|del(.nodes.nixpkgs.inputs, .nodes.lib, .nodes.compat, .nodes.flat)"; do
   new_env "the inputs below the moved one may ${case%%|*}"
   issue 523
   run_fixer
@@ -958,6 +991,106 @@ for case in "move|.nodes.lib.locked.rev=\"m\"" "go away|del(.nodes.nixpkgs.input
   fetch_main
   check "the commit is on main" main_has 523 1
 done
+
+# source_fix NUMBER: an agent's fix that holds the lock file in $S/lock, and the try to land it.
+source_fix() {
+  issue "$1"
+  run_fixer
+  fix_with "$1" overlays/app.patch
+  run_fixer
+  fetch_main
+}
+# Each case: what moves, GitHub's answers as DIGIT=ANSWER, the jq filter, and the
+# entry that the refusal names, or nothing when the move lands.
+for case in "a release is its tag|b=identical|$(moves nixpkgs b)|" \
+  "a revision is on the branch|a=behind|$(moves twin a)|" \
+  "a revision is the tip of the branch|a=identical|$(moves twin a)|" \
+  "a revision below the moved input is on the branch|a=behind|$(moves nixpkgs b) | $(moves lib a)|" \
+  "a revision is only in a fork|a=diverged|$(moves twin a)|twin moves to" \
+  "a revision is on top of the branch|a=ahead|$(moves twin a)|twin moves to" \
+  "GitHub knows no such revision|a=404|$(moves twin a)|twin moves to" \
+  "a release is not its tag|b=behind|$(moves nixpkgs b)|nixpkgs moves to" \
+  "the content has another hash|b=identical|$(moves nixpkgs b) | .nodes.nixpkgs.locked.narHash = \"sha256-forged\"|nixpkgs claims another content hash" \
+  "a tarball has another hash||.nodes.app.locked.narHash = \"sha256-forged\"|app claims another content hash" \
+  "the hash is missing|b=identical|$(moves nixpkgs b) | del(.nodes.nixpkgs.locked.narHash)|nixpkgs claims another content hash" \
+  "a revision is a name|b=identical|$(moves nixpkgs b) | .nodes.nixpkgs.locked.rev = \"main\"|nixpkgs names no commit" \
+  "a pinned input moves|a=behind|$(moves pinned a)|pinned moves to" \
+  "an entry belongs to no input|b=identical|$(moves nixpkgs b) | .nodes.stray = .nodes.twin|the commit holds no valid lock file" \
+  "a forged revision is below the moved input|a=diverged|$(moves nixpkgs b) | $(moves lib a)|lib moves to" \
+  "a forged hash is below the moved input||$(moves nixpkgs b) | .nodes.lib.locked.narHash = \"sha256-forged\"|lib claims another content hash"; do
+  IFS='|' read -r what answers _ <<<"$case"
+  reason=${case##*|}
+  filter=${case#*|*|}
+  new_env "a fix where $what ${reason:+is not pushed}"
+  if [[ -n $answers ]]; then echo "${answers#*=}" >"$S/compare-${answers%%=*}"; fi
+  lock_with "${filter%|*}" >"$S/lock"
+  source_fix 532
+  if [[ -z $reason ]]; then
+    check "the commit is on main" main_has 532 1
+  else
+    check "main lacks the commit" main_has 532 0
+    check "the run is refused" final_has 532 "RESULT: refused (the moved input does not come from its upstream)"
+    check "the reason is given" comments_have "$reason"
+    check "nothing of it ran" test ! -e "$S/checks.log"
+  fi
+done
+
+for case in "main refs/heads/main 1" "main main 1" "fork refs/heads/main 0" "main refs/tags/main 0"; do
+  read -r kind ref lands <<<"$case"
+  new_env "an input of a Git repository elsewhere with the ref $ref moves to a commit of its $kind"
+  git -C "$checkout" pull -q origin main
+  lock_with ".nodes.compat.locked.ref = \"$ref\"" >"$checkout/flake.lock"
+  git -C "$checkout" commit -q --allow-empty -a -m ref
+  git -C "$checkout" push -q --no-verify origin HEAD:main
+  git init -q -b main "$S/compat.git"
+  git -C "$S/compat.git" commit -q --allow-empty -m one
+  git -C "$S/compat.git" checkout -q -b fork
+  git -C "$S/compat.git" commit -q --allow-empty -m two
+  git -C "$S/compat.git" tag main main
+  git -C "$S/compat.git" config uploadpack.allowAnySHA1InWant true
+  below ".nodes.compat.locked |= (.ref = \"$ref\" | .rev = \"$(git -C "$S/compat.git" rev-parse "refs/heads/$kind")\" | .narHash = \"sha256-\" + .rev)" >"$S/lock"
+  source_fix 533
+  check "only a commit of the branch lands" main_has 533 "$lands"
+  check "anything else is refused" test "$(grep -c 'RESULT: refused' "$(run_of 533)/final.md")" = $((1 - lands))
+done
+
+for part in compare-b download-fails source-hangs; do
+  new_env "an upstream that does not answer is asked again later ($part)"
+  lock b a >"$S/lock"
+  echo 502 >"$S/$part"
+  SOURCE_SECONDS=5 source_fix 534
+  check "the timer run fails" test "$rc" != 0
+  check "the run waits" phase_is 534 landing
+  check "nothing of it ran" test ! -e "$S/checks.log"
+  rm "$S/$part"
+  lands_again 534
+  fetch_main
+  check "the commit is on main" main_has 534 1
+done
+
+new_env "the limit of tries holds across timer runs that are cut off during the download"
+issue 536
+run_fixer
+lock b a >"$S/lock"
+fix_with 536 overlays/app.patch
+touch "$S/source-hangs"
+for try in 1 2 3; do
+  timeout -s KILL 5 bash "$script" "$briefs" >"$T/out.log" 2>&1 || true
+  check "try $try is counted" test "$(cat "$(run_of 536)/pushes")" = "$try"
+  check "the run waits" phase_is 536 landing
+done
+rm "$S/source-hangs"
+run_fixer
+fetch_main
+check "no fourth try" main_has 536 0
+check "the failure is reported" final_has 536 "RESULT: failed (the checks or the push were cut off 3 times)"
+check "the run ends" phase_is 536 'done'
+
+new_env "only the entries that main does not hold are checked"
+lock b a >"$S/lock"
+source_fix 535
+check "GitHub compares the moved one" test "$(cat "$S/compared")" = "repos/o/nixpkgs/compare/v1...$(printf 'b%.0s' {1..40})?per_page=1"
+check "only it is downloaded" test "$(cat "$S/downloads")" = "github:o/nixpkgs/$(printf 'b%.0s' {1..40})"
 
 new_env "a check of the changes that runs into its time limit refuses the commit"
 issue 527

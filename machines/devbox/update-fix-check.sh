@@ -39,10 +39,10 @@ names() { git grep -qF -e "$2" "$base" -- ":(literal)$1"; }
 # Each root input whose lock differs, with everything below it, as its name, old
 # and new source, old and new revision, old and new ref, and the paths of the
 # inputs below it that are new or have another source or ref, separated by the
-# byte 1f. A source is all that names one but the ref, the revision and the
-# version number in the resolved url of a tarball. Each input is walked by its
-# path, so a cycle or a node with many references ends at the limit. Fails then,
-# and when TIP's lock has nodes of another shape.
+# byte 1f. A source is all that names one, a pin included, but the ref, the
+# locked revision and the version number in the resolved url of a tarball. Each
+# input is walked by its path, so a cycle or a node with many references ends at
+# the limit. Fails then, and when TIP's lock has nodes of another shape.
 moved_inputs() {
   jq -nr --slurpfile old "$work/old.lock" --slurpfile new "$work/new.lock" '
     def walk_from($nodes; $at): if type == "string" then
@@ -55,7 +55,7 @@ moved_inputs() {
       | if length > 2000 then error("too many inputs") else from_entries end;
     def of($root): with_entries(select(.key == $root or (.key | startswith($root + "/"))));
     def source: if type != "object" then tojson else
-        [(.original | del(.ref, .rev)), (.locked | del(.rev, .narHash, .lastModified, .revCount)
+        [(.original | del(.ref)), (.locked | del(.rev, .narHash, .lastModified, .revCount)
           | if .type == "tarball" then .url |= sub("[0-9]+(\\.[0-9]+)+(-[a-z]+(\\.[0-9]+)*)?"; "VERSION") else . end), .flake] | tojson end;
     def revision: if type != "object" then "" else .locked | .rev // .narHash // "" end;
     def ref: if type != "object" then "" else .original | .ref // .rev // "" end;

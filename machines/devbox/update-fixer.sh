@@ -9,7 +9,8 @@
 # takes the commit from a bundle, so no setting, hook or link of the clone acts
 # as the user of this script. Once the agent reports that its commit is ready
 # and no process of its user is left, the script checks with update-fix-check
-# that the commit changes nothing the run may not change, runs the pre-push
+# that the commit changes nothing the run may not change and with
+# update-fix-source that the moved input comes from its upstream, runs the pre-push
 # checks on it in update-fixer-gate@RUN.service, also as the user update-fixer,
 # and pushes it to main through the pre-push hook of a worktree of main. So this
 # script's user reads the commit and never runs or evaluates it. A start that
@@ -37,6 +38,7 @@ attempts_max=3
 pushes_max=3
 moves_max=10
 bounded_seconds=${BOUNDED_SECONDS:-300}
+source_seconds=${SOURCE_SECONDS:-1200}
 private_values=${AGENTS_PRIVATE_VALUES:-/run/secrets/agents-private-values}
 retry_backoff=$((30 * 60))
 errors=0
@@ -274,11 +276,15 @@ fetch_commit() {
   fi
 }
 
+# reasons TEXT: what a check printed, which can hold words of the commit, for the issue.
+reasons() { printf '%s\n' "$1" | head -n 10 | tr -cd '[:alnum:]._/: \n-' | cut -c1-200 | sed 's/^/    /'; }
+
 # rebase_and_check RUN: puts the run's one commit on the fetched origin/main
 # without a checkout, so no code of the branch runs before the check of what it
 # changes, and writes the checked commit to RUN/candidate and the run's branch.
 # Returns 1 with the reason in land_text when the commit may not land, 2 when
-# main cannot be fetched, and 3 when the commit cannot be checked.
+# main cannot be fetched, and 3 when the commit cannot be checked, as when GitHub
+# does not answer.
 rebase_and_check() {
   local run=$1 branch onto tip count tree candidate refused rc=0
   branch=refs/heads/$(<"$run/branch")
@@ -307,11 +313,11 @@ rebase_and_check() {
   candidate=$(git -C "$checkout" log -1 --format=%B "$tip" | git -C "$checkout" commit-tree "$tree" -p "$onto" -F -) || return 3
   refused=$(cd "$checkout" && bounded update-fix-check "$(cat "$run/kind" 2>/dev/null || echo patch)" "$(<"$run/item")" "$run/issue.md" "$onto" "$candidate") || rc=$?
   case $rc in
-    0) git -C "$checkout" update-ref "$branch" "$candidate" && put "$run/candidate" "$candidate" || return 3 ;;
+    0) ;;
     1)
       land_text="RESULT: refused (the commit changes more than this run may)
 
-$(printf '%s\n' "$refused" | head -n 10 | tr -cd '[:alnum:]._/: \n-' | cut -c1-200 | sed 's/^/    /')"
+$(reasons "$refused")"
       return 1
       ;;
     124 | 137)
@@ -320,6 +326,15 @@ $(printf '%s\n' "$refused" | head -n 10 | tr -cd '[:alnum:]._/: \n-' | cut -c1-2
       ;;
     *) return 3 ;;
   esac
+  # The limits of bounded are too small for a download of nixpkgs.
+  refused=$(cd "$checkout" && timeout -k 10 "$source_seconds" update-fix-source "$onto" "$candidate" 2>>"$run/push.log") || rc=$?
+  if ((rc == 1)); then
+    land_text="RESULT: refused (the moved input does not come from its upstream)
+
+$(reasons "$refused")"
+    return 1
+  fi
+  ((rc == 0)) && git -C "$checkout" update-ref "$branch" "$candidate" && put "$run/candidate" "$candidate" || return 3
 }
 
 # gate_candidate RUN: runs the pre-push checks of the checked commit in
@@ -390,9 +405,13 @@ try_to_land() {
     land_text="RESULT: failed (the checks or the push were cut off $pushes times)"
     return 1
   fi
-  rebase_and_check "$run" || return
   # The count is on disk, so a run that is cut off from here on stays within the limit.
   put "$run/pushes" $((pushes + 1))
+  rebase_and_check "$run" || rc=$?
+  if ((rc != 0)); then
+    put "$run/pushes" "$pushes"
+    return "$rc"
+  fi
   gate_candidate "$run" >>"$run/push.log" 2>&1 || rc=$?
   if ((rc == 1)); then
     land_text="RESULT: failed (the pre-push checks rejected the commit or ran into their time limit)"
