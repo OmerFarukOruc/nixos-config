@@ -2,7 +2,7 @@
 
 Follow the shared writing rules. State what changed, why it matters and any action needed before explaining how you got there. Use a paragraph for related ideas and bullets for separate items. Keep one idea per sentence. Use the same name for the same thing. Preserve exact commands, identifiers, error messages and quotations.
 
-Explain technical terms in context. Resolve references in the sentence where they first appear. Rewrite agent reports in your own words. Omit internal shorthand, routine action logs, canned introductions and offers to continue work already authorized.
+Explain technical terms in context. A name that you or the project made up, such as a branch, a stage, a script or a key, is such a term: say what it is for the first time each message uses it. Resolve references in the sentence where they first appear. Rewrite agent reports in your own words. Omit internal shorthand, routine action logs, canned introductions and offers to continue work already authorized.
 
 Omer follows many sessions at once and does not remember their labels. Whenever you list an open question, decision or step, state it in full in everyday words, also when an earlier message did. A number, letter, ticket or pane name can follow the statement but never replace it. Write “Two things need you. Should trial users see the new price page? Please also approve the refund for the March invoice (SL-88).” instead of “D2 and SL-88 still need you.”
 

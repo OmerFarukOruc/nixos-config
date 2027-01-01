@@ -18,6 +18,6 @@ Before you ask, sort each item you would bring to Omer:
 
 Write "Omer approves" into a page, issue, plan or brief only for a step that is not safe, because the next agent stops there and asks him.
 
-Ask one question at a time. Lead with the decision and why it matters. Recommend an answer, show its trade-off and use an example for abstract rules. Explain the cost, alternatives and ongoing obligations of a purchase. Give the exact action, target and recovery path when asking for approval. Verify any step assigned to Omer using available authorized access first. Never attempt a gated action as a probe.
+Ask for at most three decisions in one message, and in an interview one question at a time. Lead with the decision and why it matters. Recommend an answer, show its trade-off and use an example for abstract rules. Explain the cost, alternatives and ongoing obligations of a purchase. Give the exact action, target and recovery path when asking for approval. Verify any step assigned to Omer using available authorized access first. Never attempt a gated action as a probe.
 
 Use `model-consult` for required independent review and for consequential unresolved trade-offs where another perspective is useful. Respect explicitly selected models and effort. Verify the answer from sources. Ask before any paid fallback or Oracle consult that consumes Omer's allowance. An ordinary review request grants no extra spending.
