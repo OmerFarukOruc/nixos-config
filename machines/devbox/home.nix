@@ -469,7 +469,7 @@ in
 
   systemd.user.services.statuslantern-gate-nightly = factoryService {
     description = "Start the daily full gate run of Status Lantern on main";
-    script = "gh workflow run gate.yml -R StatusLantern/statuslantern --ref main -f force=true -f is_scheduled=true";
+    script = "gh workflow run gate-night.yml -R StatusLantern/statuslantern --ref main";
     service = {
       Type = "oneshot";
       TimeoutStartSec = "10min";
@@ -486,7 +486,7 @@ in
 
   systemd.user.services.statuslantern-gate-stale = factoryService {
     description = "Start Status Lantern's sweep of gate statuses that a dead run left pending";
-    script = "gh workflow run gate-stale.yml -R StatusLantern/statuslantern --ref main";
+    script = "gh workflow run gate-reconcile.yml -R StatusLantern/statuslantern --ref main";
     service = {
       Type = "oneshot";
       TimeoutStartSec = "10min";

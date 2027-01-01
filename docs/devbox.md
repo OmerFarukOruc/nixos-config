@@ -807,7 +807,7 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `statuslantern-nightly.timer`,
   `statuslantern-gate-nightly.timer` at 03:17 UTC and
   `statuslantern-gate-stale.timer` at minute 47 of every hour, which start
-  Status Lantern's `gate.yml` and `gate-stale.yml` with `gh workflow run`,
+  Status Lantern's `gate-night.yml` and `gate-reconcile.yml` with `gh workflow run`,
   `statuslantern-check-relay-watch.timer` every 10 minutes, which posts to
   Slack when the alert relay answers no webhook,
   and `statuslantern-factory-run.path`. The path starts a
