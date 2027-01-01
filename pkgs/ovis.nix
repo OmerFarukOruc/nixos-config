@@ -9,12 +9,12 @@
   makeWrapper,
 }:
 let
-  version = "0.5.19";
+  version = "0.6.0";
   src = fetchFromGitHub {
     owner = "ovis-sh";
     repo = "ovis";
     tag = "v${version}";
-    hash = "sha256-uYZQ6fdDJhe6XGMFYOECOGLa4ja250OGGI3v9LwT+Fs=";
+    hash = "sha256-jtqv5tnO81YXEZ1ipmw7Om8meAytrV8mtv5StQu14xs=";
   };
   deps = stdenvNoCC.mkDerivation {
     pname = "ovis-deps";
@@ -29,7 +29,7 @@ let
     dontFixup = true;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-+PLHrdYoOcyZQvH3kgTC3YNNK0ZT+iwMOtC4LddYUxs=";
+    outputHash = "sha256-GU2+XN4ojGloZ5XhM2iGOuHNiPK7TCDQdAgN7vT6IB4=";
   };
   ptyHost = rustPlatform.buildRustPackage {
     pname = "ovis-pty-sidecar";
@@ -58,7 +58,7 @@ stdenv.mkDerivation {
   '';
   buildPhase = ''
     export HOME=$TMPDIR
-    bun --bun node_modules/vite/bin/vite.js build apps/web
+    bun --bun node_modules/vite/bin/vite.js build apps/web/client --config apps/web/bridge/vite.config.ts
   '';
   installPhase = ''
     mkdir -p $out/lib/ovis $out/bin

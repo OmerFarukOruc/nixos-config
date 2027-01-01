@@ -51,6 +51,7 @@ in
         "OVIS_APP_NAME=${osConfig.networking.hostName}"
         "OVIS_TELEMETRY=0"
         "OVIS_AUTO_UPDATE=0"
+        "OVIS_MANAGED_CHROME=0"
         "OVIS_STATE_DIR=${state}"
         "OVIS_PASTE_DIR=${state}/paste"
         "PATH=${
