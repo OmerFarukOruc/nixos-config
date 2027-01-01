@@ -65,8 +65,8 @@ let
         PrivateTmp = true;
         ProtectSystem = "strict";
         ProtectHome = true;
-        # tailscaled's socket in /run connects any local user to the tailnet past
-        # the firewall, and the bus there starts units outside this one. The
+        # tailscaled's socket in /run connects whoever can open it to the tailnet
+        # past the firewall, and the bus there starts units outside this one. The
         # user's home holds the other runs and the tokens of every account.
         TemporaryFileSystem = [
           "/run:ro"

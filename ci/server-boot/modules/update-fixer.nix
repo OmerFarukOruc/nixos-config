@@ -7,7 +7,7 @@
     pkgs.writeShellScript "update-fixer-probe" ''
       {
         cat /home/omer/probe && echo leak: home
-        ls /run/tailscale && echo leak: tailscaled
+        test -e /run/tailscale && echo leak: tailscaled
         busctl list && echo leak: bus
         touch /var/lib/update-fixer/runs/other && echo leak: another run is writable
         cat /var/lib/update-fixer/runs/other/probe && echo leak: another run

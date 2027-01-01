@@ -1075,7 +1075,10 @@ because `nix.settings.allowed-users` is `*`. It is not in `trusted-users`.
   needs another loopback port fails, so a new need adds an exception there.
   The fence assumes devbox uses no Tailscale exit node, so internet traffic
   leaves by `ens3`. It covers IP traffic only, so a Unix
-  socket of omer, such as an X server's, needs its own access control. A reload
+  socket of omer, such as an X server's, needs its own access control.
+  `machines/devbox/tailscale-socket.nix` gives tailscaled's socket one: only root,
+  the group `wheel` and `gastrodili-health` can open the folder `/run/tailscale`.
+  Add a service there that runs `tailscale` as another user. A reload
   never leaves `sl-factory` without the fence. The chain `sl-factory-out` and the
   owner-matched jump from `OUTPUT` stay in place, and `iptables-restore
   --noflush` and `ip6tables-restore --noflush` empty and refill the chain in one
@@ -1157,7 +1160,7 @@ checks the commit and pushes it.
   writable. `/home`, the rest of `/var/lib/update-fixer`, which holds the other
   runs and the tokens of every account, and all of `/run` except `current-system`
   and the resolver's files are hidden: the socket of `tailscaled` there connects
-  any local user to the tailnet past the firewall, and the D-Bus socket would let
+  whoever can open it to the tailnet past the firewall, and the D-Bus socket would let
   the agent start a user manager outside its unit. `/dev`, `/proc` and `/sys` keep
   their normal file permissions, and the unit sees no process but its own. The
   limits are those of a factory agent (32 GiB of memory, 8 GiB of swap, 4096

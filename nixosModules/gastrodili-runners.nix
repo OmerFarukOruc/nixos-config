@@ -267,7 +267,7 @@ let
       RestartSec = 2;
       UMask = "0022";
       LogsDirectoryMode = "0700";
-      # Sockets that answer any local user. The name services answer with
+      # Sockets that answer local users. The name services answer with
       # tailnet names.
       InaccessiblePaths = [
         "-/run/dbus"

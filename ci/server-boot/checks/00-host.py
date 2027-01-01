@@ -6,6 +6,23 @@ import socket
 for unit in ["sshd", "tailscaled", "systemd-networkd"]:
     machine.wait_for_unit(f"{unit}.service")
 
+
+def check_tailscale_socket():
+    for socket_user in [BOX_USER, "enes", "gastrodili-health"]:
+        machine.succeed(f"runuser -u {socket_user} -- test -S /run/tailscale/tailscaled.sock")
+        machine.wait_until_succeeds(f"runuser -u {socket_user} -- tailscale status --json >/dev/null", timeout=60)
+    for socket_user in ["sl-factory", BOX_THREADSIFT_USER, "update-fixer"]:
+        machine.fail(f"runuser -u {socket_user} -- test -e /run/tailscale/tailscaled.sock")
+        machine.fail(f"runuser -u {socket_user} -- tailscale status --json")
+    subordinate = "setpriv --reuid=200001 --regid=200001 --clear-groups test -e"
+    machine.succeed(f"{subordinate} /run/systemd")
+    machine.fail(f"{subordinate} /run/tailscale/tailscaled.sock")
+
+
+check_tailscale_socket()
+machine.succeed("systemctl restart tailscaled.service")
+check_tailscale_socket()
+
 machine.fail("test -d /sys/firmware/efi")
 machine.succeed("test -e /boot/limine/limine-bios.sys")
 machine.succeed("test -e /boot/EFI/BOOT/BOOTX64.EFI")
