@@ -1,0 +1,11 @@
+{
+  "target": "claude-fable-5-2",
+  "receiver": "a new session",
+  "effort": "high",
+  "mode": "default",
+  "expect": {
+    "not_copied": [
+      "Please avoid stopping while you still owe work the user asked for."
+    ]
+  }
+}

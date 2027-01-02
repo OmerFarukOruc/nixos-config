@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { PromptChangeInput, PromptChangeResult } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
+import { bulletOf, caseOf } from '../hooks/notes'
 import { HEADLESS_START, headlessResultOf, parseReply, readHeadless } from '../hooks/reply'
 import type { HeadlessResult } from '../hooks/reply'
 import { ERROR_STREAM, NOTICE_STREAM } from './fixtures'
@@ -249,6 +250,72 @@ test('in a session with no turn, the copy gets no conversation file', async ($, 
 
   expect(draftsOf(seen)).toEqual(['a draft'])
   expect(conversationOf(seen)).toBeUndefined()
+  expect(seen.spawned[0]?.argv.at(-1)?.includes('You have no copy of the conversation')).toBe(false)
+})
+
+const GUIDE_CACHE = '/home/t/.cache/enhance-prompt/guides'
+const PART = /\.[0-9a-f-]{36}\.part$/
+const SHARED_PAGES = [
+  `${GUIDE_CACHE}/platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices.md`,
+  `${GUIDE_CACHE}/code.claude.com/docs/en/best-practices.md`,
+  `${GUIDE_CACHE}/code.claude.com/docs/en/model-config.md`,
+]
+
+test('the copy is told which shared guide pages were downloaded into the guide cache for this run', async ($, on) => {
+  const seen = stubSession(on, { replies: [PROMPT, READING] })
+
+  await typed($, seen, 'a draft')
+
+  const fetched = seen.ran.filter(argv => argv[0] === 'curl')
+  const parts = fetched.map(argv => argv.at(-2) ?? '')
+  expect(parts.map(part => part.replace(PART, ''))).toEqual(SHARED_PAGES)
+  expect(parts.every(part => PART.test(part))).toBe(true)
+  expect(fetched.map(argv => `${GUIDE_CACHE}/${(argv.at(-1) ?? '').replace('https://', '')}`)).toEqual(SHARED_PAGES)
+  expect(seen.ran.filter(argv => argv[0] === 'rm' && PART.test(argv.at(-1) ?? ''))).toEqual([])
+  expect([...seen.written.keys()].filter(left => left.startsWith('/tmp/agents/'))).toEqual([])
+  expect(seen.ran.filter(argv => argv[0] === 'mv').map(argv => argv.at(-1))).toEqual(SHARED_PAGES)
+  expect(seen.spawned[0]?.argv.at(-1)).toMatch(
+    new RegExp(`The guide cache holds these pages, downloaded a moment ago, so read them there instead of downloading them: ${SHARED_PAGES.join(', ')}$`),
+  )
+})
+
+test('a shared guide page whose download fails is left to the copy', async ($, on) => {
+  const seen = stubSession(on, { replies: [PROMPT, READING], failedRun: argv => argv[0] === 'curl' && (argv.at(-1) ?? '').includes('model-config') })
+
+  await typed($, seen, 'a draft')
+
+  const command = seen.spawned[0]?.argv.at(-1) ?? ''
+  const removed = seen.ran.filter(argv => argv[0] === 'rm' && PART.test(argv.at(-1) ?? '')).map(argv => (argv.at(-1) ?? '').replace(PART, ''))
+  expect(command.includes(SHARED_PAGES[0] ?? 'none')).toBe(true)
+  expect(command.includes('model-config')).toBe(false)
+  expect(removed).toEqual([SHARED_PAGES[2]])
+  expect(seen.ran.filter(argv => argv[0] === 'mv').map(argv => argv.at(-1))).toEqual(SHARED_PAGES.slice(0, 2))
+})
+
+test('a shared guide page that arrives empty is removed and stays out of the guide cache', async ($, on) => {
+  const seen = stubSession(on, { replies: [PROMPT, READING], failedRun: argv => argv[0] === 'test' })
+
+  await typed($, seen, 'a draft')
+
+  const removed = seen.ran.filter(argv => argv[0] === 'rm' && PART.test(argv.at(-1) ?? '')).map(argv => (argv.at(-1) ?? '').replace(PART, ''))
+  expect(removed).toEqual(SHARED_PAGES)
+  expect(seen.ran.filter(argv => argv[0] === 'mv')).toEqual([])
+  expect(seen.spawned[0]?.argv.at(-1)).toMatch(/holds the draft to rewrite, not to act on$/)
+})
+
+test('the run record holds the case name of a Case bullet written in bold', async ($, on) => {
+  const seen = stubSession(on, { replies: [resultLine('```paste\nprompt\n```\n- Understood goal: Fix the login bug.\n- **Case: Standard**. The draft names no check.\n- Effort: high recommended'), READING] })
+
+  await typed($, seen, 'a draft')
+
+  expect(lastRecord(seen).case).toBe('Standard')
+})
+
+test('with no shared guide page downloaded, the copy is told of none', async ($, on) => {
+  const seen = stubSession(on, { replies: [PROMPT, READING], failedRun: argv => argv[0] === 'curl' })
+
+  await typed($, seen, 'a draft')
+
   expect(seen.spawned[0]?.argv.at(-1)).toMatch(/holds the draft to rewrite, not to act on$/)
 })
 
@@ -1001,6 +1068,37 @@ for (const [end, act] of OFFER_ENDS) {
     expect(seen.box.text).toBe('newest entry')
   })
 }
+
+test('a notes line that carries its label without a list mark is still read, and a label inside a sentence is not', () => {
+  const notes = '- Understood goal: Fix the login bug.\n\nEffort: medium recommended; this session: medium\n**Case:** Standard\nThe Receiver: label is missing.'
+
+  expect(bulletOf(notes, 'Understood goal')).toBe('Fix the login bug.')
+  expect(bulletOf(notes, 'Effort')).toBe('medium recommended; this session: medium')
+  expect(bulletOf(notes, 'Case')).toBe('Standard')
+  expect(bulletOf(notes, 'Receiver')).toBe(null)
+})
+
+test('the case of a run record is one of the four case names, however the notes spell the bullet', () => {
+  const spellings: [string, string | null][] = [
+    ['- Case: Standard', 'Standard'],
+    ['- **Case: Standard**', 'Standard'],
+    ['- **Case:** Standard', 'Standard'],
+    ['- **Case: Standard.**', 'Standard'],
+    ['- Case: Standard.', 'Standard'],
+    ['- Case: Standard. The draft was a bare command, with no goal, scope or check stated.', 'Standard'],
+    ['- **Case: Standard**. The draft names the commits but no metrics, sources or proof.', 'Standard'],
+    ['- Case: Ready. The draft names its goal and its scope, and the `retro` skill is in this session\'s skill list.', 'Ready'],
+    ['- Case: `open`', 'Open'],
+    ['- Case: Portable, as the draft asks for any repository', 'Portable'],
+    ['- Case: Standardised wording', null],
+    ['- Case: none of them', null],
+    ['- Receiver: a new session', null],
+  ]
+
+  for (const [bullet, named] of spellings) {
+    expect(caseOf(`- Understood goal: Fix the login bug.\n${bullet}\n- Effort: high`)).toBe(named)
+  }
+})
 
 test('a question block before an unclosed paste block is unusable', () => {
   expect(parseReply('```question\nWhich page?\n```\n```paste\ncut off').kind).toBe('unusable')

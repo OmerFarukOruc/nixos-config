@@ -1,0 +1,1 @@
+the invoice total and the credit note total in src/billing are copy pasted from each other. it's my code and i'm tired of it, improve the structure of the billing module as you see fit, you decide the design. tests must still pass

@@ -1,0 +1,9 @@
+{
+  "target": "claude-opus-5-6",
+  "receiver": "a new session",
+  "effort": "medium",
+  "mode": "default",
+  "expect": {
+    "max_ratio": 40
+  }
+}

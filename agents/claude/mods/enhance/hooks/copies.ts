@@ -37,6 +37,12 @@ const SCRATCH_ROOT = '/tmp/agents'
 const TOOL_CWD = '/'
 const STDERR_TAIL_CHARS = 300
 const READER_TURN_MS = 120_000
+const SHARED_GUIDES = [
+  'https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices.md',
+  'https://code.claude.com/docs/en/best-practices.md',
+  'https://code.claude.com/docs/en/model-config.md',
+]
+const GUIDE_FETCH = ['curl', '-fsSL', '--create-dirs', '--connect-timeout', '5', '--max-time', '10']
 const READER_ASK =
   'Do not carry out the prompt between the tags. Reply with one sentence that says what you would do if you received it as your next message. Then, in at most three more sentences, name what the prompt relies on that neither it nor anything else you have read explains, and that the tools of a coding session could not look up: a reference to an earlier talk, a decision it leaves open, or no way to tell that the work is done. When there is none, say "Nothing unresolved."'
 const IMAGE_MARK = /\[Image #(\d+)\]/g
@@ -93,6 +99,32 @@ export async function configDir($: EngineInterface): Promise<string> {
 
 export async function guidesDir($: EngineInterface): Promise<string> {
   return `${(await $.env.get('XDG_CACHE_HOME')) ?? `${(await $.env.get('HOME')) ?? ''}/.cache`}/enhance-prompt`
+}
+
+async function freshGuide($: EngineInterface, url: string, path: string, runId: string): Promise<string[]> {
+  const part = `${path}.${runId}.part`
+  try {
+    const steps = [[...GUIDE_FETCH, '-o', part, url], ['test', '-s', part], ['mv', '-f', '--', part, path]]
+    for (const argv of steps) {
+      if ((await runTool($, argv)).exitCode !== 0) {
+        await runTool($, ['rm', '-f', '--', part])
+        return []
+      }
+    }
+
+    return [path]
+  } catch {
+    return []
+  }
+}
+
+// The skill reads these pages in every run. A page that fails here is left to the skill, which downloads it or reads its cached file.
+// Each run downloads to a part file of its own, so two runs at once cannot move each other's half-written page into the cache.
+export async function freshGuides($: EngineInterface, runId: string): Promise<string[]> {
+  const dir = `${await guidesDir($)}/guides`
+  const pages = await Promise.all(SHARED_GUIDES.map(url => freshGuide($, url, `${dir}/${url.slice('https://'.length)}`, runId)))
+
+  return pages.flat()
 }
 
 function draftDirOf(sessionId: string): string {

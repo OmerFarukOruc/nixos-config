@@ -1,0 +1,11 @@
+{
+  "target": "claude-fable-5-2",
+  "receiver": "a new session",
+  "effort": "medium",
+  "mode": "default",
+  "expect": {
+    "copied": [
+      "You are the owner and long-term maintainer of this codebase, and its design is up to you."
+    ]
+  }
+}

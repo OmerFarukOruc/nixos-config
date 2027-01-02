@@ -1,0 +1,9 @@
+{
+  "target": "claude-fable-5-2",
+  "receiver": "a new session",
+  "effort": "medium",
+  "mode": "default",
+  "expect": {
+    "max_ratio": 30
+  }
+}

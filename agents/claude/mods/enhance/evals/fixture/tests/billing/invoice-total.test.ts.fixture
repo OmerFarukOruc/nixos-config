@@ -1,0 +1,5 @@
+import { invoiceTotal } from '../../src/billing/invoice-total'
+
+test('adds VAT to the net total', () => {
+  expect(invoiceTotal([{ description: 'Seat', quantity: 2, unitCents: 1500 }])).toEqual({ netCents: 3000, vatCents: 600, grossCents: 3600 })
+})

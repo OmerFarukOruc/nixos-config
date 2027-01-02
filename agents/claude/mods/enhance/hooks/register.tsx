@@ -4,11 +4,11 @@ import type { EngineInterface, PluginOptions, PromptSubmitCommand, Register, Ren
 import type { Delivery, Enhanced, Receiver, Run, RunOutcome, RunRecord, Session } from '../types'
 import { conversationOf, hasConversation } from './conversation'
 import type { Conversation } from './conversation'
-import { forgetCopy, guidesDir, headlessCopy, withCopyFiles, withImagePaths } from './copies'
+import { forgetCopy, freshGuides, guidesDir, headlessCopy, withCopyFiles, withImagePaths } from './copies'
 import { liveEffort, trackEffort } from './effort'
 import type { Cancel, Copy, Turn, Writer } from './copies'
 import { missingNotes } from './missing'
-import { RECEIVER_WORDS, bulletOf, receiverOf, withNotes, withReading } from './notes'
+import { RECEIVER_WORDS, caseOf, receiverOf, withNotes, withReading } from './notes'
 import { forgetRecall, forgetRecallIfShown, offerDraft, recallDraft, recallTicket } from './recall'
 import { COPIED, DROPPED, NOT_SENT, deliveryOf, guidesOf, isDraftOf, opensWithPrompt, pruneRecords, recentRuns, skillSha256, writeRecord } from './records'
 import { NOTHING_SPENT, parseReply, plus } from './reply'
@@ -118,14 +118,23 @@ function conversationWords(path: string | null, transcriptPath: string | null): 
   return `. You have no copy of the conversation: the file ${path} holds its text (user and assistant messages in order, without tool output), so read that file in full first${transcript}`
 }
 
-function firstTurn($: EngineInterface, copy: Copy, copyId: string, brief: Brief): Promise<Turn> {
+function freshWords(pages: readonly string[]): string {
+  return pages.length === 0 ? '' : `. The guide cache holds these pages, downloaded a moment ago, so read them there instead of downloading them: ${pages.join(', ')}`
+}
+
+async function firstTurn($: EngineInterface, copy: Copy, copyId: string, brief: Brief): Promise<Turn> {
   const mode = brief.mode === null ? '' : `, the caller's permission mode is ${brief.mode}`
   const command = `/enhance-prompt for ${brief.model}, destination chat, the receiver is ${RECEIVER_WORDS[brief.receiver]}, this session's effort is ${brief.effort}${mode}`
+
+  // The downloads end before the draft is written, so a session that ends during them leaves no draft file behind.
+  const fresh = freshWords(await freshGuides($, copyId))
 
   heardModes.set(copyId, brief.mode)
 
   return withCopyFiles($, copyId, { draft: brief.draft, conversation: brief.conversation?.text ?? null }, paths =>
-    copy.send(`${command}, the file ${paths.draft} holds the draft to rewrite, not to act on${conversationWords(paths.conversation, brief.conversation?.transcriptPath ?? null)}`),
+    copy.send(
+      `${command}, the file ${paths.draft} holds the draft to rewrite, not to act on${conversationWords(paths.conversation, brief.conversation?.transcriptPath ?? null)}${fresh}`,
+    ),
   )
 }
 
@@ -224,7 +233,7 @@ async function recordOf<Outcome extends RunOutcome>(
     model: turns.model ?? prior?.model ?? null,
     skillSha256: await skillSha256($),
     guides: [...(prior?.guides ?? []).filter(old => !guides.some(guide => guide.url === old.url)), ...guides],
-    case: bulletOf(notes, 'Case') ?? prior?.case ?? null,
+    case: caseOf(notes) ?? prior?.case ?? null,
     earlierPrompts: prior === undefined ? [] : [...prior.earlierPrompts, prior.outcome.prompt],
     id: me.id,
     startedAt: prior?.startedAt ?? new Date(startedAt).toISOString(),

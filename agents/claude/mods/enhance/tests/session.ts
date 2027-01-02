@@ -18,6 +18,7 @@ export type Script = {
   isSubmitRefused?: boolean
   answers?: readonly (string | null)[]
   exists?: (path: string) => boolean
+  failedRun?: (argv: readonly string[]) => boolean
   files?: Readonly<Record<string, string>>
   placeRefusal?: string
   turns?: number
@@ -106,7 +107,7 @@ export function stubSession(on: On, script: Script): Seen {
       }
     }
 
-    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { exitCode: script.failedRun?.(e.argv) === true ? 22 : 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('process.spawn', async function* (_, e) {
     seen.spawned.push({ argv: e.argv, input: e.input })

@@ -1,0 +1,12 @@
+{
+  "default": {
+    "windowSeconds": 60,
+    "max": 120
+  },
+  "routes": {
+    "/api/export": {
+      "windowSeconds": 3600,
+      "max": 5
+    }
+  }
+}

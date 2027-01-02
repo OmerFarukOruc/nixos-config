@@ -191,4 +191,5 @@ jq -r '[.startedAt, .seconds, .outcome.kind, .sent] | @tsv' "${XDG_STATE_HOME:-$
 
 - How the copy runs, its permissions and every record field: [agents/README.md, Mods](../../../README.md#mods).
 - Install on another machine: [Install enhance on another machine](../../../README.md#install-enhance-on-another-machine).
+- The eval of the skill, with its cases, graders and commands: [evals/README.md](evals/README.md).
 - The rules the copy follows: [`agents/skills/enhance-prompt/SKILL.md`](../../../skills/enhance-prompt/SKILL.md).

@@ -1,0 +1,1 @@
+the invoice pdf shows the wrong total, let me say it in turkish first: fatura PDF'inde toplam tutar KDV dahil gösterilmiyor, müşteri net tutarı görüyor ve eksik ödeme yapıyor. toplam satırı brüt tutarı göstermeli, altında da KDV ayrı yazmalı. fix it and add a test

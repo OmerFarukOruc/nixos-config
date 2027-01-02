@@ -1,0 +1,1 @@
+convert the whole repo to ESM: every file under src and tests gets import paths with explicit .js extensions, package.json gets type module, jest config and the scripts get whatever they need, then fix everything that breaks until the three checks pass. it's a long list, work through all of it, i'll look at the result this afternoon
