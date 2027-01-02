@@ -1,7 +1,7 @@
 {
   "name": "enhance",
-  "version": "0.6.3",
-  "description": "Runs /enhance-prompt in a claude -p copy that reads the text of the conversation, and puts the enhanced prompt in the prompt box",
+  "version": "0.7.0",
+  "description": "Runs /enhance-prompt in a claude -p copy that reads the text of the conversation, and puts the enhanced prompt in the prompt box. /enhance-fast writes a follow-up with a fork of the conversation instead",
   "types": "./types/index.d.ts",
   "userConfig": {
     "writer_model": {

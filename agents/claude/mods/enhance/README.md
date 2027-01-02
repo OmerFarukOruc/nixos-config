@@ -15,6 +15,7 @@ The full description is in [agents/README.md, Mods](../../../README.md#mods). Th
 | --- | --- |
 | Type a draft in the box, press `ctrl+x b` | Runs on the text in the box |
 | `/enhance <draft>` | Runs on the text after the command |
+| `/enhance-fast <draft>` | Writes a follow-up in about 6 seconds, see [Fast rewrite](#fast-rewrite) |
 | `/enhance-runs` | Opens the list of recent runs |
 
 - `ctrl+x b` is the default chord. A rebind of the keybinding action `app:cycleDiffBase` changes it.
@@ -24,6 +25,32 @@ The full description is in [agents/README.md, Mods](../../../README.md#mods). Th
 - An empty box, or `/enhance` alone, starts nothing. A toast says "Type the draft after /enhance".
 - A long paste shows in the box as a label such as `[Pasted text #1 +5 lines]` or `[...Truncated text #1 +40 lines...]`. The chord then starts nothing, and a toast says to paste again, which expands the first kind of label. `/enhance <draft>` takes the pasted text as it is.
 - One run at a time. A second start shows "An enhancement is already running".
+
+## Fast rewrite
+
+`/enhance-fast <draft>` is for a follow-up in a conversation that is still warm. It sends the session's last request again, with the short rules of [`fast-rules.md`](fast-rules.md) and the draft after it (`$.model.fork`). The model reads the conversation from the prompt cache, so the run is quick and cheap.
+
+- It runs on the session's model at `low` effort. The Writer model and Writer effort settings do not apply; the turn time limit does.
+- It has no tools and reads no prompting guide. Use `/enhance` when the prompt needs facts that the conversation does not show, such as which files exist.
+- No cold reader runs, and the notes have no `Effort:` line and say `Cost: not reported`, because Claude Code gives a fork's tokens and no price. The run record holds the tokens.
+- It runs the full copy instead, and a toast says why, when the session has no conversation yet or Claude Code has none to fork, the prompt cache has expired, or the model changed since the last turn. A fork after an expiry or a model change would pay the full price for the whole conversation. A reload of the mod forgets the last turn's model, so a model change just before it goes unnoticed.
+- On a model that takes effort only per request, which the types of Claude Code describe and no run here used, the first fork writes the conversation to the cache again.
+- **Revise** forks again. When the cache has expired or the model changed by then, the earlier prompt stays and a toast says so.
+- An answer to a question of the fork also needs a warm cache. When it has expired while the dialog was open, the run fails and names `/enhance`.
+
+Measured on 2027-01-02 with Opus 5.6: 14 follow-up drafts in a small invented repository, each rewritten twice by both commands in the same live session. Sonnet 5.6 and Gemini Neon High rated the prompts, and the draft as typed, from 0 to 100 without knowing who wrote them.
+
+| | `/enhance` | `/enhance-fast` | The draft as typed |
+| --- | --- | --- | --- |
+| Mean rating | 81 | 90 | 87 |
+| Serious faults named, in 56 ratings | 11 | 0 | 4 |
+| Median time | 31 s | 6 s | |
+| Median cost at list price | $0.35 | $0.02 | |
+
+- `/enhance` lost most of its points on length and on tasks it added. It rated higher on a draft that was already clear, because it found that the named test would not catch the bug.
+- The draft as typed rated 50 when the prompt was for a new session, and as high as a rewrite for a plain question or a clear request.
+- In an earlier round, agents carried out the prompts of both commands for 7 drafts. The code of all 14 passed the checks of its task, and the two judges rated the finished work 91 for `/enhance` and 92 for `/enhance-fast`.
+- `medium` effort rated the same as `low`. In one conversation of 212,000 tokens a fork took 5 s and $0.06.
 
 ## While it runs
 
@@ -60,7 +87,7 @@ The buttons, in screen order:
 | Copy prompt | Puts the prompt on the clipboard |
 | Restore draft | Puts back what the box held before. Shown while the prompt is in the box |
 | Send | Submits the prompt as your next message |
-| Revise | Asks what should change. The same copy then rewrites the prompt |
+| Revise | Asks what should change. The same copy then rewrites the prompt, or a new fork after `/enhance-fast` |
 | Notes | Opens the pane with the copy's notes and the prompt |
 | Dismiss | Drops the result |
 
@@ -166,6 +193,7 @@ ${XDG_STATE_HOME:-~/.local/state}/enhance/runs/<start time>-<run id>.json
 ```
 
 - It holds the draft, the prompt, the notes, the model, the cost and the turns.
+- `route` says who wrote the prompt: `copy`, or `fork` for a fast rewrite.
 - `earlierPrompts` holds each prompt that a Revise replaced, oldest first.
 - Records older than 30 days are deleted when a session starts.
 - The files hold your drafts and prompts as plain text.

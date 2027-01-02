@@ -1,13 +1,14 @@
 import { expect, test } from 'claude-code/testing'
-import type { PromptChangeInput, PromptChangeResult } from 'claude-code'
+import type { EngineInterface, PromptChangeInput, PromptChangeResult } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
+import { sessionFork } from '../hooks/fork'
 import { bulletOf, caseOf } from '../hooks/notes'
 import { HEADLESS_START, headlessResultOf, parseReply, readHeadless } from '../hooks/reply'
 import type { HeadlessResult } from '../hooks/reply'
 import { ERROR_STREAM, NOTICE_STREAM } from './fixtures'
 import { HELD, RUNS_DIR, SESSION_ID, TRANSCRIPT, lastRecord, resultLine, stubSession } from './session'
-import type { Said, Seen } from './session'
+import type { Said, Script, Seen } from './session'
 import type { RunRecord } from '../types'
 
 const TYPED = { command: 'enhance', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } } as const
@@ -816,13 +817,14 @@ test('with no record, the runs pane says so', async ($, on) => {
   expect(texts).toEqual(['Recent runs', 'No enhance run has left a record yet.'])
 })
 
-test('a session start lists both commands and deletes the records that started more than 30 days ago', async ($, on) => {
+test('a session start lists the commands and deletes the records that started more than 30 days ago', async ($, on) => {
   const seen = stubSession(on, { replies: [], files: RECORDS })
 
   await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
 
   expect(seen.registered).toEqual([
     { name: 'enhance', immediate: true },
+    { name: 'enhance-fast', immediate: true },
     { name: 'enhance-runs', immediate: true },
   ])
   expect([...seen.written.keys()].map(path => path.slice(RUNS_DIR.length + 1)).sort()).toEqual([
@@ -1132,3 +1134,205 @@ test('the case of a run record is one of the four case names, however the notes 
 test('a question block before an unclosed paste block is unusable', () => {
   expect(parseReply('```question\nWhich page?\n```\n```paste\ncut off').kind).toBe('unusable')
 })
+
+const TALK: readonly Said[] = [{ role: 'user', text: 'is the limiter on?', toolUses: [] }, { role: 'assistant', text: 'No.', toolUses: [] }]
+const FAST_REPLY = '- Understood goal: Turn the limiter on.\n- Receiver: this conversation\n- Case: Standard\n\n```paste Limiter\nTurn the limiter on.\n```'
+
+async function typedFast($: Engine, seen: Seen, draft: string): Promise<void> {
+  await $.command.run({ ...TYPED, command: 'enhance-fast', args: draft })
+  await seen.clock.settle()
+}
+
+function fastScript(more: Partial<Script> = {}): Script {
+  return { replies: [], turns: 1, messages: TALK, isCacheWarm: () => true, ...more }
+}
+
+test('/enhance-fast in a warm conversation forks it with the rules and the draft, and starts no copy', async ($, on) => {
+  const seen = stubSession(on, fastScript({ forks: [{ text: FAST_REPLY }] }))
+
+  await typedFast($, seen, 'go ahead')
+
+  expect(seen.spawned).toEqual([])
+  expect(seen.forked.length).toBe(1)
+  expect(seen.forked[0]?.effort).toBe('low')
+  expect(seen.forked[0]?.prompt).toMatch(/<rules>\nthe fast rules\n<\/rules>[\s\S]*<draft>\ngo ahead\n<\/draft>/)
+  expect(seen.box.text).toBe('Turn the limiter on.')
+  expect(lastRecord(seen)).toMatchObject({ route: 'fork', model: 'claude-test-1', case: 'Standard', costUsd: null, guides: [], tokens: { input: 10, output: 20, cacheRead: 3000, cacheCreation: 40 } })
+})
+
+for (const [why, more, forks] of [
+  ["the conversation's prompt cache has expired", { isCacheWarm: () => false, forks: [{ text: FAST_REPLY }] }, 0],
+  ['this session has no conversation yet', { turns: 0, messages: [], forks: [{ text: FAST_REPLY }] }, 0],
+  ['there is no conversation to fork', { forks: [{ reason: 'nothing-to-fork' }] }, 1],
+] as const satisfies readonly (readonly [string, Partial<Script>, number])[]) {
+  test(`/enhance-fast runs the copy and says that ${why}`, async ($, on) => {
+    const seen = stubSession(on, fastScript({ replies: [PROMPT, READING], ...more }))
+
+    await typedFast($, seen, 'go ahead')
+
+    expect(seen.forked.length).toBe(forks)
+    expect(draftsOf(seen)).toEqual(['go ahead'])
+    expect(seen.box.text).toBe('prompt')
+    expect(seen.toasts).toEqual([`No fast rewrite, because ${why}. The full copy writes the prompt`])
+    expect(lastRecord(seen).route).toBe('copy')
+  })
+}
+
+const TURN = { answer: 'No.', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as const
+const USAGE = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 1, cache_creation_input_tokens: 1 }
+
+for (const [what, served, forks] of [
+  ['another model served the last turn', 'claude-test-2', 0],
+  ['the session names the same model with a context size', 'claude-test-1-20261201', 1],
+] as const) {
+  test(`/enhance-fast makes ${forks} forks when ${what}`, async ($, on) => {
+    const seen = stubSession(on, fastScript({ replies: [PROMPT, READING], forks: [{ text: FAST_REPLY }], model: () => 'claude-test-1[1m]' }))
+    await $.turn.complete({ ...TURN, usage: { ...USAGE, model: served } })
+    await $.turn.complete({ ...TURN, reason: 'aborted', isAborted: true })
+    await $.turn.complete({ ...TURN, agentId: 'a1', usage: { ...USAGE, model: 'claude-test-3' } })
+
+    await typedFast($, seen, 'go ahead')
+
+    expect(seen.forked.length).toBe(forks)
+    expect(seen.toasts).toEqual(forks === 1 ? [] : ['No fast rewrite, because the model changed since the last turn. The full copy writes the prompt'])
+  })
+}
+
+test('a Revise of a forked prompt after /model and a turn names and records the new model', async ($, on) => {
+  let model = 'claude-test-1'
+  const seen = stubSession(on, fastScript({ forks: [{ text: FAST_REPLY }, { text: FAST_REPLY }], answers: ['make it shorter'], model: () => model }))
+  await typedFast($, seen, 'go ahead')
+  model = 'claude-test-2'
+  await $.turn.complete({ ...TURN, usage: { ...USAGE, model } })
+
+  await press($, seen, BAND, 'band-revise')
+
+  expect(seen.forked[1]?.prompt).toMatch(/on claude-test-2\./)
+  expect(lastRecord(seen).model).toBe('claude-test-2')
+})
+
+test('a question answered after the cache expired makes no second fork', async ($, on) => {
+  const seen: Seen = stubSession(on, fastScript({ forks: [{ text: '```question\nWhich one?\n- a\n- b\n```' }, { text: FAST_REPLY }], answers: ['a'], isCacheWarm: () => seen.forked.length === 0 }))
+
+  await typedFast($, seen, 'go ahead')
+
+  expect(seen.forked.length).toBe(1)
+  expect(lastRecord(seen).outcome).toEqual({
+    kind: 'failed',
+    reason: "the conversation's prompt cache has expired, so a fork would pay for the whole conversation again. Run /enhance instead",
+    notes: '',
+  })
+})
+
+type ForkOptions = { signal: AbortSignal }
+
+// These drive sessionFork with an engine that holds only what it calls, so a held fork ends by its signal alone.
+function heldEngine(seen: { isAborted: boolean; late: (() => void) | null }) {
+  return {
+    clock: {
+      sleep: () =>
+        new Promise<void>(resolve => {
+          seen.late = resolve
+        }),
+    },
+    model: {
+      fork: (_: unknown, { signal }: ForkOptions) =>
+        new Promise(resolve => {
+          signal.addEventListener('abort', () => {
+            seen.isAborted = true
+            resolve({ isAnswered: false, reason: 'aborted', usage: USAGE })
+          })
+        }),
+    },
+  } as unknown as EngineInterface
+}
+
+test('stop aborts the running fork', async () => {
+  const seen = { isAborted: false, late: null }
+  const cancel = { isCancelled: false }
+  const fork = sessionFork(heldEngine(seen), 5000, cancel)
+  const turn = fork.send('a request')
+  await Promise.resolve()
+
+  cancel.isCancelled = true
+  await fork.stop()
+
+  expect(await turn).toEqual({ kind: 'cancelled' })
+  expect(seen.isAborted).toBe(true)
+})
+
+test('a fork that runs past the turn time limit is aborted and fails with the limit', async () => {
+  const seen: { isAborted: boolean; late: (() => void) | null } = { isAborted: false, late: null }
+  const turn = sessionFork(heldEngine(seen), 5000, { isCancelled: false }).send('a request')
+  await Promise.resolve()
+
+  seen.late?.()
+
+  expect(await turn).toEqual({ kind: 'failed', reason: 'the fork did not answer in 5 s', notes: '' })
+  expect(seen.isAborted).toBe(true)
+})
+
+test('a Revise of a forked prompt forks again with the earlier prompt and the change', async ($, on) => {
+  const seen = stubSession(on, fastScript({ forks: [{ text: FAST_REPLY }, { text: '```paste\nshort\n```' }], answers: ['make it shorter'] }))
+  await typedFast($, seen, 'go ahead')
+
+  await press($, seen, BAND, 'band-revise')
+
+  expect(seen.spawned).toEqual([])
+  expect(seen.forked[1]?.prompt).toMatch(/<draft>\ngo ahead\n<\/draft>[\s\S]*Turn the limiter on\.[\s\S]*Revise: make it shorter/)
+  expect(lastRecord(seen)).toMatchObject({ route: 'fork', outcome: { prompt: 'short' }, earlierPrompts: ['Turn the limiter on.'] })
+})
+
+test('a Revise of a forked prompt whose cache expired keeps the prompt and forks nothing', async ($, on) => {
+  let isWarm = true
+  const seen = stubSession(on, fastScript({ forks: [{ text: FAST_REPLY }], answers: ['make it shorter'], isCacheWarm: () => isWarm }))
+  await typedFast($, seen, 'go ahead')
+  isWarm = false
+
+  await press($, seen, BAND, 'band-revise')
+
+  expect([seen.forked.length, seen.spawned.length]).toEqual([1, 0])
+  expect(seen.box.text).toBe('Turn the limiter on.')
+  expect(seen.toasts.at(-1)).toMatch(/^Revise failed, and the earlier prompt stays: the conversation's prompt cache has expired/)
+})
+
+test('an unusable fork reply gets one repair fork that holds the earlier turn, and Retry after a second one forks again', async ($, on) => {
+  const seen = stubSession(on, fastScript({ forks: [{ text: 'no block' }, { text: 'still none' }, { text: FAST_REPLY }] }))
+  await typedFast($, seen, 'go ahead')
+  expect(seen.forked[1]?.prompt).toMatch(/<draft>\ngo ahead[\s\S]*no block[\s\S]*Your reply was unusable/)
+  expect(lastRecord(seen).outcome.kind).toBe('failed')
+
+  await press($, seen, BAND, 'band-retry')
+
+  expect(seen.forked.length).toBe(3)
+  expect(seen.spawned).toEqual([])
+  expect(seen.box.text).toBe('Turn the limiter on.')
+})
+
+test('Cancel during a fork puts the draft back and takes no later reply', async ($, on) => {
+  const seen = stubSession(on, fastScript({ forks: [HELD] }))
+  await $.command.run({ ...TYPED, command: 'enhance-fast', args: 'go ahead' })
+  await seen.clock.advance(2000)
+
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'band-cancel' })
+  await ui.unmount()
+  expect(seen.forked[0]?.isAborted).toBe(true)
+  await seen.clock.advance(60_000)
+
+  expect(seen.box.text).toBe('go ahead')
+  expect(lastRecord(seen).outcome.kind).toBe('cancelled')
+})
+
+for (const [status, cause] of [
+  [529, 'overloaded (HTTP 529)'],
+  [null, 'overloaded'],
+] as const) {
+  test(`a fork that the API refuses with the status ${status} fails with "${cause}"`, async ($, on) => {
+    const seen = stubSession(on, fastScript({ forks: [{ status }] }))
+
+    await typedFast($, seen, 'go ahead')
+
+    expect(lastRecord(seen).outcome).toEqual({ kind: 'failed', reason: `the fork gave no reply: ${cause}`, notes: '' })
+  })
+}

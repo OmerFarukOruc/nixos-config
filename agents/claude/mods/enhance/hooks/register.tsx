@@ -1,16 +1,17 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, PromptSubmitCommand, Register, RenderSurface } from 'claude-code'
 
-import type { Delivery, Enhanced, Receiver, Run, RunOutcome, RunRecord, Session } from '../types'
+import type { Delivery, Enhanced, Receiver, Route, Run, RunOutcome, RunRecord, Session } from '../types'
 import { conversationOf, hasConversation } from './conversation'
 import type { Conversation } from './conversation'
 import { forgetCopy, freshGuides, guidesDir, headlessCopy, withCopyFiles, withImagePaths } from './copies'
 import { liveEffort, trackEffort } from './effort'
+import { forkRefusal, forkRequest, lateRefusal, reviseRequest, rulesPath, sessionFork, trackCachedModel } from './fork'
 import type { Cancel, Copy, Turn, Writer } from './copies'
 import { missingNotes } from './missing'
 import { RECEIVER_WORDS, caseOf, receiverOf, withNotes, withReading } from './notes'
 import { forgetRecall, forgetRecallIfShown, offerDraft, recallDraft, recallTicket } from './recall'
-import { COPIED, DROPPED, NOT_SENT, deliveryOf, guidesOf, isDraftOf, opensWithPrompt, pruneRecords, recentRuns, skillSha256, writeRecord } from './records'
+import { COPIED, DROPPED, NOT_SENT, deliveryOf, guidesOf, isDraftOf, opensWithPrompt, pruneRecords, recentRuns, sha256Of, skillSha256, writeRecord } from './records'
 import { NOTHING_SPENT, parseReply, plus } from './reply'
 import { failedPane, idleRow, readyPane, rowOf, runningPane, runsPane } from './rows'
 import type { Failed, Ready, Running } from './rows'
@@ -25,17 +26,18 @@ const PASTE_LABEL = /\[(?:Pasted text #\d+(?: \+\d+ lines)?|✦ Team setup guide
 const PASTE_IS_LABEL = 'The box shows pasted text as a short label, and the draft would hold only that label. Paste again to expand it, or type /enhance and paste after it'
 const NO_ANSWER = 'Answer: none; continue, and state what you assume as an `Assuming:` line in the prompt'
 
-const run = atom({ plugin: 'enhance', key: 'run' } as const, IDLE, { shape: 'run-8' })
+const run = atom({ plugin: 'enhance', key: 'run' } as const, IDLE, { shape: 'run-9' })
 const lastDraft = atom({ plugin: 'enhance', key: 'lastDraft' } as const, null, { shape: 'draft-1' })
 const recent = atom({ plugin: 'enhance', key: 'recent' } as const, [], { shape: 'recent-2' })
 
-type Task = { draft: string; revise: { from: Ready; text: string } | null }
+type Task = { draft: string; isFast: boolean; revise: { from: Ready; text: string } | null }
 type ActiveRun = {
   id: string
   copyId: string
   task: Task
   cancel: Cancel
   copy: Copy | null
+  route: Route
   boxAtStart: string
   isBoxTouched: boolean
   recallTicket: number
@@ -192,7 +194,7 @@ async function refill($: EngineInterface, me: ActiveRun): Promise<boolean> {
 async function fail($: EngineInterface, me: ActiveRun, failed: Extract<RunOutcome, { kind: 'failed' }>): Promise<boolean> {
   const { revise } = me.task
   if (revise === null) {
-    return commit($, me, { ...failed, draft: me.task.draft, isDraftBack: await refill($, me) })
+    return commit($, me, { ...failed, draft: me.task.draft, isFast: me.task.isFast, isDraftBack: await refill($, me) })
   }
   const earlier = { ...revise.from, record: { ...revise.from.record, ...plus(revise.from.record, me.copy?.spent() ?? NOTHING_SPENT) } }
   const isBack = await commit($, me, earlier)
@@ -227,14 +229,16 @@ async function recordOf<Outcome extends RunOutcome>(
   const prior = task.revise?.from.record
   const turns = me.copy?.spent() ?? { ...NOTHING_SPENT, model: null }
   const notes = outcome.kind === 'enhanced' ? outcome.notes : ''
-  const guides = await guidesOf($, startedAt, notes)
+  const isFork = me.route === 'fork'
+  const guides = isFork ? [] : await guidesOf($, startedAt, notes)
 
   return {
     ...plus(prior ?? NOTHING_SPENT, turns),
     ...NOT_SENT,
-    version: 5,
-    model: turns.model ?? prior?.model ?? null,
-    skillSha256: await skillSha256($),
+    version: 6,
+    route: me.route,
+    model: (isFork ? began.session?.model : turns.model) ?? prior?.model ?? null,
+    skillSha256: isFork ? await sha256Of($, rulesPath($)) : await skillSha256($),
     guides: [...(prior?.guides ?? []).filter(old => !guides.some(guide => guide.url === old.url)), ...guides],
     case: caseOf(notes) ?? prior?.case ?? null,
     earlierPrompts: prior === undefined ? [] : [...prior.earlierPrompts, prior.outcome.prompt],
@@ -294,9 +298,36 @@ async function sessionOf($: EngineInterface): Promise<Session> {
   return { id, cwd, model, mode, receiver: isTalking ? 'this-conversation' : 'new-session' }
 }
 
+// Null when there was nothing to fork, so the copy writes the prompt.
+async function forkReplyOf($: EngineInterface, me: ActiveRun, session: Session, task: Task): Promise<RunOutcome | null> {
+  const draft = await withImagePaths($, session, task.draft)
+  const request = await forkRequest($, { model: session.model, receiver: session.receiver, mode: session.mode ?? null, draft })
+  const fork = sessionFork($, writer.turnMs, me.cancel)
+  me.copy = fork
+  me.route = 'fork'
+  const outcome = await converse($, fork, fork.send(task.revise === null ? request : reviseRequest(request, task.revise.from, task.revise.text)))
+  if (fork.isMissing() && task.revise === null) {
+    me.route = 'copy'
+    return null
+  }
+
+  return outcome.kind === 'enhanced' ? withNotes(outcome, missingNotes(task.draft, outcome.prompt)) : outcome
+}
+
 async function replyOf($: EngineInterface, me: ActiveRun, session: Session, task: Task): Promise<RunOutcome> {
   if (!(await $.fs.exists(session.cwd))) {
     throw new Error(`this session's folder ${session.cwd} was deleted; restart Claude Code in an existing folder`)
+  }
+  if (task.revise === null ? task.isFast : me.route === 'fork') {
+    const refusal = await forkRefusal($, session.model, session.receiver)
+    if (refusal !== null && task.revise !== null) {
+      return lateRefusal(refusal)
+    }
+    const outcome = refusal === null ? await forkReplyOf($, me, session, task) : null
+    if (outcome !== null) {
+      return outcome
+    }
+    $.ui.toast(`No fast rewrite, because ${refusal ?? 'there is no conversation to fork'}. The full copy writes the prompt`)
   }
   const copy = headlessCopy($, {
     sessionId: me.copyId,
@@ -367,7 +398,8 @@ async function runCopy($: EngineInterface, me: ActiveRun, task: Task): Promise<v
       await leaveReady($, before, DROPPED)
     }
     began.at = await $.clock.now()
-    began.session = began.session === null ? await sessionOf($) : { ...began.session, mode: await modeOf($) }
+    // A fork always runs on the session's model, which /model can change before a Revise.
+    began.session = began.session === null ? await sessionOf($) : { ...began.session, mode: await modeOf($), ...(me.route === 'fork' ? { model: await $.session.model() } : {}) }
     record = await settle($, me, task, began, await replyOf($, me, began.session, task))
   } catch (error) {
     const failed = { kind: 'failed', reason: reasonOf(error), notes: '' } as const
@@ -412,6 +444,7 @@ function start($: EngineInterface, task: Task, boxAtStart: string): boolean {
     task,
     cancel: { isCancelled: false },
     copy: null,
+    route: task.revise?.from.record.route ?? 'copy',
     boxAtStart,
     isBoxTouched: false,
     recallTicket: recallTicket(),
@@ -423,8 +456,8 @@ function start($: EngineInterface, task: Task, boxAtStart: string): boolean {
   return true
 }
 
-function enhance($: EngineInterface, draft: string, boxAtStart: string): void {
-  if (start($, { draft, revise: null }, boxAtStart)) {
+function enhance($: EngineInterface, draft: string, boxAtStart: string, isFast = false): void {
+  if (start($, { draft, isFast, revise: null }, boxAtStart)) {
     void update($, lastDraft, () => draft).catch((error: unknown) => $.ui.toast(`Could not keep the draft for the runs pane: ${reasonOf(error)}`))
   }
 }
@@ -568,7 +601,7 @@ export async function retry($: EngineInterface): Promise<void> {
   const box = await $.prompt.read()
   const current = await read($, run)
   if (current.kind === 'failed') {
-    enhance($, current.draft, box.text)
+    enhance($, current.draft, box.text, current.isFast)
   }
 }
 
@@ -577,7 +610,7 @@ export async function revise($: EngineInterface): Promise<void> {
   const box = await $.prompt.read()
   const from = await read($, run)
   if (text !== '' && from.kind === 'ready') {
-    start($, { draft: from.record.draft, revise: { from, text } }, box.text)
+    start($, { draft: from.record.draft, isFast: false, revise: { from, text } }, box.text)
   }
 }
 
@@ -721,6 +754,7 @@ async function seatRow($: EngineInterface, isBandFull: boolean): Promise<void> {
 export const register: Register = (on, options) => {
   writer = writerOf(options)
   trackEffort(on)
+  trackCachedModel(on)
 
   on('session.start', async ($, e, next) => {
     await cleanUpLeftover($)
@@ -728,6 +762,12 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'enhance',
       description: 'Enhance a draft with /enhance-prompt and put the result in the prompt box',
+      argumentHint: '<draft>',
+      immediate: true,
+    })
+    await $.command.register({
+      name: 'enhance-fast',
+      description: 'Enhance a follow-up draft in seconds with a fork of this conversation, without lookups',
       argumentHint: '<draft>',
       immediate: true,
     })
@@ -742,17 +782,19 @@ export const register: Register = (on, options) => {
     return {}
   })
 
-  on('command.run', { command: 'enhance' }, async ($, e) => {
-    const draft = e.args.trim()
-    if (draft === '') {
-      $.ui.toast(NO_DRAFT)
+  for (const command of ['enhance', 'enhance-fast'] as const) {
+    on('command.run', { command }, async ($, e) => {
+      const draft = e.args.trim()
+      if (draft === '') {
+        $.ui.toast(`Type the draft after /${command}`)
+        return {}
+      }
+
+      enhance($, draft, '', command === 'enhance-fast')
+
       return {}
-    }
-
-    enhance($, draft, '')
-
-    return {}
-  })
+    })
+  }
 
   on('prompt.edit', async ($, e, next) => {
     await markTouched($)

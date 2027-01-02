@@ -1,5 +1,5 @@
 import { mock } from 'claude-code/testing'
-import type { On } from 'claude-code'
+import type { On, SessionUsage } from 'claude-code'
 
 import type { RunRecord } from '../types'
 
@@ -8,11 +8,17 @@ export const RUNS_DIR = '/home/t/.local/state/enhance/runs'
 export const TRANSCRIPT = `/home/t/.claude/projects/-work/${SESSION_ID}.jsonl`
 export const HELD = Symbol('a copy turn that runs until the mod stops it')
 const TICK_MS = 1000
+const FORK_USAGE = { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 3000, cache_creation_input_tokens: 40 }
 const COPY_FILES_ROOT = '/tmp/agents/'
 
 export type Said = { role: 'user' | 'assistant'; text: string; toolUses: [] }
 
+export type Forked = { text: string } | { reason: 'nothing-to-fork' } | { status: number | null } | typeof HELD
+
 export type Script = {
+  forks?: readonly Forked[]
+  isCacheWarm?: () => boolean
+  model?: () => string
   replies: readonly (string | typeof HELD)[]
   box?: string
   isSubmitRefused?: boolean
@@ -28,6 +34,7 @@ export type Script = {
 }
 
 export type Seen = {
+  forked: { prompt: string; effort: string | undefined; isAborted: boolean }[]
   spawned: { argv: readonly string[]; input: string | undefined }[]
   ran: (readonly string[])[]
   opened: string[]
@@ -50,7 +57,9 @@ export function resultLine(text: string): string {
 export function stubSession(on: On, script: Script): Seen {
   const replies = [...script.replies]
   const answers = [...(script.answers ?? [])]
+  const forks = [...(script.forks ?? [])]
   const seen: Seen = {
+    forked: [],
     spawned: [],
     ran: [],
     opened: [],
@@ -74,7 +83,27 @@ export function stubSession(on: On, script: Script): Seen {
   })
   on('session.id', () => ({ value: SESSION_ID }))
   on('session.cwd', () => ({ value: '/work' }))
-  on('session.model', () => ({ value: 'claude-test-1' }))
+  on('session.model', () => ({ value: script.model?.() ?? 'claude-test-1' }))
+  on('session.usage', () => ({ value: { promptCache: { isWarm: script.isCacheWarm?.() ?? false, ttl: '1h' } } as SessionUsage }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('model.fork', async (_, e, next) => {
+    const made = { prompt: e.prompt, effort: e.effort, isAborted: false }
+    seen.forked.push(made)
+    next.signal.addEventListener('abort', () => {
+      made.isAborted = true
+    })
+    const fork = forks.shift() ?? { reason: 'nothing-to-fork' }
+    if (fork === HELD) {
+      await seen.clock.sleep(60 * TICK_MS)
+      return { value: { isAnswered: false, reason: 'aborted', usage: FORK_USAGE } }
+    }
+
+    if ('status' in fork) {
+      return { value: { isAnswered: false, reason: 'api-error', error: 'overloaded', status: fork.status, usage: FORK_USAGE } }
+    }
+
+    return { value: 'text' in fork ? { isAnswered: true, text: fork.text, usage: FORK_USAGE } : { isAnswered: false, reason: fork.reason } }
+  })
   on('session.turns', () => ({ value: script.turns ?? 0 }))
   on('session.messages', () => ({ value: [...(script.messages ?? [])] }))
   on('session.info', () => ({ value: { transcriptPath: script.transcriptPath ?? TRANSCRIPT } }))
@@ -85,7 +114,7 @@ export function stubSession(on: On, script: Script): Seen {
     return { value: undefined }
   })
   on('fs.read', (_, e) => {
-    const text = seen.written.get(e.path)
+    const text = e.path.endsWith('/fast-rules.md') ? 'the fast rules' : seen.written.get(e.path)
 
     return text === undefined ? { deny: `no file ${e.path}` } : { value: text }
   })

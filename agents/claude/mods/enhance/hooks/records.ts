@@ -50,7 +50,7 @@ export async function writeRecord($: EngineInterface, record: RunRecord): Promis
   await $.fs.write(`${await recordsDir($)}/${record.startedAt.replaceAll(':', '-')}-${record.id}.json`, `${JSON.stringify(record, null, 2)}\n`)
 }
 
-async function sha256Of($: EngineInterface, path: string): Promise<string | null> {
+export async function sha256Of($: EngineInterface, path: string): Promise<string | null> {
   try {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(await $.fs.read(path)))
 
