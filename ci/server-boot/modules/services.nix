@@ -63,6 +63,7 @@ in
       [
         3000
         3001
+        3011
         7317
         7318
       ]
@@ -79,6 +80,7 @@ in
           "herdr-core"
           "ovis"
           "openchamber"
+          "openseo"
         ]
         (_: {
           Install.WantedBy = lib.mkForce [ ];
@@ -87,6 +89,8 @@ in
       lib.genAttrs
         [
           "claude-tools-limit-switch"
+          "openseo-backup"
+          "openseo-health"
           "stay-green"
           "update-fixer"
         ]

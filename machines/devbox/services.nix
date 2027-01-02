@@ -68,6 +68,7 @@ in
         templates = map harnessEnvFile [
           "openrouter-guardrail"
           "openchamber"
+          "openseo"
         ];
       };
     };

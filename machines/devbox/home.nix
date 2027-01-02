@@ -111,6 +111,7 @@ in
 {
   imports = [
     ./adb-phone.nix
+    ./openseo.nix
     ./remote-control.nix
     ./update-fixer.nix
     {

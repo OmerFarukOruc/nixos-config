@@ -16,6 +16,7 @@
 - [Factory run user](#factory-run-user)
 - [Update fixer](#update-fixer)
 - [Threadsift](#threadsift)
+- [OpenSEO](#openseo)
 - [Android phone](#android-phone)
 - [gastrodili uptime check](#gastrodili-uptime-check)
 - [gastrodili host health check](#gastrodili-host-health-check)
@@ -33,7 +34,7 @@ It is the first host with `kind = "server"` in `machines/inventory.nix`: no
 login session, no workstation module, and the kernel from nixpkgs. Its files are
 `machines/devbox/` (`account.nix`, `configuration.nix`, `disk.nix`,
 `enes.nix`, `hardware-configuration.nix`, `home.nix`, `openchamber.nix`,
-`rex.nix`, `services.nix`, `threadsift.nix`, the files of
+`openseo.nix`, `rex.nix`, `services.nix`, `threadsift.nix`, the files of
 [Factory run user](#factory-run-user) and [Update fixer](#update-fixer), the
 `enes/` folder of [Enes's account](#eness-account) and the `threadsift/` folder
 of Omer's Threadsift containers) and `nixosModules/server-access.nix`.
@@ -343,8 +344,8 @@ no deploy checks that user's services.
 ## Web names
 
 `nixosModules/tailnet-web.nix` serves the names of `oruc.tailnetWeb.sites` with
-Caddy, for the tailnet. The host lists omer's OpenChamber on 127.0.0.1:3000
-and Ovis on 127.0.0.1:7317, and enes's on 3001 and 7318
+Caddy, for the tailnet. The host lists omer's OpenChamber on 127.0.0.1:3000,
+Ovis on 127.0.0.1:7317 and [OpenSEO](#openseo) on 127.0.0.1:3011, and enes's on 3001 and 7318
 ([Enes's account](#eness-account)). Each name has a public, DNS-only A
 record to the tailnet address, kept outside this repository, so it resolves
 everywhere and connects from the tailnet only.
@@ -842,9 +843,10 @@ Podman. omer is in no docker group. The ranges in `/etc/subuid` and
   `machines/devbox/services.nix` renders, so the project id stays out of this
   repository. It logs in with the machine identity's universal-auth client id
   and secret, keeps the access token in `$XDG_RUNTIME_DIR/infisical-agent/token`,
-  and writes two folders as env files next to it,
-  `/harness/openrouter-guardrail` as `openrouter-guardrail.env` and
-  `/harness/openchamber` as `openchamber.env` (`harnessEnvFile` in
+  and writes three folders as env files next to it,
+  `/harness/openrouter-guardrail` as `openrouter-guardrail.env`,
+  `/harness/openchamber` as `openchamber.env` and `/harness/openseo` as
+  `openseo.env` (`harnessEnvFile` in
   `services.nix`), checking for changes every 5 minutes (the agent's default).
   The unit runs nixpkgs' `infisical` instead of `pkgs/infisical.nix`, so a new
   CLI release does not restart it.
@@ -1570,6 +1572,66 @@ Token   -> Cloudflare (my-api.threadsift.app, three rules, no Access)   -+-> tun
   `rm ~/.local/state/threadsift/data/threadsift.db*`, copy the files of the
   chosen `backups/<UTC time>/` folder into `data/` and start the unit.
 
+## OpenSEO
+
+`machines/devbox/openseo.nix` runs [OpenSEO](https://github.com/every-app/open-seo),
+a search-data dashboard, for omer at `https://openseo.risoluto.dev`
+([Web names](#web-names)). Its Compose file and backup script come from the
+release's source, and its image is pinned by digest.
+
+- **Stack.** `openseo.service` starts the Compose project `openseo-standalone` on
+  omer's rootless Docker, and only its Nginx listens, on 127.0.0.1:3011. It
+  needs about 1 GB of memory. `systemctl --user stop openseo` stops the
+  containers and keeps the data, which is in Docker volumes.
+- **Accounts.** The first visitor creates the administrator's account, and
+  registration then closes. Others join through an invitation link, because
+  OpenSEO sends no mail.
+- **Secrets.** The records of the Infisical folder `/harness/openseo`, which the
+  Infisical Agent writes to `openseo.env` ([Agent runtime](#agent-runtime)).
+  `STORAGE_SECRET_KEY` must exist, or the unit fails. `TREG_API_TOKEN`,
+  `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are optional. A changed record
+  reaches the app within about 7 minutes. The unit drops the variables of the
+  paid features that stay off (`UnsetEnvironment`), whatever the folder holds.
+- **Health.** `openseo-health.timer` asks `/api/health` every 2 minutes, because
+  the runtime can get stuck and answer every request with 500 until it
+  restarts ([open-seo#554](https://github.com/every-app/open-seo/issues/554)).
+  After two failed checks in a row it writes the runtime's last log lines to the
+  journal and restarts the runtime, at most 3 times in 6 hours. After that, and
+  when `openseo.service` does not start, its runs fail and leave the
+  [failure marker](#agent-runtime). `systemctl --user restart openseo` restarts
+  the whole stack by hand.
+- **Backup.** `openseo-backup.timer` runs OpenSEO's backup script at about 02:10
+  and keeps 7 days in `~/.local/state/openseo-backup/backups/<UTC time>/`. The
+  app is down for about 45 seconds meanwhile. A backup holds credentials and
+  exists on this box only.
+
+To update, run these on the box as omer, with the new release's tag:
+
+1. `systemctl --user start openseo-backup`. Migrations run at the first start of
+   a new image, and an older image cannot undo them.
+2. `docker buildx imagetools inspect ghcr.io/every-app/open-seo-standalone:v<version>`
+   prints the digest. `docker pull ghcr.io/every-app/open-seo-standalone:v<version>@<digest>`
+   loads the image before the deploy, which otherwise waits for the download.
+3. In `openseo.nix` set `version`, `imageDigest` and the source's `hash`
+   (`nix run nixpkgs#nurl -- --json https://github.com/every-app/open-seo v<version>`).
+   Compare `deploy/standalone/compose.yaml` of both tags, and add the variable of
+   a new paid feature to `UnsetEnvironment`.
+4. Land the change and deploy it. The switch stops the old stack and starts the
+   new one. `curl -s http://127.0.0.1:3011/api/health` names the new version.
+   Then remove the old image with `docker image rm`.
+
+To go back, revert the change, deploy, and restore the backup of step 1.
+
+To restore, run this on the box as omer. The second command deletes the current
+data, and a restore refuses a stack that still holds some:
+
+```sh
+systemctl --user stop openseo
+docker compose -p openseo-standalone down -v
+systemctl --user start openseo-restore@<UTC time>
+systemctl --user start openseo
+```
+
 ## Android phone
 
 `machines/devbox/adb-phone.nix` gives every session of omer one adb server
@@ -2085,7 +2147,7 @@ The test shows that the layout installs, that Limine boots from it under BIOS,
 that the units start, and that the template and the user
 settings work with sops-nix's real activation. It does not show that the box's
 own host key opens the real secrets files, that the netcup network works, that
-Tailscale logs in, that a tailnet peer reaches sshd, that Threadsift and
+Tailscale logs in, that a tailnet peer reaches sshd, that Threadsift, OpenSEO and
 stay-green start (they need a registry, a Cloudflare tunnel or a Teams sign-in,
 so the test turns them off and checks only the rendered secrets of Threadsift),
 that Let's Encrypt issues the host's certificates with the real Cloudflare token, or that the BIOS stage installs from the kexec

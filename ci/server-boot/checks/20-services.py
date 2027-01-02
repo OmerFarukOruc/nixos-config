@@ -63,7 +63,7 @@ assert svc_rex_accounts == {
     "accounts": {BOX_USER: {"principals": ["tailscale:owner@example.com", "tailscale:tag:desktop-relay"]}},
 }, f"the Rex accounts file admits {svc_rex_accounts}"
 
-svc_backends = {"openchamber": 3000, "herdr": 7317, "openchamber-enes": 3001, "herdr-enes": 7318}
+svc_backends = {"openchamber": 3000, "herdr": 7317, "openseo": 3011, "openchamber-enes": 3001, "herdr-enes": 7318}
 machine.succeed("test $(stat -c '%a' /run/secrets/cloudflare-acme-dns-token) = 400")
 machine.succeed(
     "grep -Fx test-token-not-for-cloudflare /run/secrets/cloudflare-acme-dns-token"
