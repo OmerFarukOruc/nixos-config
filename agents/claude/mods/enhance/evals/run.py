@@ -361,7 +361,7 @@ def grade(case, case_dir, reply, texts, args, log_dir, paragraphs):
 def make_repo(run_dir):
     repo = run_dir / "repo"
     shutil.copytree(HERE / "fixture", repo)
-    # The fixture's tests carry a .fixture suffix, so that claude plugin test does not run them as the mod's own.
+    # The fixture's tests and manifest carry a .fixture suffix, so that neither claude plugin test nor GitHub takes them for the mod's own.
     for path in repo.rglob("*.fixture"):
         path.rename(path.with_suffix(""))
     env = clean_env(GIT_AUTHOR_DATE="2026-11-02T09:00:00Z", GIT_COMMITTER_DATE="2026-11-02T09:00:00Z")
@@ -493,7 +493,7 @@ def run_case(case_dir, rep, args, out, plugin_dir, fresh_pages):
         shutil.rmtree(repo, ignore_errors=True)
     row["seconds"] = round(row["seconds"], 1)
     row["cost_usd"] = round(row["cost_usd"], 4)
-    if row["status"] != "ok":
+    if row["status"] != "ok" or reply is None:
         return row
     if row["cost_usd"] <= 0 or row["turns"] <= 0:
         row.update(status="error", reason="the result event reported no cost or no turns")
