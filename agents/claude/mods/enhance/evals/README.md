@@ -25,7 +25,7 @@ Run them from this folder. `--out` names a new folder outside the repository, be
 - The copy starts in a new git repository made from `fixture/`, a small invented help desk app named harbor-desk. The fixture's tests and its `package.json` end in `.fixture`, and `run.py` removes that ending in the scratch repository. Otherwise `claude plugin test` would run the tests as tests of the mod, and GitHub would read the manifest as dependencies of this repository.
 - The skill under test is loaded as a plugin named `enhance-eval` from a copy in the output folder, so the first message starts with `/enhance-eval:enhance-prompt`, and an edit of the skill during a run changes nothing.
 - The draft and the conversation are written to `/tmp/agents/enhance-copy-<session id>/` and removed after the first reply, as the mod does. After a run, `run.py` removes the session files and the folders Claude Code made for the scratch repository. It starts git and `claude` without the `GIT_*` variables of its caller, so a run started from a git hook cannot reach the caller's repository.
-- A reply the mod could not use gets the mod's one repair message. A question gets the mod's answer for a dismissed dialog, unless the case expects a question.
+- A reply the mod could not use gets the mod's one repair message. A `failed` block ends the run, as in the mod. A question gets the mod's answer for a dismissed dialog, unless the case expects a question.
 - The cold reader does not run, so its cost is not in the table.
 - A run that printed no result, ran out of time (600 s), was served by another model, reported no cost or crashed in `run.py` goes to `errors.jsonl` and gets no grade. `results.jsonl` holds one row for each graded run, with its cost, seconds, turns, tokens, the length of the draft and the prompt, and each grader's result and reason. `runs/<case>-r<rep>/` holds the stream of each turn, the reply and the judge's input and answer.
 
@@ -33,11 +33,11 @@ Run them from this folder. `--out` names a new folder outside the repository, be
 
 `cases/<name>/` holds `draft.md`, `case.json`, an optional `conversation.md` in the form the mod writes (`## User` and `## Assistant` headings), and an optional `graders/` folder. The drafts are modelled on recorded drafts and rewritten with invented names, because this repository is public. Run `public-text-check` on each file of a new case.
 
-`case.json` names what the mod would pass: `target` (the model), `receiver` (`a new session` or `this conversation`), `effort` and `mode`. `expect` turns on code graders:
+`case.json` names what the mod would pass: `target` (the model), `receiver` (`a new session` or `this conversation`), `effort` and `mode`. `"guides_blocked": true` runs the case with no guide host in the sandbox's allowlist and an empty guide cache, the state the skill answers with a `failed` block. `expect` turns on code graders:
 
 | Key | Grader |
 | --- | --- |
-| `kind` | The reply is a `prompt` (the default) or a `question`. |
+| `kind` | The reply is a `prompt` (the default), a `question` or a `failed` block. |
 | `receiver` | The `Receiver:` bullet names this receiver instead of the one in `case.json`. |
 | `case` | The `Case:` bullet names this case. |
 | `unchanged` | The prompt equals the draft, apart from white space. |

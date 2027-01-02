@@ -165,6 +165,9 @@ async function converse($: EngineInterface, copy: Copy, first: Promise<Turn>): P
       turn = await copy.send(`Your reply was unusable: ${reply.reason}. Reply again with one paste block or one question block.`)
       continue
     }
+    if (reply.kind === 'failed') {
+      return { kind: 'failed', reason: reply.reason, notes: turn.text }
+    }
     if (reply.kind === 'prompt') {
       return { kind: 'enhanced', prompt: reply.prompt, notes: reply.notes }
     }

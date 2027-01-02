@@ -3,6 +3,7 @@ import type { Spent } from '../types'
 export type Reply =
   | { kind: 'prompt'; prompt: string; notes: string }
   | { kind: 'question'; question: string; options: string[] }
+  | { kind: 'failed'; reason: string }
   | { kind: 'unusable'; reason: string }
 
 export type HeadlessResult = { kind: 'answered'; text: string } | { kind: 'failed'; reason: string }
@@ -214,6 +215,13 @@ export function parseReply(text: string): Reply {
   const lines = text.split(/\r\n?|\n/)
   const blocks = blocksOf(lines)
   const prompt = blocks.at(-1)
+  const failed = blocks[0]
+  // Only a reply whose every block is a failed block fails the run, so one quoted beside a prompt gets the repair turn.
+  if (failed !== undefined && blocks.every(block => block.tag.toLowerCase() === 'failed')) {
+    const reason = failed.body.split('\n').map(line => line.trim()).filter(line => line !== '').join(' ')
+
+    return { kind: 'failed', reason: reason === '' ? 'the skill gave no reason' : reason }
+  }
   if (blocks.some(block => block.end === null) && blocks.some(block => block.tag !== 'paste')) {
     return { kind: 'unusable', reason: 'the skill replied with a fenced block that never closes' }
   }

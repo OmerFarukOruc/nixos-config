@@ -79,7 +79,10 @@ def clean_env(**extra):
     return {**{key: value for key, value in os.environ.items() if not key.startswith("GIT_")}, **extra}
 
 
-def copy_settings(session_dir, guides):
+GUIDE_HOSTS = ["platform.claude.com", "code.claude.com", "developers.openai.com", "aistudio.google.com"]
+
+
+def copy_settings(session_dir, guides, hosts=GUIDE_HOSTS):
     return json.dumps(
         {
             "disableAllHooks": True,
@@ -90,6 +93,7 @@ def copy_settings(session_dir, guides):
                 "failIfUnavailable": True,
                 "allowUnsandboxedCommands": False,
                 "filesystem": {"denyWrite": [str(session_dir)], "allowWrite": [str(guides)]},
+                "network": {"allowedDomains": hosts, "strictAllowlist": True},
             },
         }
     )
@@ -187,6 +191,9 @@ def parse_reply(text):
     """A port of parseReply in hooks/reply.ts."""
     lines = re.split(r"\r\n?|\n", text)
     blocks = blocks_of(lines)
+    if blocks and all(block["tag"].lower() == "failed" for block in blocks):
+        reason = " ".join(line.strip() for line in blocks[0]["body"].split("\n") if line.strip())
+        return {"kind": "failed", "reason": reason or "the skill gave no reason"}
     if any(block["end"] is None for block in blocks) and any(block["tag"] != "paste" for block in blocks):
         return {"kind": "unusable", "reason": "the skill replied with a fenced block that never closes"}
     question = next((block for block in blocks if block["tag"] == "question"), None)
@@ -391,7 +398,8 @@ def prefetch(pages_dir):
     fresh = []
     for url in GUIDE_PAGES:
         path = pages_dir / "guides" / url.removeprefix("https://")
-        part = Path(str(path) + ".part")
+        # One part file per process, as the mod names one per run, so two evals at once cannot swap a half page into the cache.
+        part = path.with_name(f"{path.name}.{os.getpid()}.part")
         path.parent.mkdir(parents=True, exist_ok=True)
         ran = subprocess.run(["curl", "-fsSL", "--max-time", "20", "-o", str(part), url], capture_output=True, check=False)
         if ran.returncode == 0 and part.stat().st_size > 0:
@@ -437,9 +445,15 @@ def run_case(case_dir, rep, args, out, plugin_dir, fresh_pages):
     (copy_dir / "draft.md").write_text(draft)
     if conversation is not None:
         (copy_dir / "conversation.md").write_text(conversation)
+    settings, env = copy_settings(repo, guides_dir()), clean_env()
+    if case.get("guides_blocked"):
+        # No guide host and an empty cache, which is the one state the skill answers with a failed block.
+        cache = run_dir / "cache"
+        (cache / "enhance-prompt").mkdir(parents=True)
+        settings, env, fresh_pages = copy_settings(repo, cache / "enhance-prompt", []), clean_env(XDG_CACHE_HOME=str(cache)), ""
     shared = [
         *("--model", args.writer_model, "--effort", args.writer_effort, "--permission-mode", mod_constant("COPY_PERMISSION_MODE")),
-        *("--strict-mcp-config", "--settings", copy_settings(repo, guides_dir()), "--disallowedTools", mod_constant("DENIED_TOOLS")),
+        *("--strict-mcp-config", "--settings", settings, "--disallowedTools", mod_constant("DENIED_TOOLS")),
         *("--plugin-dir", str(plugin_dir)),
     ]
     tokens = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
@@ -456,7 +470,7 @@ def run_case(case_dir, rep, args, out, plugin_dir, fresh_pages):
             with trace.open("w") as stdout, (run_dir / f"turn-{turn}.stderr").open("w") as stderr:
                 try:
                     argv = ["claude", "-p", "--output-format", "stream-json", "--verbose", *flags, "--", text]
-                    subprocess.run(argv, cwd=repo, stdout=stdout, stderr=stderr, timeout=args.turn_seconds, check=False, env=clean_env())
+                    subprocess.run(argv, cwd=repo, stdout=stdout, stderr=stderr, timeout=args.turn_seconds, check=False, env=env)
                 except subprocess.TimeoutExpired:
                     row.update(status="error", reason=f"the copy's turn did not end in {args.turn_seconds} s")
                     break
@@ -634,6 +648,9 @@ def command_selftest(args):
     checks = {
         "a well-formed reply passes": (good, True),
         "an empty reply fails": ("", False),
+        "a failed block fails a case that expects a prompt": (TICK * 3 + "failed\nno guide\n" + TICK * 3, False),
+        "a failed block passes a case that expects one": (TICK * 3 + "failed\nno guide\n" + TICK * 3, True, {"receiver": "a new session", "expect": {"kind": "failed"}}),
+        "a failed block beside a paste block is not a failed reply": (TICK * 3 + "failed\nno guide\n" + TICK * 3 + "\n" + good, False, {"receiver": "a new session", "expect": {"kind": "failed"}}),
         "a reply with no notes fails": (TICK * 3 + "paste\nI want the bug fixed.\n" + TICK * 3, False),
         "a case in bold fails the exact form": (good.replace("Case: Standard", "**Case: Standard**"), False),
         "a receiver other than the expected one fails": (good.replace("a new session", "this conversation"), False),
@@ -642,9 +659,9 @@ def command_selftest(args):
         "a fence with words after it does not close the paste block": (good.replace("\n" + TICK * 3 + "\n- Understood", "\n" + TICK * 3 + " (end)\n- Understood"), False),
     }
     failed = 0
-    for name, (text, should_pass) in checks.items():
+    for name, (text, should_pass, *other) in checks.items():
         texts = {"draft": "fix the bug", "conversation": "", "reply": text}
-        grades, _ = grade(case, HERE / "none", parse_reply(text), texts, argparse.Namespace(no_judge=True), Path("/nonexistent"), ["x" * 80])
+        grades, _ = grade(other[0] if other else case, HERE / "none", parse_reply(text), texts, argparse.Namespace(no_judge=True), Path("/nonexistent"), ["x" * 80])
         if all(grade["pass"] for grade in grades.values()) != should_pass:
             failed += 1
             print(f"selftest failed: {name}: {grades}")

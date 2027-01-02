@@ -1,0 +1,1 @@
+the csv export breaks when a ticket subject has a comma in it, fix the writer so it quotes the field. the csv rules we follow are at https://www.rfc-editor.org/rfc/rfc4180.txt, check section 2 there before you change anything

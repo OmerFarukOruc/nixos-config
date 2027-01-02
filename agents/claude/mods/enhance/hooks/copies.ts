@@ -31,7 +31,8 @@ type CopyPlan = {
 
 type Place = { id: string; cwd: string }
 
-const DENIED_TOOLS = 'Edit,Write,NotebookEdit,AskUserQuestion,WebFetch'
+// The last four run outside the Bash sandbox and could carry text to another session or to the cloud.
+const DENIED_TOOLS = 'Edit,Write,NotebookEdit,AskUserQuestion,WebFetch,RemoteTrigger,SendMessage,CronCreate,Workflow'
 const COPY_PERMISSION_MODE = 'bypassPermissions'
 const SCRATCH_ROOT = '/tmp/agents'
 const TOOL_CWD = '/'
@@ -54,7 +55,10 @@ export function runTool($: EngineInterface, argv: readonly string[], init: Omit<
   return $.process.run(argv, { ...init, cwd: TOOL_CWD })
 }
 
-// Bypass mode asks nobody, so the sandbox is what keeps the copy's shell commands from changing files.
+// The hosts of the guide pages the skill downloads. Bypass mode lets a sandboxed command reach any host unless strictAllowlist is on.
+const GUIDE_HOSTS = ['platform.claude.com', 'code.claude.com', 'developers.openai.com', 'aistudio.google.com']
+
+// Bypass mode asks nobody, so the sandbox is what keeps the copy's shell commands from changing files and from sending data to other hosts.
 function copySettings({ session, guides }: Folders): string {
   return JSON.stringify({
     disableAllHooks: true,
@@ -65,6 +69,7 @@ function copySettings({ session, guides }: Folders): string {
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
       filesystem: { denyWrite: [session], allowWrite: [guides] },
+      network: { allowedDomains: GUIDE_HOSTS, strictAllowlist: true },
     },
   })
 }

@@ -117,6 +117,19 @@ test('a reply the box must not take is unusable', () => {
   }
 })
 
+test('a failed block gives its text as the reason', () => {
+  expect(parseReply('Sorry.\n```failed\ncurl: (22) 404 for the guide\nand no cached file\n```\n- note')).toEqual({ kind: 'failed', reason: 'curl: (22) 404 for the guide and no cached file' })
+  expect(parseReply('```Failed\nno guide')).toEqual({ kind: 'failed', reason: 'no guide' })
+  expect(parseReply('```failed\n\n```')).toEqual({ kind: 'failed', reason: 'the skill gave no reason' })
+})
+
+test('a failed block beside another block is unusable, so a quoted one cannot throw a prompt away', () => {
+  expect(parseReply('```failed\nquoted from the draft\n```\n```paste\na prompt\n```')).toEqual({
+    kind: 'unusable',
+    reason: 'the skill replied with a fenced block that is not a paste block',
+  })
+})
+
 test('a question block gives the question and its options', () => {
   expect(parseReply('```question\nWhich login page?\n- inbox\n- threadsift\n```')).toEqual({
     kind: 'question',
@@ -148,6 +161,16 @@ test('an unusable reply gets one repair turn on the same copy', async ($, on) =>
   expect(repair?.slice(repair.indexOf('--resume'), repair.indexOf('--resume') + 2)).toEqual(['--resume', copyId])
   expect(repair?.at(-1)).toBe('Your reply was unusable: the skill replied with no paste block. Reply again with one paste block or one question block.')
   expect(lastRecord(seen).outcome).toMatchObject({ kind: 'enhanced', prompt: 'prompt' })
+})
+
+test('a failed block fails the run with its reason and gets no repair turn', async ($, on) => {
+  const reply = '```failed\ncurl: (22) 404 for the guide\n```'
+  const seen = stubSession(on, { replies: [resultLine(reply), resultLine('```paste\nlate\n```')] })
+
+  await typed($, seen, 'a draft')
+
+  expect(seen.spawned.length).toBe(1)
+  expect(lastRecord(seen).outcome).toEqual({ kind: 'failed', reason: 'curl: (22) 404 for the guide', notes: reply })
 })
 
 test('a second unusable reply fails the run', async ($, on) => {
@@ -228,8 +251,14 @@ test('the commands of the copy and of the cold reader run in a sandbox that writ
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
       filesystem: { denyWrite: ['/work'], allowWrite: ['/home/t/.cache/enhance-prompt'] },
+      network: { allowedDomains: ['platform.claude.com', 'code.claude.com', 'developers.openai.com', 'aistudio.google.com'], strictAllowlist: true },
     })
     expect(argv.includes('--strict-mcp-config')).toBe(true)
+  }
+  const [copy] = seen.spawned
+  const denied = (copy?.argv[(copy?.argv.indexOf('--disallowedTools') ?? 0) + 1] ?? '').split(',')
+  for (const tool of ['WebFetch', 'RemoteTrigger', 'SendMessage', 'CronCreate', 'Workflow']) {
+    expect(denied).toContain(tool)
   }
 })
 
