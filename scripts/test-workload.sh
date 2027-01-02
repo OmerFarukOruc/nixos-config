@@ -50,7 +50,7 @@ cp ci/{gate,build-hosts}.sh ci/lifecycle-paths.txt ci/gastrodili-web-paths.txt "
 # the tree id that the git stub below prints for write-tree.
 printf 'import sys\nsys.exit(sys.argv[1:] != ["tree0123"])\n' >"$tmp/ci/public-ciphertext.py"
 cp -r scripts/lib scripts/affected-hosts.sh "$tmp/scripts"
-cp ci/checks.sh "$tmp/checks.sh"
+cp ci/checks.sh ci/agents-checks.sh "$tmp"
 git=$(command -v git) sha256sum=$(command -v sha256sum)
 cd "$tmp"
 export PATH="$tmp/bin:$PATH" XDG_CACHE_HOME="$tmp" TEST_DIR="$tmp"
@@ -276,7 +276,7 @@ esac
 NIX
   chmod +x tree/bin/nix
   export PATH="$tmp/tree/bin:$PATH"
-  cp checks.sh tree/ci/
+  cp checks.sh agents-checks.sh tree/ci/
   cp -r scripts/lib tree/scripts/
   echo fixtures >tree/ci/secrets-fixtures/lock.json
   cd tree
@@ -321,6 +321,10 @@ NIX
       echo "ci/checks.sh accepted a host without secrets next to the lock $lock" >&2; exit 1
     fi
   done
+  # A commit without agents/, as on the branch update-canary, leaves no mod to check.
+  ci/agents-checks.sh HEAD agents/claude/mods/gone/README.md || {
+    echo "agents-checks.sh refused a commit without agents/" >&2; exit 1
+  }
 )
 # The host runs the revision abc, or the same with another snapshot.
 cat >bin/ssh <<'SSH'

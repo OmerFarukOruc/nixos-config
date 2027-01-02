@@ -63,7 +63,7 @@ else
   fi
 fi
 
-if $mods; then
+if $mods && git cat-file -e "$head:agents/claude/mods" 2>/dev/null; then
   mkdir "$scratch/copy"
   git archive "$head" agents | tar -x -C "$scratch/copy"
   for dir in "$scratch"/copy/agents/claude/mods/*/; do
