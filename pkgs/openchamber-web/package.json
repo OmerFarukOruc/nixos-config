@@ -1,8 +1,0 @@
-{
-  "name": "openchamber-web-cli",
-  "version": "2.12.1",
-  "private": true,
-  "dependencies": {
-    "@openchamber/web": "2.12.1"
-  }
-}

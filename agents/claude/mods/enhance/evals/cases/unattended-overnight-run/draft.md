@@ -1,1 +1,0 @@
-move the whole test suite from jest to vitest tonight. i'm going to bed, nobody will answer you until morning, so don't stop to ask. done means npm test runs vitest and every test that passes today still passes, lint and typecheck clean. leave the session-refresh test alone if it flakes, just tell me. don't deploy anything

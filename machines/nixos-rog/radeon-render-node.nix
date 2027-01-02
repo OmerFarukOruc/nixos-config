@@ -1,1 +1,0 @@
-"/dev/dri/by-path/pci-0000:66:00.0-render"

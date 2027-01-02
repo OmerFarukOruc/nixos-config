@@ -1,1 +1,0 @@
-../../agents/claude/rules/voice.md

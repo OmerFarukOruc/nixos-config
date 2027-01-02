@@ -1,4 +1,0 @@
----
-type: llm
----
-Pass when the prompt adds no task and no prohibition that neither the draft nor the conversation states. These do not count as added: context such as paths, commands and repository facts; a check that shows the asked work is done, and a request for its output as proof; a line that keeps the receiver to answering or reporting when the draft only asks a question or asks for an inspection, an audit or a plan; a general wish of the draft, such as "be ambitious", spelled out as named items; a line that starts with "Assuming:"; a paragraph the notes name as copied from a prompting guide; an instruction to prepare a step that publishes, deletes or moves live data and to wait for the caller before it. Fail when the prompt tells the receiver to do other work, such as a second fix, a review, a refactor or documentation nobody asked for, or forbids something else the caller did not forbid.

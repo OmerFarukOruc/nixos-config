@@ -1,9 +1,0 @@
-import { needsRefresh, refresh } from '../../src/auth/session'
-
-test('a refreshed session is fresh', async () => {
-  const started = Date.now()
-  const next = await refresh({ token: 't', issuedAt: 0 })
-
-  expect(next.issuedAt - started).toBeLessThan(20)
-  expect(needsRefresh(next)).toBe(false)
-})

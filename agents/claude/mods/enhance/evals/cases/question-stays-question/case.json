@@ -1,9 +1,0 @@
-{
-  "target": "claude-opus-5-6",
-  "receiver": "this conversation",
-  "effort": "medium",
-  "mode": "default",
-  "expect": {
-    "max_ratio": 25
-  }
-}

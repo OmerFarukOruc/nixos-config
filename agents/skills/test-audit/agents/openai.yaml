@@ -1,5 +1,0 @@
-interface:
-  display_name: "Test audit"
-  short_description: "Audit test quality and lost coverage read-only by default"
-policy:
-  allow_implicit_invocation: false

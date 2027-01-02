@@ -1,9 +1,0 @@
-import { paginate } from '../../src/lib/paginate'
-
-test('counts the pages', () => {
-  expect(paginate([1, 2, 3, 4, 5], 1, 2).pages).toBe(3)
-})
-
-test('the last page holds the rest', () => {
-  expect(paginate([1, 2, 3, 4, 5], 3, 2).items).toEqual([5])
-})
