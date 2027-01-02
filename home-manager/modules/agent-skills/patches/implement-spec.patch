@@ -1,12 +1,10 @@
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -4,39 +4,10 @@
- disable-model-invocation: true
- ---
-
+@@ -6,36 +6,8 @@
+ 
 -You have been provided a spec. This spec should have tickets associated with it, describing how to implement the spec.
 +Implement the approved spec and its tickets as one verified outcome.
-
+ 
 -The issue tracker should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.
 -
 -The goal is the entire spec implemented on a single **integration branch**, with every ticket resolved the way the issue tracker closes work.
@@ -27,8 +25,7 @@
 -
 -3. Create the integration branch. If the issue tracker closes work through PRs, or the user asks for one, open a draft PR after the first merge in step 5 (a branch with no commits ahead of main can't open one), marked as closing the spec and tickets.
 -
--4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Each implementer subagent:
--   - confirms its worktree is based on the integration branch before starting, and resets onto it if not;
+-4. Use a fresh **implementer subagent** for each ticket, each in a worktree you create from the integration branch, on its own branch. Each implementer subagent:
 -   - calls the Skill tool with `tdd` to build the ticket;
 -   - merges the integration branch tip into its own branch before reporting done
 -

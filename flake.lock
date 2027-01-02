@@ -924,11 +924,11 @@
     "skills-mattpocock": {
       "flake": false,
       "locked": {
-        "lastModified": 1798887640,
-        "narHash": "sha256-LsZZUaiQmLDdHKlzwGiL9qQinNZeoQw1MuMu2o9VVO4=",
+        "lastModified": 1798898474,
+        "narHash": "sha256-JaOayUthoHKKptmZxid/ekSCH29BWl9XzyKJjmMY1/A=",
         "owner": "mattpocock",
         "repo": "skills",
-        "rev": "03e803c058c5ce2c73de44cf0ebadb3945e136a4",
+        "rev": "0e33f2a861af32d7811f77f3ba76fdbd6726e003",
         "type": "github"
       },
       "original": {
