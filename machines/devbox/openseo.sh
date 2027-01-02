@@ -52,23 +52,25 @@ health() {
     *) return ;;
   esac
 
+  # A reload needs a working runtime, so a failed one leaves the check to run.
+  local result=0
   if [[ -n ${STORAGE_SECRET_KEY-} && $(fingerprint) != "$(<"$applied")" ]]; then
     echo "a secret changed, so this run applies it"
-    systemctl --user reload "$unit"
-    return
+    systemctl --user reload "$unit" && return
+    result=1
   fi
 
   without_secret
-  lock -n || return 0
-  local failed=$STATE_DIRECTORY/check-failed restarts=$STATE_DIRECTORY/restarts
+  lock -n || return "$result"
+  local failed=$XDG_RUNTIME_DIR/openseo/check-failed restarts=$STATE_DIRECTORY/restarts
   if curl -fsS -m 10 -o /dev/null "http://127.0.0.1:$PORT/api/health"; then
     rm -f "$failed"
-    return
+    return "$result"
   fi
   if [[ ! -e $failed ]]; then
     touch "$failed"
     echo "the first failed check; a second one in a row restarts the runtime"
-    return
+    return "$result"
   fi
 
   touch "$restarts"
@@ -83,6 +85,7 @@ health() {
   docker compose logs --no-color --tail 200 runtime
   docker compose restart runtime
   rm "$failed"
+  return "$result"
 }
 
 backup() {

@@ -1589,8 +1589,9 @@ release's source, and its image is pinned by digest.
 - **Secrets.** The records of the Infisical folder `/harness/openseo`, which the
   Infisical Agent writes to `openseo.env` ([Agent runtime](#agent-runtime)).
   `STORAGE_SECRET_KEY` must exist, or the unit fails. `TREG_API_TOKEN`,
-  `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are optional. A changed record
-  reaches the app within about 7 minutes. The unit drops the variables of the
+  `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are optional. Each value is one
+  line without a quote or a backslash. A changed record reaches the app within
+  about 7 minutes. The unit drops the variables of the
   paid features that stay off (`UnsetEnvironment`), whatever the folder holds.
 - **Health.** `openseo-health.timer` asks `/api/health` every 2 minutes, because
   the runtime can get stuck and answer every request with 500 until it
@@ -1599,7 +1600,9 @@ release's source, and its image is pinned by digest.
   journal and restarts the runtime, at most 3 times in 6 hours. After that, and
   when `openseo.service` does not start, its runs fail and leave the
   [failure marker](#agent-runtime). `systemctl --user restart openseo` restarts
-  the whole stack by hand.
+  the whole stack by hand. A start that fails is tried again every 2 minutes
+  without a limit, and while one runs, a night reboot or an hourly install can
+  wait, so repair it, or stop `openseo-health.timer` and `openseo`.
 - **Backup.** `openseo-backup.timer` runs OpenSEO's backup script at about 02:10
   and keeps 7 days in `~/.local/state/openseo-backup/backups/<UTC time>/`. The
   app is down for about 45 seconds meanwhile. A backup holds credentials and
@@ -1610,8 +1613,9 @@ To update, run these on the box as omer, with the new release's tag:
 1. `systemctl --user start openseo-backup`. Migrations run at the first start of
    a new image, and an older image cannot undo them.
 2. `docker buildx imagetools inspect ghcr.io/every-app/open-seo-standalone:v<version>`
-   prints the digest. `docker pull ghcr.io/every-app/open-seo-standalone:v<version>@<digest>`
-   loads the image before the deploy, which otherwise waits for the download.
+   prints the digest. Before the push, `docker pull` that image by its digest and
+   the RustFS and Nginx images that the new `compose.yaml` pins, because a
+   switch fails when the unit takes more than 120 seconds to start.
 3. In `openseo.nix` set `version`, `imageDigest` and the source's `hash`
    (`nix run nixpkgs#nurl -- --json https://github.com/every-app/open-seo v<version>`).
    Compare `deploy/standalone/compose.yaml` of both tags, and add the variable of
@@ -1626,10 +1630,10 @@ To restore, run this on the box as omer. The second command deletes the current
 data, and a restore refuses a stack that still holds some:
 
 ```sh
-systemctl --user stop openseo
+systemctl --user stop openseo-health.timer openseo-health openseo
 docker compose -p openseo-standalone down -v
-systemctl --user start openseo-restore@<UTC time>
-systemctl --user start openseo
+systemctl --user start openseo-restore@<UTC time> &&
+  systemctl --user start openseo openseo-health.timer
 ```
 
 ## Android phone
